@@ -1,0 +1,7975 @@
+{
+  "commit": "b637cb9774fb036fb79e0f6da2ec1dcb9af77248",
+  "branch": "dev/chatgpt-120-ai-layout",
+  "probes": {
+    "pricingPending": {
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 511.875,
+        "width": 704,
+        "height": 503.875
+      },
+      "footer": {
+        "left": 8,
+        "top": 511.875,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 88.125
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 555.203125,
+        "bottom": 588,
+        "width": 535.203125,
+        "height": 40
+      },
+      "ctaHit": false,
+      "ctaVisible": true,
+      "ctaDisabled": true,
+      "ctaText": "Сгенерировать",
+      "ctaPrice": "",
+      "ctaReason": "Проверяем цену…",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    "pricingReady": {
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 535,
+        "width": 704,
+        "height": 527
+      },
+      "footer": {
+        "left": 8,
+        "top": 535,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 555.203125,
+        "bottom": 588,
+        "width": 535.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    "videoResize": [
+      {
+        "viewport": [
+          1280,
+          720
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 1272,
+          "bottom": 720,
+          "width": 1264,
+          "height": 712
+        },
+        "form": {
+          "left": 8,
+          "top": 49,
+          "right": 615,
+          "bottom": 600.5,
+          "width": 607,
+          "height": 551.5
+        },
+        "footer": {
+          "left": 8,
+          "top": 600.5,
+          "right": 615,
+          "bottom": 720,
+          "width": 607,
+          "height": 119.5
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 613.5,
+          "right": 458.203125,
+          "bottom": 653.5,
+          "width": 438.203125,
+          "height": 40
+        },
+        "ctaHit": true,
+        "ctaVisible": true,
+        "ctaDisabled": false,
+        "ctaText": "Сгенерировать · $0.04",
+        "ctaPrice": "0.04",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "split": "true",
+        "results": {
+          "left": 623,
+          "top": 49,
+          "right": 1272,
+          "bottom": 720,
+          "width": 649,
+          "height": 671
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 66,
+              "right": 165.25,
+              "bottom": 96,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 169.25,
+              "top": 66,
+              "right": 309.5,
+              "bottom": 96,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 313.5,
+              "top": 66,
+              "right": 453.75,
+              "bottom": 96,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 457.75,
+              "top": 66,
+              "right": 598,
+              "bottom": 96,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 100,
+              "right": 165.25,
+              "bottom": 130,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 169.25,
+              "top": 100,
+              "right": 309.5,
+              "bottom": 130,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 313.5,
+              "top": 100,
+              "right": 453.75,
+              "bottom": 130,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 457.75,
+              "top": 100,
+              "right": 598,
+              "bottom": 130,
+              "width": 140.25,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "image",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 1432,
+          "bottom": 900,
+          "width": 1424,
+          "height": 892
+        },
+        "form": {
+          "left": 8,
+          "top": 49,
+          "right": 692,
+          "bottom": 780.5,
+          "width": 684,
+          "height": 731.5
+        },
+        "footer": {
+          "left": 8,
+          "top": 780.5,
+          "right": 692,
+          "bottom": 900,
+          "width": 684,
+          "height": 119.5
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 793.5,
+          "right": 535.203125,
+          "bottom": 833.5,
+          "width": 515.203125,
+          "height": 40
+        },
+        "ctaHit": true,
+        "ctaVisible": true,
+        "ctaDisabled": false,
+        "ctaText": "Сгенерировать · $0.04",
+        "ctaPrice": "0.04",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "split": "true",
+        "results": {
+          "left": 700,
+          "top": 49,
+          "right": 1432,
+          "bottom": 900,
+          "width": 732,
+          "height": 851
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 66,
+              "right": 184.5,
+              "bottom": 96,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 188.5,
+              "top": 66,
+              "right": 348,
+              "bottom": 96,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 352,
+              "top": 66,
+              "right": 511.5,
+              "bottom": 96,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 515.5,
+              "top": 66,
+              "right": 675,
+              "bottom": 96,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 100,
+              "right": 184.5,
+              "bottom": 130,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 188.5,
+              "top": 100,
+              "right": 348,
+              "bottom": 130,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 352,
+              "top": 100,
+              "right": 511.5,
+              "bottom": 130,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 515.5,
+              "top": 100,
+              "right": 675,
+              "bottom": 130,
+              "width": 159.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "image",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 1912,
+          "bottom": 1080,
+          "width": 1904,
+          "height": 1072
+        },
+        "form": {
+          "left": 8,
+          "top": 49,
+          "right": 922,
+          "bottom": 960.5,
+          "width": 914,
+          "height": 911.5
+        },
+        "footer": {
+          "left": 8,
+          "top": 960.5,
+          "right": 922,
+          "bottom": 1080,
+          "width": 914,
+          "height": 119.5
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 973.5,
+          "right": 765.203125,
+          "bottom": 1013.5,
+          "width": 745.203125,
+          "height": 40
+        },
+        "ctaHit": true,
+        "ctaVisible": true,
+        "ctaDisabled": false,
+        "ctaText": "Сгенерировать · $0.04",
+        "ctaPrice": "0.04",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "split": "true",
+        "results": {
+          "left": 930,
+          "top": 49,
+          "right": 1912,
+          "bottom": 1080,
+          "width": 982,
+          "height": 1031
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 66,
+              "right": 242,
+              "bottom": 96,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 246,
+              "top": 66,
+              "right": 463,
+              "bottom": 96,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 467,
+              "top": 66,
+              "right": 684,
+              "bottom": 96,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 688,
+              "top": 66,
+              "right": 905,
+              "bottom": 96,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 100,
+              "right": 242,
+              "bottom": 130,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 246,
+              "top": 100,
+              "right": 463,
+              "bottom": 130,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 467,
+              "top": 100,
+              "right": 684,
+              "bottom": 130,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 688,
+              "top": 100,
+              "right": 905,
+              "bottom": 130,
+              "width": 217,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "image",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          720,
+          600
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 592
+        },
+        "form": {
+          "left": 8,
+          "top": 53,
+          "right": 712,
+          "bottom": 480.5,
+          "width": 704,
+          "height": 427.5
+        },
+        "footer": {
+          "left": 8,
+          "top": 480.5,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 119.5
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 493.5,
+          "right": 555.203125,
+          "bottom": 533.5,
+          "width": 535.203125,
+          "height": 40
+        },
+        "ctaHit": true,
+        "ctaVisible": true,
+        "ctaDisabled": false,
+        "ctaText": "Сгенерировать · $0.04",
+        "ctaPrice": "0.04",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "pane": "create",
+        "results": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 70,
+              "right": 189.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 193.5,
+              "top": 70,
+              "right": 358,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 70,
+              "right": 526.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 70,
+              "right": 695,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 104,
+              "right": 189.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 193.5,
+              "top": 104,
+              "right": 358,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 104,
+              "right": 526.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 104,
+              "right": 695,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "image",
+        "pageX": 0,
+        "pageY": 0
+      }
+    ],
+    "videoKeyboard": {
+      "navigation": [
+        {
+          "viewport": [
+            720,
+            600
+          ],
+          "root": {
+            "left": 8,
+            "top": 8,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 592
+          },
+          "form": {
+            "left": 8,
+            "top": 53,
+            "right": 712,
+            "bottom": 442.5,
+            "width": 704,
+            "height": 389.5
+          },
+          "footer": {
+            "left": 8,
+            "top": 442.5,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 157.5
+          },
+          "input": null,
+          "controls": null,
+          "cta": {
+            "left": 20,
+            "top": 493.5,
+            "right": 555.203125,
+            "bottom": 533.5,
+            "width": 535.203125,
+            "height": 40
+          },
+          "ctaHit": false,
+          "ctaVisible": true,
+          "ctaDisabled": true,
+          "ctaText": "Сгенерировать",
+          "ctaPrice": "",
+          "voiceGap": null,
+          "internalGap": null,
+          "inputHeight": 80,
+          "pane": "create",
+          "results": {
+            "left": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0
+          },
+          "modes": [
+            {
+              "id": "text",
+              "label": "Текст",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 70,
+                "right": 189.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "image",
+              "label": "Картинка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 70,
+                "right": 358,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "frames",
+              "label": "Кадры",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 70,
+                "right": 526.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "reference",
+              "label": "Образец",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 70,
+                "right": 695,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "motion",
+              "label": "Движение",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 104,
+                "right": 189.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "edit",
+              "label": "Правка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 104,
+                "right": 358,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "avatar",
+              "label": "Аватар",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 104,
+                "right": 526.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "extend",
+              "label": "Продолжить",
+              "selected": "true",
+              "tabIndex": 0,
+              "rect": {
+                "left": 530.5,
+                "top": 104,
+                "right": 695,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            }
+          ],
+          "modeRows": 2,
+          "overflows": [],
+          "cancel": null,
+          "cancelHit": false,
+          "statusCount": 0,
+          "focus": "extend",
+          "pageX": 0,
+          "pageY": 0
+        },
+        {
+          "viewport": [
+            720,
+            600
+          ],
+          "root": {
+            "left": 8,
+            "top": 8,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 592
+          },
+          "form": {
+            "left": 8,
+            "top": 53,
+            "right": 712,
+            "bottom": 457.375,
+            "width": 704,
+            "height": 404.375
+          },
+          "footer": {
+            "left": 8,
+            "top": 457.375,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 142.625
+          },
+          "input": null,
+          "controls": null,
+          "cta": {
+            "left": 20,
+            "top": 493.5,
+            "right": 555.203125,
+            "bottom": 533.5,
+            "width": 535.203125,
+            "height": 40
+          },
+          "ctaHit": false,
+          "ctaVisible": true,
+          "ctaDisabled": true,
+          "ctaText": "Сгенерировать",
+          "ctaPrice": "",
+          "ctaReason": "Проверяем цену…",
+          "voiceGap": null,
+          "internalGap": null,
+          "inputHeight": 80,
+          "pane": "create",
+          "results": {
+            "left": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0
+          },
+          "modes": [
+            {
+              "id": "text",
+              "label": "Текст",
+              "selected": "true",
+              "tabIndex": 0,
+              "rect": {
+                "left": 25,
+                "top": 70,
+                "right": 189.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "image",
+              "label": "Картинка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 70,
+                "right": 358,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "frames",
+              "label": "Кадры",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 70,
+                "right": 526.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "reference",
+              "label": "Образец",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 70,
+                "right": 695,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "motion",
+              "label": "Движение",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 104,
+                "right": 189.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "edit",
+              "label": "Правка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 104,
+                "right": 358,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "avatar",
+              "label": "Аватар",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 104,
+                "right": 526.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "extend",
+              "label": "Продолжить",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 104,
+                "right": 695,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            }
+          ],
+          "modeRows": 2,
+          "overflows": [],
+          "cancel": null,
+          "cancelHit": false,
+          "statusCount": 0,
+          "focus": "text",
+          "pageX": 0,
+          "pageY": 0
+        },
+        {
+          "viewport": [
+            720,
+            600
+          ],
+          "root": {
+            "left": 8,
+            "top": 8,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 592
+          },
+          "form": {
+            "left": 8,
+            "top": 53,
+            "right": 712,
+            "bottom": 442.5,
+            "width": 704,
+            "height": 389.5
+          },
+          "footer": {
+            "left": 8,
+            "top": 442.5,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 157.5
+          },
+          "input": null,
+          "controls": null,
+          "cta": {
+            "left": 20,
+            "top": 493.5,
+            "right": 555.203125,
+            "bottom": 533.5,
+            "width": 535.203125,
+            "height": 40
+          },
+          "ctaHit": false,
+          "ctaVisible": true,
+          "ctaDisabled": true,
+          "ctaText": "Сгенерировать",
+          "ctaPrice": "",
+          "voiceGap": null,
+          "internalGap": null,
+          "inputHeight": 80,
+          "pane": "create",
+          "results": {
+            "left": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0
+          },
+          "modes": [
+            {
+              "id": "text",
+              "label": "Текст",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 70,
+                "right": 189.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "image",
+              "label": "Картинка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 70,
+                "right": 358,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "frames",
+              "label": "Кадры",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 70,
+                "right": 526.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "reference",
+              "label": "Образец",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 70,
+                "right": 695,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "motion",
+              "label": "Движение",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 104,
+                "right": 189.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "edit",
+              "label": "Правка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 104,
+                "right": 358,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "avatar",
+              "label": "Аватар",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 104,
+                "right": 526.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "extend",
+              "label": "Продолжить",
+              "selected": "true",
+              "tabIndex": 0,
+              "rect": {
+                "left": 530.5,
+                "top": 104,
+                "right": 695,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            }
+          ],
+          "modeRows": 2,
+          "overflows": [],
+          "cancel": null,
+          "cancelHit": false,
+          "statusCount": 0,
+          "focus": "extend",
+          "pageX": 0,
+          "pageY": 0
+        },
+        {
+          "viewport": [
+            720,
+            600
+          ],
+          "root": {
+            "left": 8,
+            "top": 8,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 592
+          },
+          "form": {
+            "left": 8,
+            "top": 53,
+            "right": 712,
+            "bottom": 457.375,
+            "width": 704,
+            "height": 404.375
+          },
+          "footer": {
+            "left": 8,
+            "top": 457.375,
+            "right": 712,
+            "bottom": 600,
+            "width": 704,
+            "height": 142.625
+          },
+          "input": null,
+          "controls": null,
+          "cta": {
+            "left": 20,
+            "top": 493.5,
+            "right": 555.203125,
+            "bottom": 533.5,
+            "width": 535.203125,
+            "height": 40
+          },
+          "ctaHit": false,
+          "ctaVisible": true,
+          "ctaDisabled": true,
+          "ctaText": "Сгенерировать",
+          "ctaPrice": "",
+          "ctaReason": "Проверяем цену…",
+          "voiceGap": null,
+          "internalGap": null,
+          "inputHeight": 80,
+          "pane": "create",
+          "results": {
+            "left": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0
+          },
+          "modes": [
+            {
+              "id": "text",
+              "label": "Текст",
+              "selected": "true",
+              "tabIndex": 0,
+              "rect": {
+                "left": 25,
+                "top": 70,
+                "right": 189.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "image",
+              "label": "Картинка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 70,
+                "right": 358,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "frames",
+              "label": "Кадры",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 70,
+                "right": 526.5,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "reference",
+              "label": "Образец",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 70,
+                "right": 695,
+                "bottom": 100,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "motion",
+              "label": "Движение",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 25,
+                "top": 104,
+                "right": 189.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "edit",
+              "label": "Правка",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 193.5,
+                "top": 104,
+                "right": 358,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "avatar",
+              "label": "Аватар",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 362,
+                "top": 104,
+                "right": 526.5,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            },
+            {
+              "id": "extend",
+              "label": "Продолжить",
+              "selected": "false",
+              "tabIndex": -1,
+              "rect": {
+                "left": 530.5,
+                "top": 104,
+                "right": 695,
+                "bottom": 134,
+                "width": 164.5,
+                "height": 30
+              },
+              "associated": true,
+              "clipped": false,
+              "hit": true
+            }
+          ],
+          "modeRows": 2,
+          "overflows": [],
+          "cancel": null,
+          "cancelHit": false,
+          "statusCount": 0,
+          "focus": "text",
+          "pageX": 0,
+          "pageY": 0
+        }
+      ],
+      "activated": {
+        "viewport": [
+          720,
+          600
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 592
+        },
+        "form": {
+          "left": 8,
+          "top": 53,
+          "right": 712,
+          "bottom": 457.375,
+          "width": 704,
+          "height": 404.375
+        },
+        "footer": {
+          "left": 8,
+          "top": 457.375,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 142.625
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 493.5,
+          "right": 555.203125,
+          "bottom": 533.5,
+          "width": 535.203125,
+          "height": 40
+        },
+        "ctaHit": false,
+        "ctaVisible": true,
+        "ctaDisabled": true,
+        "ctaText": "Сгенерировать",
+        "ctaPrice": "",
+        "ctaReason": "Проверяем цену…",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "pane": "create",
+        "results": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 25,
+              "top": 70,
+              "right": 189.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 193.5,
+              "top": 70,
+              "right": 358,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 70,
+              "right": 526.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 70,
+              "right": 695,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 104,
+              "right": 189.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 193.5,
+              "top": 104,
+              "right": 358,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 104,
+              "right": 526.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 104,
+              "right": 695,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "text",
+        "pageX": 0,
+        "pageY": 0
+      },
+      "entered": {
+        "inPanel": true,
+        "tag": "BUTTON",
+        "label": "Убрать материал",
+        "visible": true
+      },
+      "returned": {
+        "viewport": [
+          720,
+          600
+        ],
+        "root": {
+          "left": 8,
+          "top": 8,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 592
+        },
+        "form": {
+          "left": 8,
+          "top": 53,
+          "right": 712,
+          "bottom": 457.375,
+          "width": 704,
+          "height": 404.375
+        },
+        "footer": {
+          "left": 8,
+          "top": 457.375,
+          "right": 712,
+          "bottom": 600,
+          "width": 704,
+          "height": 142.625
+        },
+        "input": null,
+        "controls": null,
+        "cta": {
+          "left": 20,
+          "top": 493.5,
+          "right": 555.203125,
+          "bottom": 533.5,
+          "width": 535.203125,
+          "height": 40
+        },
+        "ctaHit": false,
+        "ctaVisible": true,
+        "ctaDisabled": true,
+        "ctaText": "Сгенерировать",
+        "ctaPrice": "",
+        "ctaReason": "Проверяем цену…",
+        "voiceGap": null,
+        "internalGap": null,
+        "inputHeight": 80,
+        "pane": "create",
+        "results": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "modes": [
+          {
+            "id": "text",
+            "label": "Текст",
+            "selected": "true",
+            "tabIndex": 0,
+            "rect": {
+              "left": 25,
+              "top": 70,
+              "right": 189.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "image",
+            "label": "Картинка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 193.5,
+              "top": 70,
+              "right": 358,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "frames",
+            "label": "Кадры",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 70,
+              "right": 526.5,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "reference",
+            "label": "Образец",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 70,
+              "right": 695,
+              "bottom": 100,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "motion",
+            "label": "Движение",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 25,
+              "top": 104,
+              "right": 189.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "edit",
+            "label": "Правка",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 193.5,
+              "top": 104,
+              "right": 358,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "avatar",
+            "label": "Аватар",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 362,
+              "top": 104,
+              "right": 526.5,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          },
+          {
+            "id": "extend",
+            "label": "Продолжить",
+            "selected": "false",
+            "tabIndex": -1,
+            "rect": {
+              "left": 530.5,
+              "top": 104,
+              "right": 695,
+              "bottom": 134,
+              "width": 164.5,
+              "height": 30
+            },
+            "associated": true,
+            "clipped": false,
+            "hit": true
+          }
+        ],
+        "modeRows": 2,
+        "overflows": [],
+        "cancel": null,
+        "cancelHit": false,
+        "statusCount": 0,
+        "focus": "text",
+        "pageX": 0,
+        "pageY": 0
+      }
+    },
+    "videoErrorResults": {
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "footer": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "ctaHit": false,
+      "ctaVisible": false,
+      "ctaDisabled": true,
+      "ctaText": "Сгенерировать",
+      "ctaPrice": "",
+      "ctaReason": "Проверяем цену…",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 0,
+      "pane": "results",
+      "results": {
+        "left": 8,
+        "top": 53,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 547
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BUTTON",
+      "pageX": 0,
+      "pageY": 0
+    },
+    "videoErrorControls": {
+      "state": "failed",
+      "error": true,
+      "retryVisible": true,
+      "focused": true
+    },
+    "voiceActiveResults": [
+      {
+        "viewport": [
+          720,
+          600
+        ],
+        "root": {
+          "left": 0,
+          "top": 4,
+          "right": 720,
+          "bottom": 600,
+          "width": 720,
+          "height": 596
+        },
+        "form": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "footer": {
+          "left": 0,
+          "top": 547,
+          "right": 720,
+          "bottom": 600,
+          "width": 720,
+          "height": 53
+        },
+        "input": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "controls": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "cta": null,
+        "ctaHit": false,
+        "ctaVisible": false,
+        "voiceGap": 547,
+        "internalGap": 0,
+        "inputHeight": 0,
+        "pane": "results",
+        "results": {
+          "left": 0,
+          "top": 49,
+          "right": 720,
+          "bottom": 547,
+          "width": 720,
+          "height": 498
+        },
+        "modes": [],
+        "modeRows": 0,
+        "overflows": [],
+        "cancel": {
+          "left": 675,
+          "top": 560,
+          "right": 703,
+          "bottom": 588,
+          "width": 28,
+          "height": 28
+        },
+        "cancelHit": true,
+        "statusCount": 1,
+        "focus": "BUTTON",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "root": {
+          "left": 0,
+          "top": 4,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1076
+        },
+        "form": {
+          "left": 0,
+          "top": 45,
+          "right": 922,
+          "bottom": 257,
+          "width": 922,
+          "height": 212
+        },
+        "footer": {
+          "left": 0,
+          "top": 257,
+          "right": 922,
+          "bottom": 310,
+          "width": 922,
+          "height": 53
+        },
+        "input": {
+          "left": 16,
+          "top": 61,
+          "right": 538,
+          "bottom": 237,
+          "width": 522,
+          "height": 176
+        },
+        "controls": {
+          "left": 554,
+          "top": 61,
+          "right": 906,
+          "bottom": 241,
+          "width": 352,
+          "height": 180
+        },
+        "cta": null,
+        "ctaHit": false,
+        "ctaVisible": false,
+        "voiceGap": 16,
+        "internalGap": 0,
+        "inputHeight": 160,
+        "split": "true",
+        "results": {
+          "left": 1474.5,
+          "top": 45,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 445.5,
+          "height": 1035
+        },
+        "modes": [],
+        "modeRows": 0,
+        "overflows": [],
+        "cancel": {
+          "left": 877,
+          "top": 270,
+          "right": 905,
+          "bottom": 298,
+          "width": 28,
+          "height": 28
+        },
+        "cancelHit": true,
+        "statusCount": 1,
+        "focus": "BUTTON",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          720,
+          320
+        ],
+        "root": {
+          "left": 0,
+          "top": 4,
+          "right": 720,
+          "bottom": 320,
+          "width": 720,
+          "height": 316
+        },
+        "form": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "footer": {
+          "left": 0,
+          "top": 267,
+          "right": 720,
+          "bottom": 320,
+          "width": 720,
+          "height": 53
+        },
+        "input": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "controls": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "cta": null,
+        "ctaHit": false,
+        "ctaVisible": false,
+        "voiceGap": 267,
+        "internalGap": 0,
+        "inputHeight": 0,
+        "pane": "results",
+        "results": {
+          "left": 0,
+          "top": 49,
+          "right": 720,
+          "bottom": 267,
+          "width": 720,
+          "height": 218
+        },
+        "modes": [],
+        "modeRows": 0,
+        "overflows": [],
+        "cancel": {
+          "left": 675,
+          "top": 280,
+          "right": 703,
+          "bottom": 308,
+          "width": 28,
+          "height": 28
+        },
+        "cancelHit": true,
+        "statusCount": 1,
+        "focus": "BUTTON",
+        "pageX": 0,
+        "pageY": 0
+      },
+      {
+        "viewport": [
+          720,
+          600
+        ],
+        "root": {
+          "left": 0,
+          "top": 4,
+          "right": 720,
+          "bottom": 600,
+          "width": 720,
+          "height": 596
+        },
+        "form": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "footer": {
+          "left": 0,
+          "top": 547,
+          "right": 720,
+          "bottom": 600,
+          "width": 720,
+          "height": 53
+        },
+        "input": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "controls": {
+          "left": 0,
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "cta": null,
+        "ctaHit": false,
+        "ctaVisible": false,
+        "voiceGap": 547,
+        "internalGap": 0,
+        "inputHeight": 0,
+        "pane": "results",
+        "results": {
+          "left": 0,
+          "top": 49,
+          "right": 720,
+          "bottom": 547,
+          "width": 720,
+          "height": 498
+        },
+        "modes": [],
+        "modeRows": 0,
+        "overflows": [],
+        "cancel": {
+          "left": 675,
+          "top": 560,
+          "right": 703,
+          "bottom": 588,
+          "width": 28,
+          "height": 28
+        },
+        "cancelHit": true,
+        "statusCount": 1,
+        "focus": "BUTTON",
+        "pageX": 0,
+        "pageY": 0
+      }
+    ],
+    "voiceValidation": {
+      "viewport": [
+        720,
+        320
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 320,
+        "width": 720,
+        "height": 316
+      },
+      "form": {
+        "left": 0,
+        "top": 49,
+        "right": 720,
+        "bottom": 247.875,
+        "width": 720,
+        "height": 198.875
+      },
+      "footer": {
+        "left": 0,
+        "top": 247.875,
+        "right": 720,
+        "bottom": 320,
+        "width": 720,
+        "height": 72.125
+      },
+      "input": {
+        "left": 16,
+        "top": 65,
+        "right": 336,
+        "bottom": 369,
+        "width": 320,
+        "height": 304
+      },
+      "controls": {
+        "left": 352,
+        "top": 65,
+        "right": 704,
+        "bottom": 245,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 12,
+        "top": 276,
+        "right": 708,
+        "bottom": 312,
+        "width": 696,
+        "height": 36
+      },
+      "ctaHit": false,
+      "ctaVisible": true,
+      "ctaDisabled": true,
+      "ctaText": "Создать · от $0.2943",
+      "ctaPrice": null,
+      "ctaReason": "Текст слишком длинный для одного голоса (не больше 5000 знаков)",
+      "voiceGap": -121.125,
+      "internalGap": 0,
+      "inputHeight": 288,
+      "pane": "create",
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BUTTON",
+      "pageX": 0,
+      "pageY": 0
+    },
+    "runtimeErrors": {
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    "apiCalls": [
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "Changed prompt, waiting for the existing quote debounce.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/image-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "image",
+          "fields": {
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {
+            "image": 1
+          }
+        }
+      },
+      {
+        "endpoint": "/api/cloud/estimate-variant",
+        "body": {
+          "kind": "video",
+          "backend": "wavespeed",
+          "model": "alibaba/happyhorse-1.0/text-to-video",
+          "prompt": "A calm camera move through the synthetic test scene.",
+          "mode": "text",
+          "fields": {
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+            "duration": 5
+          },
+          "media_counts": {}
+        }
+      }
+    ]
+  },
+  "metrics": {},
+  "screenshots": {
+    "pricingPending": "/tmp/gaziyav-ai-layout120-after/screenshots/after-video-pricing-pending-720.png",
+    "videoError": "/tmp/gaziyav-ai-layout120-after/screenshots/after-video-error-results-720.png",
+    "voiceActive": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-active-results-720.png",
+    "voiceError": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-validation-720x320.png"
+  },
+  "matrix": [
+    {
+      "view": "voice-audio",
+      "width": 720,
+      "height": 600,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 600,
+        "width": 720,
+        "height": 596
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 216,
+        "width": 720,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 720,
+        "bottom": 269,
+        "width": 720,
+        "height": 53
+      },
+      "input": {
+        "left": 16,
+        "top": 20,
+        "right": 336,
+        "bottom": 196,
+        "width": 320,
+        "height": 176
+      },
+      "controls": {
+        "left": 352,
+        "top": 20,
+        "right": 704,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 12,
+        "top": 225,
+        "right": 708,
+        "bottom": 261,
+        "width": 696,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-720x600-ru-dark.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 720,
+      "height": 600,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 535,
+        "width": 704,
+        "height": 527
+      },
+      "footer": {
+        "left": 8,
+        "top": 535,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 555.203125,
+        "bottom": 588,
+        "width": 535.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-720x600-ru-dark.png"
+    },
+    {
+      "view": "voice-audio",
+      "width": 720,
+      "height": 600,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 600,
+        "width": 720,
+        "height": 596
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 216,
+        "width": 720,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 720,
+        "bottom": 269,
+        "width": 720,
+        "height": 53
+      },
+      "input": {
+        "left": 16,
+        "top": 20,
+        "right": 336,
+        "bottom": 196,
+        "width": 320,
+        "height": 176
+      },
+      "controls": {
+        "left": 352,
+        "top": 20,
+        "right": 704,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 12,
+        "top": 225,
+        "right": 708,
+        "bottom": 261,
+        "width": 696,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 720,
+      "height": 600,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 535,
+        "width": 704,
+        "height": 527
+      },
+      "footer": {
+        "left": 8,
+        "top": 535,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 555.203125,
+        "bottom": 588,
+        "width": 535.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 720,
+      "height": 600,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 600,
+        "width": 720,
+        "height": 596
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 216,
+        "width": 720,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 720,
+        "bottom": 269,
+        "width": 720,
+        "height": 53
+      },
+      "input": {
+        "left": 16,
+        "top": 20,
+        "right": 336,
+        "bottom": 196,
+        "width": 320,
+        "height": 176
+      },
+      "controls": {
+        "left": 352,
+        "top": 20,
+        "right": 704,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 12,
+        "top": 225,
+        "right": 708,
+        "bottom": 261,
+        "width": 696,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 720,
+      "height": 600,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 535,
+        "width": 704,
+        "height": 527
+      },
+      "footer": {
+        "left": 8,
+        "top": 535,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 589.5,
+        "bottom": 588,
+        "width": 569.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 720,
+      "height": 600,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 600,
+        "width": 720,
+        "height": 596
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 720,
+        "bottom": 216,
+        "width": 720,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 720,
+        "bottom": 269,
+        "width": 720,
+        "height": 53
+      },
+      "input": {
+        "left": 16,
+        "top": 20,
+        "right": 336,
+        "bottom": 196,
+        "width": 320,
+        "height": 176
+      },
+      "controls": {
+        "left": 352,
+        "top": 20,
+        "right": 704,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 12,
+        "top": 225,
+        "right": 708,
+        "bottom": 261,
+        "width": 696,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-720x600-en-light.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 720,
+      "height": 600,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        720,
+        600
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 592
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 712,
+        "bottom": 535,
+        "width": 704,
+        "height": 527
+      },
+      "footer": {
+        "left": 8,
+        "top": 535,
+        "right": 712,
+        "bottom": 600,
+        "width": 704,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 20,
+        "top": 548,
+        "right": 589.5,
+        "bottom": 588,
+        "width": 569.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 25,
+            "top": 25,
+            "right": 189.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 25,
+            "right": 358,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 25,
+            "right": 526.5,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 25,
+            "right": 695,
+            "bottom": 55,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 25,
+            "top": 59,
+            "right": 189.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 193.5,
+            "top": 59,
+            "right": 358,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 362,
+            "top": 59,
+            "right": 526.5,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 530.5,
+            "top": 59,
+            "right": 695,
+            "bottom": 89,
+            "width": 164.5,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 2,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-720x600-en-light.png"
+    },
+    {
+      "view": "voice-audio",
+      "width": 1280,
+      "height": 720,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 720,
+        "width": 1280,
+        "height": 716
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 216,
+        "width": 1280,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1280,
+        "bottom": 269,
+        "width": 1280,
+        "height": 53
+      },
+      "input": {
+        "left": 144,
+        "top": 20,
+        "right": 768,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 784,
+        "top": 20,
+        "right": 1136,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 140,
+        "top": 225,
+        "right": 1140,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-1280x720-ru-dark.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 1280,
+      "height": 720,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 712
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 655,
+        "width": 1264,
+        "height": 647
+      },
+      "footer": {
+        "left": 8,
+        "top": 655,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 140,
+        "top": 668,
+        "right": 995.203125,
+        "bottom": 708,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 145,
+            "top": 25,
+            "right": 265.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 269.25,
+            "top": 25,
+            "right": 389.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 393.5,
+            "top": 25,
+            "right": 513.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 517.75,
+            "top": 25,
+            "right": 638,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 642,
+            "top": 25,
+            "right": 762.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 766.25,
+            "top": 25,
+            "right": 886.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 890.5,
+            "top": 25,
+            "right": 1010.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1014.75,
+            "top": 25,
+            "right": 1135,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-1280x720-ru-dark.png"
+    },
+    {
+      "view": "voice-audio",
+      "width": 1280,
+      "height": 720,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 720,
+        "width": 1280,
+        "height": 716
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 216,
+        "width": 1280,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1280,
+        "bottom": 269,
+        "width": 1280,
+        "height": 53
+      },
+      "input": {
+        "left": 144,
+        "top": 20,
+        "right": 768,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 784,
+        "top": 20,
+        "right": 1136,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 140,
+        "top": 225,
+        "right": 1140,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1280,
+      "height": 720,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 712
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 655,
+        "width": 1264,
+        "height": 647
+      },
+      "footer": {
+        "left": 8,
+        "top": 655,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 140,
+        "top": 668,
+        "right": 995.203125,
+        "bottom": 708,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 145,
+            "top": 25,
+            "right": 265.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 269.25,
+            "top": 25,
+            "right": 389.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 393.5,
+            "top": 25,
+            "right": 513.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 517.75,
+            "top": 25,
+            "right": 638,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 642,
+            "top": 25,
+            "right": 762.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 766.25,
+            "top": 25,
+            "right": 886.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 890.5,
+            "top": 25,
+            "right": 1010.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1014.75,
+            "top": 25,
+            "right": 1135,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1280,
+      "height": 720,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 720,
+        "width": 1280,
+        "height": 716
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 216,
+        "width": 1280,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1280,
+        "bottom": 269,
+        "width": 1280,
+        "height": 53
+      },
+      "input": {
+        "left": 144,
+        "top": 20,
+        "right": 768,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 784,
+        "top": 20,
+        "right": 1136,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 140,
+        "top": 225,
+        "right": 1140,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1280,
+      "height": 720,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 712
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 655,
+        "width": 1264,
+        "height": 647
+      },
+      "footer": {
+        "left": 8,
+        "top": 655,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 140,
+        "top": 668,
+        "right": 1029.5,
+        "bottom": 708,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 145,
+            "top": 25,
+            "right": 265.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 269.25,
+            "top": 25,
+            "right": 389.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 393.5,
+            "top": 25,
+            "right": 513.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 517.75,
+            "top": 25,
+            "right": 638,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 642,
+            "top": 25,
+            "right": 762.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 766.25,
+            "top": 25,
+            "right": 886.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 890.5,
+            "top": 25,
+            "right": 1010.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1014.75,
+            "top": 25,
+            "right": 1135,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1280,
+      "height": 720,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 720,
+        "width": 1280,
+        "height": 716
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1280,
+        "bottom": 216,
+        "width": 1280,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1280,
+        "bottom": 269,
+        "width": 1280,
+        "height": 53
+      },
+      "input": {
+        "left": 144,
+        "top": 20,
+        "right": 768,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 784,
+        "top": 20,
+        "right": 1136,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 140,
+        "top": 225,
+        "right": 1140,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1280,
+      "height": 720,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1280,
+        720
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 712
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1272,
+        "bottom": 655,
+        "width": 1264,
+        "height": 647
+      },
+      "footer": {
+        "left": 8,
+        "top": 655,
+        "right": 1272,
+        "bottom": 720,
+        "width": 1264,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 140,
+        "top": 668,
+        "right": 1029.5,
+        "bottom": 708,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 145,
+            "top": 25,
+            "right": 265.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 269.25,
+            "top": 25,
+            "right": 389.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 393.5,
+            "top": 25,
+            "right": 513.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 517.75,
+            "top": 25,
+            "right": 638,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 642,
+            "top": 25,
+            "right": 762.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 766.25,
+            "top": 25,
+            "right": 886.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 890.5,
+            "top": 25,
+            "right": 1010.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1014.75,
+            "top": 25,
+            "right": 1135,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1440,
+      "height": 900,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 900,
+        "width": 1440,
+        "height": 896
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 216,
+        "width": 1440,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1440,
+        "bottom": 269,
+        "width": 1440,
+        "height": 53
+      },
+      "input": {
+        "left": 224,
+        "top": 20,
+        "right": 848,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 864,
+        "top": 20,
+        "right": 1216,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 220,
+        "top": 225,
+        "right": 1220,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-1440x900-ru-dark.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 1440,
+      "height": 900,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 892
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 835,
+        "width": 1424,
+        "height": 827
+      },
+      "footer": {
+        "left": 8,
+        "top": 835,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 220,
+        "top": 848,
+        "right": 1075.203125,
+        "bottom": 888,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 225,
+            "top": 25,
+            "right": 345.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 349.25,
+            "top": 25,
+            "right": 469.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 473.5,
+            "top": 25,
+            "right": 593.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 597.75,
+            "top": 25,
+            "right": 718,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 722,
+            "top": 25,
+            "right": 842.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 846.25,
+            "top": 25,
+            "right": 966.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 970.5,
+            "top": 25,
+            "right": 1090.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1094.75,
+            "top": 25,
+            "right": 1215,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-1440x900-ru-dark.png"
+    },
+    {
+      "view": "voice-audio",
+      "width": 1440,
+      "height": 900,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 900,
+        "width": 1440,
+        "height": 896
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 216,
+        "width": 1440,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1440,
+        "bottom": 269,
+        "width": 1440,
+        "height": 53
+      },
+      "input": {
+        "left": 224,
+        "top": 20,
+        "right": 848,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 864,
+        "top": 20,
+        "right": 1216,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 220,
+        "top": 225,
+        "right": 1220,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1440,
+      "height": 900,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 892
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 835,
+        "width": 1424,
+        "height": 827
+      },
+      "footer": {
+        "left": 8,
+        "top": 835,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 220,
+        "top": 848,
+        "right": 1075.203125,
+        "bottom": 888,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 225,
+            "top": 25,
+            "right": 345.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 349.25,
+            "top": 25,
+            "right": 469.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 473.5,
+            "top": 25,
+            "right": 593.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 597.75,
+            "top": 25,
+            "right": 718,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 722,
+            "top": 25,
+            "right": 842.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 846.25,
+            "top": 25,
+            "right": 966.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 970.5,
+            "top": 25,
+            "right": 1090.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1094.75,
+            "top": 25,
+            "right": 1215,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1440,
+      "height": 900,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 900,
+        "width": 1440,
+        "height": 896
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 216,
+        "width": 1440,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1440,
+        "bottom": 269,
+        "width": 1440,
+        "height": 53
+      },
+      "input": {
+        "left": 224,
+        "top": 20,
+        "right": 848,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 864,
+        "top": 20,
+        "right": 1216,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 220,
+        "top": 225,
+        "right": 1220,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1440,
+      "height": 900,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 892
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 835,
+        "width": 1424,
+        "height": 827
+      },
+      "footer": {
+        "left": 8,
+        "top": 835,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 220,
+        "top": 848,
+        "right": 1109.5,
+        "bottom": 888,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 225,
+            "top": 25,
+            "right": 345.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 349.25,
+            "top": 25,
+            "right": 469.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 473.5,
+            "top": 25,
+            "right": 593.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 597.75,
+            "top": 25,
+            "right": 718,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 722,
+            "top": 25,
+            "right": 842.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 846.25,
+            "top": 25,
+            "right": 966.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 970.5,
+            "top": 25,
+            "right": 1090.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1094.75,
+            "top": 25,
+            "right": 1215,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1440,
+      "height": 900,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 900,
+        "width": 1440,
+        "height": 896
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1440,
+        "bottom": 216,
+        "width": 1440,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1440,
+        "bottom": 269,
+        "width": 1440,
+        "height": 53
+      },
+      "input": {
+        "left": 224,
+        "top": 20,
+        "right": 848,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 864,
+        "top": 20,
+        "right": 1216,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 220,
+        "top": 225,
+        "right": 1220,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1440,
+      "height": 900,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1440,
+        900
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 892
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1432,
+        "bottom": 835,
+        "width": 1424,
+        "height": 827
+      },
+      "footer": {
+        "left": 8,
+        "top": 835,
+        "right": 1432,
+        "bottom": 900,
+        "width": 1424,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 220,
+        "top": 848,
+        "right": 1109.5,
+        "bottom": 888,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 225,
+            "top": 25,
+            "right": 345.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 349.25,
+            "top": 25,
+            "right": 469.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 473.5,
+            "top": 25,
+            "right": 593.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 597.75,
+            "top": 25,
+            "right": 718,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 722,
+            "top": 25,
+            "right": 842.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 846.25,
+            "top": 25,
+            "right": 966.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 970.5,
+            "top": 25,
+            "right": 1090.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1094.75,
+            "top": 25,
+            "right": 1215,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1920,
+      "height": 1080,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 1080,
+        "width": 1920,
+        "height": 1076
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 216,
+        "width": 1920,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1920,
+        "bottom": 269,
+        "width": 1920,
+        "height": 53
+      },
+      "input": {
+        "left": 464,
+        "top": 20,
+        "right": 1088,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 1104,
+        "top": 20,
+        "right": 1456,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 460,
+        "top": 225,
+        "right": 1460,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-1920x1080-ru-dark.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 1920,
+      "height": 1080,
+      "lang": "ru",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 1072
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1015,
+        "width": 1904,
+        "height": 1007
+      },
+      "footer": {
+        "left": 8,
+        "top": 1015,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 460,
+        "top": 1028,
+        "right": 1315.203125,
+        "bottom": 1068,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 465,
+            "top": 25,
+            "right": 585.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 589.25,
+            "top": 25,
+            "right": 709.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 713.5,
+            "top": 25,
+            "right": 833.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 837.75,
+            "top": 25,
+            "right": 958,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 962,
+            "top": 25,
+            "right": 1082.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1086.25,
+            "top": 25,
+            "right": 1206.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1210.5,
+            "top": 25,
+            "right": 1330.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1334.75,
+            "top": 25,
+            "right": 1455,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-1920x1080-ru-dark.png"
+    },
+    {
+      "view": "voice-audio",
+      "width": 1920,
+      "height": 1080,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 1080,
+        "width": 1920,
+        "height": 1076
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 216,
+        "width": 1920,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1920,
+        "bottom": 269,
+        "width": 1920,
+        "height": 53
+      },
+      "input": {
+        "left": 464,
+        "top": 20,
+        "right": 1088,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 1104,
+        "top": 20,
+        "right": 1456,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 460,
+        "top": 225,
+        "right": 1460,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Создать · от $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1920,
+      "height": 1080,
+      "lang": "ru",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 1072
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1015,
+        "width": 1904,
+        "height": 1007
+      },
+      "footer": {
+        "left": 8,
+        "top": 1015,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 460,
+        "top": 1028,
+        "right": 1315.203125,
+        "bottom": 1068,
+        "width": 855.203125,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Сгенерировать · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Текст",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 465,
+            "top": 25,
+            "right": 585.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Картинка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 589.25,
+            "top": 25,
+            "right": 709.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Кадры",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 713.5,
+            "top": 25,
+            "right": 833.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Образец",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 837.75,
+            "top": 25,
+            "right": 958,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Движение",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 962,
+            "top": 25,
+            "right": 1082.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Правка",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1086.25,
+            "top": 25,
+            "right": 1206.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Аватар",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1210.5,
+            "top": 25,
+            "right": 1330.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Продолжить",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1334.75,
+            "top": 25,
+            "right": 1455,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1920,
+      "height": 1080,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 1080,
+        "width": 1920,
+        "height": 1076
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 216,
+        "width": 1920,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1920,
+        "bottom": 269,
+        "width": 1920,
+        "height": 53
+      },
+      "input": {
+        "left": 464,
+        "top": 20,
+        "right": 1088,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 1104,
+        "top": 20,
+        "right": 1456,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 460,
+        "top": 225,
+        "right": 1460,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "ai-video",
+      "width": 1920,
+      "height": 1080,
+      "lang": "en",
+      "theme": "dark",
+      "motion": "normal",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 1072
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1015,
+        "width": 1904,
+        "height": 1007
+      },
+      "footer": {
+        "left": 8,
+        "top": 1015,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 460,
+        "top": 1028,
+        "right": 1349.5,
+        "bottom": 1068,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 465,
+            "top": 25,
+            "right": 585.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 589.25,
+            "top": 25,
+            "right": 709.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 713.5,
+            "top": 25,
+            "right": 833.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 837.75,
+            "top": 25,
+            "right": 958,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 962,
+            "top": 25,
+            "right": 1082.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1086.25,
+            "top": 25,
+            "right": 1206.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1210.5,
+            "top": 25,
+            "right": 1330.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1334.75,
+            "top": 25,
+            "right": 1455,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0
+    },
+    {
+      "view": "voice-audio",
+      "width": 1920,
+      "height": 1080,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 1080,
+        "width": 1920,
+        "height": 1076
+      },
+      "form": {
+        "left": 0,
+        "top": 4,
+        "right": 1920,
+        "bottom": 216,
+        "width": 1920,
+        "height": 212
+      },
+      "footer": {
+        "left": 0,
+        "top": 216,
+        "right": 1920,
+        "bottom": 269,
+        "width": 1920,
+        "height": 53
+      },
+      "input": {
+        "left": 464,
+        "top": 20,
+        "right": 1088,
+        "bottom": 196,
+        "width": 624,
+        "height": 176
+      },
+      "controls": {
+        "left": 1104,
+        "top": 20,
+        "right": 1456,
+        "bottom": 200,
+        "width": 352,
+        "height": 180
+      },
+      "cta": {
+        "left": 460,
+        "top": 225,
+        "right": 1460,
+        "bottom": 261,
+        "width": 1000,
+        "height": 36
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Create · from $0.0106",
+      "ctaPrice": null,
+      "voiceGap": 16,
+      "internalGap": 0,
+      "inputHeight": 160,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [],
+      "modeRows": 0,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-1920x1080-en-light.png"
+    },
+    {
+      "view": "ai-video",
+      "width": 1920,
+      "height": 1080,
+      "lang": "en",
+      "theme": "light",
+      "motion": "reduced",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "root": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 1072
+      },
+      "form": {
+        "left": 8,
+        "top": 8,
+        "right": 1912,
+        "bottom": 1015,
+        "width": 1904,
+        "height": 1007
+      },
+      "footer": {
+        "left": 8,
+        "top": 1015,
+        "right": 1912,
+        "bottom": 1080,
+        "width": 1904,
+        "height": 65
+      },
+      "input": null,
+      "controls": null,
+      "cta": {
+        "left": 460,
+        "top": 1028,
+        "right": 1349.5,
+        "bottom": 1068,
+        "width": 889.5,
+        "height": 40
+      },
+      "ctaHit": true,
+      "ctaVisible": true,
+      "ctaDisabled": false,
+      "ctaText": "Generate · $0.04",
+      "ctaPrice": "0.04",
+      "voiceGap": null,
+      "internalGap": null,
+      "inputHeight": 80,
+      "results": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "modes": [
+        {
+          "id": "text",
+          "label": "Text",
+          "selected": "true",
+          "tabIndex": 0,
+          "rect": {
+            "left": 465,
+            "top": 25,
+            "right": 585.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "image",
+          "label": "Image",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 589.25,
+            "top": 25,
+            "right": 709.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "frames",
+          "label": "Frames",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 713.5,
+            "top": 25,
+            "right": 833.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "reference",
+          "label": "Reference",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 837.75,
+            "top": 25,
+            "right": 958,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "motion",
+          "label": "Motion",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 962,
+            "top": 25,
+            "right": 1082.25,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "edit",
+          "label": "Restyle",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1086.25,
+            "top": 25,
+            "right": 1206.5,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "avatar",
+          "label": "Avatar",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1210.5,
+            "top": 25,
+            "right": 1330.75,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        },
+        {
+          "id": "extend",
+          "label": "Extend",
+          "selected": "false",
+          "tabIndex": -1,
+          "rect": {
+            "left": 1334.75,
+            "top": 25,
+            "right": 1455,
+            "bottom": 55,
+            "width": 120.25,
+            "height": 30
+          },
+          "associated": true,
+          "clipped": false,
+          "hit": true
+        }
+      ],
+      "modeRows": 1,
+      "overflows": [],
+      "cancel": null,
+      "cancelHit": false,
+      "statusCount": 0,
+      "focus": "BODY",
+      "pageX": 0,
+      "pageY": 0,
+      "screenshot": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-1920x1080-en-light.png"
+    }
+  ],
+  "phase": "after",
+  "failures": []
+}

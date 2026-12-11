@@ -1,0 +1,38 @@
+[
+  {
+    "file": "apps/web/src/cloud/components/video-composer.tsx",
+    "before": {
+      "errors": 14,
+      "warnings": 2
+    },
+    "after": {
+      "errors": 14,
+      "warnings": 2
+    },
+    "added": []
+  },
+  {
+    "file": "apps/web/src/generate/components/generate-view.tsx",
+    "before": {
+      "errors": 1,
+      "warnings": 1
+    },
+    "after": {
+      "errors": 1,
+      "warnings": 1
+    },
+    "added": []
+  },
+  {
+    "file": "apps/web/src/generate/components/tool-layout.tsx",
+    "before": {
+      "errors": 5,
+      "warnings": 2
+    },
+    "after": {
+      "errors": 5,
+      "warnings": 2
+    },
+    "added": []
+  }
+]

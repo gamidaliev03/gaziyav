@@ -1,0 +1,234 @@
+{
+  "baseline": "b637cb9774fb036fb79e0f6da2ec1dcb9af77248",
+  "productionCommit": "a0c9d66ffe3820885f9cba1fb2c0cbd04071fb43",
+  "capturedBeforeCommit": true,
+  "note": "Final after run used these unchanged four production file contents before source commit. Browser result HEAD is the baseline. Receipt was created after committing and verifies working contents against the committed blobs. No source changes occurred between final capture and commit.",
+  "source": [
+    {
+      "path": "apps/web/src/cloud/components/video-composer.tsx",
+      "sha256": "762b20667335f5d6d09aaffc1c9409f78eca1b3a266292849f01b9876dadafd8",
+      "matchesCommittedBlob": true
+    },
+    {
+      "path": "apps/web/src/generate/components/generate-view.tsx",
+      "sha256": "0435ff060e3b4976af8c9658b60fdf1a878d370ac6dbe9a1c7daad5028f56002",
+      "matchesCommittedBlob": true
+    },
+    {
+      "path": "apps/web/src/generate/components/tool-layout.tsx",
+      "sha256": "4e05259eec06633bdb09a913102c72cd490771217e8176969babad3b6ff957d6",
+      "matchesCommittedBlob": true
+    },
+    {
+      "path": "apps/web/src/generate/components/tool-layout.module.css",
+      "sha256": "8dc7bf7061d382da96ab6ab30916280a824f435d134baa734de3da0bf5a543a1",
+      "matchesCommittedBlob": true
+    }
+  ],
+  "matrixBefore": 32,
+  "matrixAfter": 32,
+  "beforeFailures": [],
+  "afterFailures": [],
+  "targetedTests": {
+    "passed": 23,
+    "failed": 0,
+    "expectations": 196
+  },
+  "files": [
+    {
+      "path": "apps/web/scripts/regressions/ai-layout120/controls.tsx",
+      "bytes": 3037,
+      "sha256": "607d4123ea74929d7cb85a6460a79c3bcae73930dfe059976c76f4ca575b0744"
+    },
+    {
+      "path": "apps/web/scripts/regressions/ai-layout120/probes.mjs",
+      "bytes": 14411,
+      "sha256": "f3917fee35e83000cca5cf5985be335fe0bb35e16361a1ad065c15bde1da5df4"
+    },
+    {
+      "path": "apps/web/scripts/regressions/ai-layout120/run.mjs",
+      "bytes": 4437,
+      "sha256": "de51ff635901ab3111c9dbdd1006ec8084fbfe41ffc64cd49863ee22797607e8"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/browser.log",
+      "bytes": 437,
+      "sha256": "25ac788ce53514d07bd9818e4414f60e00bf57648f4e6b0d1a159cfd6d1f45e3"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/results.json",
+      "bytes": 185824,
+      "sha256": "ff2784af6dd415162997d113dedfeb8e05ad2db989c59371b3f56d50a26a91ba"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-1280x720-ru-dark.png",
+      "bytes": 55627,
+      "sha256": "dc9fe68d1ab6698d4d472a377e40212cc4e30f70016b5399eaabbc7c1d9b74d3"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-1440x900-ru-dark.png",
+      "bytes": 57659,
+      "sha256": "1efe0a7e8a0db781f381f1dfe29ac7940e808adf32f4c80cb3caa77a6b499abd"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-1920x1080-en-light.png",
+      "bytes": 56309,
+      "sha256": "88285f8eb058916477fa362cb05c923c86c407a51246d309a28fcf93fcaa1871"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-1920x1080-ru-dark.png",
+      "bytes": 60580,
+      "sha256": "7b42352cddabcc8dc2e75f50597de059525725833c228625163b736143d48127"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-720x600-en-light.png",
+      "bytes": 48828,
+      "sha256": "f11b87614159b68c83eaed870eee4304ac590849d4b6d0ff749624d1cf3938fb"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-ai-video-720x600-ru-dark.png",
+      "bytes": 53093,
+      "sha256": "4ce02f15aca7015db5925b39c97643356db5d39398c8a5ab46d29dc7868db092"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-video-error-results-720.png",
+      "bytes": 20170,
+      "sha256": "e4bb4050093ec17ca9ac0b5285f78477d492ba2cfc997c29f2be238b7ea1fdd0"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-video-pricing-pending-720.png",
+      "bytes": 54138,
+      "sha256": "6208936bdc2013becba805261a3f444bc4760b553e531dacfd6b64b38fce2499"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-active-results-720.png",
+      "bytes": 17218,
+      "sha256": "fcc707be8d3aab1cf93da0456ad04379e34f0f74243f24921f2a8edcb35075b8"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-1280x720-ru-dark.png",
+      "bytes": 31126,
+      "sha256": "5053c972b851642e6d11b6e7c328fc0c44e12f42ba9d1ab743e7db296a6c83cc"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-1440x900-ru-dark.png",
+      "bytes": 33071,
+      "sha256": "1ca5ec1db65dd74e092e57926605276c9c174d039b498b1d27a48be9f4280155"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-1920x1080-en-light.png",
+      "bytes": 36945,
+      "sha256": "a8143219d622b6a7e76ffb7b99352863ab9994e262116f38af1396f8e2ed619c"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-1920x1080-ru-dark.png",
+      "bytes": 35658,
+      "sha256": "91f5133ff72bf8f3dc42ff4ac0b3ae01e7aac813da81760e176170e43ceb20b8"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-720x600-en-light.png",
+      "bytes": 29807,
+      "sha256": "4ec872d2288917caaeb2c9c2824a0b0016f076dd5cfdc58d36e7565f2664f439"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-audio-720x600-ru-dark.png",
+      "bytes": 28522,
+      "sha256": "cbeec225390b929e6f3d273cb31ae1e34e673f787960d3503399b72faec168e0"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/after/screenshots/after-voice-validation-720x320.png",
+      "bytes": 49023,
+      "sha256": "f616c5f7906c2ac7dc4ff327c65b7c9f6104587c8b0b3822cbc0f6084c064f62"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/browser.log",
+      "bytes": 439,
+      "sha256": "b5f7ba21e74a88e3928d05c86bc6fbac83093bf901188eb61c06d418cd0de86f"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/results.json",
+      "bytes": 106130,
+      "sha256": "c75808a0a78b6b8adb59050c6adccb095555c8be26ecaa98d38d925a3c3da19b"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-1280x720-ru-dark.png",
+      "bytes": 55588,
+      "sha256": "2c899b5181ef1a407d84edd8cf28062b82bf486144da057712a8a0a6c8c09c5d"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-1440x900-ru-dark.png",
+      "bytes": 57639,
+      "sha256": "16591d251d4bfc97bb0ed2325a788a8d5ff68471541ad888ab9e8df47530c9d2"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-1920x1080-en-light.png",
+      "bytes": 56307,
+      "sha256": "0d4b6463c1cf880bfbf885684b99504ce02c25d6b5a8dc46f49ae72c2fe28057"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-1920x1080-ru-dark.png",
+      "bytes": 60569,
+      "sha256": "3531cec1423714757cfe21b44f3f10dc05fbdb129273a7c840f79fa458fa8dd6"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-720x600-en-light.png",
+      "bytes": 48210,
+      "sha256": "6388c522f1c03810f7d800ca1d14466be6f82380179550bae63aa1c9230ad579"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-ai-video-720x600-ru-dark.png",
+      "bytes": 51553,
+      "sha256": "471d12bc189162ffdb8d57346b28b3680666e20296bf35b9220583117d6b653a"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-1280x720-ru-dark.png",
+      "bytes": 31123,
+      "sha256": "c45cf1e7d4cf5aff184ac1b2df2555aede8d771a829c9c7f99b0ce8cf372c668"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-1440x900-ru-dark.png",
+      "bytes": 33349,
+      "sha256": "8c056d9906058d63f3a5a0652077263ef0367bd0b4727002aebb1e084246ff7d"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-1920x1080-en-light.png",
+      "bytes": 37526,
+      "sha256": "35f45fa8d0a09163390173582a2029639e3d0897b4c80dcc5577436943b2d499"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-1920x1080-ru-dark.png",
+      "bytes": 36079,
+      "sha256": "0800de458b91cd2102a45079bd907cae3b55d43f849e41794d77f4b4734c66ad"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-720x600-en-light.png",
+      "bytes": 29807,
+      "sha256": "ad5224de0fc5e4963ad3d136ee702ab4c0cd63352d756e4ceef6666b33e10461"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/before/screenshots/before-voice-audio-720x600-ru-dark.png",
+      "bytes": 28510,
+      "sha256": "7eb5adfd176cb49f679fd53cdb95073c78874a647b1895ffa1e3767d8fa70e5c"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/lint-compare.mjs",
+      "bytes": 1721,
+      "sha256": "a3bb27b2eceb354dd582c7d58398305aa1eb543e5f504d4ba736ef9ca3986d81"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/lint-comparison.json",
+      "bytes": 643,
+      "sha256": "e3cf522ec713d6de9035c63fdc74bed0c093f2564369d20d8db6f137c14ad30a"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/lint-comparison.log",
+      "bytes": 918,
+      "sha256": "a7009455e75bffbd65959478407d6767c1450c9d03a24d0b30d5c066f1072437"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/dept08-ai-layout-120/targeted-tests.log",
+      "bytes": 4368,
+      "sha256": "3d456c8a460b14ba76f65b3d49e569d9b0f43577327e42633384acd348aeedd0"
+    }
+  ]
+}

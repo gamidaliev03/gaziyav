@@ -1,0 +1,33 @@
+bun test v1.2.18 (0d4089ea)
+
+src/cloud/components/__tests__/studio-ai-redesign.test.tsx:
+(pass) SourcePick visual dropzone & populated media card > empty state renders dropzone prompt, Required/Optional badge, and all quick-source data-* hooks [26.78ms]
+(pass) SourcePick visual dropzone & populated media card > populated valid file renders sleek preview card with source/duration badges and folds replace pickers by default [3.20ms]
+(pass) SourcePick visual dropzone & populated media card > missing serialized File renders data-reference-missing enclosing data-remove-reference, hides no-op Replace toggle, and exposes recovery pickers immediately [1.47ms]
+(pass) SourcePick visual dropzone & populated media card > Choice renders micro-caption pill when captioned and stays compact when uncaptioned [1.26ms]
+(pass) ModelPicker for WaveSpeed and Modal > renders WaveSpeed provider badge, maker, and price pill on the combobox trigger [2.07ms]
+(pass) ModelPicker for WaveSpeed and Modal > renders Modal provider badge, maker, and price pill cleanly [0.49ms]
+(pass) ModelPicker for WaveSpeed and Modal > providerBadgeLabel and smartFilter distinguish WaveSpeed and Modal rows accurately [2.89ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > appendPromptChip appends cleanly without duplicating or exceeding maxLength [0.08ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > PromptComposer renders quick chips, preserves prompt data-* attributes, and reveals counter only near limit [1.03ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > StudioWelcome renders inspiring starter recipes for Video and Image in EN and RU [1.65ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > VideoComposer renders studio mode grid, contextual mode guide, EnginePill, unified AttachmentComposer inside PromptComposer, and all data-* selectors [9.76ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > PointView image composer renders studio chrome, EnginePill, PromptComposer, and preserved data-* hooks [2.91ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > SchemaRows renders numbered studio sub-cards and preserves all data-ws-row* selectors [1.39ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > EnginePill, GenerationProblem, ToolLayout, and GenCard preserve visual & automation contracts [2.66ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > StudioWelcome avoids top-clipping justify-center, uses overflow-x-clip shrink-0 + my-auto, and tailors step 01 copy for AI Image [0.81ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > VideoComposer scopes @container/vc to [data-video-form] rather than outer ToolLayout [2.80ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > schemaChoiceKind and useSchemaRun distinguish Ratio (aspect / shapes) from Size (1k/2k/4k/pixels) [2.98ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > noPrompt models report hasPrompt=false and StudioWelcome hides starter prompt recipes when !hasPrompt [0.43ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > ModelPicker option note clamps cleanly without block overriding line-clamp-2 [0.83ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > EnginePill carries data-ai-open-settings and GenerationActions keeps compact footer basis [0.26ms]
+
+src/generate/components/__tests__/tool-layout.test.tsx:
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders form, footer, stage, and results in a single permanent tree (never reparenting {results}) [0.35ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders emptyStage, default empty placeholder, customResultsVisible, and no-results cleanly [0.85ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > composerMode='unified' collapses empty results and enables state-driven controls when populated [0.59ms]
+
+ 23 pass
+ 0 fail
+ 196 expect() calls
+Ran 23 tests across 2 files. [1467.00ms]
