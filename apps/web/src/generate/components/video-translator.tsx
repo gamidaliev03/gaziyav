@@ -643,6 +643,7 @@ export function VideoTranslator() {
 						"voice",
 						{ model: ttsModel.id, text: words, speaker: voice, lang: heard.language },
 						{
+							signal: pending.signal,
 							meta: [ttsModel.title, targetLangLabel, voiceTitle].filter(Boolean),
 							toMedia: (asset) => {
 								madeVoice = asset;

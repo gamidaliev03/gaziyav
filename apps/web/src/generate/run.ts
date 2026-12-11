@@ -174,6 +174,8 @@ export async function generate(
 	body: Record<string, unknown>,
 	options?: {
 		queue?: boolean;
+		/** Cancels this invocation only, including its pending quote/approval and any accepted job. */
+		signal?: AbortSignal;
 		toMedia?: (asset: MediaAsset) => void;
 		/** An explicit new take bypasses reuse. */
 		again?: boolean;
@@ -183,10 +185,14 @@ export async function generate(
 		meta?: string[];
 	},
 ): Promise<boolean> {
+	if (options?.signal?.aborted) return false;
 	if (options?.queue) {
 		const prev = turns[kind] ?? Promise.resolve();
 		const mine = prev.catch(() => {}).then(async () => {
-			while (useGenerateStore.getState().running[kind]) await new Promise((r) => setTimeout(r, 300));
+			while (useGenerateStore.getState().running[kind]) {
+				if (options.signal?.aborted) return false;
+				await new Promise((r) => setTimeout(r, 300));
+			}
 			return generate(kind, body, { ...options, queue: false });
 		});
 		turns[kind] = mine.catch(() => {});
@@ -211,43 +217,58 @@ export async function generate(
 	if (original) {
 		try {
 			const asset = await takeResult(original);
+			if (options?.signal?.aborted) return false;
 			useGenerateStore.setState((state) => ({ results: state.results.map((result) => result.id === original.id ? { ...result, hidden: false } : result) }));
 			if (editor.project.getActiveOrNull()?.metadata.id === projectId) options?.toMedia?.(asset);
 			return true;
 		} catch (error) {
-			return fail((error as Error).message);
+			return options?.signal?.aborted ? false : fail((error as Error).message);
 		}
 	}
 	// First use: the model downloads right here, inside this progress, before anything else; the panel's Cancel (and
 	// the job list's) stops that download, later the job.
 	const download = new AbortController();
-	const stopDownload = () => download.abort();
-	setRunning(kind, { stage: "Preparing", progress: 0, cancel: stopDownload });
-	const center = jobCenter.start({ kind: kind === "voice" ? "voice" : "other", title: TITLE[kind], stage: "Preparing", cancel: stopDownload });
+	let acceptedJobId: string | undefined;
+	let cancelSent = false;
+	const stopThisRun = () => {
+		download.abort();
+		if (acceptedJobId && !cancelSent) {
+			cancelSent = true;
+			void studioApi.cancel(acceptedJobId).catch(() => {});
+		}
+	};
+	options?.signal?.addEventListener("abort", stopThisRun, { once: true });
+	setRunning(kind, { stage: "Preparing", progress: 0, cancel: stopThisRun });
+	const center = jobCenter.start({ kind: kind === "voice" ? "voice" : "other", title: TITLE[kind], stage: "Preparing", cancel: stopThisRun });
 	try {
+		if (options?.signal?.aborted) stopThisRun();
+		download.signal.throwIfAborted();
 		const floor = 0;
 		const approved = await confirmVoiceSpend(body, { again: options?.again, signal: download.signal });
 		if (!approved || editor.project.getActiveOrNull()?.metadata.id !== projectId) throw new DOMException("Stopped", "AbortError");
 		download.signal.throwIfAborted();
 		const start = await post(`jobs/generate-${kind}`, options?.again ? { ...approved, takeId: generateUUID() } : approved);
-		const stopJob = () => void studioApi.cancel(start.id);
-		setRunning(kind, { jobId: start.id, stage: "Starting", progress: floor, cancel: stopJob });
-		jobCenter.update(center, { cancel: stopJob });
-		// A Stop can arrive while the local server is returning the accepted job ID.
-		if (download.signal.aborted) await studioApi.cancel(start.id);
+		acceptedJobId = start.id;
+		// Keep the start response even after cancellation so this exact accepted job can be stopped.
+		// Follow accepted work to its terminal state; an external provider may already be processing it.
+		if (download.signal.aborted) stopThisRun();
+		setRunning(kind, { jobId: start.id, stage: "Starting", progress: floor, cancel: stopThisRun });
+		jobCenter.update(center, { cancel: stopThisRun });
 		// The bar always moves and never goes back: a step that tells nothing of its progress (the voice) moves by the
 		// time such a job usually takes (never past 90 %); the real figures take over once they are ahead.
 		const t0 = Date.now();
 		let shown = floor;
 		const done = await followJob(start.id, (s) => {
+			if (download.signal.aborted) return;
 			const stage = s.stages?.find((x) => x.status === "running");
 			const label = stage?.detail || stage?.title || "Working";
 			const told = stage?.progress ?? 0;
 			const guess = 0.9 * (1 - Math.exp(-(Date.now() - t0) / 1000 / TYPICAL_SECONDS[kind]));
 			shown = Math.max(shown, floor + (1 - floor) * (told > 0 ? told : guess));
-			setRunning(kind, { jobId: start.id, stage: label, progress: shown, cancel: stopJob });
+			setRunning(kind, { jobId: start.id, stage: label, progress: shown, cancel: stopThisRun });
 			jobCenter.update(center, { stage: label, progress: shown });
 		});
+		download.signal.throwIfAborted();
 		if (done.status === "cancelled") {
 			jobCenter.update(center, { status: "cancelled", cancel: undefined });
 			options?.onFail?.("it was stopped before it finished");
@@ -263,15 +284,17 @@ export async function generate(
 		try {
 			asset = await takeResult(result);
 		} catch (error) {
+			download.signal.throwIfAborted();
 			const message = error instanceof Error ? error.message : String(error);
 			jobCenter.fail(center, message);
 			return fail(message);
 		}
+		download.signal.throwIfAborted();
 		if (editor.project.getActiveOrNull()?.metadata.id === projectId) options?.toMedia?.(asset);
 		return true;
 	} catch (error) {
 		const e = error as Error;
-		if (e.name === "AbortError") {
+		if (download.signal.aborted || e?.name === "AbortError") {
 			jobCenter.update(center, { status: "cancelled", cancel: undefined });
 			options?.onFail?.("it was stopped before it finished");
 			return false;
@@ -279,6 +302,7 @@ export async function generate(
 		jobCenter.fail(center, e.message);
 		return fail(e.message);
 	} finally {
+		options?.signal?.removeEventListener("abort", stopThisRun);
 		setRunning(kind, null);
 	}
 }

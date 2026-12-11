@@ -40,14 +40,14 @@ function mediaRunContext(signal?: AbortSignal) {
 }
 
 /** The finished voice is in Media, including a reused take. Explicit approved fields avoid a second approval. */
-async function voiceAsset(text: string, speaker: string, lang: string, o: { modelId?: string; maxUsd?: number; expectedAccount?: string }, check: () => void): Promise<MediaAsset> {
+async function voiceAsset(text: string, speaker: string, lang: string, o: { modelId?: string; maxUsd?: number; expectedAccount?: string; signal?: AbortSignal }, check: () => void): Promise<MediaAsset> {
 	check();
 	let voice: MediaAsset | undefined;
 	const ok = await generate("voice", {
 		text, speaker, lang, ...(o.modelId ? { model: o.modelId } : {}),
 		...(o.maxUsd != null ? { maxUsd: o.maxUsd } : {}),
 		...(o.expectedAccount ? { expectedAccount: o.expectedAccount } : {}),
-	}, { toMedia: (asset) => { voice = asset; } });
+	}, { signal: o.signal, toMedia: (asset) => { voice = asset; } });
 	check();
 	if (!ok || !voice) throw new Error("The voice wasn't made");
 	return voice;
@@ -113,7 +113,7 @@ export async function lipsyncMediaClip(asset: MediaAsset, o: { text: string; spe
 		if (approval?.usd == null || approval.usd < total) throw new DOMException("Cancelled", "AbortError");
 	}
 	stage("Voicing the words");
-	const voice = await voiceAsset(text, o.speaker, o.lang, { modelId: voiceModelId, maxUsd: quote.voiceUsd, expectedAccount: quote.account }, check);
+	const voice = await voiceAsset(text, o.speaker, o.lang, { modelId: voiceModelId, maxUsd: quote.voiceUsd, expectedAccount: quote.account, signal: o.signal }, check);
 	check();
 	const { fileId: audioFileId } = await uploadOnce(`voice:${voice.id}`, voice.file);
 	check();
@@ -167,6 +167,6 @@ export async function translateMediaClip(asset: MediaAsset, o: { language: strin
 	check();
 	if (o.lips && asset.type === "video") return lipsyncMediaClip(asset, { ...o, text: r.text, speaker: o.speaker, lang: o.language }, stage);
 	stage("Voicing the words");
-	await voiceAsset(r.text, o.speaker, o.language, { modelId: o.voiceModelId }, check);
+	await voiceAsset(r.text, o.speaker, o.language, { modelId: o.voiceModelId, signal: o.signal }, check);
 	return null;
 }
