@@ -272,6 +272,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			composerMode="unified"
 			resultsState={hasResults ? "populated" : "empty"}
 			resultsCount={voiceResultCount}
+			keepFooterVisible={running}
 			form={
 				<VoiceComposer
 					status={

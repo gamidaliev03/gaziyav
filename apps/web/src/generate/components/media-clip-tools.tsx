@@ -183,6 +183,7 @@ export function MediaClipToolDialog({
 						composerMode="unified"
 						resultsState={hasResults ? "populated" : "empty"}
 						resultsCount={takes.length}
+						keepFooterVisible={!!busy}
 						form={
 							<div className="flex shrink-0 grow flex-col gap-3 p-3 @[40rem]/composer:p-4" data-media-clip-form>
 								{/* Compact source asset header chip + clean preview */}

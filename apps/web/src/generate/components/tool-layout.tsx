@@ -57,6 +57,8 @@ type ToolLayoutProps = {
 	rootRef?: RefObject<HTMLDivElement | null>;
 	/** Optional result count badge for unified Show results / Results tab controls (defaults to GenScope take count). */
 	resultsCount?: number;
+	/** Keep the single active/error footer reachable from compact Results without changing the selected pane. */
+	keepFooterVisible?: boolean;
 } & (
 	| { adaptive?: undefined; composerMode?: undefined; resultsState?: never }
 	| { adaptive?: undefined; composerMode: "unified"; resultsState: ResultsState }
@@ -89,6 +91,7 @@ export function ToolLayout({
 	resultsState,
 	composerMode,
 	resultsCount,
+	keepFooterVisible = false,
 }: ToolLayoutProps) {
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
@@ -335,6 +338,7 @@ export function ToolLayout({
 					data-tool-split={splitActive ? "true" : undefined}
 					data-results-collapsed={resultsCollapsed ? "true" : undefined}
 					data-tool-pane={compactSwitchActive ? activePane : undefined}
+					data-tool-keep-footer={unified && keepFooterVisible ? "" : undefined}
 					{...attrs}
 				>
 					{unified && (
@@ -432,7 +436,7 @@ export function ToolLayout({
 					<div
 						ref={footerRef}
 						data-tool-footer
-						data-pane-hidden={compactSwitchActive && activePane !== "create" ? "true" : undefined}
+						data-pane-hidden={compactSwitchActive && activePane !== "create" && !keepFooterVisible ? "true" : undefined}
 					>
 						{foot}
 					</div>

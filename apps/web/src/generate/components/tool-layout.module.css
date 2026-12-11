@@ -785,6 +785,11 @@
 	grid-row: 2 / 4;
 }
 
+/* Active/error controls remain in the one footer; Results keeps the remaining scrollable row. */
+.unified[data-tool-pane="results"][data-tool-keep-footer] [data-tool-results] {
+	grid-row: 2;
+}
+
 .unified[data-tool-split="true"] {
 	grid-template-columns: var(--tool-split-form, clamp(22.5rem, 48%, 36rem)) 8px minmax(20rem, 1fr);
 	grid-template-rows: auto minmax(0, 1fr) auto;

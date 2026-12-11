@@ -1037,6 +1037,7 @@ export function LipsyncView() {
 			composerMode="unified"
 			resultsState={hasLipsyncResults ? "populated" : "empty"}
 			resultsCount={lipsyncResultCount}
+			keepFooterVisible={busy || !!footerRun?.error}
 			form={
 				<div className="flex min-w-0 flex-1 flex-col pb-3" data-lipsync-form-scroll-pad="">
 					<ToolFormGrid

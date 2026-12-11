@@ -798,6 +798,7 @@ export function VideoTranslator() {
 			composerMode="unified"
 			resultsState={hasResults ? "populated" : "empty"}
 			resultsCount={resultsCount}
+			keepFooterVisible={busy || !!error}
 			attrs={{
 				"data-video-translator": "",
 				"data-translator-route": resolved?.route ?? "none",
@@ -961,7 +962,7 @@ export function VideoTranslator() {
 									onClick={() => void translate()}
 									data-translator-run
 								>
-									{stage ? <Spinner className="size-3.5" /> : <HugeiconsIcon icon={TranslateIcon} className="size-4" />}
+									{stage ? <Spinner className="size-3.5" role="presentation" aria-hidden="true" /> : <HugeiconsIcon icon={TranslateIcon} className="size-4" />}
 									{heard ? t("Translate again") : t("Translate")}
 								</Button>
 								{translateDisabledReason && (
@@ -972,26 +973,6 @@ export function VideoTranslator() {
 								{languageChanged && !stage && (
 									<p className="rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-2 text-[11px] leading-snug text-caution">
 										{t("Target language changed — click Translate again to update the script")}
-									</p>
-								)}
-								{stage && (
-									<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
-										<span className="text-foreground min-w-0 truncate" data-translator-stage>
-											{stage}
-										</span>
-										<Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={() => abort.current?.abort()}>
-											{t("Cancel")}
-										</Button>
-									</div>
-								)}
-								{!heard && error && (
-									<p
-										ref={errorRef}
-										role="alert"
-										className="scrollbar-thin text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap"
-										data-translator-error
-									>
-										{error}
 									</p>
 								)}
 							</div>
@@ -1196,22 +1177,32 @@ export function VideoTranslator() {
 				</div>
 			}
 			foot={
-				heard || running || mediaDubStage ? (
+				heard || busy || error ? (
 					<div
 						className="bg-card/95 border-[var(--gz-divider,var(--border))] flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs"
 						data-translator-footer
 					>
-						{running && (
-							<RunProgress
-								run={running}
-								part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined}
-							/>
+						{stage && (
+							<div role="status" aria-live="polite" className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+								<span className="text-foreground min-w-0 truncate" data-translator-stage>{stage}</span>
+								<Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={() => abort.current?.abort()}>
+									{t("Cancel")}
+								</Button>
+							</div>
 						)}
-						{mediaDubStage && (
-							<div className="text-[var(--gz-ai)] flex items-center justify-between gap-2 text-xs font-medium">
+						{running && (
+							<div role="status" aria-live="polite">
+								<RunProgress
+									run={running}
+									part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined}
+								/>
+							</div>
+						)}
+						{(mediaDubStage || (dubbing && !running)) && (
+							<div role="status" aria-live="polite" className="text-[var(--gz-ai)] flex items-center justify-between gap-2 text-xs font-medium">
 								<span className="flex min-w-0 items-center gap-2">
-									<Spinner className="size-3.5 shrink-0" />
-									<span className="truncate">{mediaDubStage}</span>
+									<Spinner className="size-3.5 shrink-0" role="presentation" aria-hidden="true" />
+									<span className="truncate">{mediaDubStage ?? t("Starting")}</span>
 								</span>
 								<Button
 									size="sm"
@@ -1226,7 +1217,7 @@ export function VideoTranslator() {
 								</Button>
 							</div>
 						)}
-						{heard && error && (
+						{error && (
 							<p
 								ref={errorRef}
 								role="alert"
@@ -1256,7 +1247,7 @@ export function VideoTranslator() {
 									data-translator-dub
 								>
 									<span className="flex items-center gap-1.5">
-										{(dubbing || !!mediaDubStage) && <Spinner className="size-3.5" />}
+										{(dubbing || !!mediaDubStage) && <Spinner className="size-3.5" role="presentation" aria-hidden="true" />}
 										{t("Dub into {lang}", { lang: target ? t(target.name) : t("the language") })}
 									</span>
 									<span
