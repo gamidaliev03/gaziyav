@@ -28,7 +28,6 @@ import { AttachmentComposer } from "@/cloud/components/attachment-composer";
 import {
 	type AttachedItem,
 	type AttachmentRoleSpec,
-	makeAttachmentUid,
 } from "@/cloud/components/attachment-roles";
 import type { Source } from "@/cloud/components/source-pick";
 import { approveSpend } from "@/cloud/spend";
@@ -63,6 +62,8 @@ import { AddVoiceDialog, useSavedVoices } from "./my-voices";
 import { ToolLayout } from "./tool-layout";
 import { useChangePulse } from "./value-pulse";
 import { myCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
+import { activateTranslatorProject, EMPTY_TRANSLATOR_TAKES, getTranslatorFile, registerTranslatorFile, retainTranslatorFileSource, translatorControls, useTranslatorActivityField, useTranslatorResults } from "./translator-session";
+export { getTranslatorFile, registerTranslatorFile } from "./translator-session";
 
 const LANG_KEY = "gaziyav.dub.language";
 const LANGUAGES = DUB_LANGUAGES.filter((l) => l.local);
@@ -141,19 +142,6 @@ export type ResolvedTranslatorSource =
 			poster?: undefined;
 	  };
 
-// Session-scoped in-memory registry for Computer files so panel ↔ window ↔ Bring back preserves the live File
-// even while serializable metadata lives in project-scoped `useDraft`.
-const translatorFiles = new Map<string, File>();
-
-export function registerTranslatorFile(file: File, uid = makeAttachmentUid()): string {
-	translatorFiles.set(uid, file);
-	return uid;
-}
-
-export function getTranslatorFile(uid: string): File | undefined {
-	return translatorFiles.get(uid);
-}
-
 /**
  * Resolves the exact active video source for Video Translator:
  * - Explicit Media or Computer File ALWAYS wins over background timeline selection (Risk #8!).
@@ -186,7 +174,7 @@ export function resolveTranslatorSource(
 	}
 
 	if (explicit?.kind === "file") {
-		const file = translatorFiles.get(explicit.uid);
+		const file = getTranslatorFile(explicit.uid);
 		if (!(file instanceof File)) return null;
 		return {
 			kind: "file",
@@ -347,6 +335,9 @@ export function VideoTranslator() {
 
 	// Project-scoped explicit source survives panel ↔ window ↔ Bring back.
 	const [explicitSource, setExplicitSource] = useDraft<TranslatorPickedSource | null>("translator.source", null);
+	useEffect(() => {
+		retainTranslatorFileSource(projectId, explicitSource?.kind === "file" ? explicitSource.uid : null);
+	}, [projectId, explicitSource]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: assets changes refresh resolved Media assets cleanly
 	const resolved = useMemo(
 		() => resolveTranslatorSource(editor, explicitSource, fallbackClip),
@@ -367,10 +358,16 @@ export function VideoTranslator() {
 	const { patch, pin } = useStudioStore.getState();
 
 	const [language, setLanguage] = useDraft("translator.language", savedLanguage());
-	const [stage, setStage] = useState<string | null>(null);
-	const [mediaDubStage, setMediaDubStage] = useState<string | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	const [mediaTakes, setMediaTakes] = useState<Array<{ asset: MediaAsset; meta: string[] }>>([]);
+	const [stage, setStage] = useTranslatorActivityField(projectId, "stage");
+	const [mediaDubStage, setMediaDubStage] = useTranslatorActivityField(projectId, "mediaDubStage");
+	const [error, setError] = useTranslatorActivityField(projectId, "error");
+	const controls = translatorControls(projectId);
+	useEffect(() => activateTranslatorProject(projectId), [projectId]);
+	const savedTakes = useTranslatorResults((state) => state.byProject[projectId] ?? EMPTY_TRANSLATOR_TAKES);
+	const mediaTakes = useMemo(() => savedTakes.flatMap((take) => {
+		const asset = assets.find((item) => item.id === take.assetId);
+		return asset ? [{ asset, meta: take.meta }] : [];
+	}), [savedTakes, assets]);
 	const errorRef = useRef<HTMLParagraphElement | null>(null);
 	useEffect(() => {
 		if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
@@ -408,8 +405,8 @@ export function VideoTranslator() {
 		[library, saved],
 	);
 	const voice = useVoiceFitsModel(picked, setVoice);
-	const [dubbing, setDubbing] = useState(false);
-	const dubPending = useRef<AbortController | null>(null);
+	const [dubbing, setDubbing] = useTranslatorActivityField(projectId, "dubbing");
+	const dubPending = controls.dub;
 
 	useFal((s) => s.status?.choices);
 	const ttsModel = useChoice("tts");
@@ -426,7 +423,7 @@ export function VideoTranslator() {
 	const voiceUsd = chars ? speechUsd(ttsModel, chars, unitPrice(ttsModel)) : 0;
 	const lipUsd = lipsyncOnNow(draft) && lipCatalog ? price(lipCatalog, billSeconds, unitPrice(lipCatalog)) : 0;
 	const totalUsd = voiceUsd + lipUsd;
-	const abort = useRef<AbortController | null>(null);
+	const abort = controls.translation;
 	const lipsyncOn = !draft?.audioOnly;
 	const replaceSpeech = draft?.muteOriginal ?? true;
 	const busy = !!stage || !!mediaDubStage || dubbing || isRunning(voiceRun) || isRunning(lipRun);
@@ -449,11 +446,25 @@ export function VideoTranslator() {
 		draft?.fit,
 		lands,
 	]);
-	const currentIntent = useRef(intent);
+	const currentIntent = controls.intent;
 	currentIntent.current = intent;
-	const currentSourceKey = useRef(sourceKey);
-	currentSourceKey.current = sourceKey;
-	useEffect(() => () => dubPending.current?.abort(), [intent]);
+	const translationContext = JSON.stringify([projectId, sourceKey, language]);
+	const currentSourceKey = controls.context;
+	currentSourceKey.current = translationContext;
+	useEffect(() => {
+		if (!dubPending.current || controls.dubStarted === intent) return;
+		dubPending.current.abort();
+		dubPending.current = null;
+		setDubbing(false);
+		setMediaDubStage(null);
+	}, [intent, controls, dubPending, setDubbing, setMediaDubStage]);
+	useEffect(() => {
+		if (!abort.current || controls.translationStarted === translationContext) return;
+		abort.current.abort();
+		abort.current = null;
+		setStage(null);
+		setError(null);
+	}, [translationContext, controls, abort, setStage, setError]);
 
 	useEffect(() => {
 		void refreshServer();
@@ -531,9 +542,10 @@ export function VideoTranslator() {
 
 	const translate = async () => {
 		if (!resolved || busy) return;
-		const startedKey = sourceKey;
+		const startedKey = translationContext;
 		const ctl = new AbortController();
 		abort.current = ctl;
+		controls.translationStarted = startedKey;
 		setError(null);
 		setStage(t("Hearing the speech"));
 		try {
@@ -544,7 +556,7 @@ export function VideoTranslator() {
 					clip: resolved.clip,
 					language,
 					signal: ctl.signal,
-					onStage: (s, p) => setStage(`${s}${p != null && p > 0 && p < 1 ? ` ${Math.round(p * 100)}%` : "…"}`),
+					onStage: (s, p) => abort.current === ctl && !ctl.signal.aborted && setStage(`${s}${p != null && p > 0 && p < 1 ? ` ${Math.round(p * 100)}%` : "…"}`),
 				});
 			} else {
 				const file = resolved.kind === "file" ? resolved.file : resolved.asset.file;
@@ -554,19 +566,21 @@ export function VideoTranslator() {
 					name: resolved.name,
 					language,
 					signal: ctl.signal,
-					onStage: (s, p) => setStage(`${s}${p != null && p > 0 && p < 1 ? ` ${Math.round(p * 100)}%` : "…"}`),
+					onStage: (s, p) => abort.current === ctl && !ctl.signal.aborted && setStage(`${s}${p != null && p > 0 && p < 1 ? ` ${Math.round(p * 100)}%` : "…"}`),
 				});
 			}
-			if (ctl.signal.aborted || currentSourceKey.current !== startedKey) return;
+			if (abort.current !== ctl || ctl.signal.aborted || currentSourceKey.current !== startedKey) return;
 			setHeard(result);
 			setText(result.text);
 		} catch (e) {
 			const err = e as Error;
-			if (currentSourceKey.current !== startedKey) return;
+			if (abort.current !== ctl || currentSourceKey.current !== startedKey) return;
 			setError(err.name === "AbortError" || ctl.signal.aborted ? t("Cancelled") : err.message.split("\n\nDetails:")[0]);
 		} finally {
-			if (abort.current === ctl) abort.current = null;
-			setStage(null);
+			if (abort.current === ctl) {
+				abort.current = null;
+				setStage(null);
+			}
 		}
 	};
 
@@ -574,6 +588,7 @@ export function VideoTranslator() {
 		if (!readyToDub || !heard || !resolved || dubPending.current) return;
 		const pending = new AbortController();
 		dubPending.current = pending;
+		controls.dubStarted = intent;
 		setDubbing(true);
 		setError(null);
 		try {
@@ -590,19 +605,6 @@ export function VideoTranslator() {
 				const targetLangLabel = dubLanguage(heard.language)?.name ?? heard.language;
 
 				if (lipsyncOn) {
-					if (lipUsd > 0) {
-						const description = [
-							t("Dub into {lang} with {model}.", { lang: targetLangLabel, model: ttsModel.title }),
-							t("Lipsync with {model}, about {s} s of video: up to {usd}", {
-								model: lipModel.title,
-								s: speechSeconds.toFixed(1),
-								usd: usd(lipUsd),
-							}),
-							t("Save to Media library"),
-						].join(" · ");
-						const approval = await approveSpend(t("Video translator"), lipUsd, words, backend, { description });
-						if (approval?.usd == null || approval.usd < lipUsd) return;
-					}
 					pending.signal.throwIfAborted();
 					if (currentIntent.current !== intent || editor.project.getActiveOrNull()?.metadata.id !== projectId) return;
 
@@ -617,20 +619,22 @@ export function VideoTranslator() {
 						if (currentIntent.current !== intent || editor.project.getActiveOrNull()?.metadata.id !== projectId) return;
 					}
 
-					useStudioStore.getState().patch(projectId, { model: lipModel.id });
 					const made = await lipsyncMediaClip(
 						targetAsset,
 						{
 							text: words,
 							speaker: voice,
 							lang: heard.language,
-							...(lipUsd > 0 ? { maxUsd: lipUsd } : {}),
+							modelId: lipModel.id,
+							voiceModelId: ttsModel.id,
+							signal: pending.signal,
 						},
-						(s) => setMediaDubStage(t(s)),
+						(s) => { if (dubPending.current === pending && !pending.signal.aborted) setMediaDubStage(t(s)); },
 					);
-					if (editor.project.getActiveOrNull()?.metadata.id !== projectId) return;
+					pending.signal.throwIfAborted();
+					if (currentIntent.current !== intent || editor.project.getActiveOrNull()?.metadata.id !== projectId) return;
 					const meta = [lipModel.title, targetLangLabel, voiceTitle].filter(Boolean);
-					setMediaTakes((prev) => [{ asset: made, meta }, ...prev.filter((item) => item.asset.id !== made.id)]);
+					useTranslatorResults.getState().add(projectId, { assetId: made.id, meta });
 					toast.success(t("{name} added to Media", { name: made.name }));
 				} else {
 					setMediaDubStage(t("Voicing the words"));
@@ -645,14 +649,12 @@ export function VideoTranslator() {
 							},
 						},
 					);
-					if (!ok) return;
+					pending.signal.throwIfAborted();
+					if (!ok || currentIntent.current !== intent) return;
 					if (madeVoice && editor.project.getActiveOrNull()?.metadata.id === projectId) {
 						const voiceResult = madeVoice;
 						const meta = [ttsModel.title, targetLangLabel, voiceTitle].filter(Boolean);
-						setMediaTakes((prev) => [
-							{ asset: voiceResult, meta },
-							...prev.filter((item) => item.asset.id !== voiceResult.id),
-						]);
+						useTranslatorResults.getState().add(projectId, { assetId: voiceResult.id, meta });
 						toast.success(t("{name} added to Media", { name: voiceResult.name }));
 					}
 				}
@@ -706,7 +708,6 @@ export function VideoTranslator() {
 			}
 			pending.signal.throwIfAborted();
 			if (currentIntent.current !== intent || editor.project.getActiveOrNull()?.metadata.id !== projectId) return;
-			dubPending.current = null;
 			// The approved translation, voice and model belong to the clip this press started on.
 			patch(key, { source: "clip", voice });
 			applyDubText(key, { ...heard, text: words });
@@ -717,6 +718,8 @@ export function VideoTranslator() {
 				maxUsd: voiceCap,
 				expectedAccount: account,
 			});
+			pending.signal.throwIfAborted();
+			if (currentIntent.current !== intent) return;
 			const after = useStudioStore.getState();
 			if (run?.error) throw new Error(run.error);
 			if (!run?.done || after.draft(key).speech?.text !== words || editor.project.getActiveOrNull()?.metadata.id !== projectId) {
@@ -738,11 +741,13 @@ export function VideoTranslator() {
 			if (lipsyncOn && lip?.error) throw new Error(lip.error);
 		} catch (e) {
 			const err = e as Error;
-			if (err.name !== "AbortError") setError(err.message.split("\n\nDetails:")[0]);
+			if (err.name !== "AbortError" && !pending.signal.aborted && currentIntent.current === intent) setError(err.message.split("\n\nDetails:")[0]);
 		} finally {
-			if (dubPending.current === pending) dubPending.current = null;
-			setMediaDubStage(null);
-			setDubbing(false);
+			if (dubPending.current === pending) {
+				dubPending.current = null;
+				setMediaDubStage(null);
+				setDubbing(false);
+			}
 		}
 	};
 
@@ -774,8 +779,8 @@ export function VideoTranslator() {
 		const id = lipRun?.done ? lipRun.result?.assetId : undefined;
 		return id ? assets.find((a) => a.id === id) : undefined;
 	}, [assets, lipRun?.done, lipRun?.result?.assetId]);
-	const hasResults = Boolean(running || mediaDubStage || mediaTakes.length > 0 || timelineDoneAsset);
-	const resultsCount = mediaTakes.length + (timelineDoneAsset ? 1 : 0) + (running || mediaDubStage ? 1 : 0);
+	const hasResults = Boolean(mediaTakes.length > 0 || timelineDoneAsset);
+	const resultsCount = mediaTakes.length + (timelineDoneAsset ? 1 : 0);
 
 	const steps = [
 		{ id: 1, label: "1. Clip & language", done: step1Done, active: !step1Done },
@@ -1050,7 +1055,7 @@ export function VideoTranslator() {
 												<span className="text-foreground text-xs font-semibold">{t("Translation")}</span>
 												{target && (
 													<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--gz-ai)]">
-														{target.name}
+														{t(target.name)}
 													</span>
 												)}
 											</div>
@@ -1162,36 +1167,6 @@ export function VideoTranslator() {
 			}
 			results={
 				<div className="flex flex-col gap-2.5 p-3 empty:hidden" data-translator-results>
-					{running && (
-						<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] rounded-xl border p-2.5">
-							<RunProgress
-								run={running}
-								part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined}
-							/>
-						</div>
-					)}
-					{mediaDubStage && (
-						<div
-							className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-foreground"
-							data-translator-media-stage
-						>
-							<span className="flex min-w-0 items-center gap-2">
-								<Spinner className="size-3.5 shrink-0" />
-								<span className="min-w-0 flex-1 truncate">{mediaDubStage}</span>
-							</span>
-							<Button
-								size="sm"
-								variant="ghost"
-								className="h-7 shrink-0 px-2 text-xs"
-								onClick={() => {
-									dubPending.current?.abort();
-									cancelGenerate("voice");
-								}}
-							>
-								{t("Cancel")}
-							</Button>
-						</div>
-					)}
 					{timelineDoneAsset && (
 						<TranslatorMediaTake
 							made={timelineDoneAsset}
@@ -1208,7 +1183,7 @@ export function VideoTranslator() {
 									made={asset}
 									meta={meta}
 									onReveal={() => useAssetsPanelStore.getState().requestRevealMedia(asset.id)}
-									onRemove={() => setMediaTakes((prev) => prev.filter((item) => item.asset.id !== asset.id))}
+									onRemove={() => useTranslatorResults.getState().remove(projectId, asset.id)}
 								/>
 							))}
 						</GenList>
