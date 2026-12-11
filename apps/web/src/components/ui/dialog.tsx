@@ -9,21 +9,60 @@ import { cn } from "@/utils/ui";
 import { CLOSE_BUTTON_CLASS, DIALOG_INSET_PX, type DialogInset, gatherLooseIntoBody, usesAnatomy, withoutPadding } from "./dialog-anatomy";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
+const DialogReturnFocusContext = React.createContext<React.MutableRefObject<HTMLElement | null> | null>(null);
+
+function captureFocusTarget(): HTMLElement | null {
+	if (typeof document === "undefined") return null;
+	const active = document.activeElement;
+	if (!(active instanceof HTMLElement)) return null;
+	if (active === document.body || active === document.documentElement) return null;
+	return active;
+}
+
+/** True when a previously focused triggering element is still connected and eligible to receive focus on dialog close. */
+export function isRestorableFocusTarget(el: HTMLElement | null): el is HTMLElement {
+	if (!el || !el.isConnected) return false;
+	if (el === document.body || el === document.documentElement) return false;
+	if (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") return false;
+	if (el.hidden || el.closest("[inert], [aria-hidden='true']")) return false;
+	return true;
+}
+
 function Dialog({
 	open,
 	onOpenChange,
 	...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+	const returnFocusRef = React.useRef<HTMLElement | null>(null);
+	const prevOpenRef = React.useRef(false);
+	const isOpen = open ?? props.defaultOpen ?? false;
+	if (isOpen && !prevOpenRef.current) {
+		returnFocusRef.current = captureFocusTarget();
+	}
+	prevOpenRef.current = Boolean(isOpen);
+
 	const handleOpenChange = useOverlayOpenChange({
 		open,
 		onOpenChange,
 	});
+	const handleDialogOpenChange = React.useCallback(
+		(nextOpen: boolean) => {
+			if (nextOpen && !prevOpenRef.current) {
+				returnFocusRef.current = captureFocusTarget();
+			}
+			prevOpenRef.current = nextOpen;
+			handleOpenChange(nextOpen);
+		},
+		[handleOpenChange],
+	);
 	return (
-		<DialogPrimitive.Root
-			open={open}
-			onOpenChange={handleOpenChange}
-			{...props}
-		/>
+		<DialogReturnFocusContext.Provider value={returnFocusRef}>
+			<DialogPrimitive.Root
+				open={open}
+				onOpenChange={handleDialogOpenChange}
+				{...props}
+			/>
+		</DialogReturnFocusContext.Provider>
 	);
 }
 
@@ -61,10 +100,11 @@ const DialogContent = React.forwardRef<
 		inset?: DialogInset;
 		/** «custom»: the dialog draws its own whole layout (a sidebar, a search field edge to edge) and owns its insets. */
 		layout?: "anatomy" | "custom";
-		/** When true, allows Radix default focus restoration on close unless onCloseAutoFocus overrides it. */
+		/** Restores focus to the connected triggering element on close (default true) unless overridden by onCloseAutoFocus. */
 		restoreFocus?: boolean;
 	}
->(({ className, children, inset = "regular", layout = "anatomy", restoreFocus = false, style, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
+>(({ className, children, inset = "regular", layout = "anatomy", restoreFocus = true, style, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
+	const returnFocusRef = React.useContext(DialogReturnFocusContext);
 	const PARTS = [DialogHeader, DialogBody, DialogFooter];
 	const parts = layout === "anatomy" && usesAnatomy(children, PARTS);
 	// no parts and not custom: the content is one body — the inset on all four sides, whatever padding was passed
@@ -96,8 +136,19 @@ const DialogContent = React.forwardRef<
 					onCloseAutoFocus(e);
 					return;
 				}
+				const target = returnFocusRef?.current ?? null;
+				if (returnFocusRef) returnFocusRef.current = null;
 				if (!restoreFocus) {
 					e.preventDefault();
+					return;
+				}
+				if (typeof document !== "undefined" && document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) {
+					e.preventDefault();
+					return;
+				}
+				if (isRestorableFocusTarget(target)) {
+					e.preventDefault();
+					target.focus({ preventScroll: true });
 				}
 			}}
 			{...props}
