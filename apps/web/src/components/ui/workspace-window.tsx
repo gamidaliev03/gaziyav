@@ -44,6 +44,7 @@ import {
 	type WorkspaceRoom,
 } from "./workspace-window-store";
 import { editorRoomWidth } from "./chat-inset";
+import { isRestorableFocusTarget } from "./dialog";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
 
 /** The header's height; an icon button's box; the gap between two header items; the inset of the last button. */
@@ -282,7 +283,11 @@ export function WsHint({ label, shortcut, side = "bottom", children }: { label?:
 				data-ws-tooltip=""
 			>
 				<span className="whitespace-pre-line">{label}</span>
-				{shortcut && <kbd className="text-muted-foreground shrink-0 font-sans text-[11px]">{shortcut}</kbd>}
+				{shortcut && (
+					<kbd className="bg-foreground/[0.08] border-foreground/10 text-muted-foreground shrink-0 rounded border px-1 py-px font-sans text-[10.5px] leading-none tabular-nums">
+						{shortcut}
+					</kbd>
+				)}
 			</TooltipContent>
 		</Tooltip>
 	);
@@ -305,7 +310,7 @@ export const WsIconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
 					aria-label={label}
 					data-ws-icon=""
 					className={cn(
-						"text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
+						"text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center transition-[background-color,color] duration-100 ease-out outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
 						active && "bg-accent text-foreground",
 						className,
 					)}
@@ -328,7 +333,7 @@ export const WsTextButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
 				type="button"
 				data-ws-text=""
 				className={cn(
-					"text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-2.5 text-[12px] leading-none font-medium whitespace-nowrap outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
+					"text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-2.5 text-[12px] leading-none font-medium whitespace-nowrap transition-[background-color,color] duration-100 ease-out outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
 					active && "bg-accent text-foreground",
 					className,
 				)}
@@ -407,13 +412,31 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 		};
 	}, [host]);
 
+	// Capture the triggering element before mount commit so child autoFocus / effects cannot overwrite it.
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const capturedFocusRef = useRef(false);
+	if (!capturedFocusRef.current) {
+		capturedFocusRef.current = true;
+		if (typeof document !== "undefined") {
+			const activeEl = document.activeElement;
+			if (activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== document.documentElement) {
+				returnFocusRef.current = activeEl;
+			}
+		}
+	}
+
 	// opens with the keys inside it; on close the focus goes back where it was in the editor
 	useEffect(() => {
-		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		// (on a second display it waits for the person: focusing it would take the keyboard from the editor)
-		if (!host) rootRef.current?.focus({ preventScroll: true });
+		if (!host && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
 		return () => {
-			if (before?.isConnected) before.focus({ preventScroll: true });
+			const before = returnFocusRef.current;
+			if (!before || !isRestorableFocusTarget(before)) return;
+			const activeEl = document.activeElement;
+			const stillInsideOrBody = !activeEl || activeEl === document.body || activeEl === document.documentElement || rootRef.current?.contains(activeEl);
+			if (!stillInsideOrBody) return;
+			if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
+			before.focus({ preventScroll: true });
 		};
 	}, []);
 
@@ -554,11 +577,17 @@ function HeaderTools({ tools, max, onMax, onClose, t }: { tools: WorkspaceTool[]
 	const lang = useLang((s) => s.lang);
 	const ids = tools.map((tool) => tool.id).join("|");
 	const [shown, setShown] = useState(tools.length);
+	const [moreOpen, setMoreOpen] = useState(false);
 	const measureKey = `${lang}|${ids}`;
 	const lastKey = useRef("");
 	// whether the «⋯» is drawn now (it takes its box from the toolbar row's width)
 	const moreDrawn = useRef(false);
 	moreDrawn.current = shown < tools.length;
+
+	// Maximise/restore or unfolding closes the folded «⋯» menu so nested popovers never stay orphaned.
+	useEffect(() => {
+		setMoreOpen(false);
+	}, [max, shown]);
 
 	const fit = useCallback(() => {
 		const el = row.current;
@@ -607,7 +636,7 @@ function HeaderTools({ tools, max, onMax, onClose, t }: { tools: WorkspaceTool[]
 			</div>
 			<div className="flex shrink-0 items-center" style={{ gap: WS_GAP }} data-ws-controls="">
 				{folded.length > 0 && (
-					<DropdownMenu>
+					<DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
 						<DropdownMenuTrigger asChild>
 							<WsIconButton icon={MoreHorizontalIcon} label={t("More")} data-workspace-more="" data-ws-folded={folded.map((f) => f.id).join(" ")} />
 						</DropdownMenuTrigger>

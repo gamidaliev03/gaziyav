@@ -701,6 +701,15 @@ html.studio-desktop .select-text {
   100% { opacity: 1; }
 }
 
+/* Closing surfaces immediately stop intercepting pointer events so rapid open-close never blocks the next tool.
+   !important overrides Radix DismissableLayer's inline style="pointer-events: auto" during exit animations. */
+[data-gz-scrim][data-state="closed"],
+[data-gz-surface="dialog"][data-state="closed"],
+[data-gz-surface="popover"][data-state="closed"],
+[data-gz-surface="tooltip"][data-state="closed"] {
+  pointer-events: none !important;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-gz-motion="reduced"]) [data-gz-scrim]:not([data-state]),
   html:not([data-gz-motion="reduced"]) [data-gz-scrim][data-state="open"] {
@@ -908,7 +917,7 @@ html[data-gz-motion="reduced"] button:active {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .gaziyav-progress-wait {
+  html:not([data-gz-motion="reduced"]) .gaziyav-progress-wait {
     animation: gaziyav-progress-wait 1.8s ease-in-out infinite;
   }
 }

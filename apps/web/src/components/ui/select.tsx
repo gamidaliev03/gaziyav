@@ -11,21 +11,67 @@ import { useChatInset, withChatPadding } from "./chat-inset";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
+function listOpenModals(): HTMLElement[] {
+	if (typeof document === "undefined") return [];
+	return [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')];
+}
+
+interface SelectFocusContextValue {
+	modalsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+	resetInteractionRef: React.MutableRefObject<(() => void) | null>;
+}
+
+const SelectFocusContext = React.createContext<SelectFocusContextValue | null>(null);
+
 function Select({
 	open,
 	onOpenChange,
 	...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+	const modalsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
+	const resetInteractionRef = React.useRef<(() => void) | null>(null);
+	const prevOpenRef = React.useRef(false);
+	const didInitRef = React.useRef(false);
+	const isControlled = open !== undefined;
+	const isOpen = isControlled ? open : props.defaultOpen ?? false;
+	if ((isControlled || !didInitRef.current) && isOpen && !prevOpenRef.current) {
+		modalsAtOpenRef.current = new Set(listOpenModals());
+		resetInteractionRef.current?.();
+	}
+	if (isControlled || !didInitRef.current) {
+		prevOpenRef.current = Boolean(isOpen);
+		didInitRef.current = true;
+	}
+
 	const handleOpenChange = useOverlayOpenChange({
 		open,
 		onOpenChange,
 	});
+	const handleSelectOpenChange = React.useCallback(
+		(nextOpen: boolean) => {
+			if (nextOpen && !prevOpenRef.current) {
+				modalsAtOpenRef.current = new Set(listOpenModals());
+				resetInteractionRef.current?.();
+			}
+			prevOpenRef.current = nextOpen;
+			handleOpenChange(nextOpen);
+		},
+		[handleOpenChange],
+	);
+	const focusCtx = React.useMemo(
+		() => ({ modalsAtOpenRef, resetInteractionRef }),
+		[],
+	);
 	return (
-		<SelectPrimitive.Root
-			open={open}
-			onOpenChange={handleOpenChange}
-			{...props}
-		/>
+		<SelectFocusContext.Provider value={focusCtx}>
+			<SelectPrimitive.Root
+				open={open}
+				onOpenChange={handleSelectOpenChange}
+				{...props}
+			/>
+		</SelectFocusContext.Provider>
 	);
 }
 
@@ -39,13 +85,13 @@ const SelectGroup = SelectPrimitive.Group;
 const SelectValue = SelectPrimitive.Value;
 
 const selectItemVariants = cva(
-	"relative flex cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 py-1 text-sm text-foreground/85 outline-hidden data-[highlighted]:bg-popover-hover data-disabled:pointer-events-none data-disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
+	"relative flex cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 py-1.5 text-sm text-foreground/90 outline-hidden transition-[background-color,color] duration-100 ease-out data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
 	{
 		variants: {
 			variant: {
 				default: "",
 				destructive:
-					"text-destructive data-[highlighted]:bg-destructive/5 data-[highlighted]:text-destructive",
+					"text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
 			},
 		},
 		defaultVariants: {
@@ -55,7 +101,7 @@ const selectItemVariants = cva(
 );
 
 const selectTriggerVariants = cva(
-	"border-border ring-offset-background placeholder:text-muted-foreground flex h-7 w-auto cursor-pointer items-center justify-between gap-1 rounded-md border px-2.5 text-sm whitespace-nowrap transition-none focus:border-primary focus:ring-0 focus:ring-primary/10 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+	"border-border ring-offset-background placeholder:text-muted-foreground flex h-7 w-auto cursor-pointer items-center justify-between gap-1 rounded-md border px-2.5 text-sm whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-100 ease-out focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
 	{
 		variants: {
 			variant: {
@@ -139,45 +185,123 @@ SelectScrollDownButton.displayName =
 const SelectContent = React.forwardRef<
 	React.ElementRef<typeof SelectPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", collisionPadding, ...props }, ref) => {
-	const chat = useChatInset();
-	return (
-	<SelectPortalHere>
-		<SelectPrimitive.Content
-			ref={ref}
-			data-gz-surface="popover"
-			collisionPadding={withChatPadding(collisionPadding, chat)}
-			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
-			sticky={chat ? "always" : undefined}
-			className={cn(
-				"bg-popover text-popover-foreground z-[300] max-h-(--radix-select-content-available-height) min-w-32 overflow-hidden rounded-md border p-1 shadow-lg",
-				className,
-			)}
-			position={position}
-			onCloseAutoFocus={(e) => {
-				e.preventDefault();
-				e.stopPropagation();
-			}}
-			{...props}
-		>
-			{/* A list under its field (popper) scrolls by wheel, trackpad and keys with a thin scrollbar of its own. Radix's
-			    scroll arrows are left out there: the up arrow appears as soon as the list leaves the top and, on appearing,
-			    scrolls the focused row (the picked one) back into view and pushes every row down by its height — the card
-			    under the pointer was no longer the one clicked (v63j: «MiniMax · Vietnamese» after scrolling, kept «Viral narrator»). */}
-			{position !== "popper" && <SelectScrollUpButton />}
-			<SelectPrimitive.Viewport
-				className={cn(
-					position === "popper" &&
-						"h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) [scrollbar-width:thin]!",
-				)}
-			>
-				{children}
-			</SelectPrimitive.Viewport>
-			{position !== "popper" && <SelectScrollDownButton />}
-		</SelectPrimitive.Content>
-	</SelectPortalHere>
-	);
-});
+>(
+	(
+		{
+			className,
+			children,
+			position = "popper",
+			collisionPadding = 8,
+			onCloseAutoFocus,
+			onEscapeKeyDown,
+			onKeyDown,
+			onPointerDown,
+			onPointerDownOutside,
+			onPointerUp,
+			...props
+		},
+		ref,
+	) => {
+		const chat = useChatInset();
+		const focusCtx = React.useContext(SelectFocusContext);
+		const closedByEscapeRef = React.useRef(false);
+		const closedByPointerRef = React.useRef(false);
+		React.useEffect(() => {
+			if (!focusCtx) return;
+			const reset = () => {
+				closedByEscapeRef.current = false;
+				closedByPointerRef.current = false;
+			};
+			focusCtx.resetInteractionRef.current = reset;
+			return () => {
+				if (focusCtx.resetInteractionRef.current === reset) {
+					focusCtx.resetInteractionRef.current = null;
+				}
+			};
+		}, [focusCtx]);
+		return (
+			<SelectPortalHere>
+				<SelectPrimitive.Content
+					ref={ref}
+					data-gz-surface="popover"
+					collisionPadding={withChatPadding(collisionPadding, chat)}
+					// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+					sticky={chat ? "always" : undefined}
+					className={cn(
+						"bg-popover text-popover-foreground z-[300] max-h-(--radix-select-content-available-height) min-w-32 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-hidden rounded-md border p-1 shadow-lg",
+						className,
+					)}
+					position={position}
+					onPointerDown={(e) => {
+						closedByPointerRef.current = true;
+						closedByEscapeRef.current = false;
+						onPointerDown?.(e);
+					}}
+					onPointerUp={(e) => {
+						if (!e.defaultPrevented && (e.pointerType === "mouse" || e.pointerType === "touch" || e.pointerType === "pen")) {
+							closedByPointerRef.current = true;
+							closedByEscapeRef.current = false;
+						}
+						onPointerUp?.(e);
+					}}
+					onPointerDownOutside={(e) => {
+						closedByPointerRef.current = true;
+						closedByEscapeRef.current = false;
+						onPointerDownOutside?.(e);
+					}}
+					onKeyDown={(e) => {
+						if (!MODIFIER_KEYS.has(e.key)) {
+							closedByPointerRef.current = false;
+						}
+						onKeyDown?.(e);
+					}}
+					onEscapeKeyDown={(e) => {
+						closedByEscapeRef.current = true;
+						closedByPointerRef.current = false;
+						e.stopPropagation();
+						onEscapeKeyDown?.(e);
+					}}
+					onCloseAutoFocus={(e) => {
+						e.stopPropagation();
+						if (onCloseAutoFocus) {
+							closedByEscapeRef.current = false;
+							closedByPointerRef.current = false;
+							onCloseAutoFocus(e);
+							return;
+						}
+						const byEscape = closedByEscapeRef.current;
+						const byPointer = closedByPointerRef.current;
+						closedByEscapeRef.current = false;
+						closedByPointerRef.current = false;
+						const openedNewModal = listOpenModals().some((el) => !focusCtx?.modalsAtOpenRef.current.has(el));
+						if (openedNewModal) {
+							e.preventDefault();
+							return;
+						}
+						if (byEscape || !byPointer) return;
+						e.preventDefault();
+					}}
+					{...props}
+				>
+					{/* A list under its field (popper) scrolls by wheel, trackpad and keys with a thin scrollbar of its own. Radix's
+					    scroll arrows are left out there: the up arrow appears as soon as the list leaves the top and, on appearing,
+					    scrolls the focused row (the picked one) back into view and pushes every row down by its height — the card
+					    under the pointer was no longer the one clicked (v63j: «MiniMax · Vietnamese» after scrolling, kept «Viral narrator»). */}
+					{position !== "popper" && <SelectScrollUpButton />}
+					<SelectPrimitive.Viewport
+						className={cn(
+							position === "popper" &&
+								"h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) [scrollbar-width:thin]!",
+						)}
+					>
+						{children}
+					</SelectPrimitive.Viewport>
+					{position !== "popper" && <SelectScrollDownButton />}
+				</SelectPrimitive.Content>
+			</SelectPortalHere>
+		);
+	},
+);
 SelectContent.displayName = SelectPrimitive.Content.displayName;
 
 const SelectLabel = React.forwardRef<
@@ -211,7 +335,7 @@ const SelectItem = React.forwardRef<
 		className={cn(selectItemVariants({ variant }), "pl-6 pr-2", className)}
 		{...props}
 	>
-		<span className="absolute left-1.5 flex size-3.5 items-center justify-center">
+		<span className="text-primary absolute left-1.5 flex size-3.5 items-center justify-center">
 			<SelectPrimitive.ItemIndicator>
 				<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
 			</SelectPrimitive.ItemIndicator>

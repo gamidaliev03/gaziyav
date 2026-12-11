@@ -39,7 +39,7 @@ const PopoverClose = PopoverPrimitive.Close;
 const PopoverContent = React.forwardRef<
 	React.ElementRef<typeof PopoverPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ className, align = "center", sideOffset = 4, collisionPadding, ...props }, ref) => {
+>(({ className, align = "center", sideOffset = 4, collisionPadding = 8, onEscapeKeyDown, ...props }, ref) => {
 	const chat = useChatInset();
 	return (
 	<PopoverPortalHere>
@@ -51,8 +51,12 @@ const PopoverContent = React.forwardRef<
 			collisionPadding={withChatPadding(collisionPadding, chat)}
 			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
 			sticky={chat ? "always" : undefined}
+			onEscapeKeyDown={(e) => {
+				e.stopPropagation();
+				onEscapeKeyDown?.(e);
+			}}
 			className={cn(
-				"bg-popover text-popover-foreground z-[300] max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto rounded-md border p-4 shadow-[0_0_10px_rgba(0,0,0,0.15)] outline-hidden",
+				"bg-popover text-popover-foreground z-[300] max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-y-auto rounded-md border p-4 shadow-[var(--gz-shadow-float,0_10px_28px_-10px_rgba(0,0,0,0.35))] outline-hidden",
 				className,
 			)}
 			{...props}

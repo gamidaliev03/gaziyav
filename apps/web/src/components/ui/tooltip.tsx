@@ -102,7 +102,11 @@ function Hint({
 			<TooltipTrigger asChild>{children}</TooltipTrigger>
 			<TooltipContent side={side} className="flex max-w-72 items-baseline gap-2 px-2 py-1 text-xs leading-snug">
 				<span className="whitespace-pre-line">{label}</span>
-				{shortcut && <kbd className="text-muted-foreground shrink-0 font-sans text-[11px]">{shortcut}</kbd>}
+				{shortcut && (
+					<kbd className="bg-foreground/[0.08] border-foreground/10 text-muted-foreground shrink-0 rounded border px-1 py-px font-sans text-[10.5px] leading-none tabular-nums">
+						{shortcut}
+					</kbd>
+				)}
 			</TooltipContent>
 		</Tooltip>
 	);

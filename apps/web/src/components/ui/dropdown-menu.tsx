@@ -10,21 +10,67 @@ import { cn } from "@/utils/ui";
 import { useChatInset, withChatPadding } from "./chat-inset";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
+function listOpenModals(): HTMLElement[] {
+	if (typeof document === "undefined") return [];
+	return [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')];
+}
+
+interface DropdownMenuFocusContextValue {
+	modalsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+	resetInteractionRef: React.MutableRefObject<(() => void) | null>;
+}
+
+const DropdownMenuFocusContext = React.createContext<DropdownMenuFocusContextValue | null>(null);
+
 function DropdownMenu({
 	open,
 	onOpenChange,
 	...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+	const modalsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
+	const resetInteractionRef = React.useRef<(() => void) | null>(null);
+	const prevOpenRef = React.useRef(false);
+	const didInitRef = React.useRef(false);
+	const isControlled = open !== undefined;
+	const isOpen = isControlled ? open : props.defaultOpen ?? false;
+	if ((isControlled || !didInitRef.current) && isOpen && !prevOpenRef.current) {
+		modalsAtOpenRef.current = new Set(listOpenModals());
+		resetInteractionRef.current?.();
+	}
+	if (isControlled || !didInitRef.current) {
+		prevOpenRef.current = Boolean(isOpen);
+		didInitRef.current = true;
+	}
+
 	const handleOpenChange = useOverlayOpenChange({
 		open,
 		onOpenChange,
 	});
+	const handleMenuOpenChange = React.useCallback(
+		(nextOpen: boolean) => {
+			if (nextOpen && !prevOpenRef.current) {
+				modalsAtOpenRef.current = new Set(listOpenModals());
+				resetInteractionRef.current?.();
+			}
+			prevOpenRef.current = nextOpen;
+			handleOpenChange(nextOpen);
+		},
+		[handleOpenChange],
+	);
+	const focusCtx = React.useMemo(
+		() => ({ modalsAtOpenRef, resetInteractionRef }),
+		[],
+	);
 	return (
-		<DropdownMenuPrimitive.Root
-			open={open}
-			onOpenChange={handleOpenChange}
-			{...props}
-		/>
+		<DropdownMenuFocusContext.Provider value={focusCtx}>
+			<DropdownMenuPrimitive.Root
+				open={open}
+				onOpenChange={handleMenuOpenChange}
+				{...props}
+			/>
+		</DropdownMenuFocusContext.Provider>
 	);
 }
 
@@ -44,13 +90,13 @@ const DropdownMenuSub = DropdownMenuPrimitive.Sub;
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 
 const dropdownMenuItemVariants = cva(
-	"relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm text-foreground/85 outline-hidden data-[highlighted]:bg-popover-hover data-disabled:cursor-default data-disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
+	"relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm text-foreground/90 outline-hidden transition-[background-color,color] duration-100 ease-out data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-disabled:cursor-default data-disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
 	{
 		variants: {
 			variant: {
 				default: "",
 				destructive:
-					"text-destructive data-[highlighted]:bg-destructive/5 data-[highlighted]:text-destructive",
+					"text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
 			},
 		},
 		defaultVariants: {
@@ -86,14 +132,18 @@ DropdownMenuSubTrigger.displayName =
 const DropdownMenuSubContent = React.forwardRef<
 	React.ElementRef<typeof DropdownMenuPrimitive.SubContent>,
 	React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => (
+>(({ className, onEscapeKeyDown, ...props }, ref) => (
 	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
 	<DropdownMenuPortalHere>
 		<DropdownMenuPrimitive.SubContent
 			ref={ref}
 			data-gz-surface="popover"
+			onEscapeKeyDown={(e) => {
+				e.stopPropagation();
+				onEscapeKeyDown?.(e);
+			}}
 			className={cn(
-				"group/menu bg-popover text-popover-foreground z-[300] min-w-32 overflow-hidden rounded-md border p-1 shadow-lg",
+				"group/menu bg-popover text-popover-foreground z-[300] max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
 				className,
 			)}
 			{...props}
@@ -106,30 +156,108 @@ DropdownMenuSubContent.displayName =
 const DropdownMenuContent = React.forwardRef<
 	React.ElementRef<typeof DropdownMenuPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
->(({ className, sideOffset = 4, collisionPadding, ...props }, ref) => {
-	const chat = useChatInset();
-	return (
-	<DropdownMenuPortalHere>
-		<DropdownMenuPrimitive.Content
-			ref={ref}
-			data-gz-surface="popover"
-			sideOffset={sideOffset}
-			collisionPadding={withChatPadding(collisionPadding, chat)}
-			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
-			sticky={chat ? "always" : undefined}
-			onCloseAutoFocus={(e) => {
-				e.stopPropagation();
-				e.preventDefault();
-			}}
-			className={cn(
-				"group/menu bg-popover text-popover-foreground z-[300] min-w-32 overflow-hidden rounded-md border p-1 shadow-lg",
-				className,
-			)}
-			{...props}
-		/>
-	</DropdownMenuPortalHere>
-	);
-});
+>(
+	(
+		{
+			className,
+			sideOffset = 4,
+			collisionPadding = 8,
+			onCloseAutoFocus,
+			onEscapeKeyDown,
+			onKeyDown,
+			onPointerDown,
+			onPointerDownOutside,
+			onPointerUp,
+			...props
+		},
+		ref,
+	) => {
+		const chat = useChatInset();
+		const focusCtx = React.useContext(DropdownMenuFocusContext);
+		const closedByEscapeRef = React.useRef(false);
+		const closedByPointerRef = React.useRef(false);
+		React.useEffect(() => {
+			if (!focusCtx) return;
+			const reset = () => {
+				closedByEscapeRef.current = false;
+				closedByPointerRef.current = false;
+			};
+			focusCtx.resetInteractionRef.current = reset;
+			return () => {
+				if (focusCtx.resetInteractionRef.current === reset) {
+					focusCtx.resetInteractionRef.current = null;
+				}
+			};
+		}, [focusCtx]);
+		return (
+			<DropdownMenuPortalHere>
+				<DropdownMenuPrimitive.Content
+					ref={ref}
+					data-gz-surface="popover"
+					sideOffset={sideOffset}
+					collisionPadding={withChatPadding(collisionPadding, chat)}
+					// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+					sticky={chat ? "always" : undefined}
+					onPointerDown={(e) => {
+						closedByPointerRef.current = true;
+						closedByEscapeRef.current = false;
+						onPointerDown?.(e);
+					}}
+					onPointerUp={(e) => {
+						if (!e.defaultPrevented && (e.pointerType === "mouse" || e.pointerType === "touch" || e.pointerType === "pen")) {
+							closedByPointerRef.current = true;
+							closedByEscapeRef.current = false;
+						}
+						onPointerUp?.(e);
+					}}
+					onPointerDownOutside={(e) => {
+						closedByPointerRef.current = true;
+						closedByEscapeRef.current = false;
+						onPointerDownOutside?.(e);
+					}}
+					onKeyDown={(e) => {
+						if (!MODIFIER_KEYS.has(e.key)) {
+							closedByPointerRef.current = false;
+						}
+						onKeyDown?.(e);
+					}}
+					onEscapeKeyDown={(e) => {
+						closedByEscapeRef.current = true;
+						closedByPointerRef.current = false;
+						e.stopPropagation();
+						onEscapeKeyDown?.(e);
+					}}
+					onCloseAutoFocus={(e) => {
+						e.stopPropagation();
+						if (onCloseAutoFocus) {
+							closedByEscapeRef.current = false;
+							closedByPointerRef.current = false;
+							onCloseAutoFocus(e);
+							return;
+						}
+						const byEscape = closedByEscapeRef.current;
+						const byPointer = closedByPointerRef.current;
+						closedByEscapeRef.current = false;
+						closedByPointerRef.current = false;
+						// Escape and keyboard item activation return focus cleanly to the trigger unless a new dialog opened.
+						const openedNewModal = listOpenModals().some((el) => !focusCtx?.modalsAtOpenRef.current.has(el));
+						if (openedNewModal) {
+							e.preventDefault();
+							return;
+						}
+						if (byEscape || !byPointer) return;
+						e.preventDefault();
+					}}
+					className={cn(
+						"group/menu bg-popover text-popover-foreground z-[300] max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
+						className,
+					)}
+					{...props}
+				/>
+			</DropdownMenuPortalHere>
+		);
+	},
+);
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
 const DropdownMenuItem = React.forwardRef<
@@ -213,7 +341,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
 		{...props}
 	>
 		{children}
-		<span className="absolute right-2 flex size-3.5 items-center justify-center">
+		<span className="text-primary absolute right-2 flex size-3.5 items-center justify-center">
 			<DropdownMenuPrimitive.ItemIndicator>
 				<HugeiconsIcon icon={Tick02Icon} className="size-4" />
 			</DropdownMenuPrimitive.ItemIndicator>
@@ -239,7 +367,7 @@ const DropdownMenuRadioItem = React.forwardRef<
 		)}
 		{...props}
 	>
-		<span className="absolute left-2 flex size-3.5 items-center justify-center">
+		<span className="text-primary absolute left-2 flex size-3.5 items-center justify-center">
 			<DropdownMenuPrimitive.ItemIndicator>
 				<HugeiconsIcon icon={CircleIcon} className="size-2 fill-current" />
 			</DropdownMenuPrimitive.ItemIndicator>
@@ -285,7 +413,7 @@ const DropdownMenuShortcut = ({
 }: React.HTMLAttributes<HTMLSpanElement>) => {
 	return (
 		<span
-			className={cn("ml-auto text-xs tracking-widest opacity-60", className)}
+			className={cn("text-muted-foreground ml-auto pl-4 text-xs tracking-widest tabular-nums", className)}
 			{...props}
 		/>
 	);
