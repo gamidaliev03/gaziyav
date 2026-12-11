@@ -1,0 +1,11 @@
+{
+  "before": {
+    "source": "8b2a1414e509fb7f45c34a989df6097576f0f4ce",
+    "returnCode": 1
+  },
+  "after": {
+    "returnCode": 0,
+    "source": "ffc062961a3892d5cb043d1d55097c81e2a855bc"
+  },
+  "harness": "4a253743cd0c4dfbaeb72fc5675d3399cdf7a482"
+}

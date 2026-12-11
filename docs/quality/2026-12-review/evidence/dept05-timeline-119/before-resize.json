@@ -1,0 +1,39 @@
+{
+  "keyboardZoom": 1,
+  "resized": [
+    {
+      "name": null,
+      "visible": true,
+      "zoom": 1
+    },
+    {
+      "name": null,
+      "visible": true,
+      "zoom": 1
+    },
+    {
+      "name": null,
+      "visible": true,
+      "zoom": 1
+    }
+  ],
+  "more": {
+    "hittable": true,
+    "inside": true,
+    "zoom": 1
+  },
+  "menu": {
+    "height": 142.5,
+    "top": 90,
+    "bottom": 232.5,
+    "left": 224,
+    "right": 480,
+    "scrollHeight": 513,
+    "clientHeight": 141
+  },
+  "closed": {
+    "open": false,
+    "focus": "More"
+  },
+  "errors": []
+}

@@ -1,0 +1,39 @@
+{
+  "keyboardZoom": 1.0471285480508998,
+  "resized": [
+    {
+      "name": "Zoom",
+      "visible": true,
+      "zoom": 1.0471285480508998
+    },
+    {
+      "name": "Zoom",
+      "visible": true,
+      "zoom": 1.0471285480508998
+    },
+    {
+      "name": "Zoom",
+      "visible": true,
+      "zoom": 1.0471285480508998
+    }
+  ],
+  "more": {
+    "hittable": true,
+    "inside": true,
+    "zoom": 1.0471285480508998
+  },
+  "menu": {
+    "height": 142.5,
+    "top": 90,
+    "bottom": 232.5,
+    "left": 224,
+    "right": 480,
+    "scrollHeight": 513,
+    "clientHeight": 141
+  },
+  "closed": {
+    "open": false,
+    "focus": "More"
+  },
+  "errors": []
+}

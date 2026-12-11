@@ -1,0 +1,98 @@
+{
+  "zoomIn": {
+    "hittable": true,
+    "inside": true,
+    "zoom": 1.7
+  },
+  "zoomOut": {
+    "hittable": true,
+    "inside": true,
+    "zoom": 1
+  },
+  "zoomFit": {
+    "hittable": true,
+    "inside": true,
+    "zoom": 1
+  },
+  "tabbed": [
+    {
+      "name": "Select tool",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Undo",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Split",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Delete",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "More",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Keyframe curve",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Stop recording",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Main track magnet",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Auto snapping",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Linkage",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Mixer",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Zoom to fit",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Zoom out",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Zoom",
+      "inside": true,
+      "scrollLeft": 0
+    },
+    {
+      "name": "Zoom in",
+      "inside": true,
+      "scrollLeft": 0
+    }
+  ],
+  "errors": [],
+  "actions": [
+    "timeline-zoom-fit"
+  ]
+}

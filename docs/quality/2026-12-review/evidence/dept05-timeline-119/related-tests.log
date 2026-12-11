@@ -1,0 +1,35 @@
+bun test v1.2.18 (0d4089ea)
+
+src/timeline/__tests__/d3-editing-surfaces.test.ts:
+(pass) D3-1: Zero-overhead precision contract on Timeline tracks & Preview stage > zero transitions, blurs, shadows, boxShadow, ring shadows, or gradients inside [data-timeline-tracks-scroll] components [1.45ms]
+(pass) D3-1: Zero-overhead precision contract on Timeline tracks & Preview stage > [data-preview-frame] and [data-source-media] stay strictly opaque matte with zero blur/transition/shadow over video, preserving 1.0.114 fixes [0.38ms]
+(pass) D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on Timeline clips & Media tiles > TimelineElement and LiteClip render distinct structural cues for Selected vs Hover vs Keyboard Focus with zero transitions/shadows [14.79ms]
+(pass) D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on Timeline clips & Media tiles > Media tiles and calm empty state distinguish Hover, Selected (fill + border + checkmark), and Keyboard Focus using D1 tokens [1.74ms]
+(pass) D3-3: Exact timeline coordinates (drop/split/trim/Undo-Redo) unaffected by UI styling > DropGhost and MoveLanding render exact snapping pixel coordinates with zero transitions or box-shadows [0.40ms]
+(pass) D3-3: Exact timeline coordinates (drop/split/trim/Undo-Redo) unaffected by UI styling > Real EditorCore split, trim, move, and Undo/Redo keep exact ticks, zero extra history entries, and zero playhead drift [3.66ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > PreviewToolbar renders instant play/pause state swap, tabular-nums timecodes, and active Zoom/Fit/Aspect indicators [11.43ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > MaterialsLayout adapts cleanly to narrow panels without clipping Russian labels, and AI Hub uses calm D1 --gz-ai surfaces [3.32ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > Inspector TabStrip, DetailsView, TimelineTick, and TimelineToolbar expose primary accent cues, tabular-nums, and reduced-motion parity [110.94ms]
+(pass) D3-5: Chromium QA regression guards (outline-solid, borderless toolbar, Tailwind v4 reduced-motion, InspectorGroup unmount & single tile ring) > source invariants prevent Tailwind v4 outline-none trap, motion-reduce:transform-none no-op, and double-rimmed media selection [1.03ms]
+(pass) D3-5: Chromium QA regression guards (outline-solid, borderless toolbar, Tailwind v4 reduced-motion, InspectorGroup unmount & single tile ring) > live headless Chromium verifies playhead focus ring, quiet minimal toolbar buttons, reduced-motion zero-shift, InspectorGroup display:none unmount, and single-rim selected media tile [1882.67ms]
+
+src/timeline/__tests__/zoom-utils.test.ts:
+(pass) timeline zoom maths > an unmeasured container (0 px) still gives a positive minimum and a finite slider [0.08ms]
+(pass) timeline zoom maths > slider ↔ zoom round-trips and the ends are exact [0.29ms]
+(pass) timeline zoom maths > a minimum zoom equal to the maximum does not divide by zero [0.10ms]
+(pass) timeline zoom maths > padding stays finite for a broken width or a zoom below the minimum [0.05ms]
+
+src/timeline/__tests__/zoom-ramp.test.ts:
+(pass) zoom ramp > the level the timeline opens at moves nothing
+(pass) zoom ramp > a step is «moving» for its own draw and until the zoom has stood still; then one frame at a time until nothing waits [0.61ms]
+(pass) zoom ramp > a step in the middle of the ramp stops it: no frame is left to run, and the wait starts again [0.34ms]
+(pass) zoom ramp > a track that is gone no longer holds the ramp open [0.07ms]
+
+src/timeline/__tests__/zoom-render-window.test.ts:
+(pass) zoom render window > a wheel step projects the scroll it lands on, and applyZoomLayout lands there [0.71ms]
+(pass) zoom render window > the window covers the screen with half a screen on each side [0.05ms]
+
+ 21 pass
+ 0 fail
+ 265 expect() calls
+Ran 21 tests across 4 files. [3.18s]

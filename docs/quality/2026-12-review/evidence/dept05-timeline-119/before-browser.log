@@ -1,0 +1,60 @@
+bun test v1.2.18 (0d4089ea)
+
+src/timeline/__tests__/toolbar-responsive-119.test.ts:
+110 | 				expect({
+111 | 					width: row.width,
+112 | 					clipped: row.controls
+113 | 						.filter((c) => c.visible && !c.inside)
+114 | 						.map((c) => c.name),
+115 | 				}).toEqual({ width: row.width, clipped: [] });
+             ^
+error: expect(received).toEqual(expected)
+
+  {
++   clipped: [
++     "Zoom to fit",
++     "Zoom out",
++     "Zoom in"
++   ],
+-   clipped: [],
+    width: 480,
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/timeline-next/apps/web/src/timeline/__tests__/toolbar-responsive-119.test.ts:115:8)
+(fail) 119 timeline toolbar access > keeps all editing and zoom controls within narrow panels, including recording and keyframe controls [2079.24ms]
+182 | 					};
+183 | 				},
+184 | 			);
+185 | 			saveJson("input", result);
+186 | 			expect(result.errors).toEqual([]);
+187 | 			expect(result.zoomIn.hittable).toBe(true);
+                                        ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: false
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/timeline-next/apps/web/src/timeline/__tests__/toolbar-responsive-119.test.ts:187:35)
+(fail) 119 timeline toolbar access > supports real pointer zoom and Tab navigation without hidden horizontal scrolling [1344.07ms]
+278 | 					};
+279 | 				},
+280 | 			);
+281 | 			saveJson("resize", result);
+282 | 			expect(result.errors).toEqual([]);
+283 | 			expect(result.keyboardZoom).toBeGreaterThan(1);
+                                     ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 1
+Received: 1
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/timeline-next/apps/web/src/timeline/__tests__/toolbar-responsive-119.test.ts:283:32)
+(fail) 119 timeline toolbar access > retains keyboard zoom and focus through width changes and keeps More usable in a short window [1275.48ms]
+
+ 0 pass
+ 3 fail
+ 15 expect() calls
+Ran 3 tests across 1 file. [4.76s]

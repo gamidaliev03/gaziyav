@@ -1,0 +1,11 @@
+bun test v1.2.18 (0d4089ea)
+
+src/timeline/__tests__/toolbar-responsive-119.test.ts:
+(pass) 119 timeline toolbar access > keeps all editing and zoom controls within narrow panels, including recording and keyframe controls [1841.38ms]
+(pass) 119 timeline toolbar access > supports real pointer zoom and Tab navigation without hidden horizontal scrolling [1403.39ms]
+(pass) 119 timeline toolbar access > retains keyboard zoom and focus through width changes and keeps More usable in a short window [1282.48ms]
+
+ 3 pass
+ 0 fail
+ 82 expect() calls
+Ran 3 tests across 1 file. [4.59s]
