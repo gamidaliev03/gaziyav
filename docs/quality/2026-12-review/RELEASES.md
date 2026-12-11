@@ -1,6 +1,38 @@
 # Выпуски и установленное приложение
 
-## 1.0.111 — установлен и записан на GitHub (единая студийная экосистема, 60fps микроанимации и усиление безопасности)
+## 1.0.113 — установлен и записан на GitHub (геометрия углов карточек Холста нод)
+
+- **Source HEAD (сборка и тег):** `0686c52be3e863503b691298a8a0a06ec86b4acc`
+- **Tag:** `v1.0.113` (аннотированный тег на `0686c52be3e863503b691298a8a0a06ec86b4acc`; публикация исходников, без загрузки DMG и без web deployment)
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, 09:09 Asia/Saigon (`2026-12-11T02:09:51Z`)
+- **Backup предыдущей 1.0.112:** `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.112-20261211T020904Z.app`
+- **Next BUILD_ID:** `66v7nwjqCswpZuMyIaQo_`
+- **Binary SHA-256 (`Contents/MacOS/Gaziyav`):** `3015342cbb4bae6e8c41bf697708e6c8fc6b320179ebd4057d304d473c08c500`
+- **Bundled WASM SHA-256 (`opencut_wasm_bg.wasm`, SSR + static):** `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`
+- **Что исправлено и проверено:** `apps/web/src/nodes/components/node-card.tsx` — верхняя цветная полоска и мягкий tint заголовка объединены в единый `overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]` слой внутри 42px заголовка (`chromeRadius=19px`, `cardRadius=20px`); тесты `src/nodes/` 135/135 PASS, `tsc` 0, `i18n` 0, 2× live close-up скриншот проверен глазами, `codesign --strict` PASS, post-install `smoke.mjs` **7/7 PASS** (`user_data_touched: false`).
+
+## 1.0.112 — предыдущий установленный выпуск (сохранён в backup)
+
+- **Source HEAD (сборка и тег):** `6484b164d8eaf04d2f38e2dafacc4b732b502da6`
+- **Development-ветка:** `dev/polish-112-review` (объединена `--ff-only` в `dev/polish-107-review`)
+- **Tag:** `v1.0.112` (аннотированный тег на `6484b164d8eaf04d2f38e2dafacc4b732b502da6`; публикация исходников, без загрузки DMG и без web deployment)
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, 08:52 Asia/Saigon (`2026-12-11T01:52:18Z`)
+- **Backup предыдущей 1.0.111:** `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`
+- **Next BUILD_ID:** `huqjL1QfqjOJ8pTR6AODJ`
+- **Binary SHA-256 (`Contents/MacOS/Gaziyav`):** `bf4cc14d4fcaabd4403ac4ae9ecfd84528204e8897bb48fcb692b427ae2c4128`
+- **Bundled WASM SHA-256 (`opencut_wasm_bg.wasm`, SSR + static):** `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`
+- **Официальная сборка:** `desktop/build.sh` arm64, `121s`, `codesign --verify --deep --strict` **PASS**
+- **Независимые QA-проверки всех 3 отделов (все Round-2 PASS):**
+  - Dept A (`0de563f`, `UIST-111-01` P1, `UIST-111-02` P2, `UIST-111-C04`): Round-2 PASS — 23/23 dev & prod adversarial Chromium, точный replay `run-resize.mjs`, `legacy-tool-layout.browser.tsx` 825/825 dev + 825/825 prod, `adaptive` 1,539/1,539, 5 свежих PNG проверены глазами
+  - Dept B (`267c2ca`, `UIST-111-03..06` P2, `UIST-111-C02`): Round-2 PASS — точный replay `run-keyboard.mjs` & `check-i18n.ts`, реальный CDP drag/8 граней/Esc откат, 2/3-уровневые вложенные диалоги, 151/151 тест (2,079 assertions), 0 i18n missing, 0 tsc
+  - Dept C (`771b74a`, `DATA111-LIB-01`, `DATA111-RELINK-02`, `RS111-01/02`, `RS111-RISK-01`): Round-2 PASS — точные replays `library-retry-starvation.test.ts`, `library-partial-repro.test.ts`, `relink-candidate-blob-leak.test.ts`, `independent-faults.ts` в реальном Node `v24.22.0` (`--unhandled-rejections=throw`), включая `300×150` default canvas fix
+- **Финальная независимая native-приёмка кандидата `1.0.112` (`VERDICT: PASS`):**
+  - Official smoke: **7/7 PASS**
+  - Live Native Electron + CDP Acceptance Suite: **19/19 PASS** (`UIST-111-01..06`, `C02`, Export `720×600` + `1280×800 @ 24px`, Save/Reopen, Play/Pause, реальный H.264 MP4 экспорт `10,031,569` байт `verified` через `/api/export/verify`, 0 JS/console/panel/rejection ошибок, 9/9 свежих PNG визуально проверены QA и куратором)
+- **Повторный smoke установленного `/Applications/Gaziyav.app`:** **7/7 PASS** (`STUDIO_PORT=3638`), `user_data_touched: false`
+- **Provenance:** `GEMINI_112_ACCEPTANCE_AND_HANDOFF.md`, `/Users/comp/Development/gaziyav-review-107/builds/1.0.112/evidence/{build-record,install-receipt,github-receipt}.json`, `/Users/comp/Development/gaziyav-review-112/qa-runs/1.0.112-final-native/VERDICT.md`
+
+## 1.0.111 — предыдущий установленный выпуск (сохранён в backup)
 
 - **Source HEAD (сборка и тег):** `bfa059a05a03e2dbd00c6794981447d9adf2b794`
 - **Tag:** `v1.0.111` (аннотированный тег на `bfa059a05a03e2dbd00c6794981447d9adf2b794`; публикация исходников, без загрузки DMG и без web deployment)

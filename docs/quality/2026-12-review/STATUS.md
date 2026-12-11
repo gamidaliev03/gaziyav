@@ -1,24 +1,27 @@
 # Gaziyav — текущее состояние
 
-Обновлено: 2026-12-11, 04:55 Asia/Saigon (2026-12-10T21:55 UTC).
+Обновлено: 2026-12-11, 09:10 Asia/Saigon (`2026-12-11T02:10 UTC`).
 
 ## Установленная версия
 
-- Сейчас в `/Applications/Gaziyav.app` установлена **1.0.111** (source `bfa059a05a03e2dbd00c6794981447d9adf2b794`, Next BUILD_ID `ICItYqMCcqnUplhKGD47e`, `codesign --verify --deep --strict` PASS).
-- Повторный изолированный smoke установленного `/Applications/Gaziyav.app`: **7/7 PASS**, пользовательские данные, проекты, настройки и Keychain не изменялись.
+- Сейчас в `/Applications/Gaziyav.app` установлена **1.0.113** (source `0686c52be3e863503b691298a8a0a06ec86b4acc`, Next BUILD_ID `66v7nwjqCswpZuMyIaQo_`, `codesign --verify --deep --strict` PASS, SSR+static `opencut-wasm` SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`).
+- Повторный изолированный smoke установленного `/Applications/Gaziyav.app` (`STUDIO_TEST=1`, `STUDIO_PORT=3645`): **7/7 PASS**, пользовательские данные, проекты, настройки и Keychain не изменялись (`user_data_touched: false`).
 - Резервные копии сохранены:
+  - `1.0.112`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.112-20261211T020904Z.app`
+  - `1.0.111`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`
   - `1.0.110`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`
   - `1.0.109`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.109-20261210T172915Z.app`
   - `1.0.108`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.108-20261210T155033Z.app`
   - `1.0.107`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.107-20261210T132634Z.app`
-- **Выпуск `1.0.111` (Единая студийная экосистема, 60fps микроанимации и усиление безопасности)** реализован по итогам тройного слепого аудита `1.0.110` четырьмя изолированными отделами (`Dept 1` безопасность/IPC/AST-песочница/стабильность, `Dept 2` масштабирование/утечки StrictMode/инспектор/таймлайн, `Dept 3` единый UI проектов/экспорта/настроек/`⌘K`/ИИ-чата, `Dept 4` 60fps система движения и чистка русской локализации), принят независимыми QA по всем 4 отделам (**PASS**), собран официальным конвейером macOS arm64 и прошёл финальную независимую живую приёмку (**PASS**: `7/7` smoke, `0` JS/network/409/400 ошибок, реальный верифицированный H.264 MP4 экспорт, `16/16` визуально проверенных скриншотов).
+- **Выпуск `1.0.112`** закрыл все **10 подтверждённых замечаний** из независимого ревью `CHATGPT_111_REVIEW.md` (**1 P1 + 9 P2**: `UIST-111-01..06`, `DATA111-LIB-01`, `DATA111-RELINK-02`, `RS111-01`, `RS111-02`) и 3 проверенных пункта раздела 7 (`UIST-111-C02`, `UIST-111-C04`, `RS111-RISK-01`) тремя непересекающимися отделами, каждый из которых прошёл Round-2 независимый QA (**PASS**), единую интеграционную проверку, официальную сборку macOS arm64 (`121s`) и финальную независимую живую приёмку (**PASS**, 19/19 live native checks + 7/7 smoke + реальный H.264 MP4 экспорт verified).
 
-## Сводка проверок финального релиза 1.0.111
+## Сводка проверок релиза 1.0.112
 
-- **Интеграционные автотесты:** 2,429/2,429 web tests (375 файлов, >821,000 assertions, включая `place.test.ts`, `voiceover-chain.test.ts`, `motion-alpha.test.ts`, `monitor-splitter-wiring.test.ts`, `verify-and-proven.test.ts` + 4 новых пакета `audit-111-*`), Desktop Node 48/48 (0 fail, 0 skip), 25/25 независимых adversarial security-проб, Adaptive Browser Contract 1,539/1,539 (656 строк матрицы), `i18n-missing.mjs --strict` — **0 непереведённых строк**, fresh `tsc --noEmit` — **0 ошибок**.
-- **Нативная проверка собранного `1.0.111`:** все 21 дефектов слепого аудита (`DEF-01..DEF-21`) подтверждены закрытыми вживую, реальный экспорт H.264 MP4 `1920×1080` `240f` `verified`, реальный `gaziyav-chat://` WebContentsView проверен (6 цветных карточек, русский перевод усилий, рабочая кнопка закрытия `×`), `0` ошибок страницы/сети/консоли.
+- **Интеграционные автотесты (`2b242932` / `6484b164`):** `i18n-missing --strict` = **0 missing**, `tsc --noEmit --incremental false` = **0 errors**, Desktop Node (`9 files`) PASS, 24+ изолированных regression-файлов PASS (включая `verify-and-proven.test.ts` 14/14 с встроенным FFmpeg 9.0, `DATA-REVIEW-01..10`, `B01-R1..R5`, реальный Node 24 `--unhandled-rejections=throw` для `RS111-01/02`), Legacy+Compare Chromium Matrix **825/825 dev + 825/825 prod PASS**, Adaptive Chromium Matrix **1,539/1,539 PASS**.
+- **Нативная приёмка собранного `1.0.112`:** `smoke.mjs` **7/7 PASS**, Live Native Acceptance **19/19 PASS** (включая `UIST-111-01` 2-take compare без `#185`, `UIST-111-02` сохранение DOM-идентичности и Take B на `721↔719↔1920`, `UIST-111-03` Segmented HSL фокус, `UIST-111-04` Tab→Remove без hover, `UIST-111-05` Mixer `pointerup` + `Esc` откат, `UIST-111-06` русский Lipsync preflight + отступ, `C02` Dialog `Esc` возврат фокуса, Экспорт `720×600` и `1280×800 @ 24px`, Play/Pause, Save/Reopen, реальный H.264 MP4 экспорт `10,031,569` байт `verified`, 0 JS/console/panel/rejection ошибок, 9/9 скриншотов проверены глазами).
 
 ## Границы и ограничения
 
 - Платные AI API-вызовы, реальные публикации в соцсети, загрузка DMG на GitHub и web deployment не выполнялись.
-- См. также `RELEASES.md`, `TEST_LOG.md`, `HANDOFF.md` и `GEMINI_111_HANDOFF_FOR_CHATGPT.md`.
+- Отдельный новый security-аудит (вне охвата `CHATGPT_111_REVIEW.md`) не выполнялся; прежние security-тесты `desktop/test/audit-111-desktop-security.test.cjs` пройдены.
+- Полная таблица приёмки: `GEMINI_112_ACCEPTANCE_AND_HANDOFF.md`. См. также `RELEASES.md`, `TEST_LOG.md`, `HANDOFF.md` и `CHATGPT_111_REVIEW.md`.

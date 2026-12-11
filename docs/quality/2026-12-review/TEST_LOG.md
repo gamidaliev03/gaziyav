@@ -232,3 +232,37 @@
   - Backup `1.0.110`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`.
   - Installed `/Applications/Gaziyav.app` verified (`1.0.111`, `ICItYqMCcqnUplhKGD47e`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
   - Isolated post-install smoke (`STUDIO_PORT=3628`): **7/7 PASS**, 0 page errors.
+
+
+## 2026-12-11 — Закрытие всех 10 замечаний `CHATGPT_111_REVIEW.md`, 3 QA-принятых отдела и выпуск `1.0.112` (Gemini)
+
+- **Входное независимое ревью:** `docs/quality/2026-12-review/CHATGPT_111_REVIEW.md` (1 P1 + 9 P2: `UIST-111-01..06`, `DATA111-LIB-01`, `DATA111-RELINK-02`, `RS111-01`, `RS111-02`, плюс раздел 7 `UIST-111-C02`, `UIST-111-C04`, `RS111-RISK-01`). Все 10 проблем и положительные контроли независимо воспроизведены на `43bf21e` до внесения правок.
+- **Независимые QA-отчёты 3 отделов (все Round-2 PASS):**
+  - `/Users/comp/Development/gaziyav-review-112/qa-runs/dept-a-qa/VERDICT.md` (Round-2 PASS @ `0de563f`: закрыты 2 P2 регрессии QA R1 — пауза скрытого `GenStage` медиа и `narrow+short` `scroll-padding-bottom`/скроллбар + 150% wrap; 23/23 dev & prod adversarial Chromium, точный replay `run-resize.mjs`, 5 PNG проверены глазами)
+  - `/Users/comp/Development/gaziyav-review-112/qa-runs/dept-b-qa/VERDICT.md` (Round-2 PASS @ `267c2ca`: закрыты 3 краевых случая QA R1 — вложенные диалоги А→Б→В, `⋯` Esc в `Segmented`, `dynamicWord` с `vars`; точные replays `run-keyboard.mjs` и `check-i18n.ts`, реальный CDP drag + 8 граней + Esc откат, 151/151 тест)
+  - `/Users/comp/Development/gaziyav-review-112/qa-runs/dept-c-qa/VERDICT.md` (Round-2 PASS @ `771b74a`: закрыт баг HTML5 `300×150` default canvas в `encodeCoverSource`; точные replays `library-retry-starvation.test.ts`, `library-partial-repro.test.ts`, `relink-candidate-blob-leak.test.ts`, и `independent-faults.ts` + adversarial в реальном Node `v24.22.0` с `--unhandled-rejections=throw`)
+- **Единый интеграционный прогон (`dev/polish-112-review`, merge `2b242932` → candidate `6484b164`):**
+  - `bun scripts/i18n-missing.mjs --strict`: **PASS (`0 places, 0 strings without Russian`)**
+  - `npx tsc --noEmit --incremental false`: **PASS (`0` errors)**
+  - Desktop Node (`9 files`, `desktop/test/*.test.cjs`): **PASS**
+  - 24+ изолированных regression-файлов (включая `verify-and-proven.test.ts` 14/14 с встроенным FFmpeg 9.0, `DATA-REVIEW-01..10`, `B01-R1..R5`, `RS111-01/02` Node 24): **PASS**
+  - Legacy + Compare Chromium Matrix (`run-legacy-tool-layout-browser.ts`): **825/825 dev + 825/825 prod PASS**
+  - Adaptive Chromium Matrix (`run-adaptive-browser.ts`): **1,539/1,539 PASS** (656 matrix rows)
+- **Официальная сборка macOS arm64 (`1.0.112`, source `6484b164d8eaf04d2f38e2dafacc4b732b502da6`):**
+  - Артефакт: `/Users/comp/Development/gaziyav-review-107/builds/1.0.112/artifact/Gaziyav.app` (`121s`, Next BUILD_ID `huqjL1QfqjOJ8pTR6AODJ`, binary SHA-256 `bf4cc14d4fcaabd4403ac4ae9ecfd84528204e8897bb48fcb692b427ae2c4128`, SSR+static WASM SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`, `codesign --verify --deep --strict` PASS).
+- **Финальная независимая native-приёмка собранного `1.0.112` (`VERDICT: PASS`):**
+  - Отчёт: `/Users/comp/Development/gaziyav-review-112/qa-runs/1.0.112-final-native/VERDICT.md`
+  - Official smoke (`STUDIO_PORT=3631`): **7/7 PASS**
+  - Live Native Electron + CDP Acceptance (`STUDIO_PORT=3632`): **19/19 PASS** (`UIST-111-01..06`, `C02`, Export `720×600` & `1280×800 @ 24px`, Play/Pause `00:00:00:00→00:00:01:22`, Save/Reopen, реальный H.264 MP4 экспорт `10,031,569` байт `verified` via `/api/export/verify`, 0 JS/console/panel/rejection ошибок, 9/9 свежих PNG визуально проверены QA и куратором).
+- **Безопасная установка в `/Applications/Gaziyav.app` и post-install smoke:**
+  - Pre-install Acceptance Table оформлена в `GEMINI_112_ACCEPTANCE_AND_HANDOFF.md`.
+  - Backup `1.0.111`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`.
+  - Installed `/Applications/Gaziyav.app` verified (`1.0.112`, `huqjL1QfqjOJ8pTR6AODJ`, `codesign --verify --deep --strict` PASS, `user_data_touched: false`).
+  - Isolated post-install smoke (`STUDIO_PORT=3638`): **7/7 PASS**, 0 page errors.
+
+
+## 2026-12-11 — Визуальный фикс углов карточек Холста нод и выпуск `1.0.113` (Gemini)
+
+- **Дефект (скриншот пользователя):** В `apps/web/src/nodes/components/node-card.tsx` тонкая полоска `h-[2.5px]` с `rounded-t-[calc(1rem-1px)]` сжимала радиус до `2.5px` (плюс `--radius-2xl` в теме равен `1.25rem = 20px`), а подложка заголовка `accent.headerWash` не имела скругления — оба уголка вылезали за скруглённую синюю рамку выделенной карточки.
+- **Исправление (`0686c52b`):** Полоска и `accent.headerWash` объединены в `[data-node-header-chrome]` (`overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]`) внутри `42px` заголовка (`chromeH=41px`, `chromeRadius=19px`, `cardRadius=20px`), выходной `<Port>` остался снаружи без обрезки.
+- **Проверка:** `bun test src/nodes/` **135/135 PASS** (включая новый regression guard в `node-canvas-redesign.test.tsx`), `i18n-missing --strict` = 0, `tsc --noEmit` = 0, официальная сборка `1.0.113` (`66v7nwjqCswpZuMyIaQo_`, `codesign --strict` PASS, WASM SHA-256 `3451c3a5...`), 2× live close-up скриншот выделенной `Video`-ноды проверен глазами, backup `1.0.112` сохранён, установленный `/Applications/Gaziyav.app` прошёл изолированный post-install `smoke.mjs` **7/7 PASS** (`STUDIO_PORT=3645`, `user_data_touched: false`).

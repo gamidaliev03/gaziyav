@@ -612,20 +612,26 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 
 	return (
 		<CardFrame node={node} selected={!!selected} dim={pulling && !takes} running={busy} fresh={fresh} mode={mode}>
-			{/* top colored studio accent hairline (rounded-t wrapper avoids overflow-hidden on outer frame so handles stay sharp) */}
-			<div className="h-[2.5px] w-full shrink-0 overflow-hidden rounded-t-[calc(1rem-1px)]">
-				<div className={cn("size-full", accent.stripe)} />
-			</div>
 			{/* the header is the card's grip */}
-			<div className={cn("gz-node-grip border-border/70 relative flex h-10 cursor-grab items-center gap-2 border-b pr-6 pl-3 active:cursor-grabbing", accent.headerWash)}>
-				<span className={cn("grid size-6 shrink-0 place-items-center rounded-lg", accent.icon)}>
-					<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3.5" />
-				</span>
-				<Title node={node} />
-				{busy && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
-				<StepPrice nodeId={node.id} />
-				<CardMenu node={node} />
-				<span className="absolute top-1/2 right-0 h-0 w-0">
+			<div className="gz-node-grip border-border/70 relative flex h-[42px] cursor-grab items-center gap-2 border-b pt-[2px] pr-6 pl-3 active:cursor-grabbing">
+				{/* clip both the top accent hairline and tinted header wash inside the 42px header (>= 19px inner radius of rounded-2xl = 1.25rem so CSS never shrinks corner radius and outer port handles remain unclipped) */}
+				<div
+					aria-hidden="true"
+					data-node-header-chrome
+					className={cn("pointer-events-none absolute inset-0 overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]", accent.headerWash)}
+				>
+					<div className={cn("h-[2.5px] w-full", accent.stripe)} />
+				</div>
+				<div className="relative z-[1] flex min-w-0 flex-1 items-center gap-2">
+					<span className={cn("grid size-6 shrink-0 place-items-center rounded-lg", accent.icon)}>
+						<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3.5" />
+					</span>
+					<Title node={node} />
+					{busy && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
+					<StepPrice nodeId={node.id} />
+					<CardMenu node={node} />
+				</div>
+				<span className="absolute top-1/2 right-0 z-[2] h-0 w-0">
 					<Port
 						type="source"
 						id={OUT}
