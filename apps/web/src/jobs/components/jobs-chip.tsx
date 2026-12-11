@@ -116,7 +116,15 @@ export function JobsChip() {
 						claudeBusy
 							? claude.spoken
 							: lead
-								? `${translate(lead.title)}${lead.status === "running" && lead.progress != null && lead.progress > 0 ? ` · ${Math.min(99, Math.round(lead.progress * 100))}%` : ""}${more > 0 ? ` +${more}` : ""}`
+								? `${translate(lead.title)}${
+										lead.status === "running"
+											? lead.verification === "verifying" || lead.stage === "Checking the file"
+												? ` · ${t(lead.stage || "Checking the file")}`
+												: lead.progress != null && Number.isFinite(lead.progress) && lead.progress > 0
+													? ` · ${Math.min(99, Math.round(lead.progress * 100))}%`
+													: ""
+											: ""
+									}${more > 0 ? ` +${more}` : ""}`
 								: t("Background tasks")
 					}
 					className="text-muted-foreground focus-visible:ring-ring flex size-6 items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:outline-hidden"

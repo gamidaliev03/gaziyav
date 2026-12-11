@@ -1314,7 +1314,11 @@ export function ExportFill() {
 		return ended ? <span key={ended} aria-hidden data-export-done className="gz-sweep pointer-events-none absolute inset-0 -z-10 overflow-hidden" /> : null;
 	}
 	const stage = resolveExportStage({ job: running });
-	const p = stage.kind === "verifying" ? -1 : (running.progress ?? -1);
+	const rawProgress = running.progress;
+	const p =
+		stage.kind === "verifying" || rawProgress == null || !Number.isFinite(rawProgress)
+			? -1
+			: Math.max(0, Math.min(1, rawProgress));
 	return (
 		<span
 			aria-hidden
@@ -1325,7 +1329,7 @@ export function ExportFill() {
 				p < 0 && "animate-[gz-breathe_1.6s_ease-in-out_infinite] motion-reduce:animate-none! [[data-gz-motion=reduced]_&]:animate-none!",
 			)}
 			// transform only (CRAFT.md §8): no layout while it fills
-			style={{ transform: `scaleX(${p < 0 ? 1 : Math.max(0, Math.min(1, p))})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
+			style={{ transform: `scaleX(${p < 0 ? 1 : p})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
 		/>
 	);
 }
@@ -2561,8 +2565,13 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		else if (isExporting) editor.project.cancelExport();
 	};
 
-	// The job chip's progress (it includes the ffmpeg pass); the renderer's own while the job has none yet.
-	const barProgress = job?.progress ?? (isExporting ? progress : 0);
+	// Keep unmeasured progress (`undefined`) distinct from measured `0%` during disk-space wait or unmeasured mixing.
+	const barProgress: number | undefined =
+		job?.progress != null && Number.isFinite(job.progress)
+			? job.progress
+			: isExporting && Number.isFinite(progress) && (!job || progress > 0)
+				? progress
+				: undefined;
 	const activeStage = resolveExportStage({ job, isExporting });
 
 	return (
@@ -3179,7 +3188,7 @@ export function ExportProgressCard({
 }: {
 	job?: Job | null;
 	stage: ExportStageInfo;
-	progress: number;
+	progress?: number | null;
 	estimatedBytes?: number;
 	queued?: number;
 	roomNotice?: string | null;
@@ -3190,7 +3199,10 @@ export function ExportProgressCard({
 	const percent = exportProgressPercent(job, progress, stage);
 	const eta = job && stage.kind !== "verifying" ? etaSeconds(job) : null;
 	const isVerifying = stage.kind === "verifying";
-	const progressValue = isVerifying ? null : Math.min(99, Math.max(0, progress * 100));
+	const progressValue =
+		isVerifying || progress == null || !Number.isFinite(progress)
+			? null
+			: Math.min(99, Math.max(0, progress * 100));
 
 	return (
 		<div className="flex flex-col gap-3.5" data-export-progress-card data-export-stage-kind={stage.kind}>
@@ -3273,7 +3285,11 @@ export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => v
 				? "inconclusive"
 				: stage.kind === "saving"
 					? "saving"
-					: "error";
+					: stage.kind === "verifying"
+						? "verifying"
+						: stage.kind === "cancelled"
+							? "cancelled"
+							: "error";
 	const textTone =
 		stage.tone === "constructive"
 			? "text-constructive"
@@ -3295,6 +3311,10 @@ export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => v
 					<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
 				) : stage.kind === "saving" ? (
 					<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+				) : stage.kind === "verifying" ? (
+					<Spinner className="size-3.5" />
+				) : stage.kind === "cancelled" ? (
+					<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 				) : (
 					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
 				)}
@@ -3438,6 +3458,8 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 	const t = useT();
 	const stage = resolveExportStage({ job });
 	const failed = stage.kind === "error";
+	const cancelled = stage.kind === "cancelled";
+	const verifying = stage.kind === "verifying";
 	const inconclusive = stage.kind === "inconclusive";
 	const renderFailed = failed && stage.errorKind !== "unsaved";
 	const waiting = stage.kind === "saving";
@@ -3449,7 +3471,17 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 				.filter((part) => !notes.some((note) => note.text === part))
 				.join(" · ")
 		: "";
-	const doneAttr = failed ? "unsaved" : waiting ? "saving" : inconclusive ? "inconclusive" : "saved";
+	const doneAttr = failed
+		? "unsaved"
+		: cancelled
+			? "cancelled"
+			: verifying
+				? "verifying"
+				: waiting
+					? "saving"
+					: inconclusive
+						? "inconclusive"
+						: "saved";
 	const headingTone =
 		stage.tone === "constructive"
 			? "text-constructive"
@@ -3483,6 +3515,10 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 						<HugeiconsIcon icon={Tick02Icon} className="size-4" />
 					) : waiting ? (
 						<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+					) : verifying ? (
+						<Spinner className="size-3.5" />
+					) : cancelled ? (
+						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 					) : (
 						<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
 					)}

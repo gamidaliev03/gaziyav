@@ -34,11 +34,18 @@ export function isAiJob(job: Pick<Job, "kind" | "by">): boolean {
 	return job.by === "claude" || AI_JOB_KINDS.has(job.kind);
 }
 
-/** True when a finished job genuinely completed (never true for unverified/inconclusive/awaiting-Save exports). */
-function isTruthfulDone(job: Job): boolean {
+/** True when a finished job genuinely completed (never true for unverified/verifying/inconclusive/invalid/awaiting-Save exports). */
+export function isTruthfulDone(job: Job): boolean {
 	if (job.status !== "done") return false;
+	if (job.verification === "verifying" || job.verification === "inconclusive" || job.verification === "invalid") return false;
 	if (job.kind === "export") return isExportVerifiedDone(job);
 	return true;
+}
+
+/** Retries a job row without deleting inconclusive verification jobs that update in-place via `runId`. */
+export function retryJobRow(job: Job): void {
+	if (job.verification !== "inconclusive") jobCenter.remove(job.id);
+	job.retry?.();
 }
 
 /** The ring: idle shows `idle` (the bar's own quiet glyph) with zero infinite motion. */
@@ -167,13 +174,16 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 	const media = job.place?.media;
 	const ai = isAiJob(job);
 	const running = job.status === "running";
-	const failed = job.status === "error";
-	const verifying = running && (job.verification === "verifying" || job.stage === "Checking the file");
+	const cancelled = job.status === "cancelled";
+	const failed = job.status === "error" || (job.status === "done" && job.verification === "invalid");
+	const verifying =
+		(running && (job.verification === "verifying" || job.stage === "Checking the file")) ||
+		(job.status === "done" && job.verification === "verifying");
 	const inconclusive = job.status === "done" && job.verification === "inconclusive";
 	const saving = job.status === "done" && job.verification === "written-unchecked" && !job.reveal && !job.messageDetail;
-	const verifiedDone = job.status === "done" && !inconclusive && !saving;
-	const known = running && !verifying && job.progress != null;
-	const p = verifiedDone ? 1 : failed ? 0 : Math.max(0, Math.min(1, job.progress ?? 0));
+	const verifiedDone = isTruthfulDone(job);
+	const known = running && !verifying && job.progress != null && Number.isFinite(job.progress);
+	const p = verifiedDone ? 1 : failed ? 0 : known ? Math.max(0, Math.min(1, job.progress as number)) : 0;
 	const glyph = media
 		? media.type === "audio"
 			? MusicNote01Icon
@@ -182,7 +192,15 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 				: Video01Icon
 		: (KIND_ICON[job.kind] ?? AiMagicIcon);
 
-	const tone = failed ? "error" : inconclusive || verifying ? "caution" : verifiedDone ? "done" : ai ? "ai" : "primary";
+	const tone = failed
+		? "error"
+		: inconclusive || verifying || cancelled
+			? "caution"
+			: verifiedDone
+				? "done"
+				: ai
+					? "ai"
+					: "primary";
 
 	const tileSurface =
 		tone === "error"
@@ -196,7 +214,7 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 						: "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary";
 
 	const barFill = ai ? "bg-[var(--gz-ai)]" : "bg-primary";
-	const stageLabel = running && job.stage ? t(job.stage) : null;
+	const stageLabel = verifying ? t(job.stage || "Checking the file") : running && job.stage ? t(job.stage) : null;
 
 	return (
 		<div
@@ -273,7 +291,7 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 								{job.message}
 							</span>
 						)}
-						{!running && !failed && job.message && (
+						{!running && !verifying && !failed && job.message && (
 							<span
 								className={cn("truncate text-xs leading-snug tabular-nums", inconclusive ? "text-caution font-medium" : "text-muted-foreground")}
 								data-job-message
@@ -313,6 +331,15 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 							<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
 						</span>
 					)}
+					{cancelled && (
+						<span
+							className="text-caution grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-warn-soft)]"
+							data-job-cancelled-badge
+							aria-label={t("Cancelled")}
+						>
+							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+						</span>
+					)}
 					{saving && (
 						<span
 							className="text-primary grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-accent-soft)]"
@@ -338,10 +365,7 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 						aria-label={job.retryLabel ?? t("Retry")}
 						title={job.message ? `${job.retryLabel ?? t("Retry")} — ${job.message}` : (job.retryLabel ?? t("Retry"))}
 						className="text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:outline-hidden"
-						onClick={() => {
-							if (!inconclusive) jobCenter.remove(job.id);
-							job.retry?.();
-						}}
+						onClick={() => retryJobRow(job)}
 						data-job-retry
 					>
 						<HugeiconsIcon icon={RefreshIcon} className="size-3.5" />

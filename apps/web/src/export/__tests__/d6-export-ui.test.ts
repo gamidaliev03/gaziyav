@@ -50,8 +50,12 @@ let exportScrollBehavior: typeof import("@/components/editor/export-button").exp
 let ActivityRing: typeof import("@/jobs/components/activity").ActivityRing;
 let JobObjectRow: typeof import("@/jobs/components/activity").JobObjectRow;
 let isAiJob: typeof import("@/jobs/components/activity").isAiJob;
+let isTruthfulDone: typeof import("@/jobs/components/activity").isTruthfulDone;
+let retryJobRow: typeof import("@/jobs/components/activity").retryJobRow;
+let JobsChip: typeof import("@/jobs/components/jobs-chip").JobsChip;
 let PendingMediaTile: typeof import("@/jobs/components/pending-media").PendingMediaTile;
 let ClipProgress: typeof import("@/jobs/components/clip-progress").ClipProgress;
+let jobCenter: typeof import("@/jobs/store").jobCenter;
 let useJobsStore: typeof import("@/jobs/store").useJobsStore;
 let ShareSettings: typeof import("@/share/components/share-settings").ShareSettings;
 let useShare: typeof import("@/share/client").useShare;
@@ -68,10 +72,11 @@ beforeAll(async () => {
 		ExportRoomNotice,
 		exportScrollBehavior,
 	} = await import("@/components/editor/export-button"));
-	({ ActivityRing, JobObjectRow, isAiJob } = await import("@/jobs/components/activity"));
+	({ ActivityRing, JobObjectRow, isAiJob, isTruthfulDone, retryJobRow } = await import("@/jobs/components/activity"));
+	({ JobsChip } = await import("@/jobs/components/jobs-chip"));
 	({ PendingMediaTile } = await import("@/jobs/components/pending-media"));
 	({ ClipProgress } = await import("@/jobs/components/clip-progress"));
-	({ useJobsStore } = await import("@/jobs/store"));
+	({ jobCenter, useJobsStore } = await import("@/jobs/store"));
 	({ ShareSettings } = await import("@/share/components/share-settings"));
 	({ useShare } = await import("@/share/client"));
 });
@@ -729,5 +734,236 @@ describe("D6-4: Reduced-motion contract (OS + in-app html[data-gz-motion=reduced
 		expect(compiled).toContain("[data-gz-motion=reduced]");
 		expect(compiled).toContain("animation: none !important;");
 		expect(compiled).toContain("transition-property: none !important;");
+	});
+});
+
+describe("D6-5: Adversarial QA regressions (D6-QA-01..04 & polish)", () => {
+	test("D6-QA-01: resolveExportStage, isExportVerifiedDone, JobObjectRow, ExportFinished & ExportDoneBar never disagree on invalid/verifying/cancelled jobs", () => {
+		const doneInvalid = makeJob({
+			id: "qa01-inv",
+			status: "done",
+			verification: "invalid",
+			message: "The exported file is not right: it has no picture",
+			messageDetail: "in ~/Movies · 12 MB",
+			reveal: () => {},
+			endedAt: 20_000,
+			progress: 1,
+		});
+		const invStage = resolveExportStage({ job: doneInvalid });
+		expect(invStage).toMatchObject({ kind: "error", tone: "destructive", errorKind: "invalid", verified: false });
+		expect(isExportVerifiedDone(doneInvalid)).toBe(false);
+		expect(isTruthfulDone(doneInvalid)).toBe(false);
+
+		const invRowHtml = renderToStaticMarkup(React.createElement(JobObjectRow, { job: doneInvalid, onReveal: () => {} }));
+		expect(invRowHtml).toContain('data-job-tone="error"');
+		expect(invRowHtml).toContain("data-job-error-badge");
+		expect(invRowHtml).not.toContain("data-job-done-badge");
+		expect(invRowHtml).not.toContain("text-constructive");
+
+		const doneVerifying = makeJob({
+			id: "qa01-ver",
+			status: "done",
+			verification: "verifying",
+			stage: "Checking the file",
+			messageDetail: "in ~/Movies · 12 MB",
+			endedAt: 20_000,
+			progress: 1,
+		});
+		const verStage = resolveExportStage({ job: doneVerifying });
+		expect(verStage).toMatchObject({ kind: "verifying", tone: "caution", verified: false });
+		expect(isExportVerifiedDone(doneVerifying)).toBe(false);
+		expect(isTruthfulDone(doneVerifying)).toBe(false);
+
+		const verRowHtml = renderToStaticMarkup(React.createElement(JobObjectRow, { job: doneVerifying, onReveal: () => {} }));
+		expect(verRowHtml).toContain('data-job-tone="caution"');
+		expect(verRowHtml).toContain("data-job-verifying");
+		expect(verRowHtml).toContain("Checking the file");
+		expect(verRowHtml).not.toContain("data-job-done-badge");
+		expect(verRowHtml).not.toContain("text-constructive");
+
+		// Cancelled job passed into ExportFinished & ExportDoneBar -> explicit "cancelled" (never "saved" or "error")
+		const cancelledJob = makeJob({
+			id: "qa01-can",
+			status: "cancelled",
+			endedAt: 20_000,
+		});
+		const finCancelledHtml = renderToStaticMarkup(
+			React.createElement(ExportFinished, { job: cancelledJob, onExportAgain: () => {} }),
+		);
+		expect(finCancelledHtml).toContain('data-export-done="cancelled"');
+		expect(finCancelledHtml).toContain('data-export-stage-kind="cancelled"');
+		expect(finCancelledHtml).toContain('data-export-step="writing" data-export-step-status="cancelled"');
+		expect(finCancelledHtml).toContain('data-export-step="done" data-export-step-status="pending"');
+		expect(finCancelledHtml).toContain("Cancelled");
+		expect(finCancelledHtml).not.toContain('data-export-done="saved"');
+		expect(finCancelledHtml).not.toContain("gz-confirm-flash");
+		const cancelledStatusCard = finCancelledHtml.slice(finCancelledHtml.indexOf('role="status"'));
+		expect(cancelledStatusCard).toContain("text-caution");
+		expect(cancelledStatusCard).not.toContain("text-constructive");
+
+		const barCancelledHtml = renderToStaticMarkup(
+			React.createElement(ExportDoneBar, { job: cancelledJob, onDismiss: () => {} }),
+		);
+		expect(barCancelledHtml).toContain('data-export-done-bar="cancelled"');
+		expect(barCancelledHtml).toContain('data-export-stage-kind="cancelled"');
+		expect(barCancelledHtml).toContain("Cancelled");
+		expect(barCancelledHtml).not.toContain('data-export-done-bar="error"');
+		expect(barCancelledHtml).not.toContain("text-constructive");
+	});
+
+	test("D6-QA-02: retrying an error+inconclusive alpha export keeps its row in useJobsStore so updateScoped succeeds in-place (while normal error retry removes it)", () => {
+		const id = "qa02-alpha-export";
+		const runId = "run-qa02-alpha";
+		try {
+			let scopedUpdated = false;
+			jobCenter.start({
+				id,
+				runId,
+				kind: "export",
+				title: "Export",
+				status: "error",
+				verification: "inconclusive",
+				message: "The exported file is not right: the alpha channel couldn't be verified",
+				retryLabel: "Retry verification",
+				retry: () => {
+					scopedUpdated = jobCenter.updateScoped(id, runId, {
+						status: "running",
+						verification: "verifying",
+						stage: "Checking the file",
+					});
+				},
+			});
+			const jobBefore = useJobsStore.getState().jobs.find((j) => j.id === id);
+			expect(jobBefore).toBeDefined();
+
+			// Trigger the exact JobObjectRow retry helper on the status:"error" + verification:"inconclusive" job
+			retryJobRow(jobBefore as Job);
+			expect(scopedUpdated).toBe(true);
+			const jobAfter = useJobsStore.getState().jobs.find((j) => j.id === id);
+			expect(jobAfter?.runId).toBe(runId);
+			expect(jobAfter?.status).toBe("running");
+			expect(jobAfter?.verification).toBe("verifying");
+
+			// Positive control: a normal non-inconclusive error job IS removed before retry runs
+			const errId = "qa02-normal-err";
+			let removedBeforeRetry = false;
+			jobCenter.start({
+				id: errId,
+				kind: "export",
+				title: "Export",
+				status: "error",
+				message: "Couldn't render the video.",
+				retry: () => {
+					removedBeforeRetry = !useJobsStore.getState().jobs.some((j) => j.id === errId);
+				},
+			});
+			const errJob = useJobsStore.getState().jobs.find((j) => j.id === errId);
+			retryJobRow(errJob as Job);
+			expect(removedBeforeRetry).toBe(true);
+		} finally {
+			jobCenter.remove(id);
+			jobCenter.remove("qa02-normal-err");
+		}
+	});
+
+	test("D6-QA-03: RU and EN transparent-video & render failures with retry classify as failed ('Export failed'), not unsaved ('Not saved yet')", () => {
+		const retry = () => {};
+		const renderFailureMessages = [
+			"Couldn't export transparent video: encoder unavailable",
+			"Не удалось экспортировать видео с прозрачным фоном: кодировщик недоступен",
+			"Не удалось экспортировать видео с прозрачным фоном.",
+			"Ошибка экспорта: сбой кодировщика",
+			"Не удалось отрендерить видео.",
+			"Экспорт с прозрачным фоном не создал файл.",
+		];
+		for (const message of renderFailureMessages) {
+			const stage = resolveExportStage({
+				job: makeJob({ status: "error", message, retry, endedAt: 20_000 }),
+			});
+			expect(stage, message).toMatchObject({
+				kind: "error",
+				tone: "destructive",
+				errorKind: "failed",
+				labelKey: "Export failed",
+			});
+		}
+
+		// Positive control: closed Save dialog with retry remains "unsaved" ("Not saved yet")
+		const unsaved = resolveExportStage({
+			job: makeJob({
+				status: "error",
+				message: "The video wasn't saved: the save dialog was closed.",
+				retry,
+				endedAt: 20_000,
+			}),
+		});
+		expect(unsaved).toMatchObject({
+			kind: "error",
+			tone: "caution",
+			errorKind: "unsaved",
+			labelKey: "Not saved yet",
+		});
+	});
+
+	test("D6-QA-04: PostDialog strips leading sparkle emoji beside SparklesIcon while preserving the exact i18n key", async () => {
+		const postSrc = readWeb("share/components/post-dialog.tsx");
+		expect(postSrc).toContain('t("✨ Write with Gaziyav AI").replace(/^✨\\s*/, "")');
+		const { t } = await import("@/i18n");
+		setLanguage("en");
+		expect(t("✨ Write with Gaziyav AI").replace(/^✨\s*/, "")).toBe("Write with Gaziyav AI");
+		setLanguage("ru");
+		expect(t("✨ Write with Gaziyav AI").replace(/^✨\s*/, "")).toBe("Написать с Gaziyav AI");
+	});
+
+	test("D6 QA polish: JobsChip verifying tooltip, ExportFill NaN/Infinity guard & unmeasured ExportProgressCard indeterminate bar", () => {
+		// 1. JobsChip tooltip during verifying shows localized stage text instead of "99%"
+		setLanguage("ru");
+		const verifyingJob = makeJob({
+			id: "export",
+			kind: "export",
+			title: "Export",
+			status: "running",
+			verification: "verifying",
+			stage: "Checking the file",
+			progress: 1,
+		});
+		const chipHtml = withServerSnapshot(useJobsStore, { jobs: [verifyingJob] }, () =>
+			renderToStaticMarkup(React.createElement(JobsChip)),
+		);
+		expect(chipHtml).toContain("Проверяем файл");
+		expect(chipHtml).not.toContain("99%");
+
+		// 2. ExportFill guards NaN / Infinity progress without emitting scaleX(NaN)
+		for (const badProgress of [Number.NaN, Number.POSITIVE_INFINITY]) {
+			const badJob = makeJob({ status: "running", stage: "Rendering frames", progress: badProgress });
+			const fillHtml = withServerSnapshot(useJobsStore, { jobs: [badJob] }, () =>
+				renderToStaticMarkup(React.createElement(ExportFill)),
+			);
+			expect(fillHtml).toContain('data-export-fill=""');
+			expect(fillHtml).toContain("scaleX(1)");
+			expect(fillHtml).not.toContain("NaN");
+			expect(fillHtml).not.toContain("Infinity");
+		}
+
+		// 3. Unmeasured ExportProgressCard (progress: undefined during disk-space wait / audio mix) shows NO misleading "0%"
+		setLanguage("en");
+		const unmeasuredJob = makeJob({
+			stage: "Waiting for 80 MB of free space",
+			progress: undefined,
+			cancel: () => {},
+		});
+		const unmeasuredStage = resolveExportStage({ job: unmeasuredJob });
+		const unmeasuredHtml = renderToStaticMarkup(
+			React.createElement(ExportProgressCard, {
+				job: unmeasuredJob,
+				stage: unmeasuredStage,
+				progress: undefined,
+				onCancel: () => {},
+				onExportAnother: () => {},
+			}),
+		);
+		expect(unmeasuredHtml).toContain('data-state="indeterminate"');
+		expect(unmeasuredHtml).not.toContain("data-export-percent");
+		expect(unmeasuredHtml).not.toContain("0%");
 	});
 });

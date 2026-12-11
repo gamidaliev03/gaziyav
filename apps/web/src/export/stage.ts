@@ -45,7 +45,8 @@ export interface ExportStepItem {
 
 const PREPARING_STAGE = /^(Saving the project|Waiting to export|Writing captions|Captions:|Preparing)/i;
 const SPACE_WAIT_STAGE = /(Waiting for|free space|disk is full|места на диске|освобод)/i;
-const RENDER_FAILED_MSG = /^(Couldn't render|No captions|The disk is full|Couldn't make the sound|Nothing on the timeline|Couldn't export|The transparent export)/;
+const RENDER_FAILED_MSG =
+	/^(Couldn't render|No captions|The disk is full|Couldn't make the sound|Nothing on the timeline|Couldn't export|The transparent export|Не удалось экспортировать|Ошибка экспорта|Не удалось отрендерить|Не удалось создать звуковой файл|Не удалось открыть файл для экспорта|Экспорт с прозрачным фоном|Диск переполнен|Недостаточно места на диске|На диске недостаточно места|Нет субтитров|На таймлайне нет звука)/i;
 
 export interface ResolveExportStageInput {
 	job?: Job | null;
@@ -135,6 +136,27 @@ export function resolveExportStage({
 	}
 
 	if (job?.status === "done") {
+		if (job.verification === "invalid") {
+			return {
+				kind: "error",
+				tone: "destructive",
+				labelKey: "Export failed",
+				verified: false,
+				waitingForSpace: false,
+				errorKind: "invalid",
+				canCancel: false,
+			};
+		}
+		if (job.verification === "verifying") {
+			return {
+				kind: "verifying",
+				tone: "caution",
+				labelKey: "Checking the file",
+				verified: false,
+				waitingForSpace: false,
+				canCancel: Boolean(job.cancel),
+			};
+		}
 		if (job.verification === "inconclusive") {
 			return {
 				kind: "inconclusive",

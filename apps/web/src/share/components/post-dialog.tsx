@@ -586,7 +586,7 @@ function PostSheet({ close }: { close: () => void }) {
 								title={t("Gaziyav AI writes them from the project: its speech, the text on screen, the clips")}
 							>
 								<HugeiconsIcon icon={SparklesIcon} className="size-3.5" aria-hidden="true" />
-								{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI")}
+								{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI").replace(/^✨\s*/, "")}
 							</Button>
 						)}
 					</span>
