@@ -421,4 +421,165 @@ describe("DATA-12: invalidate library availability after manual clearing and aut
 			for (const u of unsubs) u();
 		}
 	});
+
+	test("DATA111-LIB-01: healthy downloading rows retain bounded heartbeat while a different batch keeps failing with 503", async () => {
+		const oldSet = globalThis.setTimeout;
+		const oldClear = globalThis.clearTimeout;
+		const timers = new Map<number, { fn: () => void; delay: number }>();
+		let serial = 0;
+		globalThis.setTimeout = ((fn: () => void, delay: number) => {
+			const id = ++serial;
+			timers.set(id, { fn, delay });
+			return id;
+		}) as unknown as typeof setTimeout;
+		globalThis.clearTimeout = ((id: number) => {
+			timers.delete(Number(id));
+		}) as unknown as typeof clearTimeout;
+
+		const ids = Array.from({ length: 61 }, (_, i) => `review-starvation-${i}`);
+		const unsubs = ids.map((id) => watchLibraryId(id));
+		let ready = false;
+		const requests: { ids: string[]; ready: boolean }[] = [];
+		globalThis.fetch = (async (input: string | URL | Request) => {
+			const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+			requests.push({ ids: requested, ready });
+			if (requested.includes(ids[60])) {
+				return new Response("injected persistent batch failure", { status: 503 });
+			}
+			return Response.json({
+				cached: ready ? requested : [],
+				downloading: ready ? {} : { [ids[0]]: 0.1 },
+				generation: 0,
+				offline: false,
+			});
+		}) as typeof fetch;
+
+		try {
+			await reconcileDownloadsNow();
+			expect(getDownloadsSnapshot().downloading[ids[0]]).toBe(0.1);
+			expect([...getPendingRetryIds()]).toEqual([ids[60]]);
+
+			// Healthy batch finishes downloading while ids[60] remains 503
+			ready = true;
+			const scheduledDelays: number[] = [];
+			for (let i = 0; i < 12; i++) {
+				expect(timers.size).toBe(1);
+				const [id, job] = [...timers.entries()][0]!;
+				scheduledDelays.push(job.delay);
+				timers.delete(id);
+				job.fn();
+				for (let j = 0; j < 50; j++) await Promise.resolve();
+			}
+
+			// Unattended completion must reach snapshot WITHOUT manual reconcile
+			expect(getDownloadsSnapshot().cached.has(ids[0])).toBe(true);
+			expect(getDownloadsSnapshot().downloading[ids[0]]).toBeUndefined();
+			expect(requests.filter((r) => r.ready && r.ids.includes(ids[0])).length).toBeGreaterThanOrEqual(1);
+			expect([...getPendingRetryIds()]).toEqual([ids[60]]);
+			// First tick after active download runs at 300ms full heartbeat (never starved behind 500ms retry)
+			expect(scheduledDelays[0]).toBe(300);
+
+			// Unwatching all IDs cancels all active timers (0 lingering timers)
+			for (const u of unsubs) u();
+			expect(timers.size).toBe(0);
+		} finally {
+			for (const u of unsubs) u();
+			resetDownloadsForTests();
+			globalThis.setTimeout = oldSet;
+			globalThis.clearTimeout = oldClear;
+		}
+	});
+
+	test("DATA111-LIB-01: bounded retry backoff (500->1000->2000->4000ms), DATA-REVIEW-10 preservation, recovery to normal cadence, and stale gen discard", async () => {
+		const oldSet = globalThis.setTimeout;
+		const oldClear = globalThis.clearTimeout;
+		const timers = new Map<number, { fn: () => void; delay: number }>();
+		let serial = 0;
+		globalThis.setTimeout = ((fn: () => void, delay: number) => {
+			const id = ++serial;
+			timers.set(id, { fn, delay });
+			return id;
+		}) as unknown as typeof setTimeout;
+		globalThis.clearTimeout = ((id: number) => {
+			timers.delete(Number(id));
+		}) as unknown as typeof clearTimeout;
+
+		const ids = Array.from({ length: 61 }, (_, i) => `backoff-row-${i}`);
+		// All 61 initially cached -> normal idle full heartbeat is 4000ms
+		const unsubs = ids.map((id) => watchLibraryId(id, { initiallyCached: true }));
+		let fail60 = true;
+		let serverGen = 2;
+		const tickLog: { delay: number; batches: number[] }[] = [];
+		let currentBatches: number[] = [];
+
+		globalThis.fetch = (async (input: string | URL | Request) => {
+			const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+			currentBatches.push(requested.length);
+			if (fail60 && requested.includes(ids[60])) {
+				return new Response("persistent 503", { status: 503 });
+			}
+			return Response.json({
+				cached: requested,
+				downloading: {},
+				generation: serverGen,
+				offline: false,
+			});
+		}) as typeof fetch;
+
+		const runNextTick = async () => {
+			expect(timers.size).toBe(1);
+			const [id, job] = [...timers.entries()][0]!;
+			timers.delete(id);
+			currentBatches = [];
+			job.fn();
+			for (let j = 0; j < 50; j++) await Promise.resolve();
+			tickLog.push({ delay: job.delay, batches: currentBatches });
+			return { delay: job.delay, batches: currentBatches };
+		};
+
+		try {
+			await reconcileDownloadsNow();
+			// DATA-REVIEW-10 preserved: ids[60] keeps confirmed cached state despite 503
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+			expect(getDownloadsSnapshot().generation).toBe(2);
+
+			// Retries back off 500 -> 1000 -> 2000, then full heartbeat fires at cumulative 4000ms (delay 500ms)!
+			const t1 = await runNextTick(); // t=500, retry only [60]
+			const t2 = await runNextTick(); // t=1500, retry only [60]
+			const t3 = await runNextTick(); // t=3500, retry only [60]
+			const t4 = await runNextTick(); // t=4000, full poll [60, 1]
+			const t5 = await runNextTick(); // t=8000, backoff capped at 4000 -> full poll [60, 1]
+
+			expect(t1).toEqual({ delay: 500, batches: [1] });
+			expect(t2).toEqual({ delay: 1000, batches: [1] });
+			expect(t3).toEqual({ delay: 2000, batches: [1] });
+			expect(t4).toEqual({ delay: 500, batches: [60, 1] });
+			expect(t5).toEqual({ delay: 4000, batches: [60, 1] });
+			// Throughout persistent 503, confirmed cached status on ids[60] is NEVER wiped
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+
+			// Stale server generation (< knownGeneration=2) is discarded without corrupting state or dropping timer
+			serverGen = 1;
+			fail60 = false;
+			await reconcileDownloadsNow();
+			expect(getDownloadsSnapshot().generation).toBe(2);
+			expect(timers.size).toBe(1);
+
+			// Now server recovers at generation 2 -> pending retries drain and normal 4000ms cadence resumes!
+			serverGen = 2;
+			await reconcileDownloadsNow();
+			expect(getPendingRetryIds().size).toBe(0);
+			const tRecovered = await runNextTick();
+			expect(tRecovered).toEqual({ delay: 4000, batches: [60, 1] });
+
+			// Unwatch everything -> 0 lingering timers
+			for (const u of unsubs) u();
+			expect(timers.size).toBe(0);
+		} finally {
+			for (const u of unsubs) u();
+			resetDownloadsForTests();
+			globalThis.setTimeout = oldSet;
+			globalThis.clearTimeout = oldClear;
+		}
+	});
 });
