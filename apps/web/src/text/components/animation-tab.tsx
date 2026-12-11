@@ -196,23 +196,34 @@ function AnimationGrid({
 			<div className="grid grid-cols-3 gap-1.5 @max-[23rem]/insp:grid-cols-2">
 				{options.map((option) => {
 					const label = t(option.label);
+					const selected = value === option.value;
 					return (
 						<button
 							key={option.value}
 							type="button"
-							aria-pressed={value === option.value}
+							aria-pressed={selected}
 							data-anim-preset={option.value}
+							data-active={selected ? "true" : undefined}
 							onClick={() => onPick(option.value)}
 							onMouseEnter={() => setHovered(option.value)}
 							onMouseLeave={() => setHovered((current) => (current === option.value ? null : current))}
+							onFocus={() => setHovered(option.value)}
+							onBlur={() => setHovered((current) => (current === option.value ? null : current))}
 							title={label}
 							className={cn(
-								"flex h-7 min-w-0 items-center justify-center overflow-hidden rounded-md border px-2 text-xs transition-colors",
-								value === option.value
-									? "border-primary bg-primary/10 text-foreground"
-									: "text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+								"focus-visible:ring-[var(--ring)] flex min-h-7 min-w-0 items-center justify-center gap-1 overflow-hidden rounded-md border px-2 py-1 text-xs leading-tight outline-none transition-colors focus-visible:ring-2",
+								selected
+									? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground font-medium ring-1 ring-inset ring-[var(--gz-accent-border)]"
+									: "border-[var(--gz-line)] bg-[var(--gz-s2)] text-muted-foreground hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] hover:text-foreground",
 							)}
 						>
+							{selected && (
+								<span
+									data-applied-badge=""
+									aria-hidden="true"
+									className="bg-primary size-1.5 shrink-0 rounded-full"
+								/>
+							)}
 							<span className="block min-w-0 max-w-full truncate">
 								<AnimatedPresetLabel
 									slot={page === "combo" ? "in" : page}

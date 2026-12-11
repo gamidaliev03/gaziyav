@@ -3,7 +3,7 @@ import { materialGrid, TILE_LABEL, TileAddButton } from "@/components/editor/pan
 import type { MediaTime } from "@/wasm";
 
 import { stopTileDoubleClick, tileActivation } from "@/components/editor/panels/assets/tile-activation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowTurnBackwardIcon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -472,12 +472,16 @@ export function applyParams(target: Target, params: ParamValues) {
 }
 
 /** Hold a comparison frame without writing the project or restoring a stale scene on release. */
-export function holdColorPreview(before: SceneTracks, tracks: SceneTracks): () => void {
+export function holdColorPreview(before: SceneTracks, tracks: SceneTracks, onRelease?: () => void): () => void {
 	const { timeline } = EditorCore.getInstance();
 	timeline.previewTrackLayout({ before, tracks });
+	let released = false;
 	const release = () => {
+		if (released) return;
+		released = true;
 		unregister();
 		if (timeline.getPreviewTrackLayout() === tracks) timeline.discardPreview();
+		onRelease?.();
 	};
 	const unregister = registerCanceller({ fn: release });
 	return release;
@@ -523,7 +527,7 @@ const GROUPS: GroupSpec[] = [
 	{ id: "look", title: "LUT and looks" },
 ];
 
-const COLOR_ACTION_BUTTON = "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] focus-visible:ring-ring inline-flex min-h-7 min-w-7 items-center rounded-sm px-2 text-left text-xs whitespace-normal outline-none focus-visible:ring-1";
+const COLOR_ACTION_BUTTON = "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] inline-flex min-h-7 min-w-7 items-center rounded-sm px-2 text-left text-xs whitespace-normal outline-none transition-colors focus-visible:ring-2";
 
 const NEUTRAL = (): ParamValues => buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 
@@ -560,16 +564,44 @@ export function ColorControls({ target }: { target: Target }) {
 		apply: (patch) => applyParams(target, { ...latest.current, ...patch }),
 	};
 	const releaseHeld = useRef<(() => void) | null>(null);
+	const mounted = useRef(true);
+	const [holdingBefore, setHoldingBefore] = useState(false);
 	const holdBefore = () => {
 		if (releaseHeld.current) return;
 		const before = tracksNow();
-		if (before) releaseHeld.current = holdColorPreview(before, withColorBypassed(before, target));
+		if (!before) return;
+		const onWindowBlur = () => releaseBefore();
+		const onVisibilityChange = () => {
+			if (document.visibilityState !== "visible") releaseBefore();
+		};
+		const detach = () => {
+			window.removeEventListener("blur", onWindowBlur);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+		let release: (() => void) | null = null;
+		release = holdColorPreview(before, withColorBypassed(before, target), () => {
+			detach();
+			if (releaseHeld.current === release) releaseHeld.current = null;
+			if (mounted.current) setHoldingBefore(false);
+		});
+		releaseHeld.current = release;
+		window.addEventListener("blur", onWindowBlur);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		setHoldingBefore(true);
 	};
 	const releaseBefore = () => {
-		releaseHeld.current?.();
+		const release = releaseHeld.current;
+		if (!release) return;
 		releaseHeld.current = null;
+		release();
 	};
-	useEffect(() => () => releaseHeld.current?.(), []);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			releaseHeld.current?.();
+		};
+	}, []);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const look = String(params.look ?? "none");
 	const adjustmentId = target.kind === "layer"
@@ -750,6 +782,8 @@ export function ColorControls({ target }: { target: Target }) {
 				<button
 					type="button"
 					data-color-before
+					data-active={holdingBefore ? "true" : undefined}
+					aria-pressed={holdingBefore}
 					title={target.kind === "layer" ? t("Hold to see the picture without this layer's grading") : t("Hold to see the clip without its grading")}
 					onPointerDown={(event) => {
 						if (event.button !== 0) return;
@@ -765,11 +799,19 @@ export function ColorControls({ target }: { target: Target }) {
 							holdBefore();
 						}
 					}}
-					onKeyUp={releaseBefore}
+					onKeyUp={(event) => {
+						if (event.key === " " || event.key === "Enter") releaseBefore();
+					}}
 					onBlur={releaseBefore}
-					className="bg-foreground/[0.07] hover:bg-foreground/[0.1] active:bg-primary/30 focus-visible:ring-ring min-h-7 min-w-0 flex-1 rounded-sm px-2 text-xs font-medium outline-none focus-visible:ring-1"
+					className={cn(
+						"focus-visible:ring-[var(--ring)] flex min-h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2",
+						holdingBefore
+							? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground ring-1 ring-inset ring-[var(--gz-accent-border)]"
+							: "border-[var(--gz-input-border)] bg-[var(--gz-s2)] text-foreground/90 hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] active:border-[var(--gz-accent-border)] active:bg-[var(--gz-accent-soft)]",
+					)}
 				>
-					{t("Before / after")}
+					{holdingBefore && <span data-applied-badge="" aria-hidden="true" className="bg-primary size-1.5 shrink-0 rounded-full" />}
+					<span className="truncate">{t("Before / after")}</span>
 				</button>
 				{canRemoveAdjustment && (
 					<div className="flex shrink-0 items-center [&_button]:min-h-7" data-color-adjustment-controls="">
@@ -778,15 +820,15 @@ export function ColorControls({ target }: { target: Target }) {
 				)}
 				<Popover>
 					<PopoverTrigger asChild>
-						<button type="button" data-color-more aria-label={t("Color adjustment") + ": " + t("More")} title={t("More")} className="hover:bg-foreground/[0.07] focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1">
+						<button type="button" data-color-more aria-label={t("Color adjustment") + ": " + t("More")} title={t("More")} className="hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-7 shrink-0 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2">
 							<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 						</button>
 					</PopoverTrigger>
 					<PopoverContent align="end" aria-label={t("Color adjustment")} className="w-60 max-w-[calc(100vw-2rem)] p-1" data-color-actions>
 						<div className="flex flex-col gap-1">
-							<ScopesButton className="focus-visible:ring-ring h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-1" />
-							<GradingButton className="focus-visible:ring-ring h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-1" />
-							{(canRemoveAdjustment || dirty) && <div className="border-t border-white/[0.07]" />}
+							<ScopesButton className="focus-visible:ring-[var(--ring)] h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-2" />
+							<GradingButton className="focus-visible:ring-[var(--ring)] h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-2" />
+							{(canRemoveAdjustment || dirty) && <div className="border-t border-[var(--gz-divider)]" />}
 							{canRemoveAdjustment && (
 								<PopoverClose asChild>
 									<button type="button" data-color-remove className={COLOR_ACTION_BUTTON} onClick={() => removeColor("adjustment")}>
@@ -815,8 +857,8 @@ export function ColorControls({ target }: { target: Target }) {
 			{/* The filter on this clip, where it is edited: its name, its strength, «Remove» (the owner, 14.11: «куда
 			    фильтры применяются при перетаскивании и редачатся» — it sat in the closed last group of this section). */}
 			{look !== "none" && (
-				<div className="pb-1" data-applied-filter={look}>
-					<div className="flex items-center gap-2 px-4 pb-1 [&_button]:min-h-7">
+				<div className="mb-1 border-y border-[var(--gz-accent-border)]/60 bg-[var(--gz-accent-soft)]/30 py-1.5" data-applied-filter={look}>
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-1 [&_button]:min-h-7">
 						<FxSwitch on={enabled && colorComponentEnabled(params, "filter")} name={t("Filter")} onToggle={() => toggleColor("filter")} />
 						<span className="min-w-0 flex-1 truncate text-xs font-medium">
 							{t("Filter")} · {look === "custom" ? customLutName : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
@@ -855,7 +897,7 @@ export function ColorControls({ target }: { target: Target }) {
 											data-color-reset={group.id}
 											data-color-reset-keys={groupAnimated ? "true" : undefined}
 											aria-label={t(group.title) + ": " + resetLabel}
-											className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07] focus-visible:ring-ring relative flex size-7 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1"
+											className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] relative flex size-7 shrink-0 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
 											onClick={(event) => {
 												event.stopPropagation();
 												resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: group.id, clearKeyframes: true });
@@ -1096,21 +1138,49 @@ function useLookThumbnail(id: string, photo: string = LOOK_PREVIEW_PHOTO, lutDat
 	return result;
 }
 
+function readReducedMotion(): boolean {
+	if (typeof document !== "undefined" && document.documentElement.getAttribute("data-gz-motion") === "reduced") return true;
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+		return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	}
+	return false;
+}
+
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionTeardown: (() => void) | null = null;
+
+function subscribeReducedMotion(listener: () => void): () => void {
+	reducedMotionListeners.add(listener);
+	if (!reducedMotionTeardown) {
+		const notify = () => {
+			for (const fn of reducedMotionListeners) fn();
+		};
+		const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(prefers-reduced-motion: reduce)")
+			: null;
+		mq?.addEventListener?.("change", notify);
+		const obs = typeof MutationObserver !== "undefined" && typeof document !== "undefined"
+			? new MutationObserver(notify)
+			: null;
+		if (obs && typeof document !== "undefined") {
+			obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-gz-motion"] });
+		}
+		reducedMotionTeardown = () => {
+			mq?.removeEventListener?.("change", notify);
+			obs?.disconnect();
+		};
+	}
+	return () => {
+		reducedMotionListeners.delete(listener);
+		if (reducedMotionListeners.size === 0 && reducedMotionTeardown) {
+			reducedMotionTeardown();
+			reducedMotionTeardown = null;
+		}
+	};
+}
+
 function useReducedMotion(): boolean {
-	const [reduced, setReduced] = useState(() =>
-		typeof window !== "undefined" && typeof window.matchMedia === "function"
-			? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-			: false,
-	);
-	useEffect(() => {
-		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-		const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-		setReduced(mq.matches);
-		const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
-		mq.addEventListener?.("change", onChange);
-		return () => mq.removeEventListener?.("change", onChange);
-	}, []);
-	return reduced;
+	return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
 }
 
 /** The look's colour table made while the pointer rests on its tile, so applying it is only the upload. */
@@ -1196,7 +1266,9 @@ export function LookTile({
 				// which look (for tests and tools; its spoken name is the aria-label below)
 				data-look-tile={id}
 				data-look-thumb-state={thumb.status}
+				data-active={active ? "true" : undefined}
 				data-no-translate
+				aria-pressed={active}
 				// Dragged onto a clip it grades that clip with this look; onto empty space it becomes a filter layer.
 				draggable={Boolean(dragData)}
 				onDragStart={(event) => {
@@ -1215,20 +1287,27 @@ export function LookTile({
 					warmLook(id, lutData);
 				}}
 				onMouseLeave={() => setHovered(false)}
+				onFocus={() => {
+					setHovered(true);
+					warmLook(id, lutData);
+				}}
+				onBlur={() => setHovered(false)}
 				onKeyDown={(event) => {
 					if (canCompare && (event.key === "b" || event.key === "B")) {
 						event.preventDefault();
 						setComparing((prev) => !prev);
 					}
 				}}
-				className="flex w-full min-w-0 flex-col gap-1 text-left"
+				className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
 				aria-label={t("Apply {name}", { name })}
 				title={t("{name} — double-click to apply", { name })}
 			>
 				<div
 					className={cn(
-						"bg-accent relative aspect-square w-full overflow-hidden rounded-sm border-2",
-						active ? "border-primary" : "border-transparent",
+						"bg-[var(--gz-s2)] relative aspect-square w-full overflow-hidden rounded-md border-2 transition-colors",
+						active
+							? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] ring-1 ring-inset ring-[var(--gz-accent-border)]"
+							: "border-[var(--gz-line)] group-hover:border-[var(--gz-input-border-hover)]",
 					)}
 				>
 					{thumb.status === "unavailable" ? (
@@ -1251,8 +1330,19 @@ export function LookTile({
 					) : (
 						displayUrl && <img src={displayUrl} alt="" className="size-full object-cover" />
 					)}
+					{active && (
+						<span
+							data-applied-badge=""
+							aria-hidden="true"
+							className="bg-primary text-primary-foreground pointer-events-none absolute top-1 right-1 z-10 grid size-4 place-items-center rounded-full shadow-sm"
+						>
+							<svg viewBox="0 0 12 12" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M2.5 6.2 5 8.7 9.5 3.5" />
+							</svg>
+						</span>
+					)}
 				</div>
-				<span className={LOOK_LABEL}>{name}</span>
+				<span className={cn("min-h-[2.4em]", LOOK_LABEL, active && "text-foreground font-medium")}>{name}</span>
 			</button>
 			{reducedMotion && canCompare && (
 				<button
@@ -1265,7 +1355,12 @@ export function LookTile({
 						event.stopPropagation();
 						setComparing((prev) => !prev);
 					}}
-					className="bg-background/85 text-foreground focus-visible:ring-ring absolute top-1 left-1 rounded px-1 py-0.5 text-[10px] font-medium outline-none focus-visible:ring-1"
+					className={cn(
+						"focus-visible:ring-[var(--ring)] absolute top-1 left-1 z-10 rounded border px-1 py-0.5 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
+						comparing
+							? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+							: "border-[var(--gz-line)] bg-background/90 text-foreground hover:border-[var(--gz-input-border-hover)]",
+					)}
 				>
 					{comparing ? t("Before") : t("After")}
 				</button>
@@ -1396,8 +1491,9 @@ export function applyLookStack(
 	return Promise.resolve(result);
 }
 
-function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {
+export function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {
 	const [hovered, setHovered] = useState(false);
+	const reducedMotion = useReducedMotion();
 	const buildPasses = (time: EffectTimeContext): EffectPass[] =>
 		look.effects
 			.filter((e) => effectsRegistry.has(e.type))
@@ -1412,14 +1508,16 @@ function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void 
 				data-no-translate
 				onMouseEnter={() => setHovered(true)}
 				onMouseLeave={() => setHovered(false)}
-				className="flex w-full min-w-0 flex-col gap-1 text-left"
+				onFocus={() => setHovered(true)}
+				onBlur={() => setHovered(false)}
+				className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
 				aria-label={t("Apply {name}", { name: look.name })}
 				title={look.skipped.length ? t("{name} — double-click to apply. Not supported: {list}", { name: look.name, list: look.skipped.join(", ") }) : t("{name} — double-click to apply", { name: look.name })}
 			>
-				<div className="bg-accent aspect-square w-full overflow-hidden rounded-sm border-2 border-transparent">
-					<FxThumbnail cacheKey={`look:${look.id}`} buildPasses={buildPasses} restTime={0.3} loopSeconds={1.5} hovered={hovered} />
+				<div className="bg-[var(--gz-s2)] border-[var(--gz-line)] group-hover:border-[var(--gz-input-border-hover)] aspect-square w-full overflow-hidden rounded-md border-2 transition-colors">
+					<FxThumbnail cacheKey={`look:${look.id}`} buildPasses={buildPasses} restTime={0.3} loopSeconds={1.5} hovered={!reducedMotion && hovered} />
 				</div>
-				<span className={LOOK_LABEL}>{look.name}</span>
+				<span className={`min-h-[2.4em] ${LOOK_LABEL}`}>{look.name}</span>
 			</button>
 			<TileAddButton onAdd={onPick} label="Apply" />
 		</div>

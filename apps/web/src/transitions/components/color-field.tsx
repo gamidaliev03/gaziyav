@@ -33,8 +33,8 @@ export function TransitionColorField({
 		setDraft(undefined);
 	};
 	return (
-		<div className="flex items-center gap-2" data-transition-color={param.key}>
-			<span className="text-muted-foreground w-16 truncate text-[11px]" title={label}>{label}</span>
+		<div className="flex flex-wrap items-center justify-between gap-2" data-transition-color={param.key}>
+			<span className="text-muted-foreground min-w-0 truncate text-[11px]" title={label}>{label}</span>
 			<ColorPicker value={draft ?? stored ?? fallback} allowAlpha={!rgbOnly} ariaLabel={label} onChange={preview} onChangeEnd={commit} />
 		</div>
 	);

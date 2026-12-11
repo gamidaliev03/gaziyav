@@ -43,7 +43,7 @@ import { smartFilter, smartScore } from "@/search/smart";
 import type { TimelineElement } from "@/timeline";
 import type { LibraryAudioDragData } from "@/timeline/drag";
 import { cn } from "@/utils/ui";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { preview, usePreviewId, usePreviewProgress } from "@/sounds/preview";
 import { SourceSwitch, useSearchSource } from "@/components/editor/panels/assets/source-switch";
 import { WaveStrip } from "./wave-strip";
@@ -69,7 +69,7 @@ export const formatSoundDuration = (
 		: `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Purpose filters (what the sound is for), never pack names. Matched on name, category and tags. */
-interface Purpose {
+export interface Purpose {
 	label: string;
 	words: string[];
 }
@@ -256,6 +256,7 @@ function useAddAtPlayhead() {
 
 /** The list's search: × and Escape clear it (as in Effects, Text and Stickers). */
 function SearchField({ placeholder, query, onQuery }: { placeholder: string; query: string; onQuery: (query: string) => void }) {
+	const t = useT();
 	return (
 		<div className="relative">
 			<Input
@@ -274,9 +275,9 @@ function SearchField({ placeholder, query, onQuery }: { placeholder: string; que
 			{query && (
 				<button
 					type="button"
-					aria-label="Clear search"
+					aria-label={t("Clear search")}
 					onClick={() => onQuery("")}
-					className="text-muted-foreground hover:text-foreground absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-full"
+					className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-full outline-none focus-visible:ring-2"
 				>
 					<HugeiconsIcon icon={Cancel01Icon} className="size-3" />
 				</button>
@@ -336,25 +337,27 @@ function LibraryList({ kind }: { kind: "sfx" | "music" }) {
 	if (!index) {
 		return (
 			<div className="text-muted-foreground flex items-center gap-2 p-3 text-sm">
-				<Spinner className="size-3.5" /> Loading library…
+				<Spinner className="size-3.5" /> {t("Loading library…")}
 			</div>
 		);
 	}
 	return (
 		<div className="flex h-full flex-col gap-2 p-2">
-			<SearchField placeholder={kind === "sfx" ? "Search: whoosh, impact, click, pop…" : "Search: upbeat, lo-fi, piano…"} query={query} onQuery={setQuery} />
+			<SearchField placeholder={t(kind === "sfx" ? "Search: whoosh, impact, click, pop…" : "Search: upbeat, lo-fi, piano…")} query={query} onQuery={setQuery} />
 			{replacing && (
-				<div className="bg-primary/10 flex items-center gap-2 rounded-md px-2 py-1 text-[11px]" data-library-replacing={replacing.elementId}>
+				<div className="border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] flex items-center gap-2 rounded-md border px-2 py-1 text-[11px]" data-library-replacing={replacing.elementId}>
 					<span className="min-w-0 flex-1 truncate">{t("Replacing «{name}» — double-click a sound", { name: replacing.name })}</span>
-					<button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => useMissingLibrary.getState().startReplace(null)}>
-						Cancel
+					<button type="button" className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] shrink-0 rounded-sm px-1 outline-none focus-visible:ring-2" onClick={() => useMissingLibrary.getState().startReplace(null)}>
+						{t("Cancel")}
 					</button>
 				</div>
 			)}
 			{query.trim().length >= 2 && <SourceSwitch kinds={[searchKind]} audio />}
 			<PurposeChips main={main} more={more} purpose={purpose} onPick={setPurpose} />
 			{!libraryShown ? null : shown.length === 0 ? (
-				<p className={cn("text-muted-foreground min-h-0 py-6 text-center text-sm", !web && "flex-1")}>Nothing found</p>
+				<div className={cn("text-muted-foreground flex min-h-0 flex-col items-center justify-center rounded-lg border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-6 text-center text-xs", !web && "flex-1")} data-library-empty>
+					{t("Nothing found")}
+				</div>
 			) : (
 				<List
 					className="scrollbar-hidden min-h-0 flex-1"
@@ -394,15 +397,15 @@ function MineList() {
 	return (
 		<div className="flex h-full flex-col gap-2 p-2">
 			{!empty && (
-				<SearchField placeholder="Search saved sounds" query={query} onQuery={setQuery} />
+				<SearchField placeholder={t("Search saved sounds")} query={query} onQuery={setQuery} />
 			)}
 			<div className="scrollbar-hidden -mx-2 min-h-0 flex-1 overflow-y-auto px-2">
 				{empty && (
 					<div
 						data-sounds-mine-empty=""
-						className="border-border/70 bg-muted/20 mx-auto my-6 flex max-w-64 flex-col items-center gap-2 rounded-xl border px-4 py-6 text-center"
+						className="border-[var(--gz-divider)] bg-[var(--gz-s2)] mx-auto my-6 flex max-w-64 flex-col items-center gap-2 rounded-xl border px-4 py-6 text-center"
 					>
-						<span className="bg-amber-500/12 text-amber-400 grid size-9 place-items-center rounded-full" aria-hidden="true">
+						<span className="bg-[var(--gz-accent-soft)] text-primary grid size-9 place-items-center rounded-full border border-[var(--gz-accent-border)]" aria-hidden="true">
 							<HugeiconsIcon icon={StarIcon} className="size-4" />
 						</span>
 						<p className="text-foreground text-xs font-medium">
@@ -413,11 +416,11 @@ function MineList() {
 						</p>
 					</div>
 				)}
-				{favourites.length > 0 && <ListHeading>Favourites</ListHeading>}
+				{favourites.length > 0 && <ListHeading>{t("Favourites")}</ListHeading>}
 				{favourites.map((entry) => (
 					<SoundRow key={`f:${entry.id}`} entry={entry} onAdd={add} />
 				))}
-				{recent.length > 0 && <ListHeading>Recent</ListHeading>}
+				{recent.length > 0 && <ListHeading>{t("Recent")}</ListHeading>}
 				{recent.map((entry) => (
 					<SoundRow key={`r:${entry.id}`} entry={entry} onAdd={add} />
 				))}
@@ -532,7 +535,7 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 			onAdd={() => onAdd(entry)}
 			title={t("Double-click to add at the playhead, or drag to the timeline")}
 			playing={playing}
-			playLabel={playing ? "Stop" : "Preview"}
+			playLabel={t(playing ? "Stop" : "Preview")}
 			onPlay={() => {
 				preview.toggle(entry);
 				if (inCloud) kickDownloads();
@@ -543,9 +546,9 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 			subTitle={entry.license}
 			sub={
 				<>
-					<span>{formatSoundDuration(entry.dur, t)}</span>
+					<span className="shrink-0 tabular-nums" data-sound-duration>{formatSoundDuration(entry.dur, t)}</span>
 					{entry.artist && <span className="truncate" data-library-artist data-no-translate>· {entry.artist}</span>}
-					{inCloud && download.offline && <HugeiconsIcon icon={CloudDownloadIcon} className="size-3" aria-label="Not on this Mac — downloads when the internet is back" />}
+					{inCloud && download.offline && <HugeiconsIcon icon={CloudDownloadIcon} className="size-3 shrink-0" aria-label="Not on this Mac — downloads when the internet is back" />}
 				</>
 			}
 			// A click on the wave listens from there, a drag along it scrubs (the user's wish: the middle of a song, before it goes on the timeline).
@@ -559,13 +562,16 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 			actions={
 				<>
 					{/* CapCut's «+» on the row, shown on hover: adds at the playhead, as the double-click and the drag do */}
-					<SoundRowAdd label="Add at the playhead" onAdd={() => onAdd(entry)} icon={<HugeiconsIcon icon={Add01Icon} className="size-3" strokeWidth={3} />} />
+					<SoundRowAdd label={t("Add at the playhead")} onAdd={() => onAdd(entry)} icon={<HugeiconsIcon icon={Add01Icon} className="size-3" strokeWidth={3} />} />
 					<button
 						type="button"
-						className={cn("grid size-6 shrink-0 place-items-center rounded-md", fav ? "text-amber-400" : "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
+						className={cn(
+							"focus-visible:ring-[var(--ring)] grid size-6 shrink-0 place-items-center rounded-md outline-none transition-opacity focus-visible:ring-2",
+							fav ? "text-amber-400 opacity-100" : "text-muted-foreground hover:text-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 group-data-[playing=true]:opacity-100 focus-visible:opacity-100",
+						)}
 						onClick={() => toggleFavourite(entry)}
 						onDoubleClick={stopTileDoubleClick}
-						aria-label={fav ? "Remove from favourites" : "Add to favourites"}
+						aria-label={t(fav ? "Remove from favourites" : "Add to favourites")}
 						aria-pressed={fav}
 					>
 						<HugeiconsIcon icon={StarIcon} className="size-3.5" fill={fav ? "currentColor" : "none"} />
@@ -578,9 +584,9 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 
 /**
  * One row of purpose chips that never clips: chips that do not fit the panel width move
- * into «More ▾» (widths are measured once, the row re-fits on resize).
+ * into «More ▾» (widths re-measure on resize, language changes, and active overflow label changes).
  */
-function PurposeChips({
+export function PurposeChips({
 	main,
 	more,
 	purpose,
@@ -591,24 +597,39 @@ function PurposeChips({
 	purpose: Purpose | null;
 	onPick: (p: Purpose | null) => void;
 }) {
+	const t = useT();
+	const langCode = useLang((s) => s.code);
+	const langRev = useLang((s) => s.rev);
 	const rowRef = useRef<HTMLDivElement | null>(null);
 	const chipRefs = useRef<Array<HTMLButtonElement | null>>([]);
 	const moreRef = useRef<HTMLButtonElement | null>(null);
 	const widths = useRef<number[]>([]);
 	const [fit, setFit] = useState(main.length + 1);
 	const chips = [null, ...main];
+	const overflow = main.slice(Math.max(0, fit - 1));
+	const menu = [...overflow, ...more];
+	const menuActive = !!purpose && menu.includes(purpose);
+	const moreLabel = menuActive ? t(purpose?.label ?? "") : t("More");
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: chips derive from main
+	// biome-ignore lint/correctness/useExhaustiveDependencies: chips derive from main; langCode/langRev/moreLabel re-measure after localized text commits
 	useLayoutEffect(() => {
 		const row = rowRef.current;
 		if (!row) return;
+		widths.current = [];
 		const GAP = 4;
+		const measureWidth = (el: HTMLElement | null) => {
+			if (!el) return 0;
+			const rectW = el.getBoundingClientRect().width;
+			return Math.ceil(rectW > 0 ? rectW : el.offsetWidth);
+		};
 		const measure = () => {
+			if (row.clientWidth <= 0) return;
 			chips.forEach((_, i) => {
-				const el = chipRefs.current[i];
-				if (el && el.offsetWidth > 0) widths.current[i] = el.offsetWidth;
+				const w = measureWidth(chipRefs.current[i]);
+				if (w > 0) widths.current[i] = w;
 			});
-			const room = row.clientWidth - (moreRef.current?.offsetWidth ?? 60) - GAP;
+			const moreW = measureWidth(moreRef.current) || 60;
+			const room = row.clientWidth - moreW - GAP;
 			let used = 0;
 			let count = 0;
 			for (let i = 0; i < chips.length; i++) {
@@ -623,14 +644,10 @@ function PurposeChips({
 		const ro = new ResizeObserver(measure);
 		ro.observe(row);
 		return () => ro.disconnect();
-	}, [main]);
-
-	const overflow = main.slice(Math.max(0, fit - 1));
-	const menu = [...overflow, ...more];
-	const menuActive = !!purpose && menu.includes(purpose);
+	}, [main, langCode, langRev, moreLabel]);
 
 	return (
-		<div ref={rowRef} className="relative flex shrink-0 items-center gap-1 overflow-hidden">
+		<div ref={rowRef} data-purpose-chips="" className="relative flex shrink-0 items-center gap-1 overflow-hidden">
 			{chips.map((p, i) => (
 				<button
 					key={p?.label ?? "all"}
@@ -638,24 +655,25 @@ function PurposeChips({
 						chipRefs.current[i] = el;
 					}}
 					type="button"
-					className={cn(chipClass(purpose === p), i >= fit && "pointer-events-none invisible absolute")}
+					aria-pressed={purpose === p}
+					className={cn(chipClass(purpose === p), "focus-visible:ring-[var(--ring)] outline-none focus-visible:ring-2", i >= fit && "pointer-events-none invisible absolute left-0")}
 					aria-hidden={i >= fit}
 					tabIndex={i >= fit ? -1 : 0}
 					onClick={() => onPick(p)}
 				>
-					{p?.label ?? "All"}
+					{t(p?.label ?? "All")}
 				</button>
 			))}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<button ref={moreRef} type="button" className={cn(chipClass(menuActive), "flex items-center gap-0.5")}>
-						{menuActive ? purpose?.label : "More"} <HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
+					<button ref={moreRef} type="button" className={cn(chipClass(menuActive), "focus-visible:ring-[var(--ring)] flex items-center gap-0.5 outline-none focus-visible:ring-2")}>
+						{moreLabel} <HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
 					</button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end">
 					{menu.map((p) => (
 						<DropdownMenuItem key={p.label} onSelect={() => onPick(p)}>
-							{p.label}
+							{t(p.label)}
 						</DropdownMenuItem>
 					))}
 				</DropdownMenuContent>

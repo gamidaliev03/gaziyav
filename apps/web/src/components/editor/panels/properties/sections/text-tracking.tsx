@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import { trackClip } from "@/motion/client";
 import { attachFollower } from "@/motion/commands";
 import { MotionJobLine } from "@/motion/components/speed-sections";
@@ -26,6 +27,7 @@ function videoUnder(tracks: { main: TimelineTrack; overlay: TimelineTrack[] } | 
 }
 
 export function TextTrackingSection({ element }: { element: TimelineElement }) {
+	const t = useT();
 	const tracks = useEditor((e) => e.scenes.getActiveSceneOrNull()?.tracks ?? null, ["scenes", "timeline"]);
 	const now = useEditor((e) => Number(e.playback.getCurrentTime()), ["playback"]);
 	const video = videoUnder(tracks as { main: TimelineTrack; overlay: TimelineTrack[] } | null, element, now);
@@ -43,15 +45,20 @@ export function TextTrackingSection({ element }: { element: TimelineElement }) {
 		}
 	};
 	const hint = following
-		? "The text moves with a tracked face; another one or None is in Follow below"
+		? t("The text moves with a tracked face; another one or None is in Follow below")
 		: video
-			? `Follows a face in “${video.name}”, tracked on this Mac`
-			: "Put the text over a video clip to make it follow a face";
+			? t("Follows a face in “{name}”, tracked on this Mac", { name: video.name })
+			: t("Put the text over a video clip to make it follow a face");
 	return (
 		<div className="flex flex-col gap-2 px-4 pt-3 pb-4" data-text-tracking={following ? "on" : "off"}>
-			<Button size="sm" title={hint} disabled={!video || busy} onClick={() => void track()} data-text-track="face">
-				{busy ? "Tracking…" : following ? "Track again" : "Track a face"}
+			<Button size="sm" className="h-auto min-h-7 w-full py-1 text-center whitespace-normal" title={hint} disabled={!video || busy} onClick={() => void track()} data-text-track="face">
+				{busy ? t("Tracking…") : following ? t("Track again") : t("Track a face")}
 			</Button>
+			{!video && !busy && (
+				<p className="text-muted-foreground rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-2.5 py-2 text-[11px] leading-snug">
+					{hint}
+				</p>
+			)}
 			{(busy || job?.status === "error") && <MotionJobLine job={job} onRetry={() => void track()} />}
 		</div>
 	);

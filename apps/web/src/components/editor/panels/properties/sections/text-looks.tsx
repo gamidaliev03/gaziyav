@@ -7,7 +7,7 @@ import type { CSSProperties } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useEditor } from "@/editor/use-editor";
-import { useLang } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { applyCaptionStyle, isCaptionElement } from "@/subtitles/apply-style";
 import { captionStylesFor, type CaptionStyleId } from "@/subtitles/styles";
 import type { TimelineElement } from "@/timeline";
@@ -70,21 +70,39 @@ function lookStyle(look: Look): CSSProperties {
 }
 
 function Tile({ selected, label, data, onClick, children }: { selected: boolean; label: string; data: Record<string, string>; onClick: () => void; children: React.ReactNode }) {
+	const t = useT();
+	const shown = t(label);
 	return (
 		<button
 			type="button"
 			aria-pressed={selected}
-			aria-label={label}
-			title={label}
+			aria-label={shown}
+			data-active={selected ? "true" : undefined}
+			title={shown}
 			onClick={onClick}
 			{...data}
 			className={cn(
-				"flex h-14 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border bg-neutral-800 px-1 transition-colors",
-				selected ? "border-primary" : "border-border hover:border-foreground/40",
+				"focus-visible:ring-[var(--ring)] relative flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-md border px-1.5 py-1.5 outline-none transition-colors focus-visible:ring-2",
+				selected
+					? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] ring-1 ring-inset ring-[var(--gz-accent-border)]"
+					: "border-[var(--gz-line)] bg-[var(--gz-s2)] hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)]",
 			)}
 		>
-			{children}
-			<span className="text-muted-foreground w-full truncate text-center text-[10px]">{label}</span>
+			{selected && (
+				<span
+					data-applied-badge=""
+					aria-hidden="true"
+					className="bg-primary text-primary-foreground pointer-events-none absolute top-1 right-1 z-10 grid size-3.5 place-items-center rounded-full shadow-sm"
+				>
+					<svg viewBox="0 0 12 12" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+						<path d="M2.5 6.2 5 8.7 9.5 3.5" />
+					</svg>
+				</span>
+			)}
+			<span className="flex h-7 w-full items-center justify-center rounded-[4px] bg-neutral-900/85 px-1">
+				{children}
+			</span>
+			<span className={cn("w-full min-w-0 truncate text-center text-[11px] leading-tight", selected ? "text-foreground font-medium" : "text-muted-foreground")}>{shown}</span>
 		</button>
 	);
 }
@@ -95,10 +113,10 @@ export function WordArtSection({ element, trackId }: { element: TimelineElement;
 	const apply = useApply(element, trackId);
 	const current = WORD_ART.find((art) => art.id !== "none" && same(element.params, art.look))?.id ?? (same(element.params, WORD_ART[0].look) ? "none" : null);
 	return (
-		<div className="grid grid-cols-3 gap-1.5 px-4 pt-3 pb-4" data-word-art={current ?? "custom"}>
+		<div className="grid grid-cols-3 gap-1.5 px-4 pt-3 pb-4 @max-[19rem]/insp:grid-cols-2" data-word-art={current ?? "custom"}>
 			{WORD_ART.map((art) => (
 				<Tile key={art.id} selected={current === art.id} label={art.label} data={{ "data-word-art-tile": art.id }} onClick={() => apply(art.look)}>
-					<span className="text-lg leading-none font-black" style={lookStyle(art.look)}>
+					<span className="text-base leading-none font-black" style={lookStyle(art.look)}>
 						Aa
 					</span>
 				</Tile>
@@ -127,18 +145,18 @@ export function BubbleSection({ element, trackId }: { element: TimelineElement; 
 	const on = element.params["background.enabled"] === true;
 	const current = on ? (BUBBLES.find((b) => b.plate && element.params["background.color"] === b.plate.color && element.params["background.cornerRadius"] === b.plate.radius)?.id ?? null) : "none";
 	return (
-		<div className="grid grid-cols-3 gap-1.5 px-4 pt-3 pb-4" data-bubble={current ?? "custom"}>
+		<div className="grid grid-cols-3 gap-1.5 px-4 pt-3 pb-4 @max-[19rem]/insp:grid-cols-2" data-bubble={current ?? "custom"}>
 			{BUBBLES.map((bubble) => (
 				<Tile key={bubble.id} selected={current === bubble.id} label={bubble.label} data={{ "data-bubble-tile": bubble.id }} onClick={() => apply(lookOf(bubble))}>
 					{bubble.plate ? (
 						<span
-							className="px-2 py-0.5 text-xs font-bold"
+							className="px-2 py-0.5 text-[11px] font-bold"
 							style={{ background: bubble.plate.color, color: bubble.text, borderRadius: `${Math.max(2, bubble.plate.radius / 8)}px` }}
 						>
-							Text
+							Aa
 						</span>
 					) : (
-						<span className="text-muted-foreground text-xs">Aa</span>
+						<span className="text-neutral-300 text-xs">Aa</span>
 					)}
 				</Tile>
 			))}
@@ -148,6 +166,7 @@ export function BubbleSection({ element, trackId }: { element: TimelineElement; 
 
 /** Captions → Template: the caption styles; a tile restyles this caption, «Apply to all» every caption (re-cut too). */
 export function CaptionTemplateSection({ element }: { element: TimelineElement }) {
+	const t = useT();
 	const editor = useEditor();
 	const lang = useLang((s) => s.lang);
 	const styles = captionStylesFor(lang);
@@ -158,7 +177,7 @@ export function CaptionTemplateSection({ element }: { element: TimelineElement }
 	};
 	return (
 		<div className="flex flex-col gap-2 px-4 pt-3 pb-4" data-caption-template={current || "none"}>
-			<div className="grid grid-cols-3 gap-1.5">
+			<div className="grid grid-cols-3 gap-1.5 @max-[19rem]/insp:grid-cols-2">
 				{styles.map((style) => (
 					<Tile
 						key={style.id}
@@ -173,8 +192,8 @@ export function CaptionTemplateSection({ element }: { element: TimelineElement }
 					</Tile>
 				))}
 			</div>
-			<Button size="sm" variant="secondary" data-caption-template-all disabled={!current} onClick={() => void restyle(current as CaptionStyleId, "all")}>
-				Apply to all captions
+			<Button size="sm" variant="secondary" className="h-auto min-h-7 w-full py-1 text-center whitespace-normal" data-caption-template-all disabled={!current} onClick={() => void restyle(current as CaptionStyleId, "all")}>
+				{t("Apply to all captions")}
 			</Button>
 		</div>
 	);

@@ -156,9 +156,9 @@ export function LoudnessReadout() {
 						event.preventDefault();
 						setOpen(true);
 					}}
-					className="hover:bg-accent/60 focus-visible:ring-ring group absolute inset-0 flex cursor-pointer items-start justify-center rounded-[4px] pt-1 outline-hidden focus-visible:ring-1"
+					className="hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] group absolute inset-0 flex cursor-pointer items-start justify-center rounded-[4px] pt-1 outline-hidden transition-colors focus-visible:ring-2"
 				>
-					<span className="text-foreground/85 group-data-[state=idle]:text-muted-foreground group-data-[state=on-target]:text-constructive flex items-baseline gap-[2px] text-[9px] leading-[14px] font-medium tabular-nums">
+					<span className="text-foreground/85 group-data-[state=idle]:text-muted-foreground group-data-[state=on-target]:text-constructive flex min-w-[2.75rem] items-baseline justify-center gap-[2px] text-[9px] leading-[14px] font-medium whitespace-nowrap tabular-nums">
 						<span ref={letterRef} className="text-muted-foreground text-[8px] font-normal empty:hidden" />
 						<span ref={valueRef}>{LUFS}</span>
 					</span>
@@ -206,7 +206,7 @@ export function LoudnessBar({ top, bottom }: { top: number; bottom: number }) {
 	return (
 		<div aria-hidden data-loudness-bar="" className="pointer-events-none absolute right-[3px] w-[3px]" style={{ top, bottom }}>
 			<div className="bg-foreground/[0.07] absolute inset-0 rounded-[1.5px]" />
-			<div ref={fillRef} className="bg-foreground/60 absolute inset-0 origin-bottom rounded-[1.5px] transition-transform duration-100 ease-linear" style={{ transform: "scaleY(0)" }} />
+			<div ref={fillRef} className="bg-foreground/60 absolute inset-0 origin-bottom rounded-[1.5px] transition-transform duration-100 ease-linear motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none" style={{ transform: "scaleY(0)" }} />
 			{/* the target: where the bar should sit */}
 			<div data-loudness-target-tick="" className="bg-foreground absolute -left-[2px] h-px w-[7px]" style={{ bottom: `${meterFraction(target) * 100}%` }} />
 		</div>
@@ -229,7 +229,7 @@ function Stat({ id, label, value, unit, tone }: { id: string; label: string; val
 		<div className="flex min-w-0 flex-col gap-0.5">
 			<span className="text-muted-foreground truncate text-[11px]">{label}</span>
 			{/* in a narrow column the unit goes under its number, never past the cell (1024 × 640: «dBTP» cut) */}
-			<span data-loudness-stat={id} className={cn("flex flex-wrap items-baseline gap-x-1 text-[13px] font-medium tabular-nums", tone === "warn" && "text-caution", tone === "good" && "text-constructive")}>
+			<span data-loudness-stat={id} className={cn("flex min-h-[1.25rem] flex-wrap items-baseline gap-x-1 text-[13px] font-medium tabular-nums", tone === "warn" && "text-caution", tone === "good" && "text-constructive")}>
 				{value}
 				{unit && <span className="text-muted-foreground text-[11px] font-normal">{unit}</span>}
 			</span>
@@ -293,7 +293,7 @@ function TargetPicker() {
 								setTarget(Math.min(TARGET_MAX, Math.max(TARGET_MIN, target + (event.key === "ArrowUp" ? 0.5 : -0.5))));
 							}
 						}}
-						className="border-border bg-accent focus-visible:ring-ring h-6 w-14 rounded-md border px-1.5 text-right text-xs tabular-nums outline-hidden focus-visible:ring-1"
+						className="border-[var(--gz-input-border)] bg-[var(--gz-well)] hover:border-[var(--gz-input-border-hover)] focus-visible:border-primary focus-visible:ring-[var(--gz-accent-soft)] h-6 w-14 rounded-md border px-1.5 text-right text-xs tabular-nums outline-hidden transition-colors focus-visible:ring-2"
 					/>
 					<span className="text-muted-foreground text-[11px]">{LUFS}</span>
 				</label>

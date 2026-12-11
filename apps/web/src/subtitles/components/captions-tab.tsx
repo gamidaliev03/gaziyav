@@ -136,15 +136,15 @@ function AddCaptions() {
 			data-import-captions
 			className={
 				files.length === 0
-					? `bg-foreground/[0.05] hover:bg-foreground/[0.08] flex h-[108px] w-full flex-col items-center justify-center gap-1.5 rounded-lg transition-colors ${over ? "ring-primary ring-2" : ""}`
-					: `bg-foreground/[0.06] hover:bg-foreground/[0.1] flex h-7 w-fit items-center gap-1.5 rounded-md px-2.5 transition-colors ${over ? "ring-primary ring-2" : ""}`
+					? `border-[var(--gz-input-border)] bg-[var(--gz-s2)] hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex min-h-[108px] w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-3 text-center outline-none transition-colors focus-visible:ring-2 ${over ? "border-primary bg-[var(--gz-accent-soft)] ring-primary/30 ring-2" : ""}`
+					: `border-[var(--gz-input-border)] bg-[var(--gz-s2)] hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-left outline-none transition-colors focus-visible:ring-2 ${over ? "border-primary bg-[var(--gz-accent-soft)] ring-primary/30 ring-2" : ""}`
 			}
 		>
-			<span className="flex items-center gap-1.5 text-[13px] font-medium">
-				<span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[13px] leading-none">+</span>
-				{t("Import file")}
+			<span className="flex min-w-0 items-center gap-1.5 text-[13px] leading-snug font-medium break-words">
+				<span className="bg-primary text-primary-foreground grid size-4 shrink-0 place-items-center rounded-full text-[13px] leading-none">+</span>
+				<span className="min-w-0 break-words">{t("Import file")}</span>
 			</span>
-			{files.length === 0 && <span className="text-muted-foreground text-xs">{t("Supported file formats: SRT, LRC, and ASS")}</span>}
+			{files.length === 0 && <span className="text-muted-foreground max-w-full text-xs leading-snug break-words">{t("Supported file formats: SRT, LRC, and ASS")}</span>}
 		</button>
 	);
 	return (
@@ -188,13 +188,13 @@ function AddCaptions() {
 									})
 								}
 								onDragEnd={() => editor.timeline.dragSource.end()}
-								className="flex w-full flex-col gap-1 text-left"
+								className="focus-visible:ring-[var(--ring)] flex w-full flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2"
 							>
-								<div className={`bg-foreground/[0.06] relative flex items-center justify-center ${TILE_THUMB}`}>
+								<div className={`bg-[var(--gz-s2)] relative flex items-center justify-center ${TILE_THUMB}`}>
 									<span className="text-primary text-2xl font-semibold">T</span>
 									<span className="bg-primary text-primary-foreground absolute bottom-3 rounded-[3px] px-1 text-[9px] leading-[13px] font-bold">{file.format}</span>
 								</div>
-								<span className={TILE_LABEL}>{file.name}</span>
+								<span className={`min-h-[2.4em] ${TILE_LABEL}`}>{file.name}</span>
 							</button>
 							<TileAddButton onAdd={() => place(file, playhead())} label="Add at the playhead" />
 						</div>
@@ -240,7 +240,7 @@ function AutoLyrics() {
 					<FooterCheck id="lyrics-replace" checked={deleteCurrent} onChange={setDeleteCurrent} data-lyrics-replace>
 						{t("Delete current lyrics")}
 					</FooterCheck>
-					<div className="flex shrink-0 items-center gap-1">
+					<div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
 						{step && (
 							<Button size="sm" variant="ghost" onClick={() => run.current?.abort()} data-lyrics-cancel>
 								{t("Cancel")}
@@ -248,7 +248,7 @@ function AutoLyrics() {
 						)}
 						<Button size="sm" onClick={() => void generate()} disabled={!!step} data-lyrics-generate title={t("Recognizes the sung words of the music on the timeline. Runs on this Mac.")}>
 							{step && <Spinner className="mr-1" />}
-							{step ?? t("Generate")}
+							{step ? t(step) : t("Generate")}
 						</Button>
 					</div>
 				</>
@@ -256,7 +256,7 @@ function AutoLyrics() {
 		>
 			<CaptionsField label={t("Lyrics language")}>
 				<Select value={language} onValueChange={setLanguage}>
-					<SelectTrigger data-lyrics-language>
+					<SelectTrigger className="w-full min-w-0" data-lyrics-language>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
@@ -277,7 +277,7 @@ function Templates({ group }: { group: TemplateGroupKey }) {
 	const [query, setQuery] = useState("");
 	return (
 		<div className="scrollbar-thin flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto px-3 pt-3 pb-3" data-captions-templates>
-			<label className="bg-foreground/[0.06] focus-within:ring-primary/60 flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 focus-within:ring-1">
+			<label className="border-[var(--gz-input-border)] bg-[var(--gz-well)] hover:border-[var(--gz-input-border-hover)] focus-within:border-primary focus-within:ring-[var(--gz-accent-soft)] flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 transition-colors focus-within:ring-2">
 				<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground size-3.5 shrink-0" />
 				<input
 					value={query}
@@ -288,7 +288,7 @@ function Templates({ group }: { group: TemplateGroupKey }) {
 					className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
 				/>
 				{query && (
-					<button type="button" className="text-muted-foreground hover:text-foreground text-xs" onClick={() => setQuery("")} aria-label={t("Clear")}>
+					<button type="button" className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] grid size-4 place-items-center rounded-sm text-xs outline-none focus-visible:ring-2" onClick={() => setQuery("")} aria-label={t("Clear")}>
 						×
 					</button>
 				)}
