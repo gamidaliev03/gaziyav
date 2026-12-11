@@ -72,10 +72,14 @@ function LegacyFixture({
 	mode,
 	takes,
 	inToolWindow = false,
+	tallForm = false,
+	tallFooter = false,
 }: {
 	mode: LegacyMode;
 	takes: TakeSpec[];
 	inToolWindow?: boolean;
+	tallForm?: boolean;
+	tallFooter?: boolean;
 }) {
 	const [prompt, setPrompt] = useState("Cinematic neon alley in the rain");
 	const form = (
@@ -90,10 +94,29 @@ function LegacyFixture({
 				/>
 			</label>
 			<div className="border-border bg-card/50 rounded-lg border p-2 text-xs">Model settings · 16:9 · 2K</div>
+			{tallForm && (
+				<>
+					<div className="border-border bg-card/50 rounded-lg border p-2 text-xs">Reference image slot</div>
+					<div className="border-border bg-card/50 rounded-lg border p-2 text-xs">Negative prompt: blur, watermark</div>
+					<div className="border-border bg-card/50 rounded-lg border p-2 text-xs">Seed: 421980 · Guidance: 7.5</div>
+					<button
+						type="button"
+						data-fixture-bottom-field
+						className="border-border bg-card/60 h-9 rounded-lg border px-3 text-left text-xs"
+					>
+						Bottom Form Control (must stay reachable)
+					</button>
+				</>
+			)}
 		</div>
 	);
 	const foot = (
 		<div className="bg-background/95 flex shrink-0 flex-col gap-2 border-t p-3" data-point-footer>
+			{tallFooter && (
+				<div className="border-amber-500/40 bg-amber-500/10 rounded-lg border p-2 text-xs" data-fixture-problem>
+					Show missing reference — add a start frame before generating
+				</div>
+			)}
 			<Button data-fixture-action type="button" className="h-9 w-full">
 				Generate · ≈ $0.08
 			</Button>
@@ -484,6 +507,149 @@ const AUDIO_TAKES: TakeSpec[] = [
 	currentScope!.getState().pick({ id: "aud-b", how: "toggle" });
 	await settle();
 	check("compare audio [2 selected]: falls back gracefully to ChosenStage without crash", !document.querySelector("[data-fixture-crashed]") && !document.querySelector('[data-gen-stage="compare"]') && !!document.querySelector('[data-gen-stage="aud-a"]'));
+
+	// =========================================================================
+	// 5. Hidden GenStage must pause video & audio on resize < 1180px (no ghost audio!)
+	// =========================================================================
+	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+	// 5a. Single video in GenStage: 1400x700 -> 846x600 (wide, hidden) -> 1400x700 (resumable)
+	await setViewport(1400, 700, 16);
+	root.render(<LegacyFixture key="ghost-video" mode="populated" takes={VIDEO_TAKES} />);
+	await settle();
+	const stageVideo = document.querySelector<HTMLVideoElement>("[data-tool-stage] video")!;
+	stageVideo.muted = true;
+	await stageVideo.play();
+	await sleep(180);
+	check("ghost-video: plays while stage is visible at 1400x700", !stageVideo.paused && stageVideo.currentTime > 0.05, { paused: stageVideo.paused, time: stageVideo.currentTime });
+	await setViewport(846, 600, 16);
+	const videoTimeAtHide = stageVideo.currentTime;
+	const videoPausedOnHide = stageVideo.paused;
+	await sleep(320);
+	const videoTimeAfterWait = stageVideo.currentTime;
+	check(
+		"ghost-video: pauses immediately & stops advancing when stage hides at 846x600",
+		!isVisible("[data-tool-stage]") && videoPausedOnHide && stageVideo.paused && Math.abs(videoTimeAfterWait - videoTimeAtHide) < 0.02,
+		{ stageVisible: isVisible("[data-tool-stage]"), videoPausedOnHide, pausedNow: stageVideo.paused, videoTimeAtHide, videoTimeAfterWait },
+	);
+	await setViewport(1400, 700, 16);
+	check("ghost-video: remains paused & playable on return to 1400x700", isVisible("[data-tool-stage]") && stageVideo.paused);
+	await stageVideo.play();
+	await sleep(120);
+	check("ghost-video: resumes cleanly when user presses play at 1400x700", !stageVideo.paused && stageVideo.currentTime > videoTimeAfterWait);
+	stageVideo.pause();
+
+	// 5b. Compare 2 videos: both pause immediately when shrinking below 1180px
+	currentScope!.getState().pick({ id: "vid-a", how: "one" });
+	currentScope!.getState().pick({ id: "vid-b", how: "toggle" });
+	await settle();
+	const compareVideos = [...document.querySelectorAll<HTMLVideoElement>('[data-gen-stage="compare"] video')];
+	for (const v of compareVideos) {
+		v.muted = true;
+		await v.play();
+	}
+	await sleep(120);
+	await setViewport(846, 600, 16);
+	const compareTimesBefore = compareVideos.map((v) => v.currentTime);
+	await sleep(320);
+	const compareTimesAfter = compareVideos.map((v) => v.currentTime);
+	check(
+		"ghost-compare-videos: both compare videos pause & freeze when stage hides at 846x600",
+		compareVideos.length === 2 && compareVideos.every((v, i) => v.paused && Math.abs(compareTimesAfter[i] - compareTimesBefore[i]) < 0.02),
+		{ paused: compareVideos.map((v) => v.paused), compareTimesBefore, compareTimesAfter },
+	);
+
+	// 5c. Audio in GenStage: 1400x700 -> 719x600 (narrow, hidden) pauses immediately
+	await setViewport(1400, 700, 16);
+	root.render(<LegacyFixture key="ghost-audio" mode="populated" takes={AUDIO_TAKES} />);
+	await settle();
+	const stageAudio = document.querySelector<HTMLAudioElement>("[data-tool-stage] audio")!;
+	stageAudio.muted = true;
+	await stageAudio.play();
+	await sleep(180);
+	check("ghost-audio: plays while stage is visible at 1400x700", !stageAudio.paused && stageAudio.currentTime > 0.05, { paused: stageAudio.paused, time: stageAudio.currentTime });
+	await setViewport(719, 600, 16);
+	const audioTimeAtHide = stageAudio.currentTime;
+	const audioPausedOnHide = stageAudio.paused;
+	await sleep(320);
+	const audioTimeAfterWait = stageAudio.currentTime;
+	check(
+		"ghost-audio: pauses immediately & stops advancing when stage hides at 719x600",
+		!isVisible("[data-tool-stage]") && audioPausedOnHide && stageAudio.paused && Math.abs(audioTimeAfterWait - audioTimeAtHide) < 0.02,
+		{ audioPausedOnHide, pausedNow: stageAudio.paused, audioTimeAtHide, audioTimeAfterWait },
+	);
+
+	// 5d. Adaptive mode: transitioning resultsState populated -> empty hides stage & pauses stage audio
+	await setViewport(1200, 600, 16);
+	root.render(<AdaptiveFixture key="ghost-adaptive" kind="voice" takes={AUDIO_TAKES} />);
+	await settle();
+	const adaptiveStageAudio = document.querySelector<HTMLAudioElement>("[data-tool-stage] audio")!;
+	adaptiveStageAudio.muted = true;
+	await adaptiveStageAudio.play();
+	await sleep(150);
+	root.render(<AdaptiveFixture key="ghost-adaptive" kind="voice" takes={[]} />);
+	await settle();
+	check("ghost-adaptive: hides stage and leaves no playing hidden audio when takes clear", !isVisible("[data-tool-stage]") && (adaptiveStageAudio.paused || !adaptiveStageAudio.isConnected));
+
+	// =========================================================================
+	// 6. Narrow + short (719x380): scrollIntoView clears tall sticky footer (0px overlap) & hidden scrollbar
+	// =========================================================================
+	await setViewport(719, 380, 16);
+	root.render(<LegacyFixture key="narrow-short-overlap" mode="populated" takes={IMAGE_TAKES} tallForm tallFooter />);
+	await settle(6);
+	const shortRoot = document.querySelector<HTMLElement>("[data-tool-layout]")!;
+	const bottomField = document.querySelector<HTMLElement>("[data-fixture-bottom-field]")!;
+	const shortFooter = document.querySelector<HTMLElement>("[data-tool-footer]")!;
+	const shortAction = document.querySelector<HTMLElement>("[data-fixture-action]")!;
+	bottomField.scrollIntoView({ block: "nearest", behavior: "auto" });
+	await settle(4);
+	const fieldRect = bottomField.getBoundingClientRect();
+	const footerRect = shortFooter.getBoundingClientRect();
+	const actionRect = shortAction.getBoundingClientRect();
+	const rootRect = shortRoot.getBoundingClientRect();
+	const overlapPx = Math.max(0, fieldRect.bottom - footerRect.top);
+	const fieldHit = document.elementFromPoint(fieldRect.x + fieldRect.width / 2, fieldRect.y + fieldRect.height / 2);
+	const actionHit = document.elementFromPoint(actionRect.x + actionRect.width / 2, actionRect.y + actionRect.height / 2);
+	check(
+		"narrow+short 719x380: scrollIntoView clears tall sticky footer with 0px overlap",
+		overlapPx <= 0.5 && fieldRect.top >= rootRect.top - 1 && !!fieldHit?.closest("[data-fixture-bottom-field]"),
+		{ overlapPx, fieldRect, footerRect, fieldHit: fieldHit?.outerHTML.slice(0, 120) },
+	);
+	check(
+		"narrow+short 719x380: Generate action remains visible & clickable after scroll",
+		actionRect.bottom <= rootRect.bottom + 1 && !!actionHit?.closest("[data-fixture-action]"),
+		{ actionRect, rootRect },
+	);
+	check(
+		"narrow+short 719x380: native scrollbar hidden (no white gutter)",
+		getComputedStyle(shortRoot).scrollbarWidth === "none" && shortRoot.clientWidth === shortRoot.offsetWidth,
+		{ scrollbarWidth: getComputedStyle(shortRoot).scrollbarWidth, clientWidth: shortRoot.clientWidth, offsetWidth: shortRoot.offsetWidth },
+	);
+
+	// =========================================================================
+	// 7. Compare stage action buttons wrap cleanly at 1180x700 @ 150% zoom (no text bleed)
+	// =========================================================================
+	await setViewport(1180, 700, 24);
+	root.render(<LegacyFixture key="compare-150-wrap" mode="populated" takes={IMAGE_TAKES} />);
+	await settle();
+	currentScope!.getState().pick({ id: "take-a", how: "one" });
+	currentScope!.getState().pick({ id: "take-b", how: "toggle" });
+	await settle();
+	const stageCols = [...document.querySelectorAll<HTMLElement>('[data-gen-stage="compare"] > [data-gen-stage]')];
+	const actionButtons = [...document.querySelectorAll<HTMLElement>('[data-gen-stage="compare"] [data-gen-stage-actions] > *')];
+	const bleedingButtons = actionButtons
+		.filter((btn) => {
+			const col = btn.closest<HTMLElement>('[data-gen-stage]')!;
+			const btnRect = btn.getBoundingClientRect();
+			const colRect = col.getBoundingClientRect();
+			return btn.scrollWidth > btn.clientWidth + 1 || btnRect.right > colRect.right + 1 || getComputedStyle(btn).whiteSpace !== "normal";
+		})
+		.map((btn) => ({ text: btn.textContent?.trim(), scrollWidth: btn.scrollWidth, clientWidth: btn.clientWidth, whiteSpace: getComputedStyle(btn).whiteSpace }));
+	check(
+		"compare 1180x700@150%: action buttons wrap cleanly with zero text bleed",
+		stageCols.length === 2 && actionButtons.length >= 6 && bleedingButtons.length === 0,
+		{ stageCols: stageCols.length, buttons: actionButtons.length, bleedingButtons },
+	);
 
 	check("zero console errors across entire suite", consoleErrors.length === 0, consoleErrors);
 	check("zero uncaught page errors across entire suite", pageErrors.length === 0, pageErrors);

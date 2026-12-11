@@ -19,11 +19,14 @@ describe("Legacy ToolLayout unified tree contract (UIST-111-02)", () => {
 		expect(stageOccurrences).toHaveLength(2);
 		expect(tsx).toContain("hidden={!staged}");
 
-		// Legacy CSS module defines narrow, narrow+short, wide, and stage layouts without DOM reparenting
+		// Legacy CSS module defines narrow, narrow+short (hidden scrollbar + scroll-padding-bottom), wide, and stage layouts
 		expect(css).toContain(".legacy");
 		expect(css).toContain('.legacy[data-tool-layout="narrow"][data-tool-short]');
+		expect(css).toContain("scroll-padding-bottom: var(--tool-footer-h");
+		expect(css).toContain("scrollbar-width: none;");
 		expect(css).toContain('.legacy[data-tool-layout="wide"]');
 		expect(css).toContain('.legacy[data-tool-layout="wide"][data-tool-staged]');
+		expect(css).toContain("white-space: normal;");
 	});
 
 	test("renders emptyStage, default empty placeholder, customResultsVisible, and no-results cleanly", () => {

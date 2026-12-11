@@ -447,6 +447,12 @@
 .legacy [data-tool-stage] [data-gen-stage-actions] > * {
 	min-width: 0;
 	max-width: 100%;
+	height: auto;
+	min-height: 2rem;
+	padding-block: 0.25rem;
+	white-space: normal;
+	line-height: 1.25;
+	text-align: center;
 }
 
 /* Narrow (!short): compact drawer below footer, hidden until a take card renders (unless customResultsVisible). */
@@ -482,6 +488,13 @@
 .legacy[data-tool-layout="narrow"][data-tool-short] {
 	overflow-y: auto;
 	overscroll-behavior: contain;
+	scroll-padding-bottom: var(--tool-footer-h, 0px);
+	-ms-overflow-style: none;
+	scrollbar-width: none;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short]::-webkit-scrollbar {
+	display: none;
 }
 
 .legacy[data-tool-layout="narrow"][data-tool-short] [data-tool-form] {
@@ -510,6 +523,7 @@
 	z-index: 10;
 	max-height: none;
 	overflow: visible;
+	background: var(--background);
 }
 
 /* Wide (>= 720px with results): form + footer on left, results on right. */

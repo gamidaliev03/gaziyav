@@ -58,6 +58,7 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
 	const root = rootRef ?? own;
+	const footerRef = useRef<HTMLDivElement>(null);
 	const [mode, setMode] = useState<ToolMode>("narrow");
 	// A short side panel becomes one scrolling column. A real tool window keeps its run action at the bottom edge.
 	const [short, setShort] = useState(false);
@@ -69,17 +70,40 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el) return;
+		const syncFooter = () => {
+			const f = footerRef.current;
+			if (!f) return;
+			const next = `${Math.ceil(f.getBoundingClientRect().height)}px`;
+			if (el.style.getPropertyValue("--tool-footer-h") !== next) {
+				el.style.setProperty("--tool-footer-h", next);
+			}
+		};
 		const on = () => {
 			const r = el.getBoundingClientRect();
 			setMode(toolModeFor(r.width));
 			setShort(r.height < 420 && (!!adaptive || !el.closest("[data-tool-window]")));
 			if (adaptive) el.style.setProperty("--tool-height", `${r.height}px`);
+			else syncFooter();
 		};
 		on();
 		const ro = new ResizeObserver(on);
 		ro.observe(el);
+		const f = footerRef.current;
+		if (!adaptive && f) ro.observe(f);
 		return () => ro.disconnect();
 	}, [root, adaptive]);
+	// Keep --tool-footer-h synchronously up to date on React commits (e.g. when a validation banner
+	// appears inside foot) so scrollIntoView immediately reserves room above the sticky footer.
+	useLayoutEffect(() => {
+		if (adaptive) return;
+		const el = root.current;
+		const f = footerRef.current;
+		if (!el || !f) return;
+		const next = `${Math.ceil(f.getBoundingClientRect().height)}px`;
+		if (el.style.getPropertyValue("--tool-footer-h") !== next) {
+			el.style.setProperty("--tool-footer-h", next);
+		}
+	});
 	const wide = mode !== "narrow" && hasResults;
 	// Adaptive results retain a compact chosen preview below the form or next to it. Keeping this
 	// node mounted and accessible also keeps playback alive when crossing either width boundary.
@@ -157,7 +181,7 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 						<div data-tool-form-body>{form}</div>
 					</section>
 
-					<div data-tool-footer>{foot}</div>
+					<div ref={footerRef} data-tool-footer>{foot}</div>
 
 					<section data-tool-stage hidden={!staged} aria-label={t("Preview")}>
 						<GenStage scope={scope} />

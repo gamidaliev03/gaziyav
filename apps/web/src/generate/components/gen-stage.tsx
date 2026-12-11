@@ -124,6 +124,7 @@ function useScopeValue<T>({ scope, pick }: { scope: GenScopeStore | null; pick: 
 export function GenStage({ scope }: { scope: GenScopeStore }) {
 	// Subscribe to stable store references; deriving a filtered array inside the selector violates
 	// React 19 useSyncExternalStore snapshot caching and crashes with error #185 / max update depth.
+	const staged = scope((s) => s.staged);
 	const items = scope((s) => s.items);
 	const selected = scope((s) => s.selected);
 	const pair = useMemo(() => {
@@ -135,24 +136,29 @@ export function GenStage({ scope }: { scope: GenScopeStore }) {
 		return (
 			<div className="grid h-full min-h-0 grid-cols-2 gap-2" data-gen-stage="compare">
 				{pair.map((x) => (
-					<OneStage key={x.id} item={x} />
+					<OneStage key={x.id} item={x} active={staged} />
 				))}
 			</div>
 		);
-	return <ChosenStage scope={scope} />;
+	return <ChosenStage scope={scope} active={staged} />;
 }
 
-function ChosenStage({ scope }: { scope: GenScopeStore }) {
+function ChosenStage({ scope, active }: { scope: GenScopeStore; active: boolean }) {
 	const item = scope((s) => s.items.find((x) => x.id === s.chosen) ?? s.items[0] ?? null);
-	return <OneStage key={item?.url ?? "empty"} item={item} />;
+	return <OneStage key={item?.url ?? "empty"} item={item} active={active} />;
 }
 
-function OneStage({ item }: { item: StageItem | null }) {
+function OneStage({ item, active = true }: { item: StageItem | null; active?: boolean }) {
 	const t = useT();
 	const windowKey = useContext(AiWindowKey);
 	const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
 	const [playing, setPlaying] = useState(false);
 	const [at, setAt] = useState(0);
+	// Pause hidden stage media immediately when the stage collapses (e.g. resizing below 1180px)
+	// so hidden <video>/<audio> nodes never leak ghost audio with no pause control on screen.
+	useEffect(() => {
+		if (!active) media.current?.pause();
+	}, [active]);
 	if (!item) return <div className="text-muted-foreground grid h-full place-items-center text-xs" data-gen-stage="" />;
 	const animate = item.kind === "image" && handOptions([{ type: "image" }]).some(({ action }) => action === "animate");
 	const take = item.take;
@@ -165,12 +171,19 @@ function OneStage({ item }: { item: StageItem | null }) {
 	} : null;
 	const toggle = () => {
 		const m = media.current;
-		if (!m) return;
+		if (!m || !active) return;
 		if (m.paused) void m.play().catch(() => {});
 		else m.pause();
 	};
 	const events = {
-		onPlay: () => setPlaying(true),
+		onPlay: () => {
+			if (!active) {
+				media.current?.pause();
+				setPlaying(false);
+				return;
+			}
+			setPlaying(true);
+		},
 		onPause: () => setPlaying(false),
 		onEnded: () => setPlaying(false),
 		onTimeUpdate: (e: React.SyntheticEvent<HTMLMediaElement>) => setAt(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0),
