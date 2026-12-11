@@ -11,6 +11,7 @@ import {
 import { registerCanceller } from "@/editor/cancel-interaction";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
+import { isKeyboardOverlayOpen } from "@/keyboard/navigation";
 import type { TimelineTrack } from "@/timeline";
 import { useRateStretchTool } from "@/timeline/retime/tool";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
@@ -199,6 +200,8 @@ export function PasteOverwritePreviewBar() {
 		const previewTime = meta.time;
 
 		const onKeyDown = (event: KeyboardEvent) => {
+			// An open dialog/menu owns its keys even while a paste preview remains underneath.
+			if (event.defaultPrevented || event.isComposing || isKeyboardOverlayOpen()) return;
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();

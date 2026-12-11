@@ -339,6 +339,7 @@ export function RelinkReviewDialog() {
 						<Button
 							variant="destructive"
 							data-relink-cancel
+							data-dialog-cancel=""
 							onClick={cancelRelinkScan}
 						>
 							{t("Cancel scan")}

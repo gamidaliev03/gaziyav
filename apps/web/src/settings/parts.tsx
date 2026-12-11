@@ -15,6 +15,7 @@ import { ru } from "@/i18n/ru";
 import { useServices } from "./services-store";
 
 const SettingHelpIdContext = createContext<string | undefined>(undefined);
+const SettingLabelIdContext = createContext<string | undefined>(undefined);
 
 /** Settings translation hook using useT(), with SSR snapshot support for renderToStaticMarkup tests. */
 export function useSettingsT() {
@@ -27,6 +28,11 @@ export function useSettingsT() {
 		}
 		return t(en, vars);
 	};
+}
+
+/** Returns the visible label id of the enclosing SettingRow. */
+export function useSettingLabelId(): string | undefined {
+	return useContext(SettingLabelIdContext);
 }
 
 /** Returns the aria-describedby target id of the enclosing SettingRow's help text, if any. */
@@ -140,6 +146,7 @@ export function Help({ children, label }: { children: string; label?: string }) 
 export function SettingRow({ label, children, note, help }: { label: string; children: ReactNode; note?: ReactNode; help?: string }) {
 	const t = useT();
 	const helpId = useId();
+	const labelId = useId();
 	const translatedLabel = t(label);
 	const translatedHelp = help ? t(help) : undefined;
 	return (
@@ -148,7 +155,7 @@ export function SettingRow({ label, children, note, help }: { label: string; chi
 		<div className="@container/row">
 		<div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-4 py-2.5 @max-[34rem]/row:grid-cols-1 @max-[34rem]/row:gap-1.5" data-setting-row={label}>
 			<div className="text-muted-foreground flex min-w-0 items-start gap-1.5 pt-1 text-sm leading-snug">
-				<span className="min-w-0 break-words">{translatedLabel}</span>
+				<span id={labelId} className="min-w-0 break-words">{translatedLabel}</span>
 				{translatedHelp && <Help label={translatedLabel}>{translatedHelp}</Help>}
 			</div>
 			<div className="flex min-w-0 flex-col gap-1.5">
@@ -157,9 +164,11 @@ export function SettingRow({ label, children, note, help }: { label: string; chi
 						{translatedHelp}
 					</span>
 				)}
-				<SettingHelpIdContext.Provider value={translatedHelp ? helpId : undefined}>
-					{children}
-				</SettingHelpIdContext.Provider>
+				<SettingLabelIdContext.Provider value={labelId}>
+					<SettingHelpIdContext.Provider value={translatedHelp ? helpId : undefined}>
+						{children}
+					</SettingHelpIdContext.Provider>
+				</SettingLabelIdContext.Provider>
 				{note && <p className="text-muted-foreground text-xs leading-snug">{note}</p>}
 			</div>
 		</div>

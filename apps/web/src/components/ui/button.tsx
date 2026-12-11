@@ -59,6 +59,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 				ref={ref}
 				type="button"
 				{...props}
+				data-variant={variant ?? "default"}
 			/>
 		);
 	},

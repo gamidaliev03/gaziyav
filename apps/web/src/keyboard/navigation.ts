@@ -262,34 +262,50 @@ export function focusPanelSearch(): boolean {
 	return false;
 }
 
-const CANCEL_LABEL = /^(cancel|close|not now|back|no|keep)\b/i;
+const DIALOG_SELECTOR = '[role="alertdialog"][data-state="open"], [role="dialog"][data-state="open"]';
 
-/** Enter in an open dialog presses its confirm button. True when handled. */
+/** Enter in the topmost dialog presses its semantic primary action, never an enabled substitute for it. */
 export function handleDialogEnter(ev: KeyboardEvent): boolean {
-	if (ev.key !== "Enter" || ev.shiftKey || ev.altKey || ev.metaKey || ev.ctrlKey || ev.isComposing) {
+	if (ev.key !== "Enter" || ev.defaultPrevented || ev.shiftKey || ev.altKey || ev.metaKey || ev.ctrlKey || ev.isComposing) {
 		return false;
 	}
-	const dialogs = [
-		...document.querySelectorAll<HTMLElement>('[role="alertdialog"][data-state="open"], [role="dialog"][data-state="open"]'),
-	].filter((dialog) => dialog.querySelector("[data-dialog-footer], [data-dialog-confirm]"));
-	const dialog = dialogs[dialogs.length - 1];
-	if (!dialog) return false;
+	// Pick the overlay before looking for an action: a nested picker or a dialog without a footer must not
+	// send Enter to an underlying dialog. Query afresh because a previous handler can have just opened it.
+	const overlay = [...document.querySelectorAll<HTMLElement>(OPEN_OVERLAYS)].at(-1);
+	if (!overlay?.matches(DIALOG_SELECTOR)) return false;
 	const active = document.activeElement as HTMLElement | null;
-	if (active && dialog.contains(active)) {
-		const tag = active.tagName;
-		// Buttons, links, multi-line text and pickers keep their own Enter, and so do fields that apply their value on
-		// Enter (data-keep-enter: a time in the YouTube dialog started the download with the other time not typed yet).
-		if (tag === "BUTTON" || tag === "A" || tag === "TEXTAREA" || active.isContentEditable || active.closest("[data-keep-enter]")) return false;
-		if (active.getAttribute("role") && active.getAttribute("role") !== "dialog" && active.getAttribute("role") !== "alertdialog") {
-			return false;
-		}
-	}
-	const explicit = dialog.querySelector<HTMLElement>("[data-dialog-confirm]:not([disabled])");
-	const footerButtons = [
-		...dialog.querySelectorAll<HTMLButtonElement>("[data-dialog-footer] button:not([disabled])"),
-	].filter((button) => !CANCEL_LABEL.test(button.innerText.trim()));
-	const confirm = explicit ?? footerButtons[footerButtons.length - 1];
+	if (!active || !overlay.contains(active)) return false;
+	// Interactive controls keep native Enter (notably focused Cancel), as do multiline fields and local commits.
+	if (
+		active.closest("button, a, textarea, select, [data-keep-enter]") ||
+		active.isContentEditable ||
+		(active.getAttribute("role") && !active.matches(DIALOG_SELECTOR))
+	) return false;
+
+	const belongsToDialog = (element: HTMLElement) => element.closest(DIALOG_SELECTOR) === overlay;
+	const explicit = [...overlay.querySelectorAll<HTMLElement>("[data-dialog-confirm]")].find(belongsToDialog);
+	// Button exposes its primary/destructive variant as a stable marker; translated text is never an action ID.
+	// Native submit also remains supported. Select first, then test disabled: a disabled primary does not fall
+	// back to Cancel, a secondary action, or an earlier enabled primary.
+	const primary = [...overlay.querySelectorAll<HTMLElement>(
+		'[data-dialog-footer] button[data-variant="default"], [data-dialog-footer] button[data-variant="destructive"], [data-dialog-footer] button[type="submit"], [data-dialog-footer] input[type="submit"]',
+	)].filter(belongsToDialog).at(-1);
+	const confirm = explicit ?? primary;
 	if (!confirm) return false;
+	if (
+		ev.repeat ||
+		confirm.hasAttribute("data-dialog-cancel") ||
+		confirm.matches(":disabled") ||
+		confirm.getAttribute("aria-disabled") === "true" ||
+		confirm.closest("[inert], [aria-hidden='true']") ||
+		!isVisible(confirm)
+	) {
+		// Consume held Enter too. Returning early for repeat would let the browser's implicit form submit
+		// activate a different enabled button even though the first Enter was correctly blocked.
+		ev.preventDefault();
+		return true;
+	}
+
 	ev.preventDefault();
 	confirm.click();
 	return true;
@@ -364,7 +380,7 @@ export function installTilePointerTracking(): () => void {
 			const active = document.activeElement;
 			if (!(active instanceof HTMLElement) || active === document.body || active.contains(target)) return;
 			if (panel?.contains(active)) leaveTiles();
-			else if (isTextEntryElement(active) && target.closest('section[aria-label="Timeline"], canvas, video')) active.blur();
+			else if (isTextEntryElement(active) && target.closest('[data-timeline-panel], canvas, video')) active.blur();
 			return;
 		}
 		requestAnimationFrame(() => {

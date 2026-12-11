@@ -34,7 +34,7 @@ function CompoundSpeed({ element, trackId }: { element: TimelineElement; trackId
 			<div className="flex flex-col gap-2" data-compound-speed>
 				<InspectorRow rowId="speed.rate" label="Speed" isDefault={rate === 1} onReset={() => commit(1)}>
 					<Split slider>
-						<div data-speed-slider className="min-w-0">
+						<div data-speed-slider className="min-w-0 @max-[17.5rem]/insp:hidden">
 							<InspectorSlider
 								label="Speed"
 								min={0}

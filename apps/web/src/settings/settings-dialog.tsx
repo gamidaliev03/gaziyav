@@ -36,7 +36,7 @@ import { cn } from "@/utils/ui";
 import { type SettingsSection, useSettingsStore } from "./settings-store";
 import { AiSection } from "./ai-section";
 import { useCredentialDrafts } from "./credential-drafts";
-import { Group, Help, ImmediateBadge, SettingRow, useSettingHelpId, useSettingsT } from "./parts";
+import { Group, Help, ImmediateBadge, SettingRow, useSettingHelpId, useSettingLabelId, useSettingsT } from "./parts";
 import {
 	formatNumericSettingError,
 	formatNumericSettingValue,
@@ -535,6 +535,7 @@ function NumberField({ id, value, onChange }: { id: NumericSettingId; value: num
 	const t = useSettingsT();
 	const lang = useLang((s) => s.lang);
 	const spec = SETTING_NUMBER_SPECS[id];
+	const rowLabelId = useSettingLabelId();
 	const rowHelpId = useSettingHelpId();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const rawText = useDraft((s) => s.rawNumbers[id]);
@@ -558,6 +559,7 @@ function NumberField({ id, value, onChange }: { id: NumericSettingId; value: num
 					size="sm"
 					className={cn("w-20 tabular-nums", isInvalid && "border-destructive focus-visible:ring-destructive")}
 					value={displayed}
+					aria-labelledby={rowLabelId}
 					aria-invalid={isInvalid ? "true" : undefined}
 					aria-describedby={describedBy}
 					data-setting={id}

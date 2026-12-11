@@ -56,7 +56,7 @@ export function findChromeExecutable(): string | null {
 
 export interface BrowserSession {
 	evaluate: <T = unknown>(expression: string) => Promise<T>;
-	pressKey: (key: string, code: string, windowsVirtualKeyCode: number, waitMs?: number) => Promise<void>;
+	pressKey: (key: string, code: string, windowsVirtualKeyCode: number, waitMs?: number, options?: { autoRepeat?: boolean }) => Promise<void>;
 	moveMouse: (x: number, y: number) => Promise<void>;
 	wait: (ms: number) => Promise<void>;
 }
@@ -222,13 +222,14 @@ export async function withBrowserFixture<T>(
 			return res.result?.value as R;
 		};
 
-		const pressKey = async (key: string, code: string, windowsVirtualKeyCode: number, waitMs = 60) => {
+		const pressKey = async (key: string, code: string, windowsVirtualKeyCode: number, waitMs = 60, options: { autoRepeat?: boolean } = {}) => {
 			const text = key === "Enter" ? "\r" : key === " " ? " " : undefined;
 			await cdp("Input.dispatchKeyEvent", {
 				type: "keyDown",
 				key,
 				code,
 				windowsVirtualKeyCode,
+				...(options.autoRepeat ? { autoRepeat: true } : {}),
 				...(text ? { text, unmodifiedText: text } : {}),
 			});
 			await cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });

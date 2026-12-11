@@ -179,7 +179,7 @@ export function isSourceActive(): boolean {
 export function isSourceShowing(): boolean {
 	if (!sourceControls.current || !useSourceStore.getState().assetId) return false;
 	const active = document.activeElement;
-	return !(active instanceof HTMLElement && active.closest('section[aria-label="Timeline"]'));
+	return !(active instanceof HTMLElement && active.closest('section[data-timeline-panel]'));
 }
 
 // ---------- the tile's hover line and the monitor's playhead are ONE playhead ----------

@@ -846,6 +846,7 @@ export function Timeline() {
 			{...dragProps}
 			ref={sectionRef}
 			aria-label="Timeline"
+			data-timeline-panel=""
 		>
 			<TimelineClipToolWindows />
 			<TimelineToolbar

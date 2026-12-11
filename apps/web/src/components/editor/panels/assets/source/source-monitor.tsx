@@ -105,7 +105,7 @@ export function SourcePlayer({ isFullscreen, onToggleFullscreen }: SourceViewpor
 		// Any press in the timeline (ruler, a clip, an empty row) goes back to the timeline's picture. Not a selection
 		// change by itself: an insert from the source selects the new clip, and the source stays for the next range.
 		const onPress = (event: PointerEvent) => {
-			if ((event.target as Element | null)?.closest?.('section[aria-label="Timeline"]')) close();
+			if ((event.target as Element | null)?.closest?.('section[data-timeline-panel]')) close();
 		};
 		document.addEventListener("pointerdown", onPress, true);
 		return () => {
