@@ -1,0 +1,28 @@
+bun test v1.2.18 (0d4089ea)
+
+src/cloud/__tests__/attachment-peer-118.test.ts:
+(pass) Dept10 independent attachment review > unresolved optional role survives draft JSON and cannot enter payload through reconciliation or a swap [3.13ms]
+(pass) Dept10 independent attachment review > missing stale-ready media does not consume capacity or displace a live source; restoration stays bounded [0.22ms]
+(pass) Dept10 independent attachment review > explicit optional-to-optional swap never approves the displaced item's new meaning
+PEER118 inactive pending-role switch {"model":"modal/qwen-image-2.1","roles":[],"reconciled":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true}],"validation":{"sendableByRole":{},"itemIssues":{"a":"Not used by this model","b":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}}
+94 |    model: textOnly.id, roles, reconciled: switched.reconciled, validation: switched.validation,
+95 |   }));
+96 |   expect(switched.reconciled.map(i => i.uid)).toEqual(["a", "b"]);
+97 |   expect(switched.reconciled[1].needsRole).toBe(true);
+98 |   expect(switched.validation.sendableByRole).toEqual({});
+99 |   expect(switched.validation.canSend).toBe(true);
+                                           ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: false
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/review-attachments/apps/web/src/cloud/__tests__/attachment-peer-118.test.ts:99:39)
+(fail) Dept10 independent attachment review > model switch to text-only preserves inactive pending media without blocking a text-only request [1.50ms]
+
+ 3 pass
+ 1 fail
+ 49 expect() calls
+Ran 4 tests across 1 file. [1448.00ms]
+
+EXIT 1

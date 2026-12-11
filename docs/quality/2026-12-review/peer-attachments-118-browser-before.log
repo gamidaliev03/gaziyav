@@ -1,0 +1,34 @@
+bun test v1.2.18 (0d4089ea)
+
+src/cloud/__tests__/attachment-peer-browser-118.test.ts:
+PEER118 browser text-only switch {"state":{"items":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"},{"uid":"att-1-ustp6","source":{"from":"media","id":"b"},"roleId":"mask_image","needsRole":true,"status":"ready"}],"roles":[],"reconciled":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"att-1-ustp6","source":{"from":"media","id":"b"},"roleId":"mask_image","needsRole":true,"status":"ready"}],"validation":{"sendableByRole":{},"itemIssues":{"a":"Not used by this model","att-1-ustp6":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}},"disabled":true,"roleSelectors":0,"chips":[{"uid":"a","status":"incompatible","text":"portrait-long-name-with-many-revisions-2026-final.pngPhotoNot used by this model"},{"uid":"att-1-ustp6","status":"incompatible","text":"reference-long-name-with-many-revisions-2026-final.pngPhotoChoose role…"}]}
+84 |   expect(returned.items[1].needsRole).toBe(true);
+85 |   expect(returned.validation.sendableByRole.mask_image).toHaveLength(0);
+86 |   expect(returned.validation.canSend).toBe(false);
+87 |   await evaluate('(()=>{const s=document.querySelector("[data-attachment-status=incompatible] select");s.value="mask_image";s.dispatchEvent(new Event("change",{bubbles:true}))})()');await wait(80);
+88 |   expect(await evaluate('window.__peer.getState().validation.canSend')).toBe(true);
+89 |   expect(switched.disabled).toBe(false);
+                                 ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/review-attachments/apps/web/src/cloud/__tests__/attachment-peer-browser-118.test.ts:89:29)
+(fail) peer UI: ordinary plus -> text-only -> FLUX keeps both photos and requires the original explicit choice [1615.33ms]
+PEER118 narrow {"lang":"en","compact":false,"state":"pending","width":244,"nameWidth":128,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Attachment role","tabIndex":0,"inside":true},{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":false,"state":"video","width":244,"nameWidth":128,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":true,"state":"pending","width":244,"nameWidth":108,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Attachment role","tabIndex":0,"inside":true},{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":true,"state":"video","width":244,"nameWidth":108,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":false,"state":"pending","width":244,"nameWidth":128,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Назначение материала","tabIndex":0,"inside":true},{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":false,"state":"video","width":244,"nameWidth":128,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":true,"state":"pending","width":244,"nameWidth":108,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Назначение материала","tabIndex":0,"inside":true},{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":true,"state":"video","width":244,"nameWidth":108,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+(pass) peer narrow chip: long filenames, pending roles and long trims keep controls accessible in EN/RU [1645.56ms]
+
+ 1 pass
+ 1 fail
+ 60 expect() calls
+Ran 2 tests across 1 file. [4.11s]
+
+EXIT 1; seconds 4.137

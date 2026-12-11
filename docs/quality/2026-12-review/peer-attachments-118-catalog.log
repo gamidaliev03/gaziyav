@@ -1,0 +1,9 @@
+bun test v1.2.18 (0d4089ea)
+PEER118 zero-cap catalog roles {"models":834,"zero":[]}
+
+src/cloud/__tests__/peer-catalog-reachability.tmp.test.ts:
+(pass) catalog reachability inventory [19.55ms]
+
+ 1 pass
+ 0 fail
+Ran 1 test across 1 file. [846.00ms]
