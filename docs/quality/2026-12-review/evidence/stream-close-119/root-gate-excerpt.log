@@ -1,0 +1,57 @@
+src/export/__tests__/rs111-02-stream-pump.test.ts:
+55 |     if (!inspect)
+56 |       inspect = (@getInternalField(@internalModuleRegistry, 57) || @createInternalModuleById(57)).inspect;
+57 |     stringifiedEr = inspect(er);
+58 |   } catch {
+59 |     stringifiedEr = er;
+60 |   let err = @makeErrorWithCode(241, stringifiedEr);
+                ^
+error: Unhandled error. ([DOMException [AbortError]: Cancelled])
+ context: DOMException {
+  code: 20,
+  name: "AbortError",
+  message: "Cancelled",
+  INDEX_SIZE_ERR: 1,
+  DOMSTRING_SIZE_ERR: 2,
+  HIERARCHY_REQUEST_ERR: 3,
+  WRONG_DOCUMENT_ERR: 4,
+  INVALID_CHARACTER_ERR: 5,
+  NO_DATA_ALLOWED_ERR: 6,
+  NO_MODIFICATION_ALLOWED_ERR: 7,
+  NOT_FOUND_ERR: 8,
+  NOT_SUPPORTED_ERR: 9,
+  INUSE_ATTRIBUTE_ERR: 10,
+  INVALID_STATE_ERR: 11,
+  SYNTAX_ERR: 12,
+  INVALID_MODIFICATION_ERR: 13,
+  NAMESPACE_ERR: 14,
+  INVALID_ACCESS_ERR: 15,
+  VALIDATION_ERR: 16,
+  TYPE_MISMATCH_ERR: 17,
+  SECURITY_ERR: 18,
+  NETWORK_ERR: 19,
+  ABORT_ERR: 20,
+  URL_MISMATCH_ERR: 21,
+  QUOTA_EXCEEDED_ERR: 22,
+  TIMEOUT_ERR: 23,
+  INVALID_NODE_TYPE_ERR: 24,
+  DATA_CLONE_ERR: 25,
+  toString: [Function: toString],
+},
+    code: "ERR_UNHANDLED_ERROR"
+
+      at emitError (node:events:60:31)
+      at emitErrorNT (internal:streams/destroy:88:12)
+      at emitErrorCloseNT (internal:streams/destroy:69:14)
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/integration119/apps/web/src/export/__tests__/rs111-02-stream-pump.test.ts:7:1)
+(fail) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > Bun: simulated ENOSPC and premature close during pending read settle promptly, cancel producer, remove .part, and emit 0 unhandledRejection [60.94ms]
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > real Node 24 runtime: EACCES (0555), ENOSPC, premature close, abort, drain backpressure, and fsync/rename all pass with 0 unhandledRejection [495.05ms]
+
+
+1 tests failed:
+(fail) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > Bun: simulated ENOSPC and premature close during pending read settle promptly, cancel producer, remove .part, and emit 0 unhandledRejection [60.94ms]
+
+ 555 pass
+ 1 fail
+ 72988 expect() calls
+Ran 556 tests across 84 files. [122.51s]
