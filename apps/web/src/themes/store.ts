@@ -37,6 +37,7 @@ export function applyRecord(record: ThemeRecord) {
 		s.textContent = record.css;
 		d.setAttribute("data-gz-theme", record.state.family);
 		d.setAttribute("data-gz-material", record.material);
+		d.setAttribute("data-gz-motion", record.state.motion === "reduced" ? "reduced" : "system");
 	}
 	sendChatLook(record.state);
 }

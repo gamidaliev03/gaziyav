@@ -40,6 +40,8 @@ function boot(d: HTMLElement, D: ThemeRecord, K: string, F: string[]) {
 		if (s.textContent !== next.css) s.textContent = next.css;
 		if (d.getAttribute("data-gz-theme") !== next.state.family) d.setAttribute("data-gz-theme", next.state.family);
 		if (d.getAttribute("data-gz-material") !== next.material) d.setAttribute("data-gz-material", next.material);
+		const motion = next.state.motion === "reduced" ? "reduced" : "system";
+		if (d.getAttribute("data-gz-motion") !== motion) d.setAttribute("data-gz-motion", motion);
 	};
 	window.__gzTheme = { record: r, apply };
 	apply(r);

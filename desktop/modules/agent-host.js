@@ -77,7 +77,7 @@ function clampWidth(w) {
 const LOOK_TOKENS = ["--bg-app", "--bg-titlebar", "--bg-panel", "--bg-viewer", "--bg-raised", "--dock-line", "--bg-field", "--bg-hover", "--bg-pressed", "--bg-selected", "--bg-picked", "--text", "--text-muted", "--text-faint", "--text-selection", "--border", "--border-strong", "--primary", "--primary-hover", "--on-primary", "--accent", "--accent-soft", "--on-accent", "--switch-on", "--ok", "--warn", "--err"];
 const LOOK_VALUE = /^(#[0-9a-f]{6}|rgb\(\d{1,3} \d{1,3} \d{1,3} \/ (0|1|0?\.\d{1,3})\))$/;
 /** the column's pane before a look is known: the default Minimal (chat/brand/theme.css --bg-panel) */
-const LOOK_PANE = { dark: "#161618", light: "#e8e8ea" };
+const LOOK_PANE = { dark: "#0d0f14", light: "#e6eaf2" };
 let look = null; // { dark: {token: colour}, light: {…}, mode?: "dark" | "light" }
 // (look-2: 28.11 the look moved to Minimal once — the glass kept by 1.0.74 in look.json is never shown again)
 const lookFile = () => path.join(dataDir(), "look-2.json");
