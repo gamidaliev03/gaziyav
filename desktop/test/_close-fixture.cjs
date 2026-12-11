@@ -64,7 +64,7 @@ function between(source, first, last) {
 
 // Executes the production close/navigation/quit bindings, with Electron replaced
 // by event emitters. No native process, window, file persistence, or network.
-function mainFixture({ save = async () => true, choose = async () => 0, cancelJobs = async () => ({}), renderer, source = read("desktop/main.js"), timers = clock(), navigate = true, crashed = false } = {}) {
+function mainFixture({ save = async () => true, choose = async () => 0, cancelJobs = async () => ({}), renderer, source = read("desktop/main.js"), timers = clock(), navigate = true, crashed = false, guardFactory = createCloseGuard } = {}) {
 	const win = new EventEmitter();
 	const wc = new EventEmitter();
 	const app = new EventEmitter();
@@ -77,7 +77,7 @@ function mainFixture({ save = async () => true, choose = async () => 0, cancelJo
 		ORIGIN: "http://synthetic.invalid", AbortSignal: { timeout: () => undefined },
 		rememberBounds() {}, studioLog() {}, L: (text) => text,
 		isInternal: (url) => url.startsWith("http://synthetic.invalid/"),
-		createCloseGuard: (options) => createCloseGuard({ ...options, timers }),
+		createCloseGuard: (options) => guardFactory({ ...options, timers }),
 		dialog: { async showMessageBox(_win, options) { calls.dialogs.push(options); return { response: await choose(options) }; } },
 		fetch: async () => { calls.cancel++; return cancelJobs(); },
 	});

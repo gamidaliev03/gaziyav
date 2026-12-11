@@ -23,11 +23,11 @@ test("a positive save precedes cloud cancellation and close; requests share one 
 	const first = f.guard.request();
 	assert.equal(f.guard.request(), first);
 	assert.equal(await first, true);
-	assert.deepEqual(f.calls, ["save", "cancel", "close"]);
+	assert.deepEqual(f.calls, ["save", "cancel", "save", "close"]);
 	assert.equal(f.guard.isAllowed(), true);
 	assert.equal(f.timers.pending, 0);
 	await f.guard.request();
-	assert.deepEqual(f.calls, ["save", "cancel", "close"]);
+	assert.deepEqual(f.calls, ["save", "cancel", "save", "close"]);
 });
 
 test("false and every non-boolean acknowledgement keep the window and jobs intact", async () => {
@@ -74,9 +74,9 @@ test("a hung save times out once; late success after Keep Open cannot close", as
 
 test("Retry Saving performs a fresh save, then closes on explicit true", async () => {
 	let attempts = 0;
-	const f = fixture({ save: async () => ++attempts === 2, choose: async () => "retry" });
+	const f = fixture({ save: async () => ++attempts >= 2, choose: async () => "retry" });
 	assert.equal(await f.guard.request(), true);
-	assert.equal(attempts, 2);
+	assert.equal(attempts, 3);
 	assert.deepEqual(f.calls, ["cancel", "close"]);
 });
 
@@ -132,10 +132,10 @@ test("cloud cleanup is bounded and its rejection never changes an already approv
 			await f.timers.tick(1);
 		}
 		assert.equal(await result, true);
-		assert.deepEqual(f.calls, ["save", "close"]);
+		assert.deepEqual(f.calls, ["save", "save", "close"]);
 		pending.resolve();
 		await drain();
-		assert.deepEqual(f.calls, ["save", "close"]);
+		assert.deepEqual(f.calls, ["save", "save", "close"]);
 		assert.equal(f.timers.pending, 0);
 	}
 });
@@ -201,7 +201,7 @@ test("CmdQ Keep Open cancels quit intent and a later successful CmdQ resumes nor
 	await drain();
 	assert.equal(f.destroyed, true);
 	assert.equal(f.terminated, true);
-	assert.equal(f.calls.save, 2);
+	assert.equal(f.calls.save, 3);
 	assert.equal(f.calls.cancel, 1);
 });
 
@@ -260,4 +260,35 @@ test("a missing renderer hook is a failed acknowledgement, not an empty-project 
 	assert.equal(f.destroyed, false);
 	assert.equal(f.calls.dialogs.length, 1);
 	assert.equal(f.calls.cancel, 0);
+});
+
+
+test("a failed final validation after cleanup keeps the window and offers retry without recancelling jobs", async () => {
+	let saves = 0, choices = 0, cancellations = 0;
+	const f = fixture({
+		save: async () => ++saves !== 2,
+		choose: async () => { choices++; return "retry"; },
+		cancelJobs: async () => { cancellations++; },
+	});
+	assert.equal(await f.guard.request(), true);
+	assert.equal(saves, 3);
+	assert.equal(choices, 1);
+	assert.equal(cancellations, 1);
+	assert.deepEqual(f.calls, ["close"]);
+});
+
+test("a hung final validation gets its own bounded choice; late success cannot close after Keep Open", async () => {
+	const pending = deferred();
+	let saves = 0;
+	const f = fixture({ save: () => ++saves === 1 ? Promise.resolve(true) : pending.promise });
+	const result = f.guard.request();
+	await drain();
+	assert.deepEqual(f.calls, ["cancel"]);
+	await f.timers.tick(2500);
+	assert.equal(await result, false);
+	pending.resolve(true);
+	await drain();
+	assert.deepEqual(f.calls, ["cancel", "choose", "keep"]);
+	assert.equal(f.guard.isAllowed(), false);
+	assert.equal(f.timers.pending, 0);
 });

@@ -41,9 +41,7 @@ function createCloseGuard({
 	let flight = null;
 	const alive = () => !disposed && !isDestroyed();
 
-	const finishClose = async () => {
-		// Cancellation is best effort, but it must never precede close permission.
-		await within(cancelJobs, cancelTimeoutMs, timers);
+	const finishClose = () => {
 		if (!alive()) return false;
 		allowed = true;
 		close();
@@ -51,10 +49,24 @@ function createCloseGuard({
 	};
 
 	const attempt = async () => {
+		let cleanupAttempted = false;
+		const cleanup = async () => {
+			// Cancellation is best effort, but never precedes close permission.
+			await within(cancelJobs, cancelTimeoutMs, timers);
+			cleanupAttempted = true;
+		};
 		while (alive()) {
 			const saved = await within(save, saveTimeoutMs, timers);
 			if (!alive()) return false;
-			if (saved.kind === "result" && saved.value === true) return finishClose();
+			if (saved.kind === "result" && saved.value === true) {
+				if (!cleanupAttempted) {
+					await cleanup();
+					// The editor could accept another edit while cloud cleanup waited.
+					// Revalidate with a fresh bounded save before permitting unload.
+					continue;
+				}
+				return finishClose();
+			}
 
 			let choice = "keep-open";
 			try {
@@ -64,7 +76,10 @@ function createCloseGuard({
 			}
 			if (!alive()) return false;
 			if (choice === "retry") continue;
-			if (choice === "discard") return finishClose();
+			if (choice === "discard") {
+				if (!cleanupAttempted) await cleanup();
+				return finishClose();
+			}
 			keepOpen();
 			return false;
 		}
