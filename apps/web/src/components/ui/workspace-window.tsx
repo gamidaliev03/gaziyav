@@ -435,7 +435,10 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 			const activeEl = document.activeElement;
 			const stillInsideOrBody = !activeEl || activeEl === document.body || activeEl === document.documentElement || rootRef.current?.contains(activeEl);
 			if (!stillInsideOrBody) return;
-			if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
+			const openModal = [...document.querySelectorAll<HTMLElement>(
+				'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"])',
+			)].some((el) => !el.closest("[data-radix-popper-content-wrapper]"));
+			if (openModal) return;
 			before.focus({ preventScroll: true });
 		};
 	}, []);

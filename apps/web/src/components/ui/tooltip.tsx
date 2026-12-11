@@ -58,7 +58,7 @@ interface TooltipContentProps
 const TooltipContent = React.forwardRef<
 	React.ElementRef<typeof TooltipPrimitive.Content>,
 	TooltipContentProps
->(({ className, sideOffset = 4, variant, collisionPadding, ...props }, ref) => {
+>(({ className, sideOffset = 4, variant, collisionPadding = 8, ...props }, ref) => {
 	const chat = useChatInset();
 	// in a portal (on the page, over everything): a tooltip is never cut by a panel's overflow (design-owners.md)
 	return (

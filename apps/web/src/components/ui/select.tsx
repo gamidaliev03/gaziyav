@@ -12,15 +12,20 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+const OPEN_FOCUS_SURFACE_SELECTOR =
+	'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"]), [data-gz-surface="window"]';
 
-function listOpenModals(): HTMLElement[] {
+function listOpenFocusSurfaces(): HTMLElement[] {
 	if (typeof document === "undefined") return [];
-	return [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')];
+	return [...document.querySelectorAll<HTMLElement>(OPEN_FOCUS_SURFACE_SELECTOR)].filter(
+		(el) => !el.closest("[data-radix-popper-content-wrapper]"),
+	);
 }
 
 interface SelectFocusContextValue {
-	modalsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
-	resetInteractionRef: React.MutableRefObject<(() => void) | null>;
+	surfacesAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+	closedByEscapeRef: React.MutableRefObject<boolean>;
+	closedByPointerRef: React.MutableRefObject<boolean>;
 }
 
 const SelectFocusContext = React.createContext<SelectFocusContextValue | null>(null);
@@ -30,15 +35,17 @@ function Select({
 	onOpenChange,
 	...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-	const modalsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
-	const resetInteractionRef = React.useRef<(() => void) | null>(null);
+	const surfacesAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
+	const closedByEscapeRef = React.useRef(false);
+	const closedByPointerRef = React.useRef(false);
 	const prevOpenRef = React.useRef(false);
 	const didInitRef = React.useRef(false);
 	const isControlled = open !== undefined;
 	const isOpen = isControlled ? open : props.defaultOpen ?? false;
 	if ((isControlled || !didInitRef.current) && isOpen && !prevOpenRef.current) {
-		modalsAtOpenRef.current = new Set(listOpenModals());
-		resetInteractionRef.current?.();
+		surfacesAtOpenRef.current = new Set(listOpenFocusSurfaces());
+		closedByEscapeRef.current = false;
+		closedByPointerRef.current = false;
 	}
 	if (isControlled || !didInitRef.current) {
 		prevOpenRef.current = Boolean(isOpen);
@@ -52,8 +59,9 @@ function Select({
 	const handleSelectOpenChange = React.useCallback(
 		(nextOpen: boolean) => {
 			if (nextOpen && !prevOpenRef.current) {
-				modalsAtOpenRef.current = new Set(listOpenModals());
-				resetInteractionRef.current?.();
+				surfacesAtOpenRef.current = new Set(listOpenFocusSurfaces());
+				closedByEscapeRef.current = false;
+				closedByPointerRef.current = false;
 			}
 			prevOpenRef.current = nextOpen;
 			handleOpenChange(nextOpen);
@@ -61,7 +69,7 @@ function Select({
 		[handleOpenChange],
 	);
 	const focusCtx = React.useMemo(
-		() => ({ modalsAtOpenRef, resetInteractionRef }),
+		() => ({ surfacesAtOpenRef, closedByEscapeRef, closedByPointerRef }),
 		[],
 	);
 	return (
@@ -204,21 +212,10 @@ const SelectContent = React.forwardRef<
 	) => {
 		const chat = useChatInset();
 		const focusCtx = React.useContext(SelectFocusContext);
-		const closedByEscapeRef = React.useRef(false);
-		const closedByPointerRef = React.useRef(false);
-		React.useEffect(() => {
-			if (!focusCtx) return;
-			const reset = () => {
-				closedByEscapeRef.current = false;
-				closedByPointerRef.current = false;
-			};
-			focusCtx.resetInteractionRef.current = reset;
-			return () => {
-				if (focusCtx.resetInteractionRef.current === reset) {
-					focusCtx.resetInteractionRef.current = null;
-				}
-			};
-		}, [focusCtx]);
+		const localEscapeRef = React.useRef(false);
+		const localPointerRef = React.useRef(false);
+		const closedByEscapeRef = focusCtx?.closedByEscapeRef ?? localEscapeRef;
+		const closedByPointerRef = focusCtx?.closedByPointerRef ?? localPointerRef;
 		return (
 			<SelectPortalHere>
 				<SelectPrimitive.Content
@@ -273,9 +270,17 @@ const SelectContent = React.forwardRef<
 						const byPointer = closedByPointerRef.current;
 						closedByEscapeRef.current = false;
 						closedByPointerRef.current = false;
-						const openedNewModal = listOpenModals().some((el) => !focusCtx?.modalsAtOpenRef.current.has(el));
-						if (openedNewModal) {
+						const newlyOpenedSurface = listOpenFocusSurfaces()
+							.filter((el) => !focusCtx?.surfacesAtOpenRef.current.has(el))
+							.at(-1);
+						if (newlyOpenedSurface) {
 							e.preventDefault();
+							if (
+								newlyOpenedSurface.getAttribute("data-gz-surface") === "window" &&
+								!newlyOpenedSurface.contains(document.activeElement)
+							) {
+								newlyOpenedSurface.focus({ preventScroll: true });
+							}
 							return;
 						}
 						if (byEscape || !byPointer) return;

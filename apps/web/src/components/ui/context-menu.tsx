@@ -98,12 +98,16 @@ ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName;
 const ContextMenuSubContent = React.forwardRef<
 	React.ElementRef<typeof ContextMenuPrimitive.SubContent>,
 	React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
->(({ className, onEscapeKeyDown, ...props }, ref) => (
+>(({ className, collisionPadding = 8, onEscapeKeyDown, ...props }, ref) => {
+	const chat = useChatInset();
+	return (
 	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
 	<ContextMenuPortal>
 		<ContextMenuPrimitive.SubContent
 			ref={ref}
 			data-gz-surface="popover"
+			collisionPadding={withChatPadding(collisionPadding, chat)}
+			sticky={chat ? "always" : undefined}
 			onEscapeKeyDown={(e) => {
 				e.stopPropagation();
 				onEscapeKeyDown?.(e);
@@ -117,7 +121,8 @@ const ContextMenuSubContent = React.forwardRef<
 			{...props}
 		/>
 	</ContextMenuPortal>
-));
+	);
+});
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
 const ContextMenuContent = React.forwardRef<
@@ -223,9 +228,9 @@ const ContextMenuCheckboxItem = React.forwardRef<
 			checked={checked}
 			{...props}
 		>
-			<span className="text-primary absolute left-3 flex size-3.5 items-center justify-center">
+			<span className="text-primary absolute left-3 [&_svg]:text-primary! flex size-3.5 items-center justify-center">
 				<ContextMenuPrimitive.ItemIndicator>
-					<HugeiconsIcon icon={Tick02Icon} className="size-4" />
+					<HugeiconsIcon icon={Tick02Icon} className="size-4 text-primary!" />
 				</ContextMenuPrimitive.ItemIndicator>
 			</span>
 			{icon && (
@@ -250,9 +255,9 @@ const ContextMenuRadioItem = React.forwardRef<
 		className={cn(contextMenuItemVariants({ variant }), "pr-2 pl-8", className)}
 		{...props}
 	>
-		<span className="text-primary absolute left-2 flex size-3.5 items-center justify-center">
+		<span className="text-primary absolute left-2 [&_svg]:text-primary! flex size-3.5 items-center justify-center">
 			<ContextMenuPrimitive.ItemIndicator>
-				<HugeiconsIcon icon={CircleIcon} className="size-2 fill-current" />
+				<HugeiconsIcon icon={CircleIcon} className="size-2 fill-current text-primary!" />
 			</ContextMenuPrimitive.ItemIndicator>
 		</span>
 		{icon && (

@@ -701,13 +701,19 @@ html.studio-desktop .select-text {
   100% { opacity: 1; }
 }
 
-/* Closing surfaces immediately stop intercepting pointer events so rapid open-close never blocks the next tool.
+/* Closing surfaces and their Radix popper wrappers immediately stop intercepting pointer events so rapid open-close never blocks the next tool.
    !important overrides Radix DismissableLayer's inline style="pointer-events: auto" during exit animations. */
 [data-gz-scrim][data-state="closed"],
 [data-gz-surface="dialog"][data-state="closed"],
 [data-gz-surface="popover"][data-state="closed"],
-[data-gz-surface="tooltip"][data-state="closed"] {
+[data-gz-surface="tooltip"][data-state="closed"],
+[data-radix-popper-content-wrapper]:has(> [data-state="closed"]) {
   pointer-events: none !important;
+}
+
+/* Unlock body pointer events immediately while the last modal dialog animates out (Radix clears inline body pointer-events only after unmount). */
+body:has([data-gz-surface="dialog"][data-state="closed"]):not(:has([data-gz-surface="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"])) {
+  pointer-events: auto !important;
 }
 
 @media (prefers-reduced-motion: no-preference) {

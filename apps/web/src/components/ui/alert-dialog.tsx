@@ -12,7 +12,27 @@ import { buttonVariants } from "./button";
 import { isRestorableFocusTarget } from "./dialog";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
-const AlertDialogReturnFocusContext = React.createContext<React.MutableRefObject<HTMLElement | null> | null>(null);
+const OPEN_MODAL_SELECTOR =
+	'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"])';
+
+function listOpenModals(exclude?: HTMLElement | null): HTMLElement[] {
+	if (typeof document === "undefined") return [];
+	return [...document.querySelectorAll<HTMLElement>(OPEN_MODAL_SELECTOR)].filter(
+		(el) => el !== exclude && !el.closest("[data-radix-popper-content-wrapper]"),
+	);
+}
+
+function listOpenWindows(): HTMLElement[] {
+	if (typeof document === "undefined") return [];
+	return [...document.querySelectorAll<HTMLElement>('[data-gz-surface="window"]')];
+}
+
+interface AlertDialogFocusContextValue {
+	returnFocusRef: React.MutableRefObject<HTMLElement | null>;
+	windowsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+}
+
+const AlertDialogReturnFocusContext = React.createContext<AlertDialogFocusContextValue | null>(null);
 
 function captureAlertFocusTarget(): HTMLElement | null {
 	if (typeof document === "undefined") return null;
@@ -25,12 +45,14 @@ function captureAlertFocusTarget(): HTMLElement | null {
 // Registers as an overlay so editor shortcuts (Space, Backspace…) don't fire behind a confirmation.
 function AlertDialog({ open, onOpenChange, ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
 	const returnFocusRef = React.useRef<HTMLElement | null>(null);
+	const windowsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
 	const prevOpenRef = React.useRef(false);
 	const didInitRef = React.useRef(false);
 	const isControlled = open !== undefined;
 	const isOpen = isControlled ? open : props.defaultOpen ?? false;
 	if ((isControlled || !didInitRef.current) && isOpen && !prevOpenRef.current) {
 		returnFocusRef.current = captureAlertFocusTarget();
+		windowsAtOpenRef.current = new Set(listOpenWindows());
 	}
 	if (isControlled || !didInitRef.current) {
 		prevOpenRef.current = Boolean(isOpen);
@@ -42,14 +64,16 @@ function AlertDialog({ open, onOpenChange, ...props }: React.ComponentProps<type
 		(nextOpen: boolean) => {
 			if (nextOpen && !prevOpenRef.current) {
 				returnFocusRef.current = captureAlertFocusTarget();
+				windowsAtOpenRef.current = new Set(listOpenWindows());
 			}
 			prevOpenRef.current = nextOpen;
 			handleOpenChange(nextOpen);
 		},
 		[handleOpenChange],
 	);
+	const focusCtx = React.useMemo(() => ({ returnFocusRef, windowsAtOpenRef }), []);
 	return (
-		<AlertDialogReturnFocusContext.Provider value={returnFocusRef}>
+		<AlertDialogReturnFocusContext.Provider value={focusCtx}>
 			<AlertDialogPrimitive.Root open={open} onOpenChange={handleAlertOpenChange} {...props} />
 		</AlertDialogReturnFocusContext.Provider>
 	);
@@ -86,7 +110,8 @@ const AlertDialogContent = React.forwardRef<
 		restoreFocus?: boolean;
 	}
 >(({ className, children, restoreFocus = true, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
-	const returnFocusRef = React.useContext(AlertDialogReturnFocusContext);
+	const focusCtx = React.useContext(AlertDialogReturnFocusContext);
+	const returnFocusRef = focusCtx?.returnFocusRef ?? null;
 	const selfRef = React.useRef<HTMLDivElement | null>(null);
 	const composedRef = React.useCallback(
 		(node: HTMLDivElement | null) => {
@@ -123,10 +148,17 @@ const AlertDialogContent = React.forwardRef<
 					e.preventDefault();
 					return;
 				}
-				const openModals =
-					typeof document !== "undefined"
-						? [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')].filter((el) => el !== selfRef.current)
-						: [];
+				const newlyOpenedWindow = listOpenWindows()
+					.filter((el) => !focusCtx?.windowsAtOpenRef.current.has(el))
+					.at(-1);
+				if (newlyOpenedWindow) {
+					e.preventDefault();
+					if (!newlyOpenedWindow.contains(document.activeElement)) {
+						newlyOpenedWindow.focus({ preventScroll: true });
+					}
+					return;
+				}
+				const openModals = listOpenModals(selfRef.current);
 				const topmostOpen = openModals.at(-1) ?? null;
 				if (topmostOpen && (!target || !topmostOpen.contains(target))) {
 					e.preventDefault();

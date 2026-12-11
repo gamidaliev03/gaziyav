@@ -11,15 +11,20 @@ import { useChatInset, withChatPadding } from "./chat-inset";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+const OPEN_FOCUS_SURFACE_SELECTOR =
+	'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"]), [data-gz-surface="window"]';
 
-function listOpenModals(): HTMLElement[] {
+function listOpenFocusSurfaces(): HTMLElement[] {
 	if (typeof document === "undefined") return [];
-	return [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')];
+	return [...document.querySelectorAll<HTMLElement>(OPEN_FOCUS_SURFACE_SELECTOR)].filter(
+		(el) => !el.closest("[data-radix-popper-content-wrapper]"),
+	);
 }
 
 interface DropdownMenuFocusContextValue {
-	modalsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
-	resetInteractionRef: React.MutableRefObject<(() => void) | null>;
+	surfacesAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+	closedByEscapeRef: React.MutableRefObject<boolean>;
+	closedByPointerRef: React.MutableRefObject<boolean>;
 }
 
 const DropdownMenuFocusContext = React.createContext<DropdownMenuFocusContextValue | null>(null);
@@ -29,15 +34,17 @@ function DropdownMenu({
 	onOpenChange,
 	...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-	const modalsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
-	const resetInteractionRef = React.useRef<(() => void) | null>(null);
+	const surfacesAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
+	const closedByEscapeRef = React.useRef(false);
+	const closedByPointerRef = React.useRef(false);
 	const prevOpenRef = React.useRef(false);
 	const didInitRef = React.useRef(false);
 	const isControlled = open !== undefined;
 	const isOpen = isControlled ? open : props.defaultOpen ?? false;
 	if ((isControlled || !didInitRef.current) && isOpen && !prevOpenRef.current) {
-		modalsAtOpenRef.current = new Set(listOpenModals());
-		resetInteractionRef.current?.();
+		surfacesAtOpenRef.current = new Set(listOpenFocusSurfaces());
+		closedByEscapeRef.current = false;
+		closedByPointerRef.current = false;
 	}
 	if (isControlled || !didInitRef.current) {
 		prevOpenRef.current = Boolean(isOpen);
@@ -51,8 +58,9 @@ function DropdownMenu({
 	const handleMenuOpenChange = React.useCallback(
 		(nextOpen: boolean) => {
 			if (nextOpen && !prevOpenRef.current) {
-				modalsAtOpenRef.current = new Set(listOpenModals());
-				resetInteractionRef.current?.();
+				surfacesAtOpenRef.current = new Set(listOpenFocusSurfaces());
+				closedByEscapeRef.current = false;
+				closedByPointerRef.current = false;
 			}
 			prevOpenRef.current = nextOpen;
 			handleOpenChange(nextOpen);
@@ -60,7 +68,7 @@ function DropdownMenu({
 		[handleOpenChange],
 	);
 	const focusCtx = React.useMemo(
-		() => ({ modalsAtOpenRef, resetInteractionRef }),
+		() => ({ surfacesAtOpenRef, closedByEscapeRef, closedByPointerRef }),
 		[],
 	);
 	return (
@@ -132,24 +140,75 @@ DropdownMenuSubTrigger.displayName =
 const DropdownMenuSubContent = React.forwardRef<
 	React.ElementRef<typeof DropdownMenuPrimitive.SubContent>,
 	React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, onEscapeKeyDown, ...props }, ref) => (
-	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
-	<DropdownMenuPortalHere>
-		<DropdownMenuPrimitive.SubContent
-			ref={ref}
-			data-gz-surface="popover"
-			onEscapeKeyDown={(e) => {
-				e.stopPropagation();
-				onEscapeKeyDown?.(e);
-			}}
-			className={cn(
-				"group/menu bg-popover text-popover-foreground z-[300] max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
-				className,
-			)}
-			{...props}
-		/>
-	</DropdownMenuPortalHere>
-));
+>(
+	(
+		{
+			className,
+			collisionPadding = 8,
+			onEscapeKeyDown,
+			onKeyDown,
+			onPointerDown,
+			onPointerDownOutside,
+			onPointerUp,
+			...props
+		},
+		ref,
+	) => {
+		const chat = useChatInset();
+		const focusCtx = React.useContext(DropdownMenuFocusContext);
+		return (
+			// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
+			<DropdownMenuPortalHere>
+				<DropdownMenuPrimitive.SubContent
+					ref={ref}
+					data-gz-surface="popover"
+					collisionPadding={withChatPadding(collisionPadding, chat)}
+					sticky={chat ? "always" : undefined}
+					onPointerDown={(e) => {
+						if (focusCtx) {
+							focusCtx.closedByPointerRef.current = true;
+							focusCtx.closedByEscapeRef.current = false;
+						}
+						onPointerDown?.(e);
+					}}
+					onPointerUp={(e) => {
+						if (focusCtx && !e.defaultPrevented && (e.pointerType === "mouse" || e.pointerType === "touch" || e.pointerType === "pen")) {
+							focusCtx.closedByPointerRef.current = true;
+							focusCtx.closedByEscapeRef.current = false;
+						}
+						onPointerUp?.(e);
+					}}
+					onPointerDownOutside={(e) => {
+						if (focusCtx) {
+							focusCtx.closedByPointerRef.current = true;
+							focusCtx.closedByEscapeRef.current = false;
+						}
+						onPointerDownOutside?.(e);
+					}}
+					onKeyDown={(e) => {
+						if (focusCtx && !MODIFIER_KEYS.has(e.key)) {
+							focusCtx.closedByPointerRef.current = false;
+						}
+						onKeyDown?.(e);
+					}}
+					onEscapeKeyDown={(e) => {
+						if (focusCtx) {
+							focusCtx.closedByEscapeRef.current = true;
+							focusCtx.closedByPointerRef.current = false;
+						}
+						e.stopPropagation();
+						onEscapeKeyDown?.(e);
+					}}
+					className={cn(
+						"group/menu bg-popover text-popover-foreground z-[300] max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
+						className,
+					)}
+					{...props}
+				/>
+			</DropdownMenuPortalHere>
+		);
+	},
+);
 DropdownMenuSubContent.displayName =
 	DropdownMenuPrimitive.SubContent.displayName;
 
@@ -174,21 +233,10 @@ const DropdownMenuContent = React.forwardRef<
 	) => {
 		const chat = useChatInset();
 		const focusCtx = React.useContext(DropdownMenuFocusContext);
-		const closedByEscapeRef = React.useRef(false);
-		const closedByPointerRef = React.useRef(false);
-		React.useEffect(() => {
-			if (!focusCtx) return;
-			const reset = () => {
-				closedByEscapeRef.current = false;
-				closedByPointerRef.current = false;
-			};
-			focusCtx.resetInteractionRef.current = reset;
-			return () => {
-				if (focusCtx.resetInteractionRef.current === reset) {
-					focusCtx.resetInteractionRef.current = null;
-				}
-			};
-		}, [focusCtx]);
+		const localEscapeRef = React.useRef(false);
+		const localPointerRef = React.useRef(false);
+		const closedByEscapeRef = focusCtx?.closedByEscapeRef ?? localEscapeRef;
+		const closedByPointerRef = focusCtx?.closedByPointerRef ?? localPointerRef;
 		return (
 			<DropdownMenuPortalHere>
 				<DropdownMenuPrimitive.Content
@@ -239,10 +287,18 @@ const DropdownMenuContent = React.forwardRef<
 						const byPointer = closedByPointerRef.current;
 						closedByEscapeRef.current = false;
 						closedByPointerRef.current = false;
-						// Escape and keyboard item activation return focus cleanly to the trigger unless a new dialog opened.
-						const openedNewModal = listOpenModals().some((el) => !focusCtx?.modalsAtOpenRef.current.has(el));
-						if (openedNewModal) {
+						// Escape and keyboard item activation return focus cleanly to the trigger unless a new modal or window opened.
+						const newlyOpenedSurface = listOpenFocusSurfaces()
+							.filter((el) => !focusCtx?.surfacesAtOpenRef.current.has(el))
+							.at(-1);
+						if (newlyOpenedSurface) {
 							e.preventDefault();
+							if (
+								newlyOpenedSurface.getAttribute("data-gz-surface") === "window" &&
+								!newlyOpenedSurface.contains(document.activeElement)
+							) {
+								newlyOpenedSurface.focus({ preventScroll: true });
+							}
 							return;
 						}
 						if (byEscape || !byPointer) return;
