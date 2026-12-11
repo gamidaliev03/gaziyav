@@ -1,0 +1,790 @@
+{
+  "commit": "9eaaa1ec92bfb6c9f3cf6dee4a058e8dfa8c44c0",
+  "branch": "dev/chatgpt-117-tools",
+  "probes": {
+    "risk8_translator": {
+      "fileAttachState": {
+        "route": "media",
+        "sourceKind": "file",
+        "dest": "media",
+        "chipName": "computer-camera-clip.mp4",
+        "outputLabel": "Save to Media library",
+        "videoSrc": "blob:http://127.0.0.1:53538/2a2a0909-6e04-4a9c-a08c-9190f2e40123",
+        "blobStats": {
+          "active": 1,
+          "created": 2,
+          "revoked": 1
+        }
+      },
+      "afterFileTranslate": {
+        "text": "Translated (en): Компьютерный ролик",
+        "original": "Heard: Компьютерный ролик",
+        "mediaDestBanner": "Save to Media library · Timeline stays untouched",
+        "landsText": "Save to Media library",
+        "errorText": null
+      },
+      "fileTranslateCalls": [
+        {
+          "endpoint": "/api/transcribe/upload",
+          "name": "computer-camera-clip.mp4",
+          "bytes": 123116
+        },
+        {
+          "endpoint": "/api/transcribe/jobs",
+          "body": {
+            "fileId": "tr-1796976196446-computer-camera-clip.mp4",
+            "language": "auto"
+          }
+        },
+        {
+          "endpoint": "/api/assist/translate",
+          "body": {
+            "text": "Компьютерный ролик",
+            "language": "en",
+            "from": "ru",
+            "seconds": 2.1999999999999997
+          }
+        }
+      ],
+      "afterBgTimelineSelect": {
+        "chipName": "computer-camera-clip.mp4",
+        "route": "media",
+        "sourceKind": "file",
+        "text": "Translated (en): Компьютерный ролик",
+        "hasLipsync": true,
+        "hasDub": true
+      },
+      "voiceOnlyChecked": "unchecked",
+      "voiceOnlyCalls": [
+        {
+          "endpoint": "/api/studio/quote/generate-voice",
+          "body": {
+            "model": "modal/qwen3-tts",
+            "text": "Translated (en): Компьютерный ролик",
+            "speaker": "own:ryan",
+            "lang": "en",
+            "newTake": false
+          }
+        },
+        {
+          "endpoint": "/api/studio/jobs/generate-voice",
+          "body": {
+            "model": "modal/qwen3-tts",
+            "text": "Translated (en): Компьютерный ролик",
+            "speaker": "own:ryan",
+            "lang": "en",
+            "maxUsd": 0.02,
+            "expectedAccount": "qa-c2-modal"
+          },
+          "jid": "job-voice-2"
+        }
+      ],
+      "voiceOnlyState": {
+        "resultsState": "populated",
+        "mediaTakeCount": 1,
+        "timelineInserts": 0,
+        "spendAsks": [
+          {
+            "what": "Qwen3 TTS",
+            "cost": 0.02,
+            "description": "Create a voice-over with Qwen3 TTS.",
+            "scope": {
+              "backend": "modal",
+              "account": "qa-c2-modal"
+            }
+          }
+        ],
+        "errorText": null
+      },
+      "dubLipsyncCalls": [
+        {
+          "endpoint": "/api/studio/upload",
+          "name": "Voice dub.m4a",
+          "bytes": 256078,
+          "fileId": "up-3-Voice dub.m4a"
+        },
+        {
+          "endpoint": "/api/studio/upload",
+          "name": "computer-camera-clip.mp4",
+          "bytes": 123116,
+          "fileId": "up-4-computer-camera-clip.mp4"
+        },
+        {
+          "endpoint": "/api/studio/jobs/lipsync",
+          "body": {
+            "video": {
+              "fileId": "up-4-computer-camera-clip.mp4",
+              "start": 0,
+              "length": 12
+            },
+            "audioFileId": "up-3-Voice dub.m4a",
+            "model": "modal/tbdub-teacher",
+            "fit": "loop",
+            "maxUsd": 0.1494
+          },
+          "jid": "job-lip-5"
+        }
+      ],
+      "dubLipsyncState": {
+        "resultsState": "populated",
+        "mediaTakeCount": 2,
+        "timelineInserts": 0,
+        "spendAsks": [
+          {
+            "what": "Video translator",
+            "cost": 0.1494,
+            "description": "Dub into English with Qwen3 TTS. · Lipsync with TBDub Teacher · Lipsync, about 2.5 s of video: up to $0.1494 · Save to Media library"
+          }
+        ],
+        "errorText": null
+      },
+      "translatorRuBadge": {
+        "pills": [
+          "Английский",
+          "TBDub Teacher · Lipsync"
+        ],
+        "lands": "Сохранить в медиатеку",
+        "dest": "Сохранить в медиатеку · Таймлайн остаётся без изменений"
+      },
+      "project2MediaTakesLeak": {
+        "resultsState": "populated",
+        "mediaTakeCount": 2
+      },
+      "blobAfterUnmount": {
+        "withImportMedia": {
+          "active": 3,
+          "created": 5,
+          "revoked": 2
+        },
+        "isolatedAttach1": {
+          "active": 1,
+          "created": 2,
+          "revoked": 1
+        },
+        "isolatedReplace2": {
+          "active": 1,
+          "created": 4,
+          "revoked": 3
+        },
+        "isolatedRemove": {
+          "active": 0,
+          "created": 4,
+          "revoked": 4
+        },
+        "isolatedUnmount": {
+          "active": 0,
+          "created": 4,
+          "revoked": 4
+        }
+      },
+      "stageRunning": "Sending audio…",
+      "afterCancelTranslate": {
+        "stage": null,
+        "error": "Cancelled",
+        "hasText": false
+      }
+    },
+    "recordingRestored": {
+      "speech": {
+        "fileId": "up-7-voice-sample (clip).wav",
+        "mediaId": "2aa03fe4-7a7c-4e54-8505-c48909e21970",
+        "name": "voice-sample (clip).wav",
+        "seconds": 3,
+        "text": "",
+        "voiceId": "file",
+        "recordingSource": {
+          "elementId": "qa-clip-audio",
+          "mediaId": "qa-asset-voice",
+          "name": "voice-sample.wav",
+          "from": 2,
+          "length": 3
+        }
+      },
+      "storedFileBytes": 264644,
+      "sourceIntact": 8,
+      "preflights": [
+        {
+          "endpoint": "/api/studio/preflight",
+          "body": {
+            "video": {
+              "fileId": "up-8-interview-take.mp4",
+              "start": 0,
+              "length": 3
+            },
+            "audioFileId": "up-9-voice-sample (clip).wav",
+            "model": "modal/tbdub-teacher",
+            "fit": "loop"
+          }
+        }
+      ],
+      "uploads": [
+        {
+          "endpoint": "/api/studio/upload",
+          "name": "voice-sample (clip).wav",
+          "bytes": 264644,
+          "fileId": "up-7-voice-sample (clip).wav"
+        },
+        {
+          "endpoint": "/api/studio/upload",
+          "name": "interview-take.mp4",
+          "bytes": 611044,
+          "fileId": "up-8-interview-take.mp4"
+        },
+        {
+          "endpoint": "/api/studio/upload",
+          "name": "voice-sample (clip).wav",
+          "bytes": 264644,
+          "fileId": "up-9-voice-sample (clip).wav"
+        }
+      ],
+      "visible": {
+        "duration": "3.0 s",
+        "range": "Source: voice-sample.wav · 0:02.0–0:05.0"
+      }
+    },
+    "removeRemount": {
+      "empty": true,
+      "chip": false
+    },
+    "reselectTarget": {
+      "chip": true
+    },
+    "risk5_lipsync_and_voice": {
+      "preflightCallsWhenEmpty": 0,
+      "lipGridGeometry": {
+        "bodyW": 1024,
+        "source": {
+          "left": 220,
+          "top": 28,
+          "w": 394,
+          "h": 300
+        },
+        "input": {
+          "left": 630,
+          "top": 28,
+          "w": 590,
+          "h": 472
+        },
+        "controls": {
+          "left": 220,
+          "top": 344,
+          "w": 394,
+          "h": 159
+        },
+        "textareaH": 400
+      },
+      "lipErrorState": {
+        "resultsState": "empty",
+        "splitActive": null,
+        "runStatusCount": 1,
+        "errorOccurrencesInDom": 1
+      },
+      "lipRunningState": {
+        "resultsState": "empty",
+        "progressBarCount": 1
+      },
+      "recPickerClips": [
+        {
+          "id": "qa-clip-interview",
+          "text": "interview-take.mp4SelectedSoundMain Track·0:00–0:06 · 6 s"
+        },
+        {
+          "id": "qa-clip-other",
+          "text": "media-pool-video.mp4SoundMain Track·0:03–0:07 · 4 s"
+        },
+        {
+          "id": "qa-clip-audio",
+          "text": "voice-sample.wavAudioAudio 1·0:02–0:05 · 3 s"
+        }
+      ],
+      "recAfterClipPick": {
+        "chipText": "voice-sample (clip).wavAudio3 sVoice audio",
+        "speechDuration": "3.0 s",
+        "uploads": [
+          {
+            "endpoint": "/api/studio/upload",
+            "name": "voice-sample (clip).wav",
+            "bytes": 264644,
+            "fileId": "up-7-voice-sample (clip).wav"
+          }
+        ]
+      },
+      "singleClipAfterRemove": {
+        "chipStillPresent": false,
+        "chipName": null,
+        "emptyVisible": true
+      },
+      "ruDisconnectedPreflightBeforeType": 0,
+      "ruDisconnectedState": {
+        "footerHint": "Сначала подключите Modal в разделе «Настройки → Сервисы».",
+        "enginePill": "Подключить ИИ",
+        "goDisabled": true
+      },
+      "photoAvatarState": {
+        "hasPhotoAvatar": true,
+        "hasReplaceBtn": true,
+        "hasRunBtn": true
+      },
+      "addVoiceAfterEnterRu": {
+        "dialogOpen": true,
+        "name": "Мой голос RU",
+        "primaryDisabled": true,
+        "priceText": "На Qwen3 TTS голос добавляется бесплатно."
+      },
+      "addVoiceCloneCalls": 0
+    },
+    "risk1_risk7_voice": {
+      "voiceRuDisconnectedAudio": {
+        "bodyW": 1024,
+        "textareaW": 624,
+        "textareaH": 160,
+        "inputRect": {
+          "left": 224,
+          "top": 78,
+          "w": 624,
+          "h": 176
+        },
+        "controlsRect": {
+          "left": 864,
+          "top": 78,
+          "w": 352,
+          "h": 177
+        },
+        "resultsW": 0,
+        "resultsCollapsed": "true",
+        "hasForcedAddButton": false,
+        "unsupportedBanners": 1,
+        "connectAiButtons": [
+          "Добавьте ключ: Настройки → Сервисы"
+        ],
+        "footerReasonCount": 0
+      },
+      "voiceAiHubDisconnected": {
+        "connectButtons": [
+          {
+            "text": "Добавьте ключ: Настройки → Сервисы",
+            "attr": "voice-banner"
+          }
+        ]
+      },
+      "translatorHubEnginePills": [
+        {
+          "attr": "tool",
+          "text": "Modal",
+          "visible": true
+        }
+      ],
+      "lipsyncHubEnginePills": [
+        {
+          "attr": "tool",
+          "text": "Modal",
+          "visible": true
+        }
+      ],
+      "voiceWindowedDraft": {
+        "bringBackVisible": true,
+        "floatingText": "Draft survives panel -> window -> Bring back -> Audio"
+      },
+      "voiceBroughtBackText": "Draft survives panel -> window -> Bring back -> Audio",
+      "voiceAudioEntryText": "Draft survives panel -> window -> Bring back -> Audio"
+    },
+    "longRuError": {
+      "height": 92,
+      "footerBottom": 600,
+      "alerts": 1,
+      "retryCount": 1,
+      "retryBottom": 545,
+      "retryVisible": true,
+      "overflow": false
+    },
+    "cancelLipsync": {
+      "before": {
+        "status": 1,
+        "progress": 1,
+        "stop": 1
+      },
+      "cancelled": 1
+    },
+    "mediaRunning": {
+      "statuses": 1,
+      "duplicateStage": 1,
+      "resultsState": "empty",
+      "cancel": true,
+      "modelId": "modal/tbdub-teacher"
+    },
+    "mediaCancelled": {
+      "aborted": true,
+      "busy": false
+    },
+    "mediaOldFinally": {
+      "running": "Controlled run 2",
+      "disabled": true,
+      "cancel": true
+    },
+    "mediaProjectSwitch": {
+      "aborted": true,
+      "statusCount": 0,
+      "takeCount": 0
+    },
+    "finalBlobStats": {
+      "active": 1,
+      "created": 11,
+      "revoked": 10
+    }
+  },
+  "metrics": {
+    "translator_1440": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "containerRect": {
+        "width": 1440,
+        "height": 900
+      },
+      "formWidthPx": 1024,
+      "takesWidthPx": 0,
+      "emptyTakesAreaPct": 0,
+      "resultsCollapsed": "true",
+      "resultsState": "empty",
+      "mediaPickerButtonsCount": 0,
+      "scrollContainersCount": 0,
+      "scrollContainers": [],
+      "ctaVisibleWithoutScroll": true,
+      "ctaText": "Dub into Englishfrom $0.16",
+      "promptHeightPx": 96,
+      "promptWidthPx": 501,
+      "promptTopPx": 183,
+      "horizontalOverflow": false,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "initialMountRenderMs": 33.2,
+      "mountSamplesMs": [
+        33.1,
+        33.3,
+        32.9,
+        33.2,
+        33.4
+      ],
+      "promptTyping30CharsAvgMs": 2.42,
+      "promptTypingP95Ms": 3
+    },
+    "lipsync_1440": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "containerRect": {
+        "width": 1440,
+        "height": 900
+      },
+      "formWidthPx": 1024,
+      "takesWidthPx": 0,
+      "emptyTakesAreaPct": 0,
+      "resultsCollapsed": "true",
+      "resultsState": "empty",
+      "mediaPickerButtonsCount": 0,
+      "scrollContainersCount": 0,
+      "scrollContainers": [],
+      "ctaVisibleWithoutScroll": true,
+      "ctaText": "Voice and lipsync",
+      "promptHeightPx": 400,
+      "promptWidthPx": 590,
+      "promptTopPx": 66,
+      "horizontalOverflow": false,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "gridGeometry": {
+        "bodyW": 1024,
+        "source": {
+          "left": 220,
+          "top": 28,
+          "w": 394,
+          "h": 300
+        },
+        "input": {
+          "left": 630,
+          "top": 28,
+          "w": 590,
+          "h": 472
+        },
+        "controls": {
+          "left": 220,
+          "top": 344,
+          "w": 394,
+          "h": 159
+        },
+        "textareaH": 400
+      },
+      "initialMountRenderMs": 33.2,
+      "mountSamplesMs": [
+        34.8,
+        33.2,
+        34.2,
+        31.9,
+        33.2
+      ],
+      "promptTyping30CharsAvgMs": 4.22,
+      "promptTypingP95Ms": 8.4
+    },
+    "lipsync_720_light": {
+      "viewport": [
+        720,
+        600
+      ],
+      "containerRect": {
+        "width": 720,
+        "height": 600
+      },
+      "formWidthPx": 720,
+      "takesWidthPx": 0,
+      "emptyTakesAreaPct": 0,
+      "resultsCollapsed": "true",
+      "resultsState": "empty",
+      "mediaPickerButtonsCount": 0,
+      "scrollContainersCount": 0,
+      "scrollContainers": [],
+      "ctaVisibleWithoutScroll": true,
+      "ctaText": "No sound under the clip — type the words or choose a sound",
+      "promptHeightPx": 400,
+      "promptWidthPx": 408,
+      "promptTopPx": 66,
+      "horizontalOverflow": false,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    }
+  },
+  "screenshots": {
+    "translator_media_1440": "/Users/comp/Development/gaziyav-review-117/review-tools-evidence/author-replay/screenshots/01-after-c2-translator-1440x900-media.png",
+    "lipsync_1440": "/Users/comp/Development/gaziyav-review-117/review-tools-evidence/author-replay/screenshots/02-after-c2-lipsync-1440x900.png",
+    "voice_ru_1440_empty": "/Users/comp/Development/gaziyav-review-117/review-tools-evidence/author-replay/screenshots/03-after-c2-voice-1440x900-empty-ru.png",
+    "lipsync_720_light": "/Users/comp/Development/gaziyav-review-117/review-tools-evidence/author-replay/screenshots/04-after-c2-lipsync-720x600-light.png",
+    "longRuError": "/Users/comp/Development/gaziyav-review-117/review-tools-evidence/author-replay/screenshots/05-long-ru-error-720x600.png"
+  },
+  "matrix": [
+    {
+      "surface": "translator",
+      "viewport": "320x600",
+      "theme": "dark",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "lipsync",
+      "viewport": "320x600",
+      "theme": "dark",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "voice-audio",
+      "viewport": "320x600",
+      "theme": "dark",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "inspector-tools",
+      "viewport": "320x600",
+      "theme": "dark",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": null,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "media-clip-tool",
+      "viewport": "320x600",
+      "theme": "dark",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 583,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "translator",
+      "viewport": "720x600",
+      "theme": "light",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "lipsync",
+      "viewport": "720x600",
+      "theme": "light",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "voice-audio",
+      "viewport": "720x600",
+      "theme": "light",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 600,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "inspector-tools",
+      "viewport": "720x600",
+      "theme": "light",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": null,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "media-clip-tool",
+      "viewport": "720x600",
+      "theme": "light",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 583,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "translator",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 900,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "lipsync",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 900,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "voice-audio",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 900,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "inspector-tools",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": null,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "media-clip-tool",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "lang": "en",
+      "overflow": false,
+      "footBottom": 817,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "translator",
+      "viewport": "1920x1080",
+      "theme": "light",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 1080,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "lipsync",
+      "viewport": "1920x1080",
+      "theme": "light",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 1080,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "voice-audio",
+      "viewport": "1920x1080",
+      "theme": "light",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 1080,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "inspector-tools",
+      "viewport": "1920x1080",
+      "theme": "light",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": null,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "surface": "media-clip-tool",
+      "viewport": "1920x1080",
+      "theme": "light",
+      "lang": "ru",
+      "overflow": false,
+      "footBottom": 907,
+      "chipVideos": 0,
+      "consoleErrors": [],
+      "pageErrors": []
+    }
+  ],
+  "gitCleanAfter": true
+}

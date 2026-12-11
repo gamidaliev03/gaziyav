@@ -1,0 +1,26 @@
+bun test v1.2.18 (0d4089ea)
+
+src/generate/components/__tests__/tool-layout.test.tsx:
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders form, footer, stage, and results in a single permanent tree (never reparenting {results}) [0.84ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders emptyStage, default empty placeholder, customResultsVisible, and no-results cleanly [19.06ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > composerMode='unified' collapses empty results and enables state-driven controls when populated [1.66ms]
+
+src/generate/components/__tests__/studio-hub-and-translator.test.tsx:
+(pass) Studio AI Redesign Dept B — layout & container contracts > ai-windows.tsx removes the max-w-[34rem] straitjacket around Translator [0.40ms]
+(pass) Studio AI Redesign Dept B — layout & container contracts > capcut-tabs.tsx lets VideoTranslator fill its container and defines studio tool accents & backend-agnostic chips
+(pass) Studio AI Redesign Dept B — layout & container contracts > video-translator.tsx manages fallback blob URL safely for StrictMode and resets playing on clip change [0.11ms]
+(pass) Studio AI Redesign Dept B — layout & container contracts > tool-layout.module.css preserves all adaptive rem breakpoints and adds responsive translator split [0.07ms]
+(pass) Studio AI Redesign Dept B — layout & container contracts > generate-view.tsx and lipsync-view.tsx preserve critical data-* contracts and include studio engine badge [0.22ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders AI Studio header, Node Canvas hero banner, all 5 rich tool cards, and live engine status for WaveSpeed, Modal, and disconnected states [6.39ms]
+(pass) AI Studio Hub (ai-hub.tsx) > mixed-backend counterexamples: unconfigured active backend never displays the other stored backend as connected [3.27ms]
+(pass) AI Studio Hub (ai-hub.tsx) > preserves OpenTool header and windowed state selectors [3.56ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders natural Russian labels on AI Studio Hub and Video Translator when UI language is ru [8.87ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders 3-step pipeline, unified + source picker, and full-width unified setup before translation (WaveSpeed) [1.02ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders interactive clip preview stage and post-translation dubbing studio with all preserved selectors (Modal) [8.81ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > surfaces target-language mismatch notice and voice-only replace option when lipsync is off [3.12ms]
+(pass) Unified Studio Polish — Voice-over (generate-view.tsx) > renders Voice-over with studio engine badge for WaveSpeed and Modal while preserving all data-* selectors [4.60ms]
+
+ 16 pass
+ 0 fail
+ 180 expect() calls
+Ran 16 tests across 2 files. [991.00ms]

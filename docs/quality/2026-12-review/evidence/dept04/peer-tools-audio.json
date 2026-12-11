@@ -1,0 +1,162 @@
+{
+  "trim": {
+    "duration": 3,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 264644,
+    "early": {
+      "hz": 439.99999851162465,
+      "rms": 0.4242187383696303,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 439.99999851162454,
+      "rms": 0.4242187383696303,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 3,
+    "expectedSeconds": 3,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 26.400000035762787
+  },
+  "fastPitchShift": {
+    "duration": 1.5,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 132344,
+    "early": {
+      "hz": 880.0000022232723,
+      "rms": 0.4242187383696305,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 880.0000022232723,
+      "rms": 0.4242187383696305,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 1.5,
+    "expectedSeconds": 1.5,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 17
+  },
+  "fastPitchKeep": {
+    "duration": 1.5,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 132344,
+    "early": {
+      "hz": 439.8681346170314,
+      "rms": 0.424178595221117,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 439.860065731771,
+      "rms": 0.4242301072307744,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 1.5,
+    "expectedSeconds": 1.5,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 27.100000023841858
+  },
+  "slowPitchShift": {
+    "duration": 6,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 529244,
+    "early": {
+      "hz": 219.99999699079382,
+      "rms": 0.42411451281095147,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 219.999996990794,
+      "rms": 0.42411451571034353,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 6,
+    "expectedSeconds": 6,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 22.399999976158142
+  },
+  "slowPitchKeep": {
+    "duration": 6,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 529244,
+    "early": {
+      "hz": 439.9294321357418,
+      "rms": 0.4241890824866715,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 439.9291045317288,
+      "rms": 0.42423163300912564,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 6,
+    "expectedSeconds": 6,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 41.30000001192093
+  },
+  "curvePitchKeep": {
+    "duration": 3.246077097505669,
+    "rate": 44100,
+    "channels": 1,
+    "bytes": 286348,
+    "early": {
+      "hz": 440.0566654654671,
+      "rms": 0.42382020383698243,
+      "peak": 0.5999633777886288
+    },
+    "late": {
+      "hz": 439.85530889445477,
+      "rms": 0.4238767488839546,
+      "peak": 0.5999633777886288
+    },
+    "seconds": 3.246077097505669,
+    "expectedSeconds": 3.246063965944536,
+    "source": {
+      "elementId": "el",
+      "mediaId": "source",
+      "name": "Independent stereo tone.wav",
+      "from": 2,
+      "length": 3
+    },
+    "elapsedMs": 33.80000001192093
+  },
+  "sourceUnchanged": true,
+  "wrongTrack": "Error",
+  "empty": "Error",
+  "preCancelled": "AbortError"
+}

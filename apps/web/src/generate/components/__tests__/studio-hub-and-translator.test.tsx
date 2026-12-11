@@ -116,24 +116,15 @@ describe("Studio AI Redesign Dept B — layout & container contracts", () => {
 		}
 	});
 
-	test("video-translator.tsx manages fallback blob URL safely for StrictMode, resets playing on clip change, and places error by stage", () => {
+	test("video-translator.tsx manages fallback blob URL safely for StrictMode and resets playing on clip change", () => {
 		const src = readSrc("../video-translator.tsx");
 		expect(src).not.toContain("useMemo(() => (clip?.asset.file ? URL.createObjectURL");
 		expect(src).toContain("clip?.asset.url");
 		expect(src).toContain("setPlaying(false)");
 		expect(src).toContain('t("Source language")');
-		expect(src).toContain("!heard && error");
-		expect(src).toContain("heard && error");
-		// Verify error renders inside source column when !heard and inside footer when heard (never duplicated)
-		const sourceStart = src.indexOf("data-translator-source");
-		const studioStart = src.indexOf("data-translator-studio");
-		const footerStart = src.indexOf("data-translator-footer");
-		const preErrIdx = src.indexOf("!heard && error");
-		const postErrIdx = src.indexOf("heard && error", studioStart);
-		expect(preErrIdx).toBeGreaterThan(sourceStart);
-		expect(preErrIdx).toBeLessThan(studioStart);
-		expect(postErrIdx).toBeGreaterThan(footerStart);
-		expect(src.match(/data-translator-error/g)?.length).toBe(2);
+		// Error/Cancel visibility is exercised with the real component and CSS at compact/wide sizes:
+		// docs/quality/2026-12-review/evidence/dept04/peer-tools-browser.mjs.
+		// Do not require two JSX error locations: the one footer now survives the Results pane.
 	});
 
 	test("tool-layout.module.css preserves all adaptive rem breakpoints and adds responsive translator split", () => {
