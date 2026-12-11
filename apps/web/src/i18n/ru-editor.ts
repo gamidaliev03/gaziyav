@@ -345,6 +345,8 @@ export const RU_EDITOR: Record<string, string> = {
 	"Press keys…": "Нажмите клавиши…",
 	"Press the new shortcut · Esc to cancel": "Нажмите новое сочетание · Esc — отмена",
 	"Remove shortcut": "Убрать сочетание",
+	"Not a shortcut": "Недопустимое сочетание клавиш",
+	"Too many modifier keys": "Слишком много клавиш-модификаторов",
 	"Click a command, then press its new keys. Save keeps the changes.": "Щёлкните команду и нажмите новые клавиши. «Сохранить» применит изменения.",
 
 	// ── Inspector

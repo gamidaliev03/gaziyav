@@ -436,6 +436,11 @@ export function LipsyncView() {
 								: audioOnly
 									? source === "timeline" ? "This voice is already on the timeline. Use Lipsync for the face." : null
 									: (pf?.blocking ?? null);
+	const problemText = !problem
+		? null
+		: !audioOnly && pf?.blocking && problem === pf.blocking && pf.blockingI18n
+			? t(pf.blockingI18n.key, pf.blockingI18n.params)
+			: t(problem);
 	// the answered pre-flight, for the department's walk (test/lipsync-walk.mjs compares the panel with it)
 	useEffect(() => {
 		if (pf) (window as unknown as { __lipsyncPreflight?: unknown }).__lipsyncPreflight = pf;
@@ -650,6 +655,7 @@ export function LipsyncView() {
 			adaptive="lipsync"
 			resultsState={!running && (sampleShown || cardRun?.done || versions.length > 0) ? "populated" : "empty"}
 			form={
+				<div className="flex min-w-0 flex-1 flex-col pb-3" data-lipsync-form-scroll-pad="">
 				<ToolFormGrid
 					kind="lipsync"
 					attrs={{ "data-lipsync-form": "" }}
@@ -944,7 +950,7 @@ export function LipsyncView() {
 										pfWarnings.map((c) => (
 											<span key={c.text} className={cn(c.level === "warn" ? "text-amber-500" : "text-destructive")}>
 												{c.level === "warn" ? "! " : "✕ "}
-												{sayStudio(c.text)}
+												{c.i18n ? t(c.i18n.key, c.i18n.params) : sayStudio(c.text)}
 											</span>
 										))}
 								</div>
@@ -952,6 +958,7 @@ export function LipsyncView() {
 						</fieldset>
 					}
 				/>
+				</div>
 			}
 			// what was made: under the form, as every generator's results (beside it in a wide window)
 			results={!running && (sampleShown || cardRun?.done || versions.length > 0) ? (
@@ -1001,9 +1008,9 @@ export function LipsyncView() {
 			)}
 			{/* the foot: the problem in one line, the one button with its price, the quiet second actions */}
 			<div className={cn("bg-card/55 border-border/80 shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5 backdrop-blur-xs", running ? "hidden" : "flex")} data-lipsync-footer>
-				{problem && !heldLip && !reasonOnButton && (
+				{problemText && !heldLip && !reasonOnButton && (
 					<p className="text-[11px] leading-snug text-amber-500" data-testid="footer-hint">
-						{t(problem)}
+						{problemText}
 					</p>
 				)}
 				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}

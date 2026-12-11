@@ -144,11 +144,18 @@ export function startVoiceover({
 
 // MARK: Pre-flight check before the lipsync
 
+export interface PreflightI18n {
+	key: string;
+	params?: Record<string, string>;
+}
+
 export interface Check {
 	level: "ok" | "warn" | "fail";
 	text: string;
 	/** A stable name of the check for the page's own words. */
 	key?: string;
+	/** Structured translation key + params for messages containing dynamic provider/model values. */
+	i18n?: PreflightI18n;
 }
 
 export interface Preflight {
@@ -156,6 +163,8 @@ export interface Preflight {
 	seconds: number;
 	typical: string;
 	blocking?: string;
+	/** Structured translation descriptor for `blocking` when the message contains dynamic values (e.g. provider/model names). */
+	blockingI18n?: PreflightI18n;
 	/** The same lipsync was made before — it is reused at once. */
 	cached?: boolean;
 	/** The pieces plan for this clip and model (what the run sends and what it costs: the button's price). */
@@ -194,9 +203,10 @@ export interface Preflight {
  * word, the older ones lost it). The pre-flight must ask for the same name: it asked for ":fal" and never found one. */
 const lipsyncVariant = (modelId: string, fit: LengthFit, kie?: VolcengineOptions) => `${fit === "loop" ? `${modelId}:fal:tail` : `${modelId}:fal:tail:${fit}`}${kie?.mode === "basic" ? ":basic" : ""}${kie?.vocals ? ":vocals" : ""}`;
 
-function blocked(out: Preflight, message: string): Preflight {
+function blocked(out: Preflight, message: string, i18n?: PreflightI18n): Preflight {
 	out.blocking = message;
-	out.checks.push({ level: "fail", text: message });
+	if (i18n) out.blockingI18n = i18n;
+	out.checks.push({ level: "fail", text: message, ...(i18n ? { i18n } : {}) });
 	out.total = out.voiceUsd ?? 0;
 	return out;
 }
@@ -277,17 +287,41 @@ export async function preflight({
 	const length = Math.max(0, video.length ?? src.duration - video.start);
 	const side = Math.min(src.width, src.height);
 	const api = provider(fal.api);
-	if (!api.hasKey()) return blocked(out, "Connect " + api.label + " in Settings → Services");
-	if (fal.api === "kie" && side < 360) return blocked(out, `${fal.title} takes 360p or better — this clip is ${side}p. Pick another model`);
-	if (fal.id.includes("kling") && side < 720) return blocked(out, `${fal.title} takes 720p or 1080p video — this clip is ${side}p. Pick another model`);
-	if (fal.maxSeconds && length > fal.maxSeconds + 0.05) return blocked(out, `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`);
+	if (!api.hasKey()) {
+		return blocked(out, `Connect ${api.label} in Settings → Services`, {
+			key: "Connect {api} in Settings → Services",
+			params: { api: api.label },
+		});
+	}
+	if (fal.api === "kie" && side < 360) {
+		return blocked(out, `${fal.title} takes 360p or better — this clip is ${side}p. Pick another model`, {
+			key: "{model} takes {a}p or better — this clip is {b}p. Pick another model",
+			params: { model: fal.title, a: "360", b: String(side) },
+		});
+	}
+	if (fal.id.includes("kling") && side < 720) {
+		return blocked(out, `${fal.title} takes 720p or 1080p video — this clip is ${side}p. Pick another model`, {
+			key: "{model} takes 720p or 1080p video — this clip is {b}p. Pick another model",
+			params: { model: fal.title, b: String(side) },
+		});
+	}
+	if (fal.maxSeconds && length > fal.maxSeconds + 0.05) {
+		return blocked(out, `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`, {
+			key: "{model} takes pieces up to {n} s — pick another model",
+			params: { model: fal.title, n: String(fal.maxSeconds) },
+		});
+	}
 	out.seconds = speech;
 	out.checks.push({ level: "ok", text: `The result will be ≈ ${speech.toFixed(1)} s (speech length)` });
 	const note = fitNote(speech, length, model);
 	out.checks.push({ level: note.warn ? "warn" : "ok", text: note.text });
 
 	if (side > 0 && side < 480) {
-		out.checks.push({ level: "warn", text: `Low-quality source (${side}p) — the result will look blurry` });
+		out.checks.push({
+			level: "warn",
+			text: `Low-quality source (${side}p) — the result will look blurry`,
+			i18n: { key: "Low-quality source ({p}p) — the result will look blurry", params: { p: String(side) } },
+		});
 	}
 	const pieces = lipSettings().pieces;
 	// Match the whole-clip preparation below; the pieces planner knows its own fitted range.
@@ -328,7 +362,15 @@ export async function preflight({
 			out.checks.push({ level: "ok", key: "lipsync.pieces", text: `Only the speech goes out: ${x.plan.requests} piece(s), ${x.plan.secondsSent.toFixed(1)} s of ${x.plan.wholeSeconds.toFixed(1)} s` });
 		} catch (error) {
 			// the plan is a saving, never a blocker: the run plans again (and falls back to the whole piece)
-			out.checks.push({ level: "warn", key: "lipsync.plan_failed", text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent` });
+			out.checks.push({
+				level: "warn",
+				key: "lipsync.plan_failed",
+				text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent`,
+				i18n: {
+					key: "Couldn't plan the pieces ({reason}) — the whole piece will be sent",
+					params: { reason: (error as Error).message },
+				},
+			});
 		} finally {
 			work.dispose();
 		}
@@ -409,10 +451,12 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 	const wanted = o.fit === "pad" ? Math.max(voiced, length) : o.fit === "cut" || o.fit === "speed" ? length || voiced : voiced;
 	out.seconds = voiced;
 	if (!api.hasKey()) {
-		out.blocking = "Connect " + api.label + " in Settings → Services";
-		out.checks.push({ level: "fail", text: out.blocking });
-		out.total = o.voiceUsd;
-		return out;
+		const res = blocked(out, `Connect ${api.label} in Settings → Services`, {
+			key: "Connect {api} in Settings → Services",
+			params: { api: api.label },
+		});
+		res.total = o.voiceUsd;
+		return res;
 	}
 	if (fal.api === "wavespeed") {
 		const quote = await quoteWavespeedLipsyncRate(fal, o.signal);

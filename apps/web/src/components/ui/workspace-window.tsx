@@ -52,8 +52,185 @@ export const WS_ICON_BOX = 28;
 export const WS_GAP = 8;
 export const WS_INSET = (WS_HEADER_H - WS_ICON_BOX) / 2;
 const EDGE = 6;
-type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export type WorkspaceResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+type Edge = WorkspaceResizeEdge;
 const EDGES: Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+export interface WorkspaceDragHandleTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	setPointerCapture?: (pointerId: number) => void;
+	releasePointerCapture?: (pointerId: number) => void;
+	hasPointerCapture?: (pointerId: number) => boolean;
+}
+
+export interface WorkspaceDragWindowTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+}
+
+export interface WorkspaceWindowDragTransaction {
+	readonly pointerId: number;
+	readonly startRect: WorkspaceRect;
+	isActive: () => boolean;
+	cancel: () => void;
+}
+
+/** Pure clamped rect computation shared identically by pointermove preview and matching pointerup commit. */
+export function computeWorkspaceDragRect(
+	edge: WorkspaceResizeEdge | "move",
+	from: { x: number; y: number; rect: WorkspaceRect },
+	clientX: number,
+	clientY: number,
+	room: WorkspaceRoom,
+	minSize: { w: number; h: number },
+): WorkspaceRect {
+	const dx = clientX - from.x;
+	const dy = clientY - from.y;
+	const r = { ...from.rect };
+	if (edge === "move") {
+		r.x += dx;
+		r.y += dy;
+	} else {
+		if (edge.includes("e")) r.w = Math.max(minSize.w, from.rect.w + dx);
+		if (edge.includes("s")) r.h = Math.max(minSize.h, from.rect.h + dy);
+		if (edge.includes("w")) {
+			r.w = Math.max(minSize.w, from.rect.w - dx);
+			r.x = from.rect.x + from.rect.w - r.w;
+		}
+		if (edge.includes("n")) {
+			r.h = Math.max(minSize.h, from.rect.h - dy);
+			r.y = from.rect.y + from.rect.h - r.h;
+		}
+	}
+	return fitWorkspaceRect(r, room, minSize);
+}
+
+/**
+ * Tracks a single workspace move/resize pointer transaction keyed by `pointerId`.
+ * Recomputes and commits the final rect from matching `pointerup` coordinates; rolls back without committing on
+ * `pointercancel`, unexpected `lostpointercapture`, `Escape`, window `blur`, or explicit cancellation (e.g. unmount).
+ */
+export function beginWorkspaceWindowDrag({
+	handle,
+	win,
+	pointerId,
+	edge,
+	startX,
+	startY,
+	startRect,
+	room,
+	minSize,
+	onPreview,
+	onCommit,
+	onCancel,
+}: {
+	handle: WorkspaceDragHandleTarget;
+	win: WorkspaceDragWindowTarget;
+	pointerId: number;
+	edge: WorkspaceResizeEdge | "move";
+	startX: number;
+	startY: number;
+	startRect: WorkspaceRect;
+	room: WorkspaceRoom;
+	minSize: { w: number; h: number };
+	onPreview: (rect: WorkspaceRect) => void;
+	onCommit: (rect: WorkspaceRect) => void;
+	onCancel: (startRect: WorkspaceRect) => void;
+}): WorkspaceWindowDragTransaction {
+	const initial = fitWorkspaceRect(startRect, room, minSize);
+	const from = { x: startX, y: startY, rect: initial };
+	let current = initial;
+	let finished = false;
+
+	const cleanup = () => {
+		handle.removeEventListener("pointermove", onMove);
+		handle.removeEventListener("pointerup", onUp);
+		handle.removeEventListener("pointercancel", onCancelEvent);
+		handle.removeEventListener("lostpointercapture", onLostCapture);
+		win.removeEventListener("keydown", onKeyDown, true);
+		win.removeEventListener("blur", onBlur);
+		try {
+			if (handle.hasPointerCapture?.(pointerId)) {
+				handle.releasePointerCapture?.(pointerId);
+			}
+		} catch {}
+	};
+
+	const cancel = () => {
+		if (finished) return;
+		finished = true;
+		cleanup();
+		onCancel(initial);
+	};
+
+	const computeFromEvent = (e: PointerEvent): WorkspaceRect =>
+		Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
+			? computeWorkspaceDragRect(edge, from, e.clientX, e.clientY, room, minSize)
+			: current;
+
+	const onMove: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		current = computeFromEvent(e);
+		onPreview(current);
+	};
+
+	const onUp: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		finished = true;
+		const finalRect = computeFromEvent(e);
+		cleanup();
+		onCommit(finalRect);
+	};
+
+	const onCancelEvent: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onLostCapture: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (typeof e.pointerId === "number" && e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onKeyDown: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as KeyboardEvent;
+		if (e.key !== "Escape") return;
+		e.preventDefault();
+		e.stopPropagation();
+		cancel();
+	};
+
+	const onBlur: EventListener = () => {
+		cancel();
+	};
+
+	try {
+		handle.setPointerCapture?.(pointerId);
+	} catch {}
+	handle.addEventListener("pointermove", onMove);
+	handle.addEventListener("pointerup", onUp);
+	handle.addEventListener("pointercancel", onCancelEvent);
+	handle.addEventListener("lostpointercapture", onLostCapture);
+	win.addEventListener("keydown", onKeyDown, true);
+	win.addEventListener("blur", onBlur);
+
+	return {
+		pointerId,
+		startRect: initial,
+		isActive: () => !finished,
+		cancel,
+	};
+}
 // The resize edges lie OUTSIDE the window's frame, as a Mac window's do: never over its content (a readout at the
 // bottom of the mixer lay under the bottom edge, 1.0.75 build 1).
 const EDGE_CLASS: Record<Edge, string> = {
@@ -207,6 +384,7 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	// Strictly one-way per-mount enter flag: cleared permanently on animationend, drag/resize start, or fallback timer
 	// so dropping/releasing the window never replays gz-window-in from opacity: 0.
 	const [entering, setEntering] = useState(true);
+	const dragRef = useRef<WorkspaceWindowDragTransaction | null>(null);
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const rect = max || host ? maximisedWorkspaceRect(room) : fitWorkspaceRect(moving ?? stored ?? defaultWorkspaceRect(room), room, minSize);
@@ -221,6 +399,13 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 		const timer = setTimeout(() => setEntering(false), 250);
 		return () => clearTimeout(timer);
 	}, [entering]);
+
+	useEffect(() => {
+		return () => {
+			dragRef.current?.cancel();
+			dragRef.current = null;
+		};
+	}, [host]);
 
 	// opens with the keys inside it; on close the focus goes back where it was in the editor
 	useEffect(() => {
@@ -237,6 +422,12 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (dragRef.current?.isActive()) {
+				event.preventDefault();
+				event.stopPropagation();
+				dragRef.current.cancel();
+				return;
+			}
 			const el = document.activeElement as HTMLElement | null;
 			const inside = !!el && !!rootRef.current?.contains(el);
 			if (!inside && el && el !== document.body) return;
@@ -251,49 +442,36 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 		return () => window.removeEventListener("keydown", onKey, true);
 	}, []);
 
-	/** A drag of the header (move) or an edge (resize), kept on release. */
+	/** A drag of the header (move) or an edge (resize), kept only on matching release. */
 	const startDrag = (event: React.PointerEvent, edge: Edge | "move") => {
-		if (event.button !== 0 || max || host) return;
+		if (event.button !== 0 || max || host || dragRef.current?.isActive()) return;
 		if (edge === "move" && (event.target as HTMLElement).closest("button, input, a, [role=menu]")) return;
 		event.preventDefault();
 		event.stopPropagation();
 		setEntering(false);
-		const from = { x: event.clientX, y: event.clientY, rect };
 		const handle = event.currentTarget as HTMLElement;
-		handle.setPointerCapture(event.pointerId);
-		let last = rect;
-		const move = (e: PointerEvent) => {
-			const dx = e.clientX - from.x;
-			const dy = e.clientY - from.y;
-			const r = { ...from.rect };
-			if (edge === "move") {
-				r.x += dx;
-				r.y += dy;
-			} else {
-				if (edge.includes("e")) r.w = Math.max(minSize.w, from.rect.w + dx);
-				if (edge.includes("s")) r.h = Math.max(minSize.h, from.rect.h + dy);
-				if (edge.includes("w")) {
-					r.w = Math.max(minSize.w, from.rect.w - dx);
-					r.x = from.rect.x + from.rect.w - r.w;
-				}
-				if (edge.includes("n")) {
-					r.h = Math.max(minSize.h, from.rect.h - dy);
-					r.y = from.rect.y + from.rect.h - r.h;
-				}
-			}
-			last = fitWorkspaceRect(r, room, minSize);
-			setMoving(last);
-		};
-		const up = () => {
-			handle.removeEventListener("pointermove", move);
-			handle.removeEventListener("pointerup", up);
-			handle.removeEventListener("lostpointercapture", up);
-			setMoving(null);
-			useWorkspaceWindows.getState().setRect(id, last);
-		};
-		handle.addEventListener("pointermove", move);
-		handle.addEventListener("pointerup", up);
-		handle.addEventListener("lostpointercapture", up);
+		const ownerWin = handle.ownerDocument?.defaultView ?? window;
+		dragRef.current = beginWorkspaceWindowDrag({
+			handle,
+			win: ownerWin,
+			pointerId: event.pointerId,
+			edge,
+			startX: event.clientX,
+			startY: event.clientY,
+			startRect: rect,
+			room,
+			minSize,
+			onPreview: (next) => setMoving(next),
+			onCommit: (finalRect) => {
+				dragRef.current = null;
+				setMoving(null);
+				useWorkspaceWindows.getState().setRect(id, finalRect);
+			},
+			onCancel: () => {
+				dragRef.current = null;
+				setMoving(null);
+			},
+		});
 	};
 
 	if (typeof document === "undefined") return null;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { beginToolWindowDrag, type DragHandleTarget, type DragWindowTarget } from "../tool-window";
-import { fitToolRect, TITLE_BAR, type ToolRect } from "../tool-window-store";
+import { computeDragRect, fitToolRect, TITLE_BAR, type ToolRect, type ToolResizeEdge } from "../tool-window-store";
 
 class FakeTarget implements DragHandleTarget, DragWindowTarget {
 	listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
@@ -225,5 +225,101 @@ describe("UX-05: floating tool-window drag/resize transactions", () => {
 		expect(Number.isFinite(sanitized.y)).toBe(true);
 		expect(sanitized.w).toBeGreaterThanOrEqual(MIN.w);
 		expect(sanitized.h).toBeGreaterThanOrEqual(MIN.h);
+	});
+});
+
+describe("UIST-111-05: ToolWindow commits matching pointerup coordinates across move and all 8 resize edges", () => {
+	const EDGES: ReadonlyArray<ToolResizeEdge | "move"> = ["move", "n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+	test("recomputes final rect from matching pointerup coords when they differ from last pointermove (all 8 edges + move)", () => {
+		const startRect: ToolRect = { x: 200, y: 180, w: 480, h: 360 };
+		const startX = 400;
+		const startY = 300;
+
+		for (const edge of EDGES) {
+			const handle = new FakeTarget();
+			const win = new FakeTarget();
+			const previews: ToolRect[] = [];
+			const commits: ToolRect[] = [];
+			const cancels: ToolRect[] = [];
+
+			beginToolWindowDrag({
+				handle,
+				win,
+				pointerId: 11,
+				edge,
+				startX,
+				startY,
+				startRect,
+				view: VIEW,
+				minSize: MIN,
+				onPreview: (r) => previews.push(r),
+				onCommit: (r) => commits.push(r),
+				onCancel: (r) => cancels.push(r),
+			});
+
+			// Intermediate move: +40, +25
+			handle.dispatch("pointermove", { pointerId: 11, clientX: 440, clientY: 325 });
+			// Final release jumps further (coalesced / fast release): +95.4, +60.6 (also covers 125%/150% fractional coords)
+			handle.dispatch("pointerup", { pointerId: 11, clientX: 495.4, clientY: 360.6 });
+
+			const expected = computeDragRect({
+				startRect,
+				edge,
+				dx: 495.4 - startX,
+				dy: 360.6 - startY,
+				view: VIEW,
+				minSize: MIN,
+			});
+			expect({ edge, commit: commits[0] }).toEqual({ edge, commit: expected });
+			expect(commits[0]).not.toEqual(previews[0]);
+			expect(cancels).toEqual([]);
+			expect(handle.listenerCount()).toBe(0);
+			expect(win.listenerCount()).toBe(0);
+		}
+	});
+
+	test("control: matching pointermove and pointerup coords produce identical rect; clamping holds on overshoot pointerup", () => {
+		const handle = new FakeTarget();
+		const win = new FakeTarget();
+		const commits: ToolRect[] = [];
+		beginToolWindowDrag({
+			handle,
+			win,
+			pointerId: 4,
+			edge: "move",
+			startX: 150,
+			startY: 140,
+			startRect: START,
+			view: VIEW,
+			minSize: MIN,
+			onPreview: () => {},
+			onCommit: (r) => commits.push(r),
+			onCancel: () => {},
+		});
+		handle.dispatch("pointermove", { pointerId: 4, clientX: 250, clientY: 200 });
+		handle.dispatch("pointerup", { pointerId: 4, clientX: 250, clientY: 200 });
+		expect(commits).toEqual([{ x: 200, y: 180, w: 400, h: 300 }]);
+
+		// Zero intermediate pointermove + overshoot pointerup still clamps to viewport
+		const handle2 = new FakeTarget();
+		const win2 = new FakeTarget();
+		const commits2: ToolRect[] = [];
+		beginToolWindowDrag({
+			handle: handle2,
+			win: win2,
+			pointerId: 5,
+			edge: "move",
+			startX: 150,
+			startY: 140,
+			startRect: START,
+			view: VIEW,
+			minSize: MIN,
+			onPreview: () => {},
+			onCommit: (r) => commits2.push(r),
+			onCancel: () => {},
+		});
+		handle2.dispatch("pointerup", { pointerId: 5, clientX: 5000, clientY: -500 });
+		expect(commits2).toEqual([fitToolRect({ x: 4950, y: -520, w: 400, h: 300 }, VIEW, MIN)]);
 	});
 });

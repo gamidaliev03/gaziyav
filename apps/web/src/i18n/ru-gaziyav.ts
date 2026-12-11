@@ -61,7 +61,10 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"Cannot verify the previous variant purchase.": "Не удалось проверить предыдущий заказ. Проверьте историю генераций в аккаунте.",
 	"The project backup could not be updated. Gaziyav will try again.": "Не удалось обновить резервную копию проекта. Gaziyav попробует ещё раз.",
 	"On this Mac": "На этом Mac",
+	"Connect {api} in Settings → Services": "Подключите {api} в Настройки → Сервисы",
 	"Connect {api} in Settings → Services first.": "Сначала подключите {api} в разделе «Настройки → Сервисы».",
+	"{model} takes 720p or 1080p video — this clip is {b}p. Pick another model": "{model} берёт видео 720p или 1080p — этот клип {b}p. Выберите другую модель",
+	"Couldn't plan the pieces ({reason}) — the whole piece will be sent": "Не удалось разбить на фрагменты ({reason}) — будет отправлен весь клип",
 	"Refresh": "Обновить",
 	"Qwen3 TTS · WaveSpeed": "Qwen3 TTS (WaveSpeed)",
 	"Text to speech from your voice sample": "Озвучка по образцу голоса",
@@ -818,6 +821,11 @@ export const RU_GAZIYAV: Record<string, string> = {
 
 /** Russian for strings with a value in them (the DOM translator and t() read them like the fixed lines). */
 export const RU_GAZIYAV_PATTERNS: Array<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
+	[/^Connect (.+?) in Settings → Services(\.?)$/, "Подключите $1 в Настройки → Сервисы$2"],
+	[/^(.+?) takes 720p or 1080p video — this clip is (\d+)p\. Pick another model$/, "$1 берёт видео 720p или 1080p — этот клип $2p. Выберите другую модель"],
+	[/^(.+?) takes (\d+)p or better — this clip is (\d+)p\. Pick another model$/, "$1 берёт от $2p — этот клип $3p. Выберите другую модель"],
+	[/^(.+?) takes pieces up to (\d+) s — .*$/, "$1 берёт куски до $2 с — выберите другую модель"],
+	[/^Couldn't plan the pieces \((.+)\) — the whole piece will be sent$/, "Не удалось разбить на фрагменты ($1) — будет отправлен весь клип"],
 	// final-A A1 / cosmetic (07.11): sentences with a name or a number in them
 	[/^Couldn't save the video: The folder «(.+?)» isn't there any more\. Choose another one\.$/, "Не удалось сохранить видео: папки «$1» больше нет. Выберите другую."],
 	[/^The folder «(.+?)» isn't there any more\. Choose another one\.$/, "Папки «$1» больше нет. Выберите другую."],
