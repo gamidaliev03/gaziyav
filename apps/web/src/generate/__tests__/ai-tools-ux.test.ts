@@ -910,7 +910,10 @@ browserTest(
 			"@/studio/client/media-tools": `
 				export const lipsyncMediaClip = async (asset, opts) => {
 					window.__mockCalls.lipsyncMediaClip.push({ assetId: asset.id, name: asset.name, text: opts.text, lang: opts.lang });
-					return { id: "dub-result-" + asset.id, name: "Dub · " + asset.name, type: "video", duration: 6, url: "data:video/mp4;base64,", file: new File(["out"], "dub.mp4", { type: "video/mp4" }) };
+					const result = { id: "dub-result-" + asset.id, name: "Dub · " + asset.name, type: "video", duration: 6, url: "data:video/mp4;base64,", file: new File(["out"], "dub.mp4", { type: "video/mp4" }) };
+					// The real helper imports into Media before returning the completed asset.
+					window.__mockEditor.addMedia(result);
+					return result;
 				};
 				export const translateMediaClip = async (asset) => asset;
 			`,
@@ -948,12 +951,13 @@ browserTest(
 				const mediaVid = { id: "media-interview", name: "media-interview.mp4", type: "video", duration: 14, url: "data:video/mp4;base64,", thumbnailUrl: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%23334'/></svg>", file: new File(["media-bytes"], "media-interview.mp4", { type: "video/mp4" }) };
 				const otherVid = { id: "tl-other-media", name: "other-timeline.mp4", type: "video", duration: 9, url: "data:video/mp4;base64,", file: new File(["tl-bytes"], "other-timeline.mp4", { type: "video/mp4" }) };
 				const audAsset = { id: "aud-sample", name: "voice-sample.wav", type: "audio", duration: 15, file: new File(["aud-bytes"], "voice-sample.wav", { type: "audio/wav" }) };
+				const mediaAssets = [mediaVid, otherVid, audAsset];
 				let scenario = "empty-timeline";
 				const otherClip = { elementId: "el-other", trackId: "track-main", start: 0, at: 0, length: 9, asset: otherVid };
 				const editor = {
 					// This fixture keeps one project; real project notifications are covered by translator-project-lifecycle.test.ts.
 					project: { getActiveOrNull: () => ({ metadata: { id: "proj-browser", name: "Browser Proj" } }), subscribe: () => () => {} },
-					media: { getAssets: () => [mediaVid, otherVid, audAsset] },
+					media: { getAssets: () => mediaAssets },
 					scenes: { getActiveSceneOrNull: () => ({ id: "s1", tracks: { main: { id: "track-main", type: "video", name: "Main", elements: scenario === "other-clip-selected" ? [{ id: "el-other", type: "video", mediaId: "tl-other-media", name: "other-timeline.mp4", startTime: 0, duration: 9 * 120000, trimStart: 0 }] : [] }, overlay: [], audio: [] } }) },
 					selection: { getSelectedElements: () => scenario === "other-clip-selected" ? [{ trackId: "track-main", elementId: "el-other" }] : [], setSelectedElements: () => {}, clearSelection: () => {} },
 					playback: { getCurrentTime: () => 0, seek: () => {}, play: () => {} },
@@ -963,7 +967,8 @@ browserTest(
 				window.__mockCalls = { transcribeWords: [], translateClipSpeech: [], lipsyncMediaClip: [], timelinePreflight: [], timelineVoiceover: [], timelineLipsync: [], timelineVoiceOnly: [], timelineInsert: [], voiceCloneStart: [] };
 				window.__mockEditor = {
 					editor,
-					assets: [mediaVid, otherVid, audAsset],
+					assets: mediaAssets,
+					addMedia: (asset) => { if (!mediaAssets.some((item) => item.id === asset.id)) mediaAssets.push(asset); },
 					setScenario: (s) => { scenario = s; },
 					getCurrentClip: () => scenario === "other-clip-selected" ? otherClip : null,
 					getClipById: (id) => id === "el-other" && scenario === "other-clip-selected" ? otherClip : null,
