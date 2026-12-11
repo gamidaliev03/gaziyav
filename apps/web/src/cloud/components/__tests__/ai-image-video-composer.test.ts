@@ -9,11 +9,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { videoModel, videoModelsFor, type VideoMode } from "@/fal/video";
 import { setLanguage, t } from "@/i18n";
+import { RU_AI_COMPOSER_IV } from "@/i18n/ru-ai-composer-iv";
 import { modalGenModels, modalGenModelsFor } from "@/modal/gen-catalog";
 import { wsCatalog } from "@/wavespeed/gen-catalog";
 import type { WsGenModel } from "@/wavespeed/schema";
 import { usePoint, type PointJob, type PointModel, type PointStatus } from "../../client";
 import {
+	assignRoleForMedia,
 	type AttachedItem,
 	localizeAttachmentMessage,
 	mediaTypeOfSource,
@@ -23,6 +25,7 @@ import {
 import { fixedImageAttachmentRoles, PointView } from "../point-view";
 import {
 	asModel,
+	isOptionalSpecializedField,
 	isQuantityField,
 	reconcileSchemaAttachments,
 	schemaAttachmentRoles,
@@ -484,7 +487,7 @@ describe("ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed l
 		expect(html).toContain('data-attachment-add=""');
 	});
 
-	test("Modal backend in Restyle (edit) mode shows clear backend notice while keeping attachments visible and CTA disabled", () => {
+	test("Modal backend in Restyle (edit) mode shows clear backend notice, zeros out model attrs, hides ModelPicker, and binds narrow select to savedMode", () => {
 		withPointState({
 			status: { connected: true, configured: true, backend: "modal" },
 			video: { mode: "edit" },
@@ -494,9 +497,16 @@ describe("ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed l
 			createElement(VideoComposer, { onStart: async () => ({ id: "x" }) as never, results: null }),
 		);
 		expect(enHtml).toContain('data-video-mode-now="edit"');
+		expect(enHtml).toContain('data-video-model-now=""');
+		expect(enHtml).toContain('data-video-models="0"');
+		expect(enHtml).toContain('data-video-served=""');
 		expect(enHtml).toContain('data-video-backend-notice="edit"');
 		expect(enHtml).toContain("Restyle is unavailable on Modal");
 		expect(enHtml).toContain('data-cta-disabled-reason="video"');
+		// ModelPicker hidden (no misleading Text model shown), while EnginePill + settings remain accessible
+		expect(enHtml).not.toContain('data-video-field="model"');
+		expect(enHtml).toContain('data-ai-engine="modal"');
+		expect(enHtml).toContain("data-ai-open-settings");
 
 		setLanguage("ru");
 		const ruHtml = renderToStaticMarkup(
@@ -504,6 +514,149 @@ describe("ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed l
 		);
 		expect(ruHtml).toContain('data-video-backend-notice="edit"');
 		expect(ruHtml).toContain("недоступен в Modal");
+	});
+
+	test("P1-1: optional specialized roles (mask_image, background, presenter_*) NEVER receive Pass-2 auto-remapped photos/audio and order after generic roles", () => {
+		const wsAll = wsCatalog("wavespeed");
+
+		// 1. wavespeed-ai/flux-dev: 2 regular photos -> photo #2 stays overflow, NEVER auto-assigned to mask_image!
+		const fluxDev = wsAll.find((m) => m.id === "wavespeed-ai/flux-dev")!;
+		expect(fluxDev).toBeDefined();
+		const fluxRoles = schemaAttachmentRoles(fluxDev);
+		expect(fluxRoles.map((r) => r.id)).toEqual(["image", "mask_image"]);
+		expect(isOptionalSpecializedField(fluxDev.fields.find((f) => f.name === "mask_image")!)).toBe(true);
+		const twoPhotos: AttachedItem[] = [
+			{ uid: "p1", source: { from: "media", id: "img-a" }, roleId: "images" },
+			{ uid: "p2", source: { from: "media", id: "img-b" }, roleId: "images" },
+		];
+		const fluxRes = validateSchemaAttachments(twoPhotos, fluxDev, fluxRoles, resolveAssetType);
+		expect(fluxRes.reconciled).toHaveLength(2);
+		expect(fluxRes.reconciled[1].incompatibleReason).toBe("Limit reached (max 1)");
+		expect(fluxRes.validation.sendableByRole.image.map((i) => i.uid)).toEqual(["p1"]);
+		expect(fluxRes.validation.sendableByRole.mask_image).toEqual([]);
+		// Positive control: explicit inline role dropdown assignment to mask_image IS accepted cleanly!
+		const fluxExplicit = reassignAttachmentRole(fluxRes.reconciled, "p2", "mask_image", fluxRoles, resolveAssetType);
+		const fluxExplicitRes = validateSchemaAttachments(fluxExplicit, fluxDev, fluxRoles, resolveAssetType);
+		expect(fluxExplicitRes.validation.sendableByRole.image.map((i) => i.uid)).toEqual(["p1"]);
+		expect(fluxExplicitRes.validation.sendableByRole.mask_image.map((i) => i.uid)).toEqual(["p2"]);
+
+		// 2. wavespeed-ai/infinitetalk: last_image from Frames NEVER auto-remaps into mask_image!
+		const infiniteTalk = wsAll.find((m) => m.id === "wavespeed-ai/infinitetalk")!;
+		expect(infiniteTalk).toBeDefined();
+		const itRoles = schemaAttachmentRoles(infiniteTalk);
+		const fromFrames: AttachedItem[] = [
+			{ uid: "f1", source: { from: "media", id: "img-a" }, roleId: "first_frame" },
+			{ uid: "f2", source: { from: "media", id: "img-b" }, roleId: "last_image" },
+			{ uid: "au", source: { from: "media", id: "aud-1" }, roleId: "audio" },
+		];
+		const itRes = validateSchemaAttachments(fromFrames, infiniteTalk, itRoles, resolveAssetType);
+		expect(itRes.reconciled).toHaveLength(3);
+		expect(itRes.validation.sendableByRole.image.map((i) => i.uid)).toEqual(["f1"]);
+		expect(itRes.validation.sendableByRole.mask_image).toEqual([]);
+		expect(itRes.validation.itemIssues.f2).toBe("Limit reached (max 1)");
+
+		// 3. heygen/avatar-v (audio + optional background only) & heygen/avatar-iv (image + audio + optional background):
+		//    portraits NEVER auto-remap into background!
+		const avatarV = wsAll.find((m) => m.id === "heygen/avatar-v")!;
+		expect(avatarV).toBeDefined();
+		const avVRoles = schemaAttachmentRoles(avatarV);
+		const avVRes = validateSchemaAttachments(
+			[
+				{ uid: "port1", source: { from: "media", id: "img-a" }, roleId: "image" },
+				{ uid: "voice", source: { from: "media", id: "aud-1" }, roleId: "audio" },
+			],
+			avatarV,
+			avVRoles,
+			resolveAssetType,
+		);
+		expect(avVRes.validation.sendableByRole.audio.map((i) => i.uid)).toEqual(["voice"]);
+		expect(avVRes.validation.sendableByRole.background).toEqual([]);
+		expect(avVRes.validation.itemIssues.port1).toBe("Not used by this model");
+		// Positive control: explicitly assigning port1 to background IS accepted!
+		const avVExplicit = reassignAttachmentRole(avVRes.reconciled, "port1", "background", avVRoles, resolveAssetType);
+		expect(validateSchemaAttachments(avVExplicit, avatarV, avVRoles, resolveAssetType).validation.sendableByRole.background.map((i) => i.uid)).toEqual(["port1"]);
+
+		const avatarIV = wsAll.find((m) => m.id === "heygen/avatar-iv")!;
+		expect(avatarIV).toBeDefined();
+		const avIVRoles = schemaAttachmentRoles(avatarIV);
+		const avIVRes = validateSchemaAttachments(
+			[
+				{ uid: "port1", source: { from: "media", id: "img-a" }, roleId: "first_frame" },
+				{ uid: "port2", source: { from: "media", id: "img-b" }, roleId: "last_frame" },
+				{ uid: "voice", source: { from: "media", id: "aud-1" }, roleId: "audio" },
+			],
+			avatarIV,
+			avIVRoles,
+			resolveAssetType,
+		);
+		expect(avIVRes.validation.sendableByRole.image.map((i) => i.uid)).toEqual(["port1"]);
+		expect(avIVRes.validation.sendableByRole.background).toEqual([]);
+		expect(avIVRes.validation.itemIssues.port2).toBe("Limit reached (max 1)");
+		const avIVExplicit = reassignAttachmentRole(avIVRes.reconciled, "port2", "background", avIVRoles, resolveAssetType);
+		expect(validateSchemaAttachments(avIVExplicit, avatarIV, avIVRoles, resolveAssetType).validation.sendableByRole.background.map((i) => i.uid)).toEqual(["port2"]);
+
+		// 4. ideogram-ai/ideogram-v3-balanced: reference_images ordered BEFORE mask_image so batch '+' fills reference_images!
+		const ideogram = wsAll.find((m) => m.id === "ideogram-ai/ideogram-v3-balanced")!;
+		expect(ideogram).toBeDefined();
+		const ideoRoles = schemaAttachmentRoles(ideogram);
+		expect(ideoRoles.map((r) => r.id)).toEqual(["image", "reference_images", "mask_image"]);
+		const batch1 = assignRoleForMedia("image", ideoRoles, []);
+		expect(batch1.roleId).toBe("image");
+		const batch2 = assignRoleForMedia("image", ideoRoles, [
+			{ uid: "b1", source: { from: "media", id: "img-a" }, roleId: batch1.roleId! },
+		]);
+		expect(batch2.roleId).toBe("reference_images");
+		const ideoReconciled = validateSchemaAttachments(twoPhotos, ideogram, ideoRoles, resolveAssetType);
+		expect(ideoReconciled.validation.sendableByRole.image.map((i) => i.uid)).toEqual(["p1"]);
+		expect(ideoReconciled.validation.sendableByRole.reference_images.map((i) => i.uid)).toEqual(["p2"]);
+		expect(ideoReconciled.validation.sendableByRole.mask_image).toEqual([]);
+
+		// 5. wavespeed-ai/copycat/interview: generic audio NEVER auto-assigned into presenter_audio / background_music!
+		const interview = wsAll.find((m) => m.id === "wavespeed-ai/copycat/interview")!;
+		expect(interview).toBeDefined();
+		const intRoles = schemaAttachmentRoles(interview);
+		const intRes = validateSchemaAttachments(
+			[
+				{ uid: "ph", source: { from: "media", id: "img-a" }, roleId: "image" },
+				{ uid: "au", source: { from: "media", id: "aud-1" }, roleId: "audio" },
+			],
+			interview,
+			intRoles,
+			resolveAssetType,
+		);
+		expect(intRes.validation.sendableByRole.reference_images.map((i) => i.uid)).toEqual(["ph"]);
+		expect(intRes.validation.sendableByRole.presenter_audio).toEqual([]);
+		expect(intRes.validation.sendableByRole.guest_audio).toEqual([]);
+		expect(intRes.validation.sendableByRole.background_music).toEqual([]);
+		expect(intRes.validation.itemIssues.au).toBe("Not used by this model");
+	});
+
+	test("P2-2: ru-ai-composer-iv has no shadowed ru.ts duplicates and AI Image PromptComposer does not emit data-video-field", () => {
+		expect("Mask" in RU_AI_COMPOSER_IV).toBe(false);
+		expect("Subject" in RU_AI_COMPOSER_IV).toBe(false);
+		expect(RU_AI_COMPOSER_IV["Checking price…"]).toBe("Проверяем цену…");
+
+		const imgModel = modalGenModelsFor("image").find((m) => m.id === "modal/qwen-image-2.1")!;
+		const vidModel = modalGenModelsFor("video", "text")[0]!;
+		function Probe({ model, kind }: { model: WsGenModel; kind: "image" | "video" }) {
+			const run = useSchemaRun(wsToPointModel(model), {
+				kind,
+				mode: model.mode,
+				prompt: "Test",
+				setPrompt: () => {},
+				placeholder: "Describe",
+				portrait: true,
+				onStart: async () => ({ id: "x" }) as never,
+			});
+			return createElement("div", null, run?.primary);
+		}
+		const imgHtml = renderToStaticMarkup(createElement(Probe, { model: imgModel, kind: "image" }));
+		expect(imgHtml).toContain('data-point-field="prompt"');
+		expect(imgHtml).not.toContain('data-video-field="prompt"');
+
+		const vidHtml = renderToStaticMarkup(createElement(Probe, { model: vidModel, kind: "video" }));
+		expect(vidHtml).toContain('data-point-field="prompt"');
+		expect(vidHtml).toContain('data-video-field="prompt"');
 	});
 
 	test("Risk #4: PointView with missing API key still exposes saved project history in unified ToolLayout", () => {
@@ -772,13 +925,52 @@ const MODAL_MODELS = {
 	],
 };
 
+const WAVESPEED_MODELS = {
+	image: [
+		{
+			id: "wavespeed-ai/flux-dev",
+			title: "FLUX.1 Dev",
+			kind: "image",
+			api: "wavespeed",
+			maker: "WaveSpeed",
+			usd: 0.025,
+			unit: "run",
+			default: true,
+			fields: [
+				{ name: "prompt", role: "prompt", type: "string", required: true },
+				{ name: "image", role: "image", type: "string", required: false, media: "image" },
+				{ name: "mask_image", role: "image", type: "string", required: false, media: "image" },
+			],
+		},
+	],
+	video: [
+		{
+			id: "wavespeed-ai/ai-talking-photos",
+			title: "AI Talking Photos",
+			kind: "video",
+			mode: "avatar",
+			api: "wavespeed",
+			maker: "WaveSpeed",
+			usd: 0.05,
+			unit: "second",
+			default: true,
+			fields: [
+				{ name: "image", role: "image", type: "string", required: true, media: "image" },
+				{ name: "audio", role: "audio", type: "string", required: true, media: "audio" },
+			],
+		},
+	],
+};
+
 // Mock fetch for /api/cloud/* so PointView & VideoComposer load real schema models without network calls.
 const origFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 	const url = String(input);
 	if (url.includes("/api/cloud/models")) {
-		const isVideo = url.includes("kind=video");
-		return new Response(JSON.stringify({ models: isVideo ? MODAL_MODELS.video : MODAL_MODELS.image }), {
+		const isVideo = url.includes("/models/video") || url.includes("kind=video");
+		const isWs = url.includes("backend=wavespeed") || url.includes("service=wavespeed") || usePoint.getState().status?.backend === "wavespeed";
+		const list = isWs ? (isVideo ? WAVESPEED_MODELS.video : WAVESPEED_MODELS.image) : (isVideo ? MODAL_MODELS.video : MODAL_MODELS.image);
+		return new Response(JSON.stringify({ models: list }), {
 			status: 200,
 			headers: { "content-type": "application/json" },
 		});
@@ -790,6 +982,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 		});
 	}
 	if (url.includes("/api/cloud/quote") || url.includes("/api/cloud/estimate")) {
+		if ((window as any).__holdQuote) {
+			return await new Promise<Response>(() => {});
+		}
 		return new Response(JSON.stringify({ cost: 0.12, exact: false }), {
 			status: 200,
 			headers: { "content-type": "application/json" },
@@ -1479,6 +1674,121 @@ export function useEditor(selector) {
 			expect(missingWithHistory.resultsState).toBe("populated");
 			expect(missingWithHistory.hasSavedCard).toBe(true);
 			expect(missingWithHistory.resultsW).toBeGreaterThanOrEqual(320);
+
+			// 8. P1-2: Modal unsupported mode (edit/Restyle) at wide 1440x900 & narrow 260x600 escape via Select!
+			await evalJs(`window.__setStatus({ connected: true, configured: true, backend: "modal" }); window.__setJobs([]); window.__setVideoMode("edit"); window.__setSurface("video-panel"); window.__setLang("en");`);
+			await setViewport(1440, 900);
+			await wait(120);
+			const unsupportedWide = await evalJs<{
+				modeNow: string | null;
+				modelNow: string | null;
+				modelsCount: string | null;
+				served: string | null;
+				hasModelPicker: boolean;
+				hasBackendNotice: boolean;
+				hasEnginePill: boolean;
+				preservedChips: number;
+			}>(`(() => {
+				const comp = document.querySelector("[data-video-composer]");
+				return {
+					modeNow: comp.getAttribute("data-video-mode-now"),
+					modelNow: comp.getAttribute("data-video-model-now"),
+					modelsCount: comp.getAttribute("data-video-models"),
+					served: comp.getAttribute("data-video-served"),
+					hasModelPicker: Boolean(document.querySelector('[data-video-field="model"]')),
+					hasBackendNotice: Boolean(document.querySelector('[data-video-backend-notice="edit"]')),
+					hasEnginePill: Boolean(document.querySelector('[data-ai-engine="modal"]')),
+					preservedChips: document.querySelectorAll("[data-attachment-chip]").length,
+				};
+			})()`);
+			expect(unsupportedWide).toEqual({
+				modeNow: "edit",
+				modelNow: "",
+				modelsCount: "0",
+				served: "",
+				hasModelPicker: false,
+				hasBackendNotice: true,
+				hasEnginePill: true,
+				preservedChips: 2,
+			});
+
+			// Narrow 260x600: Select shows Restyle (not Text!), choosing "Text" exits unsupported edit mode cleanly!
+			await setViewport(260, 600);
+			await wait(80);
+			const narrowTriggerText = await evalJs<string>(`document.querySelector("[data-video-mode-trigger]")?.textContent?.trim() || ""`);
+			expect(narrowTriggerText).toBe("Restyle");
+			await evalJs(`document.querySelector("[data-video-mode-trigger]").click()`);
+			await wait(80);
+			await evalJs(`document.querySelector('[data-video-mode-option="text"]').click()`);
+			await wait(100);
+			const afterNarrowEscape = await evalJs<{
+				modeNow: string | null;
+				hasNotice: boolean;
+				hasModelPicker: boolean;
+			}>(`({
+				modeNow: document.querySelector("[data-video-composer]").getAttribute("data-video-mode-now"),
+				hasNotice: Boolean(document.querySelector("[data-video-backend-notice]")),
+				hasModelPicker: Boolean(document.querySelector('[data-video-field="model"]')),
+			})`);
+			expect(afterNarrowEscape).toEqual({
+				modeNow: "text",
+				hasNotice: false,
+				hasModelPicker: true,
+			});
+
+			// 9. P2-1: Truthful in-flight WaveSpeed price quote disabledReason ("Checking price…" / "Проверяем цену…")
+			//    on BOTH noPrompt Avatar (NOT "Describe what happens in the shot.") AND loaded WaveSpeed AI Image (NOT "Loading models…")!
+			await setViewport(1280, 720);
+			await evalJs(`window.__holdQuote = true; window.__setStatus({ connected: true, configured: true, backend: "wavespeed", account: "ws-acc-1" }); window.__setVideoMode("avatar"); window.__setSurface("video-panel"); window.__setLang("en");`);
+			await wait(150);
+			// Attach audio to the noPrompt avatar (portrait already in ws.video.attachments!) so problem === null while quote is held
+			await evalJs(`document.querySelector("[data-attachment-add]").click()`);
+			await wait(80);
+			await evalJs(`document.querySelector('[data-picker-tab="media"]').click()`);
+			await wait(60);
+			await evalJs(`document.querySelector('[data-picker-media="m-aud-1"]').click()`);
+			await wait(100);
+			const avatarQuoteEn = await evalJs<{ reason: string; disabled: boolean; hasPrompt: boolean }>(`({
+				reason: document.querySelector('[data-cta-disabled-reason="video"]')?.textContent?.trim() || "",
+				disabled: Boolean(document.querySelector("[data-point-generate]")?.disabled),
+				hasPrompt: Boolean(document.querySelector('[data-point-field="prompt"]')),
+			})`);
+			expect(avatarQuoteEn).toEqual({
+				reason: "Checking price…",
+				disabled: true,
+				hasPrompt: false,
+			});
+
+			await evalJs(`window.__setLang("ru")`);
+			await wait(60);
+			const avatarQuoteRu = await evalJs<string>(`document.querySelector('[data-cta-disabled-reason="video"]')?.textContent?.trim() || ""`);
+			expect(avatarQuoteRu).toBe("Проверяем цену…");
+
+			// Switch to WaveSpeed AI Image (loaded flux-dev model) with prompt filled while quote is held -> "Checking price…" (NOT "Loading models…")!
+			await evalJs(`window.__setLang("en"); window.__setSurface("image");`);
+			await wait(150);
+			await evalJs(`(() => {
+				const ta = document.querySelector("[data-point-field=prompt]");
+				const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+				setter.call(ta, "Editorial portrait in soft tungsten light");
+				ta.dispatchEvent(new Event("input", { bubbles: true }));
+			})()`);
+			await wait(100);
+			const imageQuoteEn = await evalJs<{ reason: string; disabled: boolean; hasVideoField: boolean }>(`({
+				reason: document.querySelector('[data-cta-disabled-reason="point"]')?.textContent?.trim() || "",
+				disabled: Boolean(document.querySelector("[data-point-generate]")?.disabled),
+				hasVideoField: Boolean(document.querySelector('[data-video-field="prompt"]')),
+			})`);
+			expect(imageQuoteEn).toEqual({
+				reason: "Checking price…",
+				disabled: true,
+				hasVideoField: false,
+			});
+
+			await evalJs(`window.__setLang("ru")`);
+			await wait(60);
+			const imageQuoteRu = await evalJs<string>(`document.querySelector('[data-cta-disabled-reason="point"]')?.textContent?.trim() || ""`);
+			expect(imageQuoteRu).toBe("Проверяем цену…");
 
 			expect(pageErrors).toEqual([]);
 			expect(consoleErrors).toEqual([]);
