@@ -295,7 +295,7 @@ describe("bounded actual-controller preview cadence", () => {
   expect(result.documentListeners).toBe(0);
   expect(result.contextSubscriptions).toBe(0);
   expect(result.commits).toBe(1);
-  expect(f.editor.scenes.getActiveScene().tracks.overlay[0].elements.find((e) => e.id === "clip-0")?.startTime).toBe(before.currentTime + sec(1));
+  expect(f.editor.scenes.getActiveScene().tracks.overlay[0].elements.find((e) => e.id === "clip-0")?.startTime).toBe(wasm.mediaTime({ ticks: before.currentTime + sec(1) }));
  });
  test("Alt while pending replans the latest pointer synchronously", () => {
   const f = makeFixture();
