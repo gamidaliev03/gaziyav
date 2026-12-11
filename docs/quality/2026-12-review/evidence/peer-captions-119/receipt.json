@@ -1,0 +1,35 @@
+{
+  "createdUtc": "2026-12-11T09:08:04.250455+00:00",
+  "reviewedSourceRevision": "dc263f703870eb9a1a474bbba7822974103f659f",
+  "baselineRevision": "ecd1f783507912bfd549cfc186db4e70a690c55a",
+  "authorEvidenceRevision": "8ece330542789b0d3ad381e6d76c406be1754756",
+  "result": {
+    "afterPassed": 12,
+    "afterFailed": 0,
+    "baselineOverflowReproduced": 2,
+    "pageErrors": 0,
+    "consoleErrors": 0
+  },
+  "sourceFilesSha256": {
+    "apps/web/src/subtitles/components/assets-view.tsx": "49b9d88dec81bff7f5975a3a2775a91e0332608bd9e6792851837825d9eaa5a0",
+    "apps/web/src/subtitles/components/captions-form.tsx": "9facb66488cf1e12a279cf509da311e60e0b79f1fdfe87732e03edd9bc2af2a2",
+    "apps/web/src/subtitles/components/captions-tab.tsx": "b437902c90d3e9c37e4c1bf5e643f7007040f123d86306af057d34ba9fce6f49"
+  },
+  "evidenceFilesSha256": {
+    "after-results.json": "6c8c7b6f4df2d0faa2c474d7a5f285f72c64ab089ea295f0ffff9cc42a3f6855",
+    "baseline-results.json": "61414444b153edf31dc358dc26abdc3bc20c0e4e378758ba14d2750a5bd44c17",
+    "screenshots/after-captions-320x360-150.png": "42d1293ab77a871244058fae329a2711bd9bd7f7431521390885d157d0d4983f",
+    "screenshots/after-captions-360x320-ru.png": "80caf938aada4d2f65249d37dec837917a5954c86b88294cd14c7300123a966b",
+    "screenshots/after-captions-420x320-125.png": "dc25e816ef72dab32346fd2700c5ac0dddbb6b3206341e4f9009f84ca82c4b59",
+    "screenshots/after-lyrics-320x360-150.png": "59ccf06ee4e62342c20b3648928755fa4788daf74f068a1c1f0bad4fbe8ccfae",
+    "screenshots/after-lyrics-360x320-ru.png": "cd7ccffa1b83155c9019ee0bb4aefca85ab1cae9dca30bc4f2ffa35fe5475478",
+    "screenshots/after-lyrics-420x320-125.png": "e3235e696addf35ff5215990abd30a6780d8abbafafe4ad4ae3f11083c0c6f13",
+    "screenshots/before-captions-360x320-ru.png": "4672352f79a5b0922c688a1b4dd7e7aa8f44c28088ba192d6f02ffbedc97b89b",
+    "screenshots/before-lyrics-360x320-ru.png": "89487a2943512cfab9a2117e5022c2b8412b92b09d1c0cd957f7b38c90ddc058"
+  },
+  "notes": [
+    "JSON and PNG artifacts copied byte-for-byte from independent run outputs; raw JSON retains original absolute paths.",
+    "Peer commit adds tests/documentation/evidence only; no production edits.",
+    "Real editor/core/WASM and caption import/insertion/Undo; recognition calls controlled."
+  ]
+}

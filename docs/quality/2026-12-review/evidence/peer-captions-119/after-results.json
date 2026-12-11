@@ -1,0 +1,676 @@
+{
+  "baseline": false,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/review-captions-119",
+  "sourceRevision": "dc263f703870eb9a1a474bbba7822974103f659f",
+  "baseRevision": null,
+  "mode": "independent real CaptionsTab/materials UI + core/WASM + production CSS/theme; only recognition is controlled; not native audio inference",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "exact baseline regression: captions RU 360x320",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 359,
+          "top": 91,
+          "bottom": 319,
+          "width": 240,
+          "height": 228
+        },
+        "footer": {
+          "left": 119,
+          "right": 359,
+          "top": 197.75,
+          "bottom": 319,
+          "width": 240,
+          "height": 121.25
+        },
+        "generate": {
+          "left": 234.953125,
+          "right": 347,
+          "top": 283,
+          "bottom": 311,
+          "width": 112.046875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 164.7734375,
+          "right": 230.953125,
+          "top": 283,
+          "bottom": 311,
+          "width": 66.1796875,
+          "height": 28
+        },
+        "status": {
+          "left": 131,
+          "right": 347,
+          "top": 206.75,
+          "bottom": 251,
+          "width": 216,
+          "height": 44.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Downloading the speech model 67%",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-captions-360x320-ru.png"
+      }
+    },
+    {
+      "name": "exact baseline regression: lyrics RU 360x320",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 359,
+          "top": 91,
+          "bottom": 319,
+          "width": 240,
+          "height": 228
+        },
+        "footer": {
+          "left": 119,
+          "right": 359,
+          "top": 197.75,
+          "bottom": 319,
+          "width": 240,
+          "height": 121.25
+        },
+        "generate": {
+          "left": 234.953125,
+          "right": 347,
+          "top": 283,
+          "bottom": 311,
+          "width": 112.046875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 164.7734375,
+          "right": 230.953125,
+          "top": 283,
+          "bottom": 311,
+          "width": 66.1796875,
+          "height": 28
+        },
+        "status": {
+          "left": 131,
+          "right": 347,
+          "top": 206.75,
+          "bottom": 251,
+          "width": 216,
+          "height": 44.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Downloading the speech model 67%",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-lyrics-360x320-ru.png"
+      }
+    },
+    {
+      "name": "independent captions 360x240 100% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 359,
+          "top": 91,
+          "bottom": 239,
+          "width": 240,
+          "height": 148
+        },
+        "footer": {
+          "left": 119,
+          "right": 359,
+          "top": 102.625,
+          "bottom": 239,
+          "width": 240,
+          "height": 136.375
+        },
+        "generate": {
+          "left": 234.953125,
+          "right": 347,
+          "top": 203,
+          "bottom": 231,
+          "width": 112.046875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 164.7734375,
+          "right": 230.953125,
+          "top": 203,
+          "bottom": 231,
+          "width": 66.1796875,
+          "height": 28
+        },
+        "status": {
+          "left": 131,
+          "right": 347,
+          "top": 111.625,
+          "bottom": 171,
+          "width": 216,
+          "height": 59.375
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "captions"
+        ]
+      }
+    },
+    {
+      "name": "independent captions 420x320 125% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 419,
+          "top": 113,
+          "bottom": 319,
+          "width": 300,
+          "height": 206
+        },
+        "footer": {
+          "left": 119,
+          "right": 419,
+          "top": 175.75,
+          "bottom": 319,
+          "width": 300,
+          "height": 143.25
+        },
+        "generate": {
+          "left": 286.953125,
+          "right": 404,
+          "top": 274,
+          "bottom": 309,
+          "width": 117.046875,
+          "height": 35
+        },
+        "cancel": {
+          "left": 210.7734375,
+          "right": 281.953125,
+          "top": 274,
+          "bottom": 309,
+          "width": 71.1796875,
+          "height": 35
+        },
+        "status": {
+          "left": 134,
+          "right": 404,
+          "top": 186.75,
+          "bottom": 234,
+          "width": 270,
+          "height": 47.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "none",
+        "spinnerAnimation": "none",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "20px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-captions-420x320-125.png",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "captions"
+        ]
+      }
+    },
+    {
+      "name": "independent captions 320x360 150% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 1,
+          "right": 319,
+          "top": 180,
+          "bottom": 359,
+          "width": 318,
+          "height": 179
+        },
+        "footer": {
+          "left": 1,
+          "right": 319,
+          "top": 193.75,
+          "bottom": 359,
+          "width": 318,
+          "height": 165.25
+        },
+        "generate": {
+          "left": 178.953125,
+          "right": 301,
+          "top": 305,
+          "bottom": 347,
+          "width": 122.046875,
+          "height": 42
+        },
+        "cancel": {
+          "left": 96.7734375,
+          "right": 172.953125,
+          "top": 305,
+          "bottom": 347,
+          "width": 76.1796875,
+          "height": 42
+        },
+        "status": {
+          "left": 19,
+          "right": 301,
+          "top": 206.75,
+          "bottom": 257,
+          "width": 282,
+          "height": 50.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "none",
+        "spinnerAnimation": "none",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "24px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-captions-320x360-150.png",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "captions"
+        ]
+      }
+    },
+    {
+      "name": "independent captions 720x600 100% en",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 133,
+          "right": 719,
+          "top": 91,
+          "bottom": 599,
+          "width": 586,
+          "height": 508
+        },
+        "footer": {
+          "left": 133,
+          "right": 719,
+          "top": 514,
+          "bottom": 599,
+          "width": 586,
+          "height": 85
+        },
+        "generate": {
+          "left": 633.8828125,
+          "right": 707,
+          "top": 563,
+          "bottom": 591,
+          "width": 73.1171875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 570.234375,
+          "right": 629.8828125,
+          "top": 563,
+          "bottom": 591,
+          "width": 59.6484375,
+          "height": 28
+        },
+        "status": {
+          "left": 145,
+          "right": 707,
+          "top": 523,
+          "bottom": 555,
+          "width": 562,
+          "height": 32
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Downloading the speech model 67%",
+        "generateText": "Generate",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "captions"
+        ]
+      }
+    },
+    {
+      "name": "independent lyrics 360x240 100% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 359,
+          "top": 91,
+          "bottom": 239,
+          "width": 240,
+          "height": 148
+        },
+        "footer": {
+          "left": 119,
+          "right": 359,
+          "top": 102.625,
+          "bottom": 239,
+          "width": 240,
+          "height": 136.375
+        },
+        "generate": {
+          "left": 234.953125,
+          "right": 347,
+          "top": 203,
+          "bottom": 231,
+          "width": 112.046875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 164.7734375,
+          "right": 230.953125,
+          "top": 203,
+          "bottom": 231,
+          "width": 66.1796875,
+          "height": 28
+        },
+        "status": {
+          "left": 131,
+          "right": 347,
+          "top": 111.625,
+          "bottom": 171,
+          "width": 216,
+          "height": 59.375
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "lyrics"
+        ]
+      }
+    },
+    {
+      "name": "independent lyrics 420x320 125% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 119,
+          "right": 419,
+          "top": 113,
+          "bottom": 319,
+          "width": 300,
+          "height": 206
+        },
+        "footer": {
+          "left": 119,
+          "right": 419,
+          "top": 175.75,
+          "bottom": 319,
+          "width": 300,
+          "height": 143.25
+        },
+        "generate": {
+          "left": 286.953125,
+          "right": 404,
+          "top": 274,
+          "bottom": 309,
+          "width": 117.046875,
+          "height": 35
+        },
+        "cancel": {
+          "left": 210.7734375,
+          "right": 281.953125,
+          "top": 274,
+          "bottom": 309,
+          "width": 71.1796875,
+          "height": 35
+        },
+        "status": {
+          "left": 134,
+          "right": 404,
+          "top": 186.75,
+          "bottom": 234,
+          "width": 270,
+          "height": 47.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "none",
+        "spinnerAnimation": "none",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "20px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-lyrics-420x320-125.png",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "lyrics"
+        ]
+      }
+    },
+    {
+      "name": "independent lyrics 320x360 150% ru",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 1,
+          "right": 319,
+          "top": 180,
+          "bottom": 359,
+          "width": 318,
+          "height": 179
+        },
+        "footer": {
+          "left": 1,
+          "right": 319,
+          "top": 193.75,
+          "bottom": 359,
+          "width": 318,
+          "height": 165.25
+        },
+        "generate": {
+          "left": 178.953125,
+          "right": 301,
+          "top": 305,
+          "bottom": 347,
+          "width": 122.046875,
+          "height": 42
+        },
+        "cancel": {
+          "left": 96.7734375,
+          "right": 172.953125,
+          "top": 305,
+          "bottom": 347,
+          "width": 76.1796875,
+          "height": 42
+        },
+        "status": {
+          "left": 19,
+          "right": 301,
+          "top": 206.75,
+          "bottom": 257,
+          "width": 282,
+          "height": 50.25
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Загружаем модель распознавания речи — 67% / whisper-large-v3",
+        "generateText": "Сгенерировать",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "none",
+        "spinnerAnimation": "none",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "24px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/after-lyrics-320x360-150.png",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "lyrics"
+        ]
+      }
+    },
+    {
+      "name": "independent lyrics 720x600 100% en",
+      "status": "PASS",
+      "details": {
+        "form": {
+          "left": 133,
+          "right": 719,
+          "top": 91,
+          "bottom": 599,
+          "width": 586,
+          "height": 508
+        },
+        "footer": {
+          "left": 133,
+          "right": 719,
+          "top": 514,
+          "bottom": 599,
+          "width": 586,
+          "height": 85
+        },
+        "generate": {
+          "left": 633.8828125,
+          "right": 707,
+          "top": 563,
+          "bottom": 591,
+          "width": 73.1171875,
+          "height": 28
+        },
+        "cancel": {
+          "left": 570.234375,
+          "right": 629.8828125,
+          "top": 563,
+          "bottom": 591,
+          "width": 59.6484375,
+          "height": 28
+        },
+        "status": {
+          "left": 145,
+          "right": 707,
+          "top": 523,
+          "bottom": 555,
+          "width": 562,
+          "height": 32
+        },
+        "horizontalOverflow": false,
+        "cancelHit": true,
+        "statusText": "Downloading the speech model 67%",
+        "generateText": "Generate",
+        "disabled": true,
+        "statusRole": "status",
+        "live": "polite",
+        "statusCount": 1,
+        "statusAnimation": "enter",
+        "spinnerAnimation": "spin",
+        "font": "-apple-system, \"system-ui\", \"SF Pro Text\", \"Helvetica Neue\", system-ui, sans-serif, system-ui, sans-serif",
+        "rootFont": "16px",
+        "selectionUnchanged": true,
+        "tracksUnchanged": true,
+        "aborts": [
+          "lyrics"
+        ]
+      }
+    },
+    {
+      "name": "real selected speech target, preferences, cancellation, completion and Undo",
+      "status": "PASS",
+      "details": {
+        "calls": [
+          {
+            "kind": "captions",
+            "source": "07d3a4f6-3948-4f0a-b16b-d92ca79360cb",
+            "language": "auto",
+            "maxWords": 6
+          },
+          {
+            "kind": "captions",
+            "source": "41c71a44-c2cf-49c8-bc26-e1e28bdac2b5",
+            "language": "auto",
+            "maxWords": 6
+          }
+        ],
+        "source": "41c71a44-c2cf-49c8-bc26-e1e28bdac2b5",
+        "addedTracks": 1,
+        "undoRestored": true,
+        "preference": "6"
+      }
+    },
+    {
+      "name": "real caption-file input and chosen file placement remain independent of progress",
+      "status": "PASS",
+      "details": {
+        "tiles": [
+          "Second distinct subtitle file.srt",
+          "Первый длинный файл субтитров.srt"
+        ],
+        "chosenContent": "Imported second cue",
+        "placedAt": 240000,
+        "undoRestored": true
+      }
+    }
+  ],
+  "passed": 12,
+  "failed": 0
+}

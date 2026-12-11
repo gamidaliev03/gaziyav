@@ -1,0 +1,23 @@
+{
+  "baseline": true,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/review-captions-119",
+  "sourceRevision": "dc263f703870eb9a1a474bbba7822974103f659f",
+  "baseRevision": "ecd1f783507912bfd549cfc186db4e70a690c55a",
+  "mode": "independent real CaptionsTab/materials UI + core/WASM + production CSS/theme; only recognition is controlled; not native audio inference",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "exact baseline regression: captions RU 360x320",
+      "status": "FAIL",
+      "error": "{\"form\":{\"left\":119,\"right\":359,\"top\":91,\"bottom\":319,\"width\":240,\"height\":228},\"footer\":{\"left\":119,\"right\":359,\"top\":250,\"bottom\":319,\"width\":240,\"height\":69},\"generate\":{\"left\":201.1796875,\"right\":459.9296875,\"top\":283,\"bottom\":311,\"width\":258.75,\"height\":28},\"cancel\":{\"left\":131,\"right\":197.1796875,\"top\":283,\"bottom\":311,\"width\":66.1796875,\"height\":28},\"status\":null,\"horizontalOverflow\":true,\"cancelHit\":true,\"generateText\":\"Downloading the speech model 67%\",\"disabled\":true,\"statusCount\":0,\"statusAnimation\":null,\"spinnerAnimation\":null,\"font\":\"-apple-system, \\\"system-ui\\\", \\\"SF Pro Text\\\", \\\"Helvetica Neue\\\", system-ui, sans-serif, system-ui, sans-serif\",\"rootFont\":\"16px\",\"screenshot\":\"/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/before-captions-360x320-ru.png\"}"
+    },
+    {
+      "name": "exact baseline regression: lyrics RU 360x320",
+      "status": "FAIL",
+      "error": "{\"form\":{\"left\":119,\"right\":359,\"top\":91,\"bottom\":319,\"width\":240,\"height\":228},\"footer\":{\"left\":119,\"right\":359,\"top\":250,\"bottom\":319,\"width\":240,\"height\":69},\"generate\":{\"left\":201.1796875,\"right\":459.9296875,\"top\":283,\"bottom\":311,\"width\":258.75,\"height\":28},\"cancel\":{\"left\":131,\"right\":197.1796875,\"top\":283,\"bottom\":311,\"width\":66.1796875,\"height\":28},\"status\":null,\"horizontalOverflow\":true,\"cancelHit\":true,\"generateText\":\"Downloading the speech model 67%\",\"disabled\":true,\"statusCount\":0,\"statusAnimation\":null,\"spinnerAnimation\":null,\"font\":\"-apple-system, \\\"system-ui\\\", \\\"SF Pro Text\\\", \\\"Helvetica Neue\\\", system-ui, sans-serif, system-ui, sans-serif\",\"rootFont\":\"16px\",\"screenshot\":\"/Users/comp/Development/gaziyav-review-117/captions-peer-evidence/screenshots/before-lyrics-360x320-ru.png\"}"
+    }
+  ],
+  "passed": 0,
+  "failed": 2
+}
