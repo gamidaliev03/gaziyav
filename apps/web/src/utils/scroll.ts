@@ -1,8 +1,16 @@
 /**
- * Whether the user has enabled `prefers-reduced-motion: reduce`.
- * Safe in SSR / headless environments where `window.matchMedia` is unavailable.
+ * Whether reduced motion is active — either via the in-app setting (`html[data-gz-motion="reduced"]`)
+ * or the operating system (`prefers-reduced-motion: reduce`).
+ * Safe in SSR / headless environments where `document` or `window.matchMedia` is unavailable.
  */
 export function prefersReducedMotion(): boolean {
+	try {
+		if (typeof document !== "undefined" && document.documentElement?.getAttribute?.("data-gz-motion") === "reduced") {
+			return true;
+		}
+	} catch {
+		// fall through to media query check
+	}
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
 		return false;
 	}

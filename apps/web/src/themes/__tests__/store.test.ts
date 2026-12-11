@@ -71,7 +71,7 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 			// the store's first state is already the moved one (no glass between the boot script and refresh)
 			expect(useThemeStore.getState().state.family).toBe("minimal");
 			useThemeStore.getState().refresh();
-			const want: ThemeState = { v: 1, family: "minimal", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 };
+			const want: ThemeState = { v: 1, family: "minimal", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" };
 			expect(useThemeStore.getState().state).toEqual(want);
 			const record = JSON.parse(p.store.get(STORAGE_KEY) ?? "null");
 			expect(record.state).toEqual(want);
@@ -83,12 +83,13 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 			expect(p.css()).toBe(record.css);
 			expect(p.attrs.get("data-gz-theme")).toBe("minimal");
 			expect(p.attrs.get("data-gz-material")).toBe("minimal");
+			expect(p.attrs.get("data-gz-motion")).toBe("system");
 			// the column is told: every token of both variants, the variant on screen
 			const look = p.sent.at(-1);
 			expect(look?.mode).toBe(cls[0]);
 			expect(Object.keys(look?.dark ?? {})).toEqual([...CHAT_TOKENS]);
 			expect(Object.keys(look?.light ?? {})).toEqual([...CHAT_TOKENS]);
-			expect(look?.dark["--bg-panel"]).toBe("#161618");
+			expect(look?.dark["--bg-panel"]).toBe("#0d0f14");
 			// a second start changes nothing more
 			const before = p.store.get(STORAGE_KEY);
 			useThemeStore.getState().refresh();
@@ -102,10 +103,10 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		expect(first.useThemeStore.getState().state.family).toBe("minimal");
 		first.useThemeStore.getState().set({ family: "glass" });
 		const stored = JSON.parse(p.store.get(STORAGE_KEY) ?? "null");
-		expect(stored.state).toEqual({ v: 1, family: "glass", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 });
+		expect(stored.state).toEqual({ v: 1, family: "glass", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" });
 		expect(stored.ev).toBe(ENGINE_VERSION);
 		expect(p.attrs.get("data-gz-material")).toBe("glass");
-		expect(p.sent.at(-1)?.dark["--bg-panel"]).not.toBe("#161618");
+		expect(p.sent.at(-1)?.dark["--bg-panel"]).not.toBe("#0d0f14");
 		// the next start: the boot script paints glass from the first frame, the page leaves it as it is
 		const again = page(p.store.get(STORAGE_KEY) ?? null, ["dark"]);
 		expect(again.attrs.get("data-gz-theme")).toBe("glass");
@@ -124,25 +125,46 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		expect(p.attrs.get("data-gz-theme")).toBe("glass");
 		expect(p.css()).toBe(makeRecord({ ...DEFAULT_STATE, family: "glass" }).css);
 	});
+	test("ev: 5 profile keeps its chosen family (Minimal or Liquid glass) while regenerating v6 D1 CSS", async () => {
+		const v5Glass = JSON.stringify({
+			...makeRecord({ v: 1, family: "glass", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" }),
+			ev: 5,
+		});
+		const p = page(v5Glass, ["dark"]);
+		const mod = await load("v5-glass");
+		expect(mod.useThemeStore.getState().state.family).toBe("glass");
+		mod.useThemeStore.getState().refresh();
+		const stored = JSON.parse(p.store.get(STORAGE_KEY) ?? "null");
+		expect(stored.ev).toBe(ENGINE_VERSION);
+		expect(stored.state.family).toBe("glass");
+		expect(stored.state.accent).toBe("#ff375f");
+		expect(p.attrs.get("data-gz-theme")).toBe("glass");
+		expect(p.attrs.get("data-gz-material")).toBe("glass");
+		expect(p.attrs.get("data-gz-motion")).toBe("system");
+	});
 	test("a fresh profile is Minimal", async () => {
 		const p = page(null, ["light"]);
 		expect(p.attrs.get("data-gz-theme")).toBe("minimal");
+		expect(p.attrs.get("data-gz-motion")).toBe("system");
 		const { useThemeStore } = await load("fresh");
 		useThemeStore.getState().refresh();
 		expect(useThemeStore.getState().state).toEqual(DEFAULT_STATE);
 		expect(JSON.parse(p.store.get(STORAGE_KEY) ?? "null").state.family).toBe("minimal");
 		expect(p.sent.at(-1)?.mode).toBe("light");
-		expect(p.sent.at(-1)?.light["--bg-panel"]).toBe("#e8e8ea");
+		expect(p.sent.at(-1)?.light["--bg-panel"]).toBe("#e6eaf2");
 	});
 	test("a change in Settings is on screen, stored and sent to the column at once", async () => {
 		const p = page(null, ["dark"]);
 		const { useThemeStore } = await load("set");
-		useThemeStore.getState().set({ accent: "#ff9f0a" });
+		useThemeStore.getState().set({ accent: "#ff9f0a", motion: "reduced" });
 		expect(JSON.parse(p.store.get(STORAGE_KEY) ?? "null").state.accent).toBe("#ff9f0a");
-		expect(p.css()).toBe(makeRecord({ ...DEFAULT_STATE, accent: "#ff9f0a" }).css);
+		expect(JSON.parse(p.store.get(STORAGE_KEY) ?? "null").state.motion).toBe("reduced");
+		expect(p.attrs.get("data-gz-motion")).toBe("reduced");
+		expect(p.css()).toBe(makeRecord({ ...DEFAULT_STATE, accent: "#ff9f0a", motion: "reduced" }).css);
 		expect(p.sent.at(-1)?.dark["--accent"]).toBe("#ff9f0a");
 		useThemeStore.getState().reset();
+		expect(p.attrs.get("data-gz-motion")).toBe("system");
 		expect(p.css()).toBe(makeRecord(DEFAULT_STATE).css);
-		expect(p.sent.at(-1)?.dark["--accent"]).toBe("#0a84ff");
+		expect(p.sent.at(-1)?.dark["--accent"]).toBe("#2e8bff");
 	});
 });
