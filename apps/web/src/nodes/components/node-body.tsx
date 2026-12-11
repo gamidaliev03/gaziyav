@@ -60,7 +60,7 @@ import { mediaTimeToSeconds } from "@/wasm";
 import { type WsField, type WsGenModel, wsLabel } from "@/wavespeed/schema";
 import { platformOf, sharesVoices } from "@/wavespeed/voice-platforms";
 import { generationInput } from "../generation";
-import { type Board, type BoardNode, edgesInto, MODES, modeOf, nodeById, type NodeMode, type SourceRef } from "../model";
+import { type Board, type BoardNode, edgesInto, MODES, modeOf, nodeById, type NodeMode, OUT_TYPE, type SourceRef } from "../model";
 import { nodeLipModel, nodeLipModels, nodeVoiceId, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
 import { modelInMode, modelsFor as nodeModelList } from "../run/cloud";
 import { shownBoard, useNodesStore } from "../store";
@@ -208,6 +208,208 @@ export function applyNodeSourcePick(
  */
 export function clearNodeSource(nodeId: string): void {
 	useNodesStore.getState().setSource(nodeId, undefined);
+}
+
+/**
+ * Graph-safe wire disconnect: removes ONLY the specified edge in 1 undo step.
+ * NEVER clears the upstream node's source or deletes any Media asset or Timeline clip.
+ */
+export function disconnectNodeWire(edgeId: string): void {
+	useNodesStore.getState().disconnect([edgeId]);
+}
+
+/** Semantic role label key aligned with AI Composer for a wired node input port. */
+export function wiredRoleLabel(
+	nodeKind: BoardNode["kind"],
+	portId: string,
+	opts?: { videoMode?: VideoMode; feederKind?: BoardNode["kind"] },
+): string {
+	switch (portId) {
+		case "prompt":
+			return "Prompt";
+		case "text":
+			return "Text";
+		case "idea":
+			return "Idea";
+		case "start":
+			return opts?.videoMode === "avatar" ? "Portrait" : "First frame";
+		case "end":
+			return "Last frame";
+		case "refs":
+			return "References";
+		case "clip":
+			return "Source clip";
+		case "sound":
+			return opts?.feederKind === "voice" ? "Voice" : "Sound";
+		case "face":
+			return "Video or picture";
+		case "video":
+			return nodeKind === "dub" ? "Source video" : "Source clip";
+		default:
+			return "Source";
+	}
+}
+
+/** Resolves the current media asset ID of an upstream feeder node (active output take first, then picked source). */
+export function feederMediaId(feeder: BoardNode): string | undefined {
+	if (feeder.output?.mediaId) return feeder.output.mediaId;
+	if (feeder.source?.from === "media") return feeder.source.id;
+	if (feeder.source?.from === "clip" && feeder.source.mediaId) return feeder.source.mediaId;
+	return undefined;
+}
+
+const TEXT_INPUT_PORTS = new Set(["prompt", "text", "idea"]);
+
+/** Compact wired-source badge shown when a text/prompt/idea port is fed by an upstream node, with explicit Disconnect. */
+function WiredTextBanner({ node, board, portId }: { node: BoardNode; board: Board; portId: "prompt" | "text" | "idea" }) {
+	const t = useT();
+	const edge = edgesInto(board, node.id).find((e) => e.to.port === portId);
+	const feeder = edge ? nodeById(board, edge.from.node) : undefined;
+	if (!edge || !feeder) return null;
+	const feederTitle = feeder.title || t(kindName(feeder.kind));
+	const roleText = t(wiredRoleLabel(node.kind, portId, { feederKind: feeder.kind }));
+	const snippet = feeder.output?.text?.trim() || (typeof feeder.params.text === "string" ? feeder.params.text.trim() : "");
+	const accent = KIND_ACCENT[feeder.kind];
+
+	return (
+		<div
+			className={cn(FIELD, "border-border/75 bg-accent/25 flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5")}
+			data-node-wired-banner={portId}
+			data-node-wired-from={feeder.id}
+			data-node-wired-edge={edge.id}
+			data-node-wired-prompt={portId === "prompt" ? "" : undefined}
+			data-node-wired-text={portId === "text" ? "" : undefined}
+		>
+			<span className={cn("mt-1.5 size-2 shrink-0 rounded-full", TYPE_DOT.text)} aria-hidden="true" />
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] leading-tight">
+					<span className="text-muted-foreground font-medium">← {roleText}</span>
+					<span className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium", accent.pill)}>
+						<span className="truncate">{feederTitle}</span>
+					</span>
+				</span>
+				{snippet && (
+					<span className="text-muted-foreground truncate text-[11px] leading-snug" title={snippet} data-node-wired-preview data-no-translate>
+						{snippet}
+					</span>
+				)}
+			</div>
+			<button
+				type="button"
+				onClick={() => disconnectNodeWire(edge.id)}
+				aria-label={t("Disconnect")}
+				title={t("Disconnect")}
+				className={cn(
+					FIELD,
+					"border-border/75 bg-background/80 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+				)}
+				data-node-wire-disconnect={edge.id}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-3" />
+			</button>
+		</div>
+	);
+}
+
+/**
+ * Compact semantic role preview strip for wired upstream media inputs (`First frame`, `Last frame`, `References (N)`,
+ * `Source clip`, `Source video`, `Voice`, `Portrait`, `Video or picture`) with cached take thumbnails and explicit
+ * keyboard-accessible Disconnect buttons (strictly separate from clearing a local source — Risk #6).
+ */
+function WiredInputsStrip({
+	node,
+	board,
+	videoMode,
+}: {
+	node: BoardNode;
+	board: Board;
+	videoMode?: VideoMode;
+}) {
+	const t = useT();
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
+
+	const mediaEdges = edgesInto(board, node.id).filter((edge) => !TEXT_INPUT_PORTS.has(edge.to.port));
+	if (!mediaEdges.length) return null;
+
+	const portTotals = new Map<string, number>();
+	for (const edge of mediaEdges) {
+		portTotals.set(edge.to.port, (portTotals.get(edge.to.port) ?? 0) + 1);
+	}
+	const portIndex = new Map<string, number>();
+
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5" data-node-wired-strip={node.kind}>
+			{mediaEdges.map((edge) => {
+				const feeder = nodeById(board, edge.from.node);
+				if (!feeder) return null;
+				const total = portTotals.get(edge.to.port) ?? 1;
+				const idx = (portIndex.get(edge.to.port) ?? 0) + 1;
+				portIndex.set(edge.to.port, idx);
+
+				const mediaId = feederMediaId(feeder);
+				const asset = mediaId ? (assetById.get(mediaId) ?? null) : null;
+				const feederTitle = feeder.title || t(kindName(feeder.kind));
+				const baseRole = t(wiredRoleLabel(node.kind, edge.to.port, { videoMode, feederKind: feeder.kind }));
+				const roleLabel = total > 1 ? `${baseRole} (${idx}/${total})` : baseRole;
+				const accent = KIND_ACCENT[feeder.kind];
+				const dotClass = TYPE_DOT[OUT_TYPE[feeder.kind]];
+				const trim = feeder.output?.trim ?? (feeder.source?.from === "clip" ? feeder.source.trim : undefined);
+				const rangeSummary = formatTrimSummary(trim, feeder.output?.seconds ?? asset?.duration);
+				const hasTake = !!feeder.output?.mediaId;
+
+				return (
+					<div
+						key={edge.id}
+						className={cn(
+							FIELD,
+							"border-border/75 bg-accent/25 flex min-w-0 items-center gap-2 rounded-xl border p-1.5",
+						)}
+						data-node-wired-item={edge.id}
+						data-node-wired-port={edge.to.port}
+						data-node-wired-from={feeder.id}
+						data-node-wired-media={mediaId ?? ""}
+					>
+						<CachedMediaThumb asset={asset} kind={feeder.kind} size="sm" />
+						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className="flex min-w-0 items-center gap-1 text-[10px] leading-tight">
+								<span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} aria-hidden="true" />
+								<span className={cn("inline-flex shrink-0 items-center rounded border px-1 py-px font-medium", accent.pill)} data-node-wired-role>
+									{roleLabel}
+								</span>
+								{hasTake && (
+									<span className="bg-constructive size-1.5 shrink-0 rounded-full" title={t("Ready")} aria-hidden="true" />
+								)}
+							</span>
+							<span className="text-foreground flex min-w-0 items-center gap-1 text-[11px] leading-tight">
+								<span className="truncate font-medium" title={feederTitle}>
+									← {feederTitle}
+								</span>
+								{rangeSummary && (
+									<span className="text-muted-foreground shrink-0 text-[10px] tabular-nums" data-node-wired-range>
+										· {rangeSummary}
+									</span>
+								)}
+							</span>
+						</div>
+						<button
+							type="button"
+							onClick={() => disconnectNodeWire(edge.id)}
+							aria-label={t("Disconnect")}
+							title={t("Disconnect")}
+							className={cn(
+								FIELD,
+								"border-border/75 bg-background/80 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive grid size-6.5 shrink-0 cursor-pointer place-items-center rounded-md border transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+							)}
+							data-node-wire-disconnect={edge.id}
+						>
+							<HugeiconsIcon icon={Cancel01Icon} className="size-3" />
+						</button>
+					</div>
+				);
+			})}
+		</div>
+	);
 }
 
 /**
@@ -1161,6 +1363,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 
 	return (
 		<div className="flex flex-col gap-2">
+			<WiredInputsStrip node={node} board={board} videoMode={mode} />
 			<ModelLine />
 			{offerReference && (
 				<div className="border-border/70 bg-muted/25 flex flex-col gap-1.5 rounded-lg border p-2">
@@ -1188,7 +1391,13 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 				onChange={(id) => setParams(node.id, { [PARAM.model]: id, [PARAM.fields]: undefined })}
 			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
-			{!promptWired && (!ws || ws.fields.some((f) => f.role === "prompt")) && <Words node={node} name={PARAM.prompt} maxLength={model?.limits?.max_prompt_characters ?? modalParam("prompt").max_length} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />}
+			{promptWired ? (
+				<WiredTextBanner node={node} board={board} portId="prompt" />
+			) : (
+				(!ws || ws.fields.some((f) => f.role === "prompt")) && (
+					<Words node={node} name={PARAM.prompt} maxLength={model?.limits?.max_prompt_characters ?? modalParam("prompt").max_length} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />
+				)
+			)}
 			{ws ? (
 				<>
 					{main.length > 0 && <div className="flex flex-wrap gap-2">{main.map((f) => choice(f, true))}</div>}
@@ -1265,7 +1474,11 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 	const pick = (id: string) => setParams(node.id, { [PARAM.voice]: id });
 	return (
 		<div className="flex flex-col gap-1.5">
-			{!wired && <Words node={node} name={PARAM.text} maxLength={modalParam("tts_text").max_length} placeholder="What should the voice say?" />}
+			{wired ? (
+				<WiredTextBanner node={node} board={board} portId="text" />
+			) : (
+				<Words node={node} name={PARAM.text} maxLength={modalParam("tts_text").max_length} placeholder="What should the voice say?" />
+			)}
 			<ModelLine />
 			<NodeVoiceModelSelect node={node} models={models} value={model} />
 			<div className={FIELD}>
@@ -1356,7 +1569,7 @@ export function useLipModels(): { models: FalModel[]; chosen: FalModel } {
 	return { models, chosen: models.find((m) => m.id === fallback) ?? preferred };
 }
 
-function LipsyncControls({ node }: { node: BoardNode }) {
+function LipsyncControls({ node, board, showWired = true }: { node: BoardNode; board: Board; showWired?: boolean }) {
 	const t = useT();
 	const { models, chosen } = useLipModels();
 	const value = str(node.params[PARAM.model]);
@@ -1365,6 +1578,7 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 	if (!models.length && !unsupported) {
 		return (
 			<div className="flex flex-col gap-1.5">
+				{showWired && <WiredInputsStrip node={node} board={board} />}
 				<ModelLine />
 				<span className="text-muted-foreground flex h-8 items-center text-xs" data-node-model-none="">
 					{t("No models")}
@@ -1374,6 +1588,7 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 	}
 	return (
 		<div className="flex flex-col gap-1.5">
+			{showWired && <WiredInputsStrip node={node} board={board} />}
 			<ModelLine />
 			<NodeModelSelect
 				label={t("Lipsync model")}
@@ -1389,13 +1604,14 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 }
 
 /** Dub: the Modal lipsync model and the Translator's languages; speech uses the shared Modal voice default. */
-function DubControls({ node }: { node: BoardNode }) {
+function DubControls({ node, board }: { node: BoardNode; board: Board }) {
 	const t = useT();
 	const langs = DUB_LANGUAGES.filter((l) => l.local);
 	const value = str(node.params[PARAM.language]) || "en";
 	return (
 		<div className="flex flex-col gap-2">
-			<LipsyncControls node={node} />
+			<WiredInputsStrip node={node} board={board} />
+			<LipsyncControls node={node} board={board} showWired={false} />
 			<div className="flex items-center gap-2">
 				<span className="text-muted-foreground shrink-0 text-[11px] font-medium">{t("Translate into")}</span>
 				<Select value={value} onValueChange={(code) => setParams(node.id, { [PARAM.language]: code })}>
@@ -1421,9 +1637,9 @@ export function NodeBody({ node, board }: { node: BoardNode; board: Board }) {
 		case "voice":
 			return <VoiceControls node={node} board={board} />;
 		case "lipsync":
-			return <LipsyncControls node={node} />;
+			return <LipsyncControls node={node} board={board} />;
 		case "dub":
-			return <DubControls node={node} />;
+			return <DubControls node={node} board={board} />;
 	}
 	if (mode === "typed") return <Words node={node} name={PARAM.text} placeholder="Type the text" rows={4} />;
 	if (isMediaSourceKind(node.kind) && isSourceMode(mode)) return <NodeSourcePicker node={node} />;
@@ -1432,6 +1648,7 @@ export function NodeBody({ node, board }: { node: BoardNode; board: Board }) {
 		if (node.kind === "text")
 			return (
 				<div className="flex flex-col gap-1.5">
+					<WiredTextBanner node={node} board={board} portId="idea" />
 					{/* the text is written by Gaziyav AI (nodes/run/sources.ts generateTextRunner): its one service, named as the others */}
 					<FixedServiceLine name="Gaziyav AI" />
 					<Words node={node} name={PARAM.prompt} placeholder="What should the text be about?" />
