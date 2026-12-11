@@ -34,6 +34,7 @@ import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
 import { isOwnId } from "@/owngpu/catalog";
 import { OwnStartRing, useOwnStart } from "@/owngpu/components/start-ring";
 import { myCards, useVoiceLang, VoicePicker } from "./voice-picker";
+import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 
 export { VOICES } from "../voices";
@@ -87,7 +88,7 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 	const box = useRef<HTMLDivElement>(null);
 	const newest = results[0]?.id;
 	useEffect(() => {
-		if (newest) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		if (newest) box.current?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
 	}, [newest]);
 	if (!results.length) return null;
 	const failed = (e: unknown) => toast.error((e as Error).message);
