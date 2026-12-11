@@ -1,0 +1,1585 @@
+[QA] Compiling real Tailwind v4 CSS...
+[QA] Compiled CSS: 371.6 KB
+[QA] Bundling harness.tsx...
+[QA] Bundled harness.js cleanly.
+[QA] Static server running at http://127.0.0.1:58864
+[QA] Chrome DevTools ready at ws://127.0.0.1:58865/devtools/browser/49851b38-b419-421c-8bfb-57aff256bf86
+[CASE] project A → B late completion, replace=false FAIL
+[CASE] project A → B late completion, replace=true FAIL
+[CASE] scene A1 → A2 invalidates old lyrics FAIL
+[CASE] scene A1 → A2 → A1 invalidates old lyrics FAIL
+[CASE] project A → B → A rejects a previous editor session FAIL
+[CASE] unmount and remount ignores an old completion FAIL
+[CASE] explicit Cancel suppresses a provider that resolves late PASS
+[CASE] same-project completion inserts real lyrics and Undo restores exactly PASS
+{
+  "baseline": true,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120",
+  "sourceRevision": "bdba1970956063ccc17c376e16deae3699ee6b98",
+  "baseRevision": "bdba1970956063ccc17c376e16deae3699ee6b98",
+  "mode": "real CaptionsTab + generateLyrics + Core/WASM + insertion/Undo + production CSS; only extraction and recognition boundaries are controlled; isolated projects",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "project A → B late completion, replace=false",
+      "status": "FAIL",
+      "error": "Late A completion mutated project B\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/docs/quality/2026-12-review/evidence/lyrics-lifetime-120/before/screenshots/before-project-switch-add.png",
+        "observed": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "project A → B late completion, replace=true",
+      "status": "FAIL",
+      "error": "Late A completion mutated project B\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/docs/quality/2026-12-review/evidence/lyrics-lifetime-120/before/screenshots/before-project-switch-replace.png",
+        "observed": {
+          "activeProject": "B",
+          "activeScene": "B1",
+          "session": 4,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "scene A1 → A2 invalidates old lyrics",
+      "status": "FAIL",
+      "error": "Late completion mutated a different scene/session\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A2",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A2",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "observed": {
+          "activeProject": "A",
+          "activeScene": "A2",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "scene A1 → A2 → A1 invalidates old lyrics",
+      "status": "FAIL",
+      "error": "Late completion mutated a different scene/session\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "observed": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "project A → B → A rejects a previous editor session",
+      "status": "FAIL",
+      "error": "Late completion mutated a reopened project\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 5,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 5,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "observed": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 5,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unmount and remount ignores an old completion",
+      "status": "FAIL",
+      "error": "Unmounted lyrics handler inserted into the live scene\n\ntrue !== false\n",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "observed": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Late A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  },
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit Cancel suppresses a provider that resolves late",
+      "status": "PASS",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": "Mixing the music…",
+          "disabled": true,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": true,
+              "aborts": 1,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same-project completion inserts real lyrics and Undo restores exactly",
+      "status": "PASS",
+      "details": {
+        "before": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "after": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Current A lyrics",
+                    "lyric": true,
+                    "startTime": 262000,
+                    "duration": 152000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "undone": {
+          "activeProject": "A",
+          "activeScene": "A1",
+          "session": 3,
+          "requests": [
+            {
+              "aborted": false,
+              "aborts": 0,
+              "language": "en"
+            }
+          ],
+          "status": null,
+          "disabled": false,
+          "projects": {
+            "A": [
+              {
+                "name": "A1",
+                "texts": [
+                  {
+                    "text": "Original A1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "A2",
+                "texts": [
+                  {
+                    "text": "Original A2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ],
+            "B": [
+              {
+                "name": "B1",
+                "texts": [
+                  {
+                    "text": "Original B1",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              },
+              {
+                "name": "B2",
+                "texts": [
+                  {
+                    "text": "Original B2",
+                    "lyric": true,
+                    "startTime": 240000,
+                    "duration": 120000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "passed": 2,
+  "failed": 6
+}
