@@ -39,6 +39,7 @@ editor.project.setActiveProject({
 			name: "Long project name / Очень длинное название проекта",
 			createdAt: new Date(0),
 			updatedAt: new Date(0),
+			duration: sec(0),
 		},
 		scenes: [scene],
 		currentSceneId: scene.id,
