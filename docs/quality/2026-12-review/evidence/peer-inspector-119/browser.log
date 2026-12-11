@@ -1,0 +1,1304 @@
+[QA] Compiling real Tailwind v4 CSS...
+[QA] Compiled CSS: 368.0 KB
+[QA] Bundling harness.tsx...
+[QA] Bundled harness.js cleanly.
+[QA] Static server running at http://127.0.0.1:56017
+[QA] Chrome DevTools ready at ws://127.0.0.1:56018/devtools/browser/5abcf197-6cc3-4318-ada2-c331f35fc221
+{
+  "baseline": false,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/review-inspector119",
+  "sourceRevision": "2cbffdb6c18d6432d2281d83765d58b298912d84",
+  "baseRevision": null,
+  "mode": "real PropertiesPanel + PreviewToolbar with real core/WASM and production CSS; isolated layout fixture, not full native app",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "Production keyboard handlers: positive seek control, tab navigation, Tab traversal and real Undo/Redo",
+      "status": "PASS",
+      "details": {
+        "positiveControlTicks": 4000,
+        "steps": [
+          {
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 37,
+            "bodyScroll": 0,
+            "bodyMax": 119,
+            "bodyElements": [
+              "5047e268-3377-438e-b808-c864cf38fc0c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 556.609375,
+              "right": 619.1015625,
+              "top": 19,
+              "bottom": 43,
+              "width": 62.4921875,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 547,
+              "width": 238,
+              "height": 497
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "color",
+            "focus": "color",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 37,
+            "bodyScroll": 0,
+            "bodyMax": 124,
+            "bodyElements": [
+              "5047e268-3377-438e-b808-c864cf38fc0c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 516.09375,
+              "right": 554.609375,
+              "top": 19,
+              "bottom": 43,
+              "width": 38.515625,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 547,
+              "width": 238,
+              "height": 497
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 4,
+            "bodyScroll": 0,
+            "bodyMax": 0,
+            "bodyElements": [
+              "5047e268-3377-438e-b808-c864cf38fc0c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 389,
+              "right": 434.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 547,
+              "width": 238,
+              "height": 497
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 4,
+            "bodyScroll": 0,
+            "bodyMax": 0,
+            "bodyElements": [
+              "5047e268-3377-438e-b808-c864cf38fc0c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 389,
+              "right": 434.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 547,
+              "width": 238,
+              "height": 497
+            },
+            "pageX": 0,
+            "pageY": 0
+          }
+        ],
+        "bodyFocus": {
+          "tabs": [
+            "main",
+            "audio",
+            "speed",
+            "color",
+            "effects"
+          ],
+          "selected": "main",
+          "focus": "BUTTON",
+          "focusedInBody": true,
+          "tabStops": 1,
+          "associated": true,
+          "visible": true,
+          "scrollLeft": 4,
+          "bodyScroll": 0,
+          "bodyMax": 0,
+          "bodyElements": [
+            "5047e268-3377-438e-b808-c864cf38fc0c"
+          ],
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50,
+            "width": 238,
+            "height": 37
+          },
+          "tab": {
+            "left": 389,
+            "right": 434.828125,
+            "top": 19,
+            "bottom": 43,
+            "width": 45.828125,
+            "height": 24
+          },
+          "body": {
+            "left": 385,
+            "right": 623,
+            "top": 50,
+            "bottom": 547,
+            "width": 238,
+            "height": 497
+          },
+          "pageX": 0,
+          "pageY": 0
+        },
+        "returned": {
+          "tabs": [
+            "main",
+            "audio",
+            "speed",
+            "color",
+            "effects"
+          ],
+          "selected": "main",
+          "focus": "main",
+          "focusedInBody": false,
+          "tabStops": 1,
+          "associated": true,
+          "visible": true,
+          "scrollLeft": 4,
+          "bodyScroll": 0,
+          "bodyMax": 0,
+          "bodyElements": [
+            "5047e268-3377-438e-b808-c864cf38fc0c"
+          ],
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50,
+            "width": 238,
+            "height": 37
+          },
+          "tab": {
+            "left": 389,
+            "right": 434.828125,
+            "top": 19,
+            "bottom": 43,
+            "width": 45.828125,
+            "height": 24
+          },
+          "body": {
+            "left": 385,
+            "right": 623,
+            "top": 50,
+            "bottom": 547,
+            "width": 238,
+            "height": 497
+          },
+          "pageX": 0,
+          "pageY": 0
+        },
+        "history": {
+          "before": {
+            "depth": 0,
+            "canUndo": false,
+            "canRedo": false
+          },
+          "edited": {
+            "depth": 1,
+            "canUndo": true,
+            "canRedo": false
+          },
+          "undone": {
+            "depth": 0,
+            "canUndo": false,
+            "canRedo": true
+          },
+          "redone": {
+            "depth": 1,
+            "canUndo": true,
+            "canRedo": false
+          }
+        },
+        "screenshot": "/tmp/gaziyav-peer-inspector119/screenshots/peer-119-keyboard-undo.png"
+      }
+    },
+    {
+      "name": "Real selection replacement: common Effects retains focused DOM; absent Audio falls back across image/text/adjustment",
+      "status": "PASS",
+      "details": {
+        "common": [
+          {
+            "kind": "image",
+            "sameNode": true,
+            "tabs": [
+              "main",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 7,
+            "bodyElements": [
+              "ca7195fc-d5ad-4add-9ea6-fa737c2a33a3"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 475.6796875,
+              "right": 538.171875,
+              "top": 19,
+              "bottom": 43,
+              "width": 62.4921875,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "kind": "text",
+            "sameNode": true,
+            "tabs": [
+              "main",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 225,
+            "bodyElements": [
+              "4e2fc5ce-41b5-4c48-b256-5a5a2584279d"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 477.6015625,
+              "right": 540.09375,
+              "top": 19,
+              "bottom": 43,
+              "width": 62.4921875,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "kind": "video",
+            "sameNode": true,
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 57,
+            "bodyScroll": 0,
+            "bodyMax": 219,
+            "bodyElements": [
+              "db21b99b-0cf8-4188-b163-6159f18ef8ca"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 536.609375,
+              "right": 599.1015625,
+              "top": 19,
+              "bottom": 43,
+              "width": 62.4921875,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          }
+        ],
+        "fallbacks": [
+          {
+            "kind": "image",
+            "tabs": [
+              "main",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 35,
+            "bodyElements": [
+              "ca7195fc-d5ad-4add-9ea6-fa737c2a33a3"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 433.1640625,
+              "top": 19,
+              "bottom": 43,
+              "width": 40.1640625,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "kind": "text",
+            "tabs": [
+              "main",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 366,
+            "bodyElements": [
+              "4e2fc5ce-41b5-4c48-b256-5a5a2584279d"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 435.0859375,
+              "top": 19,
+              "bottom": 43,
+              "width": 42.0859375,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "kind": "adjustment",
+            "tabs": [
+              "color",
+              "effects"
+            ],
+            "selected": "color",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 188,
+            "bodyElements": [
+              "fd24f8da-ecdf-4724-9f86-2125c9637a12"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 431.515625,
+              "top": 19,
+              "bottom": 43,
+              "width": 38.515625,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "kind": "video",
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "audio",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 137,
+            "bodyElements": [
+              "db21b99b-0cf8-4188-b163-6159f18ef8ca"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 440.828125,
+              "right": 485.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 447,
+              "width": 218,
+              "height": 397
+            },
+            "pageX": 0,
+            "pageY": 0
+          }
+        ],
+        "screenshot": "/tmp/gaziyav-peer-inspector119/screenshots/peer-119-selection.png"
+      }
+    },
+    {
+      "name": "Deep section reveal stays below external rail and follows the requested clip through deferred selection",
+      "status": "PASS",
+      "details": {
+        "revelations": [
+          {
+            "kind": "video",
+            "section": "canvas",
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 4,
+            "bodyScroll": 261,
+            "bodyMax": 261,
+            "bodyElements": [
+              "63c64366-d01b-49ca-84bf-00d36b039294"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 389,
+              "right": 434.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0,
+            "target": "63c64366-d01b-49ca-84bf-00d36b039294",
+            "found": true,
+            "revealed": true,
+            "top": 185,
+            "bottom": 347
+          },
+          {
+            "kind": "text",
+            "section": "transform@basic",
+            "tabs": [
+              "main",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 446,
+            "bodyMax": 698,
+            "bodyElements": [
+              "cebf9c9b-f001-440f-bc10-85cf4be84ced"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 435.0859375,
+              "top": 19,
+              "bottom": 43,
+              "width": 42.0859375,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0,
+            "target": "cebf9c9b-f001-440f-bc10-85cf4be84ced",
+            "found": true,
+            "revealed": true,
+            "top": 239,
+            "bottom": 527
+          },
+          {
+            "kind": "adjustment",
+            "section": "layer.color",
+            "tabs": [
+              "color",
+              "effects"
+            ],
+            "selected": "color",
+            "focus": "outside",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 0,
+            "bodyMax": 288,
+            "bodyElements": [
+              "31f2c5d6-6f4f-45e4-b088-6439ac9dbe86"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 431.515625,
+              "top": 19,
+              "bottom": 43,
+              "width": 38.515625,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0,
+            "target": "31f2c5d6-6f4f-45e4-b088-6439ac9dbe86",
+            "found": true,
+            "revealed": true,
+            "top": 50,
+            "bottom": 599
+          }
+        ],
+        "screenshot": "/tmp/gaziyav-peer-inspector119/screenshots/peer-119-reveal-adjustment.png"
+      }
+    },
+    {
+      "name": "Rapid width/language changes preserve focused rail and scrolled real body without page movement",
+      "status": "PASS",
+      "details": {
+        "initial": {
+          "tabs": [
+            "main",
+            "audio",
+            "speed",
+            "color",
+            "effects"
+          ],
+          "selected": "main",
+          "focus": "main",
+          "focusedInBody": false,
+          "tabStops": 1,
+          "associated": true,
+          "visible": true,
+          "scrollLeft": 0,
+          "bodyScroll": 107,
+          "bodyMax": 107,
+          "bodyElements": [
+            "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+          ],
+          "rail": {
+            "left": 385,
+            "right": 823,
+            "top": 13,
+            "bottom": 50,
+            "width": 438,
+            "height": 37
+          },
+          "tab": {
+            "left": 393,
+            "right": 442.828125,
+            "top": 19,
+            "bottom": 43,
+            "width": 49.828125,
+            "height": 24
+          },
+          "body": {
+            "left": 385,
+            "right": 823,
+            "top": 50,
+            "bottom": 347,
+            "width": 438,
+            "height": 297
+          },
+          "pageX": 0,
+          "pageY": 0
+        },
+        "sizes": [
+          {
+            "width": 220,
+            "identity": {
+              "body": true,
+              "tab": true
+            },
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 189,
+            "bodyMax": 261,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 603,
+              "top": 13,
+              "bottom": 50,
+              "width": 218,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 438.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 603,
+              "top": 50,
+              "bottom": 347,
+              "width": 218,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "width": 360,
+            "identity": {
+              "body": true,
+              "tab": true
+            },
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 107,
+            "bodyMax": 107,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 743,
+              "top": 13,
+              "bottom": 50,
+              "width": 358,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 442.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 49.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 743,
+              "top": 50,
+              "bottom": 347,
+              "width": 358,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "width": 200,
+            "identity": {
+              "body": true,
+              "tab": true
+            },
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 189,
+            "bodyMax": 261,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 583,
+              "top": 13,
+              "bottom": 50,
+              "width": 198,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 438.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 583,
+              "top": 50,
+              "bottom": 347,
+              "width": 198,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "width": 310,
+            "identity": {
+              "body": true,
+              "tab": true
+            },
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 141,
+            "bodyMax": 175,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 693,
+              "top": 13,
+              "bottom": 50,
+              "width": 308,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 442.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 49.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 693,
+              "top": 50,
+              "bottom": 347,
+              "width": 308,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "width": 240,
+            "identity": {
+              "body": true,
+              "tab": true
+            },
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "main",
+            "focus": "main",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 0,
+            "bodyScroll": 189,
+            "bodyMax": 261,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 393,
+              "right": 438.828125,
+              "top": 19,
+              "bottom": 43,
+              "width": 45.828125,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          }
+        ],
+        "languages": [
+          {
+            "lang": "en",
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 6,
+            "bodyScroll": 0,
+            "bodyMax": 304,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 565.3828125,
+              "right": 615.0078125,
+              "top": 19,
+              "bottom": 43,
+              "width": 49.625,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          },
+          {
+            "lang": "ru",
+            "tabs": [
+              "main",
+              "audio",
+              "speed",
+              "color",
+              "effects"
+            ],
+            "selected": "effects",
+            "focus": "effects",
+            "focusedInBody": false,
+            "tabStops": 1,
+            "associated": true,
+            "visible": true,
+            "scrollLeft": 37,
+            "bodyScroll": 0,
+            "bodyMax": 319,
+            "bodyElements": [
+              "a4a96f5a-b70f-4196-87da-d77c4b14346c"
+            ],
+            "rail": {
+              "left": 385,
+              "right": 623,
+              "top": 13,
+              "bottom": 50,
+              "width": 238,
+              "height": 37
+            },
+            "tab": {
+              "left": 556.609375,
+              "right": 619.1015625,
+              "top": 19,
+              "bottom": 43,
+              "width": 62.4921875,
+              "height": 24
+            },
+            "body": {
+              "left": 385,
+              "right": 623,
+              "top": 50,
+              "bottom": 347,
+              "width": 238,
+              "height": 297
+            },
+            "pageX": 0,
+            "pageY": 0
+          }
+        ],
+        "screenshot": "/tmp/gaziyav-peer-inspector119/screenshots/peer-119-resize.png"
+      }
+    },
+    {
+      "name": "Clear/reselect while external control owns focus keeps one coherent visible panel and no edit history",
+      "status": "PASS",
+      "details": {
+        "geometry": {
+          "tabs": [
+            "main",
+            "color",
+            "effects"
+          ],
+          "selected": "color",
+          "focus": "outside",
+          "focusedInBody": false,
+          "tabStops": 1,
+          "associated": true,
+          "visible": true,
+          "scrollLeft": 0,
+          "bodyScroll": 0,
+          "bodyMax": 348,
+          "bodyElements": [
+            "b4445ea0-4c60-4e2f-a56d-cc70f2478bf4"
+          ],
+          "rail": {
+            "left": 391,
+            "right": 669,
+            "top": 16,
+            "bottom": 62,
+            "width": 278,
+            "height": 46
+          },
+          "tab": {
+            "left": 449.9609375,
+            "right": 493.5078125,
+            "top": 23.5,
+            "bottom": 53.5,
+            "width": 43.546875,
+            "height": 30
+          },
+          "body": {
+            "left": 391,
+            "right": 669,
+            "top": 62,
+            "bottom": 444,
+            "width": 278,
+            "height": 382
+          },
+          "pageX": 0,
+          "pageY": 0
+        },
+        "screenshot": "/tmp/gaziyav-peer-inspector119/screenshots/peer-119-light-125.png"
+      }
+    }
+  ],
+  "passed": 5,
+  "failed": 0
+}

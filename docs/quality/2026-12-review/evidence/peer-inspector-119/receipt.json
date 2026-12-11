@@ -1,0 +1,18 @@
+{
+  "reviewed_source_commit": "38737521510c0eeecfe0a1992aa057fd3977e5fd",
+  "reviewed_head": "2cbffdb6c18d6432d2281d83765d58b298912d84",
+  "verdict": "PASS",
+  "cases": 5,
+  "page_errors": 0,
+  "console_errors": 0,
+  "source_changes_by_reviewer": false,
+  "sha256": {
+    "apps/web/src/components/editor/panels/properties/index.tsx": "22ea38e400fc78df20f5f866b43728254d2bec1a1b46954340cca20b7ecfd314",
+    "apps/web/src/components/editor/panels/properties/components/inspector-tabs.tsx": "2aea4eabe9036c82281e8edfdcd7f59cf17768f2bb25662ff19a74c2edec13b4",
+    "apps/web/scripts/regressions/player-inspector/run.mjs": "2d031060d380fe4c8780dc3763e62a2f4f8c70c0067a07423e481826c7db20fe",
+    "apps/web/scripts/regressions/player-inspector/peer-harness-119.tsx": "50e9be2b63107fd1cd261bb1567c7cf42c7f1f6a85cd74580b05cef884408133",
+    "apps/web/scripts/regressions/player-inspector/peer-cases-119.mjs": "c0151ef04fd4ee9d71f08efddb2027db684b2492fa55ac70e5550ee76487f8f3"
+  },
+  "runtime_seconds": 11.01,
+  "scope": "real PropertiesPanel, core/WASM, production global actions and CSS in an isolated browser fixture; no media decode/full native app"
+}

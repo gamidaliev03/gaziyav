@@ -24,6 +24,10 @@ if (baseline && !baselineRevision)
 		"Set GAZIYAV_TEST_BASE_REVISION for the explicit before-fix control",
 	);
 const HARNESS_DIR = import.meta.dir;
+// Optional independent peer suite; the author regression remains the default.
+const HARNESS_NAME = process.env.GAZIYAV_TEST_HARNESS || "harness.tsx";
+const HARNESS_ENTRY = join(HARNESS_DIR, HARNESS_NAME);
+const CASES_ENTRY = join(HARNESS_DIR, process.env.GAZIYAV_TEST_CASES || "cases.mjs");
 const WEB = join(REPO, "apps/web");
 const OUT =
 	process.env.GAZIYAV_TEST_OUTPUT ||
@@ -55,7 +59,7 @@ const twPostcss = req("@tailwindcss/postcss");
 const globalsCss = readFileSync(join(WEB, "src/app/globals.css"), "utf8");
 const themesCss = readFileSync(join(WEB, "src/themes/themes.css"), "utf8");
 const skinCss = readFileSync(join(WEB, "src/app/skin.css"), "utf8");
-const combinedInput = `${globalsCss}\n@source "${join(HARNESS_DIR, "harness.tsx")}";\n${skinCss}\n${themesCss}\n`;
+const combinedInput = `${globalsCss}\n@source "${join(HARNESS_DIR, "harness.tsx")}";\n@source "${HARNESS_ENTRY}";\n${skinCss}\n${themesCss}\n`;
 const cssResult = await postcss([twPostcss({ base: WEB })]).process(
 	combinedInput,
 	{
@@ -82,7 +86,7 @@ export * from ${JSON.stringify(join(wasmJsDir, "opencut_wasm_bg.js"))};
 );
 
 const build = await Bun.build({
-	entrypoints: [join(HARNESS_DIR, "harness.tsx")],
+	entrypoints: [HARNESS_ENTRY],
 	outdir: DIST,
 	target: "browser",
 	format: "esm",
@@ -180,7 +184,7 @@ writeFileSync(
 <script type="module">
   const bytes = await (await fetch("/opencut_wasm_bg.wasm")).arrayBuffer();
   window.__OPENCUT_WASM_MOD__ = await WebAssembly.compile(bytes);
-  await import("/harness.js");
+  await import("/${HARNESS_NAME.slice(0, HARNESS_NAME.lastIndexOf(".")) + ".js"}");
 </script>
 </body>
 </html>`,
@@ -396,7 +400,7 @@ const results = {
 try {
 	await cdp("Page.enable");
 	await cdp("Runtime.enable");
-	const { runCases } = await import(join(HARNESS_DIR, "cases.mjs"));
+	const { runCases } = await import(CASES_ENTRY);
 	results.cases = await runCases({ evalJs, cdp, openView, shot, baseline });
 	results.passed = results.cases.filter((x) => x.status === "PASS").length;
 	results.failed = results.cases.filter((x) => x.status === "FAIL").length;
