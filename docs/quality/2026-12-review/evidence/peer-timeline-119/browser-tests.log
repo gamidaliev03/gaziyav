@@ -1,0 +1,14 @@
+bun test v1.2.18 (0d4089ea)
+
+src/timeline/__tests__/toolbar-responsive-119.test.ts:
+(pass) 119 timeline toolbar access > keeps all editing and zoom controls within narrow panels, including recording and keyframe controls [1825.98ms]
+(pass) 119 timeline toolbar access > supports real pointer zoom and Tab navigation without hidden horizontal scrolling [1362.87ms]
+(pass) 119 timeline toolbar access > retains keyboard zoom and focus through width changes and keeps More usable in a short window [1265.82ms]
+
+src/timeline/__tests__/toolbar-parent-layout-peer-119.test.ts:
+(pass) peer: actual Timeline keeps body/ruler/rows and scrolling aligned as toolbar wraps [2501.23ms]
+
+ 4 pass
+ 0 fail
+ 177 expect() calls
+Ran 4 tests across 2 files. [7.01s]

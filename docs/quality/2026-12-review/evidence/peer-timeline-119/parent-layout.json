@@ -1,0 +1,1367 @@
+{
+  "rows": [
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 1456,
+        "width": 1440,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 89,
+        "left": 17,
+        "right": 1455,
+        "width": 1438,
+        "height": 32
+      },
+      "body": {
+        "top": 89,
+        "bottom": 355,
+        "left": 17,
+        "right": 1455,
+        "width": 1438,
+        "height": 266
+      },
+      "ruler": {
+        "top": 89,
+        "bottom": 111,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 89,
+        "bottom": 135,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 135,
+        "bottom": 355,
+        "left": 193,
+        "right": 1455,
+        "width": 1262,
+        "height": 220
+      },
+      "playhead": {
+        "top": 89,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 259
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 77,
+          "bottom": 142,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 77,
+            "bottom": 142,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 148,
+          "bottom": 213,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 148,
+            "bottom": 213,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 219,
+          "bottom": 284,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 219,
+            "bottom": 284,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 290,
+          "bottom": 355,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 290,
+            "bottom": 355,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 361,
+          "bottom": 426,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 361,
+            "bottom": 426,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    },
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 736,
+        "width": 720,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 89,
+        "left": 17,
+        "right": 735,
+        "width": 718,
+        "height": 32
+      },
+      "body": {
+        "top": 89,
+        "bottom": 355,
+        "left": 17,
+        "right": 735,
+        "width": 718,
+        "height": 266
+      },
+      "ruler": {
+        "top": 89,
+        "bottom": 111,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 89,
+        "bottom": 135,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 135,
+        "bottom": 355,
+        "left": 193,
+        "right": 735,
+        "width": 542,
+        "height": 220
+      },
+      "playhead": {
+        "top": 89,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 259
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 77,
+          "bottom": 142,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 77,
+            "bottom": 142,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 148,
+          "bottom": 213,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 148,
+            "bottom": 213,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 219,
+          "bottom": 284,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 219,
+            "bottom": 284,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 290,
+          "bottom": 355,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 290,
+            "bottom": 355,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 361,
+          "bottom": 426,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 361,
+            "bottom": 426,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    },
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 656,
+        "width": 640,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 121,
+        "left": 17,
+        "right": 655,
+        "width": 638,
+        "height": 64
+      },
+      "body": {
+        "top": 121,
+        "bottom": 355,
+        "left": 17,
+        "right": 655,
+        "width": 638,
+        "height": 234
+      },
+      "ruler": {
+        "top": 121,
+        "bottom": 143,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 121,
+        "bottom": 167,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 167,
+        "bottom": 355,
+        "left": 193,
+        "right": 655,
+        "width": 462,
+        "height": 188
+      },
+      "playhead": {
+        "top": 121,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 227
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 109,
+          "bottom": 174,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 109,
+            "bottom": 174,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 180,
+          "bottom": 245,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 180,
+            "bottom": 245,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 251,
+          "bottom": 316,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 251,
+            "bottom": 316,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 322,
+          "bottom": 387,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 322,
+            "bottom": 387,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 393,
+          "bottom": 458,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 393,
+            "bottom": 458,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    },
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 496,
+        "width": 480,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 121,
+        "left": 17,
+        "right": 495,
+        "width": 478,
+        "height": 64
+      },
+      "body": {
+        "top": 121,
+        "bottom": 355,
+        "left": 17,
+        "right": 495,
+        "width": 478,
+        "height": 234
+      },
+      "ruler": {
+        "top": 121,
+        "bottom": 143,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 121,
+        "bottom": 167,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 167,
+        "bottom": 355,
+        "left": 193,
+        "right": 495,
+        "width": 302,
+        "height": 188
+      },
+      "playhead": {
+        "top": 121,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 227
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 109,
+          "bottom": 174,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 109,
+            "bottom": 174,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 180,
+          "bottom": 245,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 180,
+            "bottom": 245,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 251,
+          "bottom": 316,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 251,
+            "bottom": 316,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 322,
+          "bottom": 387,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 322,
+            "bottom": 387,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 393,
+          "bottom": 458,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 393,
+            "bottom": 458,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    },
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 376,
+        "width": 360,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 121,
+        "left": 17,
+        "right": 375,
+        "width": 358,
+        "height": 64
+      },
+      "body": {
+        "top": 121,
+        "bottom": 355,
+        "left": 17,
+        "right": 375,
+        "width": 358,
+        "height": 234
+      },
+      "ruler": {
+        "top": 121,
+        "bottom": 143,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 121,
+        "bottom": 167,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 167,
+        "bottom": 355,
+        "left": 193,
+        "right": 375,
+        "width": 182,
+        "height": 188
+      },
+      "playhead": {
+        "top": 121,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 227
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 109,
+          "bottom": 174,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 109,
+            "bottom": 174,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 180,
+          "bottom": 245,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 180,
+            "bottom": 245,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 251,
+          "bottom": 316,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 251,
+            "bottom": 316,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 322,
+          "bottom": 387,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 322,
+            "bottom": 387,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 393,
+          "bottom": 458,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 393,
+            "bottom": 458,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    },
+    {
+      "panel": {
+        "top": 56,
+        "bottom": 356,
+        "left": 16,
+        "right": 736,
+        "width": 720,
+        "height": 300
+      },
+      "toolbar": {
+        "top": 57,
+        "bottom": 89,
+        "left": 17,
+        "right": 735,
+        "width": 718,
+        "height": 32
+      },
+      "body": {
+        "top": 89,
+        "bottom": 355,
+        "left": 17,
+        "right": 735,
+        "width": 718,
+        "height": 266
+      },
+      "ruler": {
+        "top": 89,
+        "bottom": 111,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 22
+      },
+      "header": {
+        "top": 89,
+        "bottom": 135,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 46
+      },
+      "scroll": {
+        "top": 135,
+        "bottom": 355,
+        "left": 193,
+        "right": 735,
+        "width": 542,
+        "height": 220
+      },
+      "playhead": {
+        "top": 89,
+        "bottom": 348,
+        "left": 67,
+        "right": 69,
+        "width": 2,
+        "height": 259
+      },
+      "rows": [
+        {
+          "id": "overlay-0",
+          "top": 77,
+          "bottom": 142,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 77,
+            "bottom": 142,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-1",
+          "top": 148,
+          "bottom": 213,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 148,
+            "bottom": 213,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-2",
+          "top": 219,
+          "bottom": 284,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 219,
+            "bottom": 284,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "overlay-3",
+          "top": 290,
+          "bottom": 355,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 290,
+            "bottom": 355,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        },
+        {
+          "id": "main",
+          "top": 361,
+          "bottom": 426,
+          "left": 68,
+          "right": 3168,
+          "width": 3100,
+          "height": 65,
+          "label": {
+            "top": 361,
+            "bottom": 426,
+            "left": 17,
+            "right": 192,
+            "width": 175,
+            "height": 65
+          }
+        }
+      ],
+      "scrollLeft": 125,
+      "scrollTop": 60,
+      "rulerScrollLeft": 125,
+      "zoom": 1,
+      "errors": [],
+      "seeks": []
+    }
+  ],
+  "compact": {
+    "panel": {
+      "top": 56,
+      "bottom": 356,
+      "left": 16,
+      "right": 496,
+      "width": 480,
+      "height": 300
+    },
+    "toolbar": {
+      "top": 57,
+      "bottom": 121,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 64
+    },
+    "body": {
+      "top": 121,
+      "bottom": 355,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 234
+    },
+    "ruler": {
+      "top": 121,
+      "bottom": 143,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 22
+    },
+    "header": {
+      "top": 121,
+      "bottom": 167,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 46
+    },
+    "scroll": {
+      "top": 167,
+      "bottom": 355,
+      "left": 193,
+      "right": 495,
+      "width": 302,
+      "height": 188
+    },
+    "playhead": {
+      "top": 121,
+      "bottom": 348,
+      "left": 67,
+      "right": 69,
+      "width": 2,
+      "height": 227
+    },
+    "rows": [
+      {
+        "id": "overlay-0",
+        "top": 109,
+        "bottom": 174,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 109,
+          "bottom": 174,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-1",
+        "top": 180,
+        "bottom": 245,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 180,
+          "bottom": 245,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-2",
+        "top": 251,
+        "bottom": 316,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 251,
+          "bottom": 316,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-3",
+        "top": 322,
+        "bottom": 387,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 322,
+          "bottom": 387,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "main",
+        "top": 393,
+        "bottom": 458,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 393,
+          "bottom": 458,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      }
+    ],
+    "scrollLeft": 125,
+    "scrollTop": 60,
+    "rulerScrollLeft": 125,
+    "zoom": 1,
+    "errors": [],
+    "seeks": []
+  },
+  "afterSeek": {
+    "panel": {
+      "top": 56,
+      "bottom": 356,
+      "left": 16,
+      "right": 496,
+      "width": 480,
+      "height": 300
+    },
+    "toolbar": {
+      "top": 57,
+      "bottom": 121,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 64
+    },
+    "body": {
+      "top": 121,
+      "bottom": 355,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 234
+    },
+    "ruler": {
+      "top": 121,
+      "bottom": 143,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 22
+    },
+    "header": {
+      "top": 121,
+      "bottom": 167,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 46
+    },
+    "scroll": {
+      "top": 167,
+      "bottom": 355,
+      "left": 193,
+      "right": 495,
+      "width": 302,
+      "height": 188
+    },
+    "playhead": {
+      "top": 121,
+      "bottom": 348,
+      "left": 67,
+      "right": 69,
+      "width": 2,
+      "height": 227
+    },
+    "rows": [
+      {
+        "id": "overlay-0",
+        "top": 169,
+        "bottom": 234,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 169,
+          "bottom": 234,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-1",
+        "top": 240,
+        "bottom": 305,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 240,
+          "bottom": 305,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-2",
+        "top": 311,
+        "bottom": 376,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 311,
+          "bottom": 376,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-3",
+        "top": 382,
+        "bottom": 447,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 382,
+          "bottom": 447,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "main",
+        "top": 453,
+        "bottom": 518,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 453,
+          "bottom": 518,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      }
+    ],
+    "scrollLeft": 125,
+    "scrollTop": 0,
+    "rulerScrollLeft": 125,
+    "zoom": 1,
+    "errors": [],
+    "seeks": [
+      420000
+    ]
+  },
+  "short": {
+    "panel": {
+      "top": 56,
+      "bottom": 236,
+      "left": 16,
+      "right": 496,
+      "width": 480,
+      "height": 180
+    },
+    "toolbar": {
+      "top": 57,
+      "bottom": 121,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 64
+    },
+    "body": {
+      "top": 121,
+      "bottom": 235,
+      "left": 17,
+      "right": 495,
+      "width": 478,
+      "height": 114
+    },
+    "ruler": {
+      "top": 121,
+      "bottom": 143,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 22
+    },
+    "header": {
+      "top": 121,
+      "bottom": 167,
+      "left": 68,
+      "right": 3168,
+      "width": 3100,
+      "height": 46
+    },
+    "scroll": {
+      "top": 167,
+      "bottom": 235,
+      "left": 193,
+      "right": 495,
+      "width": 302,
+      "height": 68
+    },
+    "playhead": {
+      "top": 121,
+      "bottom": 228,
+      "left": 67,
+      "right": 69,
+      "width": 2,
+      "height": 107
+    },
+    "rows": [
+      {
+        "id": "overlay-0",
+        "top": 169,
+        "bottom": 234,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 169,
+          "bottom": 234,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-1",
+        "top": 240,
+        "bottom": 305,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 240,
+          "bottom": 305,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-2",
+        "top": 311,
+        "bottom": 376,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 311,
+          "bottom": 376,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "overlay-3",
+        "top": 382,
+        "bottom": 447,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 382,
+          "bottom": 447,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      },
+      {
+        "id": "main",
+        "top": 453,
+        "bottom": 518,
+        "left": 68,
+        "right": 3168,
+        "width": 3100,
+        "height": 65,
+        "label": {
+          "top": 453,
+          "bottom": 518,
+          "left": 17,
+          "right": 192,
+          "width": 175,
+          "height": 65
+        }
+      }
+    ],
+    "scrollLeft": 125,
+    "scrollTop": 0,
+    "rulerScrollLeft": 125,
+    "zoom": 1,
+    "errors": [],
+    "seeks": [
+      420000
+    ]
+  }
+}
