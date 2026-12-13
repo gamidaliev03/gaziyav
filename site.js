@@ -25,6 +25,24 @@
 		}
 	});
 
+	// A local flag is enough. The public landing page never opens a project database.
+	const library = document.querySelector("[data-library]");
+	const lead = document.querySelector("[data-welcome]");
+	const start = library.closest("a");
+	const original = { title: library.textContent, description: lead.textContent };
+	function updateWelcome() {
+		let hasProjects = false;
+		try { hasProjects = localStorage.getItem("gzdemo.hasProjects") === "1"; } catch {}
+		library.textContent = hasProjects ? library.dataset.library : original.title;
+		lead.textContent = hasProjects ? lead.dataset.welcome : original.description;
+		start.hash = hasProjects ? "projects" : "";
+	}
+	updateWelcome();
+	window.addEventListener("pageshow", updateWelcome);
+	window.addEventListener("storage", e => {
+		if (e.key === "gzdemo.hasProjects" || e.key === null) updateWelcome();
+	});
+
 	const note = document.querySelector("[data-browser-note]");
 	if (!navigator.storage?.getDirectory || !window.indexedDB || !window.WebAssembly) {
 		note.textContent = page === "ru"

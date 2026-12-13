@@ -2,14 +2,14 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-hg6oqmAz0vxyFeFeI3X+aFwY26iYWRlx6lEwcSmUi0g='; style-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-JXrRhU/7AIZwQrokeDaTAJaiV20TLVR+6ZKf69srSco='; style-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121517">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23121517'/%3E%3Cpath fill='%23a9e8d2' d='M5 5h6v9h2V5h6v14H5z'/%3E%3C/svg%3E">
 <title>Gaziyav · SRT / VTT</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--ink:#f2f4f4;--muted:#abb5b9;--line:#343a3f;--a:#a9e8d2;--warn:#f5c27c}
+:root{color-scheme:dark;--ink:#f2f4f4;--muted:#abb5b9;--line:#343a3f;--a:#ff875e;--warn:#f5c27c}
 body{margin:0;background:#121517;color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 main,header{width:min(1060px,92%);margin:auto}
 header,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -25,9 +25,9 @@ button,input,select,.pick,summary{font:inherit;min-height:44px;max-width:100%;cu
 button,input,select,.pick{border:1px solid #464e53;color:inherit;background:#24292d;padding:9px 14px;font-weight:500}
 select,input{font-size:16px;background:#15191c;width:100%}
 input{cursor:text;margin-top:6px}
-.pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#0f3025;text-align:center;font-weight:600}
+.pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#231509;text-align:center;font-weight:600}
 .pick input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
-:focus-visible,.pick:focus-within{outline:3px solid #adcfff;outline-offset:3px}
+:focus-visible,.pick:focus-within{outline:3px solid #ff996f;outline-offset:3px}
 @media(hover:hover){button:hover,.pick:hover{filter:brightness(1.13)}summary:hover{color:var(--ink)}}
 @media(prefers-reduced-motion:no-preference){button,.pick{transition:filter .15s,transform .14s}button:active,.pick:active{transform:scale(.98)}}
 .grid{display:grid;grid-template-columns:minmax(248px,.7fr) minmax(0,1.4fr);gap:clamp(20px,4vw,52px)}
@@ -35,7 +35,7 @@ aside,section{min-width:0}
 aside{display:flex;flex-direction:column;gap:16px}
 #drop{border:1px dashed #526066;border-radius:14px;padding:20px;background:#191e21;text-align:center}
 #drop small{display:block;margin-top:10px}
-#drop.over{border-color:var(--a);background:#1c3531}
+#drop.over{border-color:var(--a);background:#39261f}
 #sample,#reset,#lang{background:none;border:none;padding:5px 9px;text-decoration:underline;text-underline-offset:4px}
 #sample{margin-top:2px;color:var(--a)}
 summary{padding-block:10px}
@@ -45,7 +45,7 @@ section{border-top:1px solid var(--line);padding-top:16px}
 #info{margin:6px 0 16px}
 #name{font-variant-numeric:tabular-nums}
 nav{gap:8px;margin:12px 0}
-#copy{color:var(--a);border-color:#457766}
+#copy{color:var(--a);border-color:#a64f34}
 ol{list-style:none;padding:0;border-bottom:1px solid var(--line)}
 li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px;padding:13px 0;border-top:1px solid var(--line);align-items:start;overflow-wrap:anywhere}
 li .where{display:flex;flex-direction:column;gap:3px}
@@ -83,8 +83,8 @@ li .where{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content
 <div id="empty">
 <svg viewBox="0 0 560 120" fill="none" aria-hidden="true">
 <path d="M0 10h560m-560 97h560" stroke="#394349"/><path d="M0 17h560" stroke="#718088" stroke-dasharray="1 13" stroke-width="6"/>
-<rect y="37" width="181" height="24" rx="5" fill="#477164"/><rect x="162" y="67" width="206" height="24" rx="5" fill="#55736a"/><rect x="380" y="37" width="180" height="24" rx="5" fill="#477164"/>
-<path d="M162 28v70h19V28z" fill="#f8c680" opacity=".78"/><path d="M162 17v90" stroke="#f8c680" stroke-width="2"/><path stroke="#cae8df" stroke-width="3" opacity=".8" d="M12 49h75m6 0h41m100 30h58m8 0h48m45-30h69m7 0h60"/>
+<rect y="37" width="181" height="24" rx="5" fill="#995036"/><rect x="162" y="67" width="206" height="24" rx="5" fill="#55736a"/><rect x="380" y="37" width="180" height="24" rx="5" fill="#995036"/>
+<path d="M162 28v70h19V28z" fill="#f8c680" opacity=".78"/><path d="M162 17v90" stroke="#f8c680" stroke-width="2"/><path stroke="#ffddca" stroke-width="3" opacity=".8" d="M12 49h75m6 0h41m100 30h58m8 0h48m45-30h69m7 0h60"/>
 </svg>
 <p data-k="empty"></p>
 </div>
@@ -127,6 +127,8 @@ li .where{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content
 	longHint: ["Разделите реплику или сократите текст.", "Split the cue or shorten the text."],
 	fastHint: ["Сократите текст или продлите показ.", "Trim the text or allow more reading time."],
 	invalidHint: ["Проверьте UTF-8 и порядок реплик.", "Check UTF-8 encoding and cue order."],
+	byOrder: ["по порядку", "in file order"],
+	block: ["блок", "block"],
 	shortened: ["Реплика №{cue} заканчивается раньше.", "Cue #{cue} now ends earlier."],
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
@@ -153,12 +155,37 @@ function translate() {
 	text("lang", en ? "RU" : "EN");
 	render();
 }
-function locationOf(issue) {
+// The corrected SRT keeps the original block headers. Delivery issues use file order.
+function srtNumbers(output) {
+	const numbers = [];
+	const seen = new Set();
+	const repeated = new Set();
+	let first = true;
+	for (const line of output.split(/\r\n?|\n/)) {
+		const value = line.trim();
+		if (first && value) {
+			const number = /^\d+$/.test(value) ? value : null;
+			numbers.push(number);
+			if (number && seen.has(number)) repeated.add(number);
+			if (number) seen.add(number);
+		}
+		first = !value;
+	}
+	return { numbers, repeated };
+}
+function cueNumber(row, position) {
+	if (row.format !== "srt") return position;
+	if (row.output && !row.srtNumbers) row.srtNumbers = srtNumbers(row.output);
+	const number = row.srtNumbers?.numbers[position - 1];
+	if (!number) return position + " " + t("byOrder");
+	return row.srtNumbers.repeated.has(number) ? `${number} (${t("block")} ${position})` : number;
+}
+function locationOf(issue, row) {
 	if (!issue.cue) return "—";
-	if (issue.kind === "invalid") return "#" + issue.cue;
+	if (issue.kind === "invalid") return "#" + cueNumber(row, issue.cue);
 	const ms = issue.atMs;
 	const pad = n => String(n).padStart(2,"0");
-	return "#" + issue.cue + " · " + pad(Math.floor(ms / 3600000)) + ":" + pad(Math.floor(ms / 60000) % 60) + ":" + pad(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3,"0");
+	return "#" + cueNumber(row, issue.cue) + " · " + pad(Math.floor(ms / 3600000)) + ":" + pad(Math.floor(ms / 60000) % 60) + ":" + pad(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3,"0");
 }
 function info(row) {
 	return t("count") + " " + row.count + " · " + (row.issues.length ? t("issues") + " " + row.issues.length : t("clean"));
@@ -168,11 +195,11 @@ function copyNote(row) {
 	const fixed = row.issues.reduce((count, issue) => count + (issue.fixed ? 1 : 0), 0);
 	return `${t("fixed")} — ${fixed}. ${t("remaining")} — ${row.issues.length - fixed}. ${t("note")}`;
 }
-function issueHint(issue) {
+function issueHint(issue, row) {
 	if (!issue.fixed) return t(issue.kind + "Hint");
 	// The overlap is reported on the later cue, but the previous one ends earlier.
 	const cue = issue.kind === "overlap" ? issue.cue - 1 : issue.cue;
-	return t("shortened").replace("{cue}", cue);
+	return t("shortened").replace("{cue}", cueNumber(row, cue));
 }
 function render() {
 	const ready = results.length && !pending && !message;
@@ -209,7 +236,7 @@ function render() {
 	id("rows").replaceChildren(...row.issues.slice(0, visible).map(issue => {
 		const li = document.createElement("li");
 		const time = document.createElement("time");
-		time.textContent = locationOf(issue);
+		time.textContent = locationOf(issue, row);
 		const where = document.createElement("div");
 		where.className = "where";
 		const state = document.createElement("small");
@@ -219,7 +246,7 @@ function render() {
 		const title = document.createElement("strong");
 		title.textContent = t(issue.kind);
 		const hint = document.createElement("p");
-		hint.textContent = issueHint(issue);
+		hint.textContent = issueHint(issue, row);
 		what.append(title, hint);
 		li.append(where, what);
 		if (issue.fixed) li.className = "fixed";
@@ -357,8 +384,11 @@ id("copy").onclick = () => {
 	if (row?.output) save(files[index].name.replace(/\.(srt|vtt)$/i, ".checked." + row.format), row.output);
 };
 id("report").onclick = () => save("Gaziyav.txt",results.map((row,i) =>
-	[files[i].name.replace(/[\r\n\t]/g," "),info(row),...row.issues.map(issue =>
-		[locationOf(issue), t(issue.kind), t(issue.fixed ? "fixed" : "manual")].join(" · "))].join("\n")).join("\n\n"));
+	[files[i].name.replace(/[\r\n\t]/g," "),info(row),...row.issues.map(issue => {
+		const fields = [locationOf(issue, row), t(issue.kind), t(issue.fixed ? "fixed" : "manual")];
+		if (issue.fixed && row.format === "srt") fields.push(issueHint(issue, row));
+		return fields.join(" · ");
+	})].join("\n")).join("\n\n"));
 document.ondragover = e => { e.preventDefault(); id("drop").classList.add("over"); };
 document.ondragleave = () => id("drop").classList.remove("over");
 document.ondrop = e => { e.preventDefault(); id("drop").classList.remove("over"); if (e.dataTransfer.files.length) start([...e.dataTransfer.files]); };

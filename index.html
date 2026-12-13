@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Gaziyav — edit video in your own words</title>
 <meta name="description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
@@ -18,14 +18,14 @@
 <meta property="og:title" content="Gaziyav — edit video in your own words">
 <meta property="og:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-110-en.jpg">
-<meta property="og:image:width" content="1440">
-<meta property="og:image:height" content="900">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-161-en.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="720">
 <meta property="og:image:alt" content="Gaziyav web studio with a sunset preview and an interactive filmstrip.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Gaziyav — edit video in your own words">
 <meta name="twitter:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-110-en.jpg">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-161-en.jpg">
 <link rel="stylesheet" href="./site.css">
 <script src="./site.js" defer></script>
 </head>
@@ -58,12 +58,12 @@
 			</div>
 		</div>
 		<div class="copy wrap">
-			<p class="eyebrow">Video studio <span>1.6</span></p>
+			<p class="eyebrow">Video studio <span>1.6.1</span></p>
 			<h1>Video editing <em>in your words.</em></h1>
-			<p class="lead">Describe the video you want or find a line in a recording. Listen to the cut before you keep it.</p>
+			<p class="lead" data-welcome="Pick up a project saved in this browser or start a new cut. Each edit stays separate.">Cut a recording by editing the transcript. Or open the sample and try a different ending with three shots by the sea.</p>
 			<div class="actions">
-				<a class="primary" href="./editor/?start">Start editing<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-				<a class="secondary" href="./editor/?sample"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Open sample</a>
+				<a class="primary" href="./editor/?start&amp;lang=en"><span data-library="My projects">Start editing</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="./editor/?sample&amp;lang=en"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Open sample</a>
 			</div>
 			<p class="privacy">Free to use. No account or watermark.</p>
 			<p class="browser" data-browser-note hidden></p>
@@ -113,7 +113,7 @@
 	</section>
 </main>
 <footer class="wrap">
-	<p>Built on <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<p>Built on <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). <a href="./THIRD-PARTY-NOTICES.txt">MIT and other licenses</a></p>
 	<div><a href="./subtitles/?lang=en">Check subtitles</a> <a href="./tour/en.html">Product tour</a> <a href="https://github.com/gamidaliev03/gaziyav">GitHub</a></div>
 </footer>
 </body>
