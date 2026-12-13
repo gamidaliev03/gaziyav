@@ -240,7 +240,7 @@ try {
 				};
 			})()`);
 			const words = copy[code];
-			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-" + code + ".png"), JSON.stringify(landing));
+			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-110-" + code + ".jpg"), JSON.stringify(landing));
 			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start" && landing.nav === landing.start && landing.sample === SITE_URL + "editor/?sample" && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
 			check(`landing ${code}: under 300 KB before interaction, no video requested`, landing.bytes > 0 && landing.bytes < 300 * 1024 && !served.some(r => r.path.endsWith(".mp4")), Math.round(landing.bytes / 1024) + " KB");
 			const tourOk = [];

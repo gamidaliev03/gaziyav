@@ -2,8 +2,7 @@
 	"en": {
 		"title": "Gaziyav — edit video in your own words",
 		"description": "Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.",
-		"ogAlt": "Gaziyav video editor with a preview, timeline and inspector.",
-		"ogLine": "Your footage. Your words. Your edit.",
+		"ogAlt": "Gaziyav web studio with a sunset preview and an interactive filmstrip.",
 		"bannerAlt": "A clip open in the Gaziyav desktop editor.",
 		"t_h1": "Video editing in your words.",
 		"t_first": "Video editing",
@@ -46,8 +45,7 @@
 	"ru": {
 		"title": "Gaziyav — видеомонтаж своими словами",
 		"description": "Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.",
-		"ogAlt": "Редактор Gaziyav с окном просмотра, таймлайном и инспектором.",
-		"ogLine": "Видеомонтаж своими словами.",
+		"ogAlt": "Веб-студия Gaziyav с закатом над морем и лентой кадров.",
 		"bannerAlt": "Клип в редакторе Gaziyav на Mac.",
 		"t_h1": "Монтаж своими словами.",
 		"t_first": "Монтаж",

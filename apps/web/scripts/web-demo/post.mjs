@@ -159,7 +159,9 @@ const editorHtml = path.join(editor, "index.html");
 	// (an export made before the icon moved named ../favicon.png; the site's icon is icons/icon-32.png)
 	html = html.split("../favicon.png").join("../icons/icon-32.png");
 	const head = `<meta http-equiv="Content-Security-Policy" content="${cspFor(html, { editorPage: true })}"><meta name="referrer" content="no-referrer"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="../icons/icon-180.png">`;
-	html = html.replace(/<head>/, `<head>${head}`);
+	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-110-en.jpg");
+	const preview = `<meta property="og:type" content="website"><meta property="og:title" content="Gaziyav · Edit in your browser"><meta property="og:description" content="Bring your clips and music. Describe your cut and shape it on the timeline."><meta property="og:image" content="${cover}"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta property="og:image:alt" content="Gaziyav browser studio at sunset"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${cover}">`;
+	html = html.replace(/<head>/, `<head>${head}${preview}`);
 	fs.writeFileSync(editorHtml, html);
 }
 fs.writeFileSync(
@@ -202,17 +204,8 @@ const template = fs.readFileSync(path.join(S, "landing.html"), "utf8");
 for (const lang of ["en", "ru"]) {
 	const t = TEXTS[lang];
 	const base = lang === "en" ? "./" : "../";
-	// the docs' cover and social picture, unless they still headline lipsync (it is an extra, never the headline)
-	const headlinesLipsync = (svg) => fs.existsSync(svg) && /lipsync|липсинк/i.test(fs.readFileSync(svg, "utf8"));
-	const banner = path.join(docs, "brand", `banner-${lang}-dark.svg`);
-	let bannerTag = "";
-	if (fs.existsSync(banner) && !headlinesLipsync(banner)) {
-		fs.cpSync(banner, path.join(site, `banner-${lang}.svg`));
-		bannerTag = `<img class="banner" src="${base}banner-${lang}.svg" width="1280" height="400" alt="${t.bannerAlt}">`;
-	}
-	const og = path.join(docs, "brand", `social-preview-${lang}.png`);
-	if (fs.existsSync(og) && !headlinesLipsync(og.replace(/\.png$/, ".svg"))) fs.cpSync(og, path.join(site, `og-${lang}.png`));
-	else drawPreview(path.join(site, `og-${lang}.png`), t);
+	// Use the actual browser studio for shared links, including forks and localized pages.
+	fs.copyFileSync(path.join(docs, "showcase", `web-110-${lang}.jpg`), path.join(site, `og-110-${lang}.jpg`));
 	const vars = {
 		lang,
 		base,
@@ -222,7 +215,6 @@ for (const lang of ["en", "ru"]) {
 		otherLang: lang === "en" ? "ru" : "en",
 		otherName: lang === "en" ? "Русский" : "English",
 		otherHref: lang === "en" ? "ru/" : "../",
-		banner: bannerTag,
 		tourLink: fs.existsSync(path.join(TOUR, `${lang}.html`)) ? `<a href="${base}tour/${lang}.html">${t.t_tour}</a>` : "",
 		tourHero: fs.existsSync(path.join(TOUR, `${lang}.html`)) ? ` <a class="plain" href="${base}tour/${lang}.html" data-tour>${t.t_tour} →</a>` : "",
 		...Object.fromEntries(Object.entries(t).map(([k, v]) => [k.startsWith("t_") ? k : k, v])),
@@ -233,15 +225,6 @@ for (const lang of ["en", "ru"]) {
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, "index.html"), html);
 }
-function drawPreview(file, t) {
-	// no picture from the docs: a plain one, drawn here (the editor's own bundled font)
-	const font = path.join(webDir, "public/fonts/bundled/GolosText.ttf");
-	const esc = (s) => s.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\u2019");
-	execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x0e0f12:s=1280x640:d=1", "-vf",
-		`drawtext=fontfile='${font}':text='Gaziyav':fontcolor=0xe8a33d:fontsize=96:x=90:y=200,drawtext=fontfile='${font}':text='${esc(t.ogLine)}':fontcolor=0xf2efe9:fontsize=40:x=90:y=340`,
-		"-frames:v", "1", file]);
-}
-
 // the feature tour (the docs' deck, static pages + PDFs, kept in site/tour/), as it is, when it is there
 if (fs.existsSync(path.join(TOUR, "index.html"))) {
 	const dest = path.join(site, "tour");
@@ -298,7 +281,7 @@ for (const f of all) {
 	total += st.size;
 	if (st.size > 50 * 1024 * 1024) big.push(f);
 }
-const first = ["index.html", "site.css", "site.js", "icons/icon-32.png", "banner-en.svg"].map((f) => path.join(site, f)).filter((f) => fs.existsSync(f)).reduce((n, f) => n + fs.statSync(f).size, 0);
+const first = ["index.html", "site.css", "site.js", "icons/icon-32.png"].map((f) => path.join(site, f)).filter((f) => fs.existsSync(f)).reduce((n, f) => n + fs.statSync(f).size, 0);
 const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
 console.log(`SITE ${site}: ${all.length} files, ${mb(total)}; landing first screen ${(first / 1024).toFixed(0)} KB; editor ${mb(walk(editor).reduce((n, f) => n + fs.statSync(f).size, 0))}`);
 if (big.length) console.log(`OVER 50 MB: ${big.join(", ")}`);
