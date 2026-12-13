@@ -205,6 +205,9 @@ edit(
 # 6. storage: the browser edition's own database / folder names
 V = "src/services/storage/service.ts"
 edit(V, 'import { OPFSAdapter } from "./opfs-adapter";', 'import { OPFSAdapter } from "./opfs-adapter";\nimport { browserFiles } from "@/demo/browser-files";', '@/demo/browser-files')
+# The browser font picker calls loadFontAtlas on open. Don't fetch the preview sheets on every project.
+edit("src/components/providers/editor-provider.tsx", "loadFontAtlas();", 'if (process.env.NEXT_PUBLIC_GAZIYAV_DEMO !== "1") loadFontAtlas();', '!== "1") loadFontAtlas();')
+
 edit(V, 'import { roundMediaTime } from "@/wasm";', 'import { roundMediaTime } from "@/wasm";\nimport { demoName } from "@/demo/flag";', "@/demo/flag")
 edit(V, 'projectsDb: "video-editor-projects",', 'projectsDb: demoName("video-editor-projects"),', 'demoName("video-editor-projects")')
 edit(V, 'mediaDb: "video-editor-media",', 'mediaDb: demoName("video-editor-media"),', 'demoName("video-editor-media")')

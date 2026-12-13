@@ -6,7 +6,8 @@ import { demoLanguage, missingFeatures } from "@/demo/support";
 import { installDemoApi } from "@/demo/api-shim";
 import { prepareBrowserFiles } from "@/demo/browser-files";
 import { selectInTab, tabProject, withoutAction } from "@/demo/project-session";
-import { setLanguage } from "@/i18n";
+import { hasLocalProjects, mayPreloadEditor, rememberBrief, takeBrief } from "@/demo/launch";
+import { setLanguage, t } from "@/i18n";
 import type { TProjectMetadata } from "@/project/types";
 import type { Request } from "@/demo/start-project";
 import type { EditorBody } from "./editor/[project_id]/page";
@@ -14,10 +15,41 @@ import type { EditorBody } from "./editor/[project_id]/page";
 installDemoApi();
 type Progress = { done: number; count: number; name?: string };
 type Ready = { id: string; Editor: typeof EditorBody };
-const boot = (step: string, percent?: number) =>
+const boot = (step: "message" | "ready") =>
 	(
-		window as unknown as { __demoBoot?: (s: string, p?: number) => void }
-	).__demoBoot?.(step, percent);
+		window as unknown as { __demoBoot?: (s: string) => void }
+	).__demoBoot?.(step);
+
+function loadEditor() {
+	const meta = document.querySelector<HTMLMetaElement>('meta[name="gz-renderer"]');
+	if (meta && !meta.dataset.requested) {
+		meta.dataset.requested = "1";
+		const link = document.createElement("link");
+		link.rel = "preload";
+		link.as = "fetch";
+		link.crossOrigin = "anonymous";
+		link.href = meta.content;
+		if (!performance.getEntriesByName(link.href).length) document.head.append(link);
+	}
+	return import("./editor-bundle");
+}
+let warm: ReturnType<typeof loadEditor> | undefined;
+
+function prepareEditor() {
+	if (warm || !mayPreloadEditor(navigator)) return;
+	warm = loadEditor();
+	void warm.catch(() => { warm = undefined; });
+}
+
+function openingLabel(kind: Request["kind"], ru: boolean) {
+	switch (kind) {
+		case "sample": return ru ? "Готовим пример…" : "Preparing the sample…";
+		case "archive": return ru ? "Открываем файл проекта…" : "Opening the project file…";
+		case "files": return ru ? "Добавляем файлы…" : "Adding files…";
+		case "open": return ru ? "Открываем проект…" : "Opening the project…";
+		case "blank": return ru ? "Создаём проект…" : "Creating a project…";
+	}
+}
 
 export default function Studio() {
 	const [lang, language] = useState<"ru" | "en">("en");
@@ -25,7 +57,10 @@ export default function Studio() {
 	const [projects, library] = useState<TProjectMetadata[]>([]);
 	const [brief, setBrief] = useState("");
 	const [dragging, drag] = useState(false);
-	const [download, cancelable] = useState<AbortController | null>(null);
+	const [opening, setOpening] = useState<Request["kind"]>("blank");
+	const [cancel, setCancel] = useState<(() => void) | null>(null);
+	const [reload, setReload] = useState(false);
+	const [copyFirst, setCopyFirst] = useState(false);
 	const [busy, progress] = useState<Progress | null>(null);
 	const [state, phase] = useState<"boot" | "home" | "blocked">("boot");
 	const [ready, show] = useState<Ready | null>(null);
@@ -37,8 +72,13 @@ export default function Studio() {
 	const archive = useRef<HTMLInputElement>(null);
 	const locked = useRef(false);
 	const started = useRef(false);
+	const returnFocus = useRef<string | null>(null);
 
 	async function refresh() {
+		if (!(await hasLocalProjects())) {
+			library([]);
+			return;
+		}
 		const { storageService } = await import("@/services/storage/service");
 		const all = await storageService.loadAllProjectsMetadata();
 		library(
@@ -51,38 +91,71 @@ export default function Studio() {
 		if (locked.current) return;
 		locked.current = true;
 		fail("");
+		setOpening(request.kind);
+		returnFocus.current = request.kind === "open"
+			? `[data-start-project="${CSS.escape(request.id)}"]`
+			: `[data-start-${request.kind === "files" ? "import" : request.kind}]`;
+		setReload(false);
+		setCopyFirst(false);
 		progress({ done: 0, count: 0 });
-		const pending = request.kind === "sample" ? new AbortController() : null;
-		cancelable(pending);
+		const controller = new AbortController();
+		const { signal } = controller;
+		let cancellable = true;
+		function seal() {
+			cancellable = false;
+			setCancel(null);
+		}
+		function back() {
+			seal();
+			selectInTab(null);
+			phase("home");
+			progress(null);
+			locked.current = false;
+			void refresh().catch(() => {});
+		}
+		setCancel(() => () => {
+			if (!cancellable) return;
+			controller.abort();
+			back();
+		});
+		let loaded = false;
 		try {
-			const [core, { EditorBody: Editor }] = await Promise.all([
-				import("@/demo/start-project"),
-				import("./editor/[project_id]/page"),
-			]);
-			const { id, warning } = await core.startProject(
-				pending ? { kind: "sample", signal: pending.signal, onLoaded: () => cancelable(null) } : request,
+			const { startProject, EditorBody: Editor } = await (warm ?? loadEditor());
+			// Dynamic imports can't be aborted. A new attempt may already own the UI.
+			if (signal.aborted) return;
+			loaded = true;
+			if (request.kind !== "sample") seal();
+			const { id, warning } = await startProject(
+				request.kind === "sample" ? { ...request, signal, onLoaded: seal } : request,
 				russian,
-				(done, count, name) => progress({ done, count, name }),
+				(done, count, name) => {
+					if (!signal.aborted) progress({ done, count, name });
+				},
 			);
 			if (warning) toast.warning(warning, { duration: 8500 });
 			document.documentElement.dataset.demoReady = "1";
 			boot("ready");
 			show({ id, Editor });
 		} catch (err) {
-			selectInTab(null);
-			cancelable(null);
-			fail(
-				pending?.signal.aborted ? "" : err instanceof Error
-					? err.message
-					: russian
-						? "Не удалось открыть проект"
-						: "Unable to open project",
-			);
-			phase("home");
-			progress(null);
-			void refresh().catch(() => {});
-			locked.current = false;
+			if (signal.aborted) return;
+			back();
+			if (!loaded) {
+				setReload(true);
+				fail(russian
+					? "Загрузка редактора прервалась. Проверьте соединение и обновите страницу."
+					: "The editor couldn’t load. Check your connection and reload the page.");
+			} else {
+				fail(err instanceof Error ? t(err.message) : russian ? "Не удалось открыть проект" : "Unable to open project");
+			}
 		}
+	}
+	function reloadEditor() {
+		if (brief && !rememberBrief(brief) && !copyFirst) {
+			setCopyFirst(true);
+			fail(ru ? "Браузер не сохранил задание. Скопируйте текст перед обновлением." : "Your browser couldn't save the brief. Copy it before reloading.");
+			return;
+		}
+		location.reload();
 	}
 	useEffect(() => {
 		if (started.current) return;
@@ -101,6 +174,7 @@ export default function Studio() {
 		note(message);
 		const args = new URLSearchParams(location.search);
 		const saved = tabProject();
+		const draft = takeBrief();
 		history.replaceState(history.state, "", withoutAction(location.href));
 		void prepareBrowserFiles().then((limited) => {
 			setLight(limited);
@@ -116,9 +190,10 @@ export default function Studio() {
 			if (saved && !args.has("start"))
 				return run({ kind: "open", id: saved }, locale === "ru");
 			selectInTab(null);
+			setBrief(draft);
 			phase("home");
 			void refresh().catch(() =>
-				fail(
+				!locked.current && fail(
 					locale === "ru"
 						? "Не удалось прочитать библиотеку браузера."
 						: "Could not read this browser’s library.",
@@ -155,6 +230,23 @@ export default function Studio() {
 				: { kind: "files", files, brief: brief.trim() },
 		);
 	}
+	useEffect(() => {
+		if (!cancel) return;
+		document.querySelector<HTMLButtonElement>("[data-stop-open]")?.focus({ preventScroll: true });
+		const stop = (event: KeyboardEvent) => {
+			if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) cancel();
+		};
+		window.addEventListener("keydown", stop);
+		return () => window.removeEventListener("keydown", stop);
+	}, [cancel]);
+	useEffect(() => {
+		if (busy || state !== "home" || !returnFocus.current) return;
+		const selector = reload ? "[data-start-retry]" : returnFocus.current;
+		returnFocus.current = null;
+		const button = document.querySelector<HTMLButtonElement>(selector)
+			?? document.querySelector<HTMLButtonElement>("[data-start-import]");
+		button?.focus();
+	}, [busy, state, reload]);
 	if (ready) return <ready.Editor projectId={ready.id} />;
 	if (busy || state === "boot")
 		return (
@@ -168,14 +260,14 @@ export default function Studio() {
 						<i />
 					</div>
 					<b>Gaziyav</b>
-					<div className="gz-track">
+					<div className="gz-track" aria-hidden="true" style={{ visibility: busy && !busy.count ? "hidden" : "visible" }}>
 						<div
 							id="demo-boot-bar"
 							suppressHydrationWarning
 							style={{
 								width: busy?.count
 									? `${(100 * busy.done) / busy.count}%`
-									: "3%",
+									: "0%",
 							}}
 						/>
 					</div>
@@ -183,13 +275,13 @@ export default function Studio() {
 						{busy &&
 							(busy.count
 								? `${busy.done} / ${busy.count}   ${busy.name ?? ""}`
-								: ru
-									? "Открываем студию…"
-									: "Opening the studio…")}
+								: cancel && opening !== "sample"
+									? ru ? "Загружаем редактор…" : "Loading the editor…"
+									: openingLabel(opening, ru))}
 					</div>
 					<small id="demo-boot-privacy" suppressHydrationWarning />
-					{download && (
-						<button type="button" data-stop-sample className="gz-stop" onClick={() => download.abort()}>
+					{cancel && (
+						<button type="button" data-stop-open data-stop-sample={opening === "sample" || undefined} className="gz-stop" onClick={cancel}>
 							{ru ? "Отменить" : "Cancel"}
 						</button>
 					)}
@@ -215,6 +307,9 @@ export default function Studio() {
 			data-gz-start=""
 			data-no-translate=""
 			className="gz-start"
+			onDragEnter={(e) => {
+				if (state === "home" && !reload && e.dataTransfer.types.includes("Files")) prepareEditor();
+			}}
 			onDragOver={(e) => {
 				e.preventDefault();
 				drag(true);
@@ -250,6 +345,11 @@ export default function Studio() {
 				{(error || notice) && (
 					<p role="alert" data-demo-message>
 						{error || notice}
+						{reload && (
+							<button type="button" data-start-retry onClick={reloadEditor}>
+								{ru ? "Обновить страницу" : "Reload page"}
+							</button>
+						)}
 					</p>
 				)}
 				{state === "home" && (
@@ -273,7 +373,10 @@ export default function Studio() {
 									value={brief}
 									rows={2}
 									maxLength={640}
-									onChange={(e) => setBrief(e.target.value)}
+									onChange={(e) => {
+										setBrief(e.target.value);
+										if (!reload && e.target.value.trim()) prepareEditor();
+									}}
 									aria-label={ru ? "Задание для автомонтажа" : "Editing brief"}
 									placeholder={
 										ru
@@ -286,7 +389,10 @@ export default function Studio() {
 										{presets.map(([name, text]) => (
 											<button
 												key={name}
-												onClick={() => setBrief(brief === text ? "" : text)}
+												onClick={() => {
+													setBrief(brief === text ? "" : text);
+													if (!reload && brief !== text) prepareEditor();
+												}}
 												aria-pressed={text === brief}
 											>
 												{name}
@@ -296,7 +402,10 @@ export default function Studio() {
 									<button
 										data-start-import
 										className="gz-go"
-										onClick={() => input.current?.click()}
+										onClick={() => {
+											input.current?.click();
+											if (!reload) prepareEditor();
+										}}
 									>
 										<span>＋</span>
 										{brief.trim()
@@ -343,7 +452,10 @@ export default function Studio() {
 								</button>
 								<button
 									data-start-archive
-									onClick={() => archive.current?.click()}
+									onClick={() => {
+											archive.current?.click();
+											if (!reload) prepareEditor();
+										}}
 								>
 									{ru ? "Открыть .gaziyav" : "Open .gaziyav"}
 								</button>
@@ -377,7 +489,7 @@ export default function Studio() {
 								)
 								.map((p) => (
 									<button
-										data-start-project
+										data-start-project={p.id}
 										key={p.id}
 										onClick={() => run({ kind: "open", id: p.id })}
 									>

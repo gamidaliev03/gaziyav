@@ -250,6 +250,16 @@
 	padding: 14px;
 	margin-bottom: 14px;
 }
+.gz-start [data-start-retry] {
+	display: block;
+	width: fit-content;
+	min-height: 44px;
+	margin-top: 8px;
+	padding: 0 16px;
+	border: 1px solid currentColor;
+	border-radius: 24px;
+	font-weight: 550;
+}
 .gz-wait {
 	display: grid;
 	place-items: center;
@@ -269,7 +279,7 @@
 .gz-wait section {
 	width: min(80vw, 360px);
 }
-.gz-wait [id^="demo-boot-"] {
+.gz-wait #demo-boot-text, .gz-wait #demo-boot-privacy {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -379,6 +389,10 @@
 	.gz-recent {
 		margin-top: 21px;
 	}
+}
+html[data-gz-motion="reduced"] :is(.gz-start, .gz-wait) * {
+	animation: none !important;
+	transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
 	.gz-start *,

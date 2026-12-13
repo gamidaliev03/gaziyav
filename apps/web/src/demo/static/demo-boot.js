@@ -1,5 +1,4 @@
-// The editor's boot screen (Gaziyav in the browser): a real progress of the editor's own files (how many of the page's scripts have arrived), then
-// of the sample project being put on the timeline (the page calls window.__demoBoot). No other host, no tracking.
+// Show the scripts that have arrived. Once React mounts it owns project progress and cancellation.
 (function () {
 	var lang = "en";
 	try {
@@ -15,9 +14,9 @@
 	} catch (e) {}
 	document.documentElement.lang = lang;
 	var T = lang === "ru"
-		? { files: "Загружаем редактор…", sample: "Готовим проект…", privacy: "Локальный монтаж. Файлы остаются на вашем устройстве.", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
-		: { files: "Loading the editor…", sample: "Preparing your project…", privacy: "Local editing. Your files stay on this device.", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
-	var phase = "files", share = 0, timer = 0, stalledTimer = 0;
+		? { files: "Загружаем редактор…", privacy: "Локальный монтаж. Файлы остаются на вашем устройстве.", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
+		: { files: "Loading the editor…", privacy: "Local editing. Your files stay on this device.", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
+	var phase = "files", timer = 0, stalledTimer = 0;
 	var retryKey = "gaziyav.boot-retry:" + location.pathname;
 	var chunks = new URL("./_next/static/chunks/", location.href).href;
 	var failedScript = false;
@@ -29,7 +28,7 @@
 		var bar = document.getElementById("demo-boot-bar");
 		var t = document.getElementById("demo-boot-text");
 		var pr = document.getElementById("demo-boot-privacy");
-		if (bar) bar.style.width = Math.max(3, Math.min(100, Math.round(p * 100))) + "%";
+		if (bar) bar.style.width = Math.max(0, Math.min(100, Math.round(p * 100))) + "%";
 		if (t && text) t.setAttribute("data-text", text);
 		if (pr && !pr.getAttribute("data-text")) pr.setAttribute("data-text", T.privacy);
 	}
@@ -43,7 +42,7 @@
 		return Math.min(1, got / all);
 	}
 	function tick() {
-		if (phase === "files") set(0.05 + 0.65 * files(), T.files);
+		if (phase === "files") set(files(), T.files);
 	}
 	function bootScriptFailed() {
 		if (failedScript) return true;
@@ -69,7 +68,7 @@
 		if (!screen) return;
 		if (failed) {
 			clearInterval(timer);
-			set(0.7, T.failed);
+			set(files(), T.failed);
 		}
 		if (screen.querySelector("[data-demo-boot-reload]")) return;
 		var button = document.createElement("button");
@@ -83,8 +82,7 @@
 	timer = setInterval(tick, 120);
 	// A stalled transfer can prevent the load event itself. Keep a way out even in that case.
 	stalledTimer = setTimeout(function () { offerReload(document.querySelector("[data-demo-booting]"), false); }, 35000);
-	window.__demoBoot = function (what, p) {
-		if (what === "sample") { phase = "sample"; share = p || 0; set(0.7 + 0.3 * share, T.sample); }
+	window.__demoBoot = function (what) {
 		if (what === "ready" || what === "message") {
 			clearInterval(timer);
 			clearTimeout(stalledTimer);

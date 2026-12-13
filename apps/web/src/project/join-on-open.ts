@@ -50,17 +50,18 @@ async function storeDeps(): Promise<JoinDeps> {
 /** The project to show: converted when the stored document held several timelines, else `project` itself (marked in
  * memory: a later save writes the mark). Never throws. */
 export async function joinTimelinesOnOpen(id: string, project: TProject, given?: Partial<JoinDeps>, limitMs = LIMIT_MS): Promise<TProject> {
+	// Current projects need no storage imports or migration work on the path to the first frame.
+	if (project.timelineModel && project.timelineModel >= TIMELINE_MODEL) {
+		// a marked document never converts again; one that still has two free-standing timelines is a bug somewhere: said once
+		const free = topLevelCount(project);
+		if (free > 1) (given?.log ?? recordLine)(`a marked project has ${free} free-standing timelines`);
+		return project;
+	}
 	let deps: JoinDeps;
 	try {
 		deps = { ...(given && Object.keys(given).length >= 6 ? ({} as JoinDeps) : await storeDeps()), ...given } as JoinDeps;
 	} catch (error) {
 		recordLine(`no store: ${error instanceof Error ? error.message : String(error)}`);
-		return project;
-	}
-	if (project.timelineModel && project.timelineModel >= TIMELINE_MODEL) {
-		// a marked document never converts again; one that still has two free-standing timelines is a bug somewhere: said once
-		const free = topLevelCount(project);
-		if (free > 1) deps.log(`a marked project has ${free} free-standing timelines`);
 		return project;
 	}
 	let expired = false;

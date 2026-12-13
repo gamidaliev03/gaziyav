@@ -10,7 +10,7 @@ import "./skin.css";
 import "../themes/themes.css";
 import { Toaster } from "../components/ui/sonner";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { SettingsHost } from "@/settings/settings-host";
+import { BrowserSettings } from "@/demo/settings";
 import { ThemeHost } from "@/themes/theme-host";
 import { themeBootScript } from "@/themes/boot";
 import { MOBILE_METADATA, MOBILE_VIEWPORT } from "@/mobile/head-tags";
@@ -43,7 +43,7 @@ export default function DemoLayout({ children }: Readonly<{ children: React.Reac
 					<TooltipProvider>
 						<Toaster />
 						{children}
-						<SettingsHost />
+						<BrowserSettings />
 						<ThemeHost />
 					</TooltipProvider>
 				</ThemeProvider>

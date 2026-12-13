@@ -27,6 +27,9 @@ const check = (name, ok, detail = "") => {
 // ---- the static server (sub-path, ranges), every request logged
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp4": "video/mp4", ".m4a": "audio/mp4", ".txt": "text/plain" };
 const served = [];
+// Chromium may revalidate its worker after navigation even when every editor request hits the cache.
+// An ordinary page request, including one to sw.js, must still fail the cache-only assertion.
+const workerProbe = (r) => r.path === BASE + "/sw.js" && r.workerUpdate;
 let online = true;
 const server = http.createServer((req, res) => {
 	const url = new URL(req.url ?? "/", "http://x");
@@ -254,6 +257,16 @@ try {
 		check("the language switch goes to English and is remembered", await evaluate(`localStorage.getItem("gaziyav.language") === "en"`));
 	}
 
+	// Home must stay light until an editing action. Check the page, excluding background worker traffic.
+	await clearSite();
+	await go(`${SITE_URL}editor/?start`);
+	await waitFor(`!!document.querySelector("[data-start-brief]")`, 20000, "editing brief");
+	await sleep(2200);
+	const heavy = await evaluate(`performance.getEntriesByType("resource")
+		.filter(r => /[.]wasm|font-atlas|font-chunk-/.test(r.name)).map(r => r.name)`);
+	check("an empty library waits for intent before loading the renderer or font sheets", heavy.length === 0, heavy.join(" "));
+	check("visiting home creates no project", await evaluate(`!sessionStorage.getItem("gzdemo.tab-project") && !document.querySelector("[data-start-project]")`));
+
 	// ---- 2. the editor opens with the sample (Russian browser: the Russian sample and UI)
 	await clearSite();
 	await lang("ru-RU,ru");
@@ -264,6 +277,9 @@ try {
 	await waitFor(`!!document.querySelector("[data-timeline-element-id]")`, 30000, "timeline drawn");
 	const readyMs = Date.now() - t0;
 	await sleep(1500);
+	const resources = await evaluate(`performance.getEntriesByType("resource").map(r => r.name)`);
+	check("the editor downloads the renderer once", resources.filter((name) => name.endsWith(".wasm")).length === 1);
+	check("font preview sheets wait for the picker", resources.every((name) => !/font-atlas|font-chunk-/.test(name)));
 	const loadBytes = await evaluate(`performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation")).reduce((n, e) => n + (e.transferSize || 0), 0)`);
 	const ED = "window.__studioBridge.editor()";
 	const TR = `${ED}.scenes.getActiveScene().tracks`;
@@ -479,7 +495,7 @@ try {
 		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); if (!k) return false; const c = await caches.open(k); const have = new Set((await c.keys()).map((r) => r.url)); const scope = (await navigator.serviceWorker.ready).scope; return ${JSON.stringify(wantList)}.every((f) => have.has(new URL(f, scope).href)); })()`, 300000, "worker copy complete (every listed file)");
 		const cached = await evaluate(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); return (await (await caches.open(k)).keys()).length; })()`);
 		await sleep(1000);
-		// with the copy complete: every panel again, the looks, the export menu — not one request reaches the server
+		// with the copy complete: every panel again, the looks, the export menu — no page request reaches the server
 		const s0 = served.length;
 		const r0 = requests.length;
 		for (const g of ["media", "sounds", "text", "effects", "avatar", "text"]) await click(`[data-tab-group="${g}"]`);
@@ -487,8 +503,10 @@ try {
 		await sleep(800);
 		await key("Escape", "Escape");
 		await sleep(1500);
+		const pageHits = served.slice(s0).filter((r) => !workerProbe(r));
+		const workerChecks = served.slice(s0).filter(workerProbe).length;
 		const net = requests.slice(r0).filter((r) => r.local === false && /^https?:/.test(r.url));
-		check("with the worker's copy in place: 0 requests reach the network (every panel, looks)", served.length - s0 === 0 && net.length === 0, `server ${served.length - s0} ${served.slice(s0, s0 + 5).map((r) => r.path.replace(BASE, "")).join(" ")}, page ${requests.length - r0} asked (${net.length} not marked as the worker's: ${net.slice(0, 3).map((r) => r.url.replace(SITE_URL, "")).join(" ")})`);
+		check("with the worker's copy in place: 0 editor requests reach the network (every panel, looks)", pageHits.length === 0 && net.length === 0, `browser worker checks ${workerChecks}, server ${pageHits.length} ${pageHits.slice(0, 5).map((r) => r.path.replace(BASE, "")).join(" ")}, page ${requests.length - r0} asked (${net.length} not marked as the worker's: ${net.slice(0, 3).map((r) => r.url.replace(SITE_URL, "")).join(" ")})`);
 		online = false;
 		if (process.env.GZ_OFFLINE_LISTENER !== "1") { server.close(); server.closeAllConnections(); }
 		await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -529,7 +547,7 @@ try {
 			for(const url of fonts){await new FontFace("check",await (await fetchLocal(url)).arrayBuffer()).load()}
 			return [sounds.length,images.length,fonts.length,(await (await fetchLocal("sound-library.json")).json()).length];
 		})()`);
-		check("offline Sounds/Text/Effects panels, 17 WAVs, 31 decoded thumbnails, 8 fonts and credited sound catalog", String(decoded)==="17,31,8,693" && served.slice(before).every(r=>r.path === BASE+"/sw.js" && r.workerUpdate), JSON.stringify(decoded)+"; browser worker-update probes: "+served.slice(before).filter(r=>r.workerUpdate).length);
+		check("offline Sounds/Text/Effects panels, 17 WAVs, 31 decoded thumbnails, 8 fonts and credited sound catalog", String(decoded)==="17,31,8,693" && served.slice(before).every(workerProbe), JSON.stringify(decoded)+"; browser worker-update probes: "+served.slice(before).filter(r=>r.workerUpdate).length);
 		const offState = await state();
 		check("offline: the editor opens from the worker's copy with the project (no server, no network)", offState.main.length >= 3, `${cached} files kept; main ${offState.main.length}; server hits while offline ${served.length - before} (refused)`);
 		await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });

@@ -159,6 +159,11 @@ function cspFor(html, { editorPage }) {
 		"form-action 'none'",
 	].join("; ");
 }
+// Let the start screen discover the renderer alongside the editor scripts on demand.
+// A future build with several WASM files falls back to the bundler's normal discovery.
+const chunksDir = path.join(editor, "_next", "static", "chunks");
+const renderers = fs.readdirSync(chunksDir).filter((name) => /^[a-z\d_~.-]+\.wasm$/i.test(name));
+const renderer = renderers.length === 1 ? `<meta name="gz-renderer" content="./_next/static/chunks/${renderers[0]}">` : "";
 const editorHtml = path.join(editor, "index.html");
 {
 	let html = fs.readFileSync(editorHtml, "utf8");
@@ -168,7 +173,7 @@ const editorHtml = path.join(editor, "index.html");
 	const head = `<meta http-equiv="Content-Security-Policy" content="${cspFor(html, { editorPage: true })}"><meta name="referrer" content="no-referrer"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="../icons/icon-180.png">`;
 	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-110-en.jpg");
 	const preview = `<meta property="og:type" content="website"><meta property="og:title" content="Gaziyav · Edit in your browser"><meta property="og:description" content="Bring your clips and music. Describe your cut and shape it on the timeline."><meta property="og:image" content="${cover}"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta property="og:image:alt" content="Gaziyav browser studio at sunset"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${cover}">`;
-	html = html.replace(/<head>/, `<head>${head}${preview}`);
+	html = html.replace(/<head>/, `<head>${head}${preview}${renderer}`);
 	fs.writeFileSync(editorHtml, html);
 }
 fs.writeFileSync(

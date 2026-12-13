@@ -1,0 +1,3 @@
+// Keep these in one lazy entry so they share media processing, timeline and rendering code.
+export { EditorBody } from "./editor/[project_id]/page";
+export { startProject } from "@/demo/start-project";

@@ -87,6 +87,15 @@ describe("join on open: the limit", () => {
 		expect(f.writes).toEqual(["save-begin", "save-end"]);
 	});
 
+	test("a current project does not even initialize the migration store", async () => {
+		const project = { ...oldDoc(), timelineModel: 1 } as unknown as TProject;
+		const deps = fake({}).deps;
+		let touched = false;
+		Object.defineProperty(deps, "read", { enumerable: true, get() { touched = true; return undefined; } });
+		expect(await joinTimelinesOnOpen("p", project, deps)).toBe(project);
+		expect(touched).toBe(false);
+	});
+
 	test("a marked project with two free-standing timelines: not converted, one line", async () => {
 		const f = fake({});
 		const marked = { ...oldDoc(), timelineModel: 1 } as unknown as TProject;
