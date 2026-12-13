@@ -23,7 +23,8 @@ function localize() {
 	document.title = tr("Согласование", "Review") + " · Gaziyav";
 	for (const [el, original] of words) el.textContent = tr(original, english[el.dataset.word]);
 	$("language").textContent = tr("EN", "RU");
-	$("home").href = tr("../ru/", "../");
+	$("home").href = tr("../ru/", "../?lang=en");
+	$("editor").href = "../editor/?start&lang=" + document.documentElement.lang;
 	$("compare").title = tr("Открыть второе видео на той же отметке", "Open a second video at this timecode");
 	$("versions").setAttribute("aria-label", tr("Сравнить на той же отметке", "Compare at the same timecode"));
 	input.placeholder = tr("Что здесь изменить?", "What needs changing here?");

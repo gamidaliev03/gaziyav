@@ -26,7 +26,8 @@
 	prev.addEventListener("click", () => show(at - 1));
 	next.addEventListener("click", () => show(at + 1));
 	addEventListener("keydown", (e) => {
-		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === " " && (e.target === prev || e.target === next)) return;
 		if (["ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); show(at + 1); }
 		else if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); show(at - 1); }
 		else if (e.key === "Home") show(0);
