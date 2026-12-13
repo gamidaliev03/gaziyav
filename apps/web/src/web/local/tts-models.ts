@@ -23,6 +23,7 @@ export const LOADER = {
 };
 export const TTS_RUNTIME_BYTES = WASM.bytes + LOADER.bytes;
 export const TTS_MAX_CHARS = 1_200;
+export const TTS_APP_FILES_ERROR = "Gaziyav could not open its built-in voice files.";
 
 // The two trained voices and a brighter reading from the first one.
 export type Reading = 0 | 1 | "bright";

@@ -4,24 +4,30 @@
 const CACHE_PREFIX = `gz:${self.registration.scope}:`;
 const VERSION = `${CACHE_PREFIX}__VERSION__`;
 const FILES = __FILES__;
+const INTEGRITY = __INTEGRITY__;
 const scopeUrl = (file) => new URL(file, self.registration.scope).href;
-const knownFiles = new Set(FILES.map(scopeUrl));
+const knownFiles = new Map(FILES.map((file, i) => [scopeUrl(file), INTEGRITY[i]]));
 
 // Fills the copy: every listed file not in it yet, a few at a time, three rounds for the ones a busy link dropped.
 async function fill() {
 	const cache = await caches.open(VERSION);
 	for (let round = 0; round < 3; round++) {
 		const have = new Set((await cache.keys()).map((r) => r.url));
-		const missing = [...knownFiles].filter((url) => !have.has(url));
+		const missing = [...knownFiles.keys()].filter((url) => !have.has(url));
 		if (!missing.length) return;
-		for (let i = 0; i < missing.length; i += 6) await Promise.all(missing.slice(i, i + 6).map((url) => cache.add(new Request(url, { cache: "reload" })).catch(() => {})));
+		for (let i = 0; i < missing.length; i += 6) {
+			await Promise.all(missing.slice(i, i + 6).map((url) =>
+				cache.add(new Request(url, { cache: "reload", integrity: knownFiles.get(url) })).catch(() => {}),
+			));
+		}
 	}
 	const complete = new Set((await cache.keys()).map((r) => r.url));
-	if (![...knownFiles].every((url) => complete.has(url))) throw new Error("Offline copy incomplete");
+	if (![...knownFiles.keys()].every((url) => complete.has(url))) throw new Error("Offline copy incomplete");
 }
 
 self.addEventListener("install", (event) => {
-	event.waitUntil(fill().then(() => self.skipWaiting()));
+	// Open editors still need their own lazy chunks. Activate after their last tab closes.
+	event.waitUntil(fill());
 });
 
 async function removeOldCaches() {
@@ -47,6 +53,7 @@ self.addEventListener("fetch", (event) => {
 	if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
 	const url = new URL(request.url);
 	url.search = "";
+	if (url.pathname.endsWith("/index.html")) url.pathname = url.pathname.slice(0, -"index.html".length);
 	const key = knownFiles.has(url.href) ? url.href : `${url.href}/`;
 	if (request.mode !== "navigate" && !knownFiles.has(key)) return;
 	event.respondWith(
@@ -68,7 +75,8 @@ self.addEventListener("fetch", (event) => {
 			}
 			if (hit) return hit;
 			try {
-				const response = await fetch(request);
+				const integrity = knownFiles.get(key);
+				const response = integrity ? await fetch(request, { integrity }) : await fetch(request);
 				if (cache && knownFiles.has(key) && response.status === 200 && response.type === "basic") {
 					event.waitUntil(cache.put(key, response.clone()).catch(() => {}));
 				}

@@ -1,0 +1,11 @@
+/* Keep Studio's own local buttons and Back. The Mac shelf already has its service tools. */
+[data-hub-shelf]:has(> [data-local-studio] > [data-studio-editor]) > :not([data-local-studio]) {
+	display: none;
+}
+
+[data-local-studio] [data-studio] > .gz-create-list:first-of-type {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	column-gap: 12px;
+	margin: 0;
+}

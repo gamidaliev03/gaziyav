@@ -6,11 +6,11 @@
 // «Warm up» (there without the calm line). The Voice-over and Lipsync windows show their run through their own status
 // path (a stage's detail line): <OwnStartOr> puts the same ring and calm line there while the stage says the own card is
 // starting, and the window's own line otherwise.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { useT } from "@/i18n";
 import { calmLine, FALLBACK_RATE, fallbackStart, phaseOf, ringPlan, StartRing } from "../price";
-import { useOwnStatus } from "./own-status";
+import { useOwn } from "./own-status";
 
 /**
  * The start mark: the app's one quiet spinner, as big as the text beside it, no number in it (the owner, 28.11: «просто
@@ -59,7 +59,6 @@ export function useOwnStart(stage: string | undefined, o: { own?: boolean; runKe
 	const key = useRef<string | undefined>(undefined);
 	/** The run's bar when the ring came on: once the model's own progress moves past it, the ring has done its part. */
 	const from = useRef(0);
-	const [, tick] = useState(0);
 	const line = bare(stage);
 	if (key.current !== o.runKey) {
 		key.current = o.runKey;
@@ -73,18 +72,13 @@ export function useOwnStart(stage: string | undefined, o: { own?: boolean; runKe
 	}
 	const on = !!ring.current && !!phase && progress <= from.current + 0.01;
 	if (on) ring.current?.feed(line);
-	useEffect(() => {
-		if (!on) return;
-		const timer = window.setInterval(() => tick((n) => n + 1), 1000);
-		return () => window.clearInterval(timer);
-	}, [on]);
 	return on && ring.current ? { line: ring.current.line(), ring: ring.current } : null;
 }
 
-/** The ring row (polls the machine's own percent while it shows: both rings say the same number). */
+/** The job supplies the stage. Reuse the machine's last reading without polling it from every node. */
 export function OwnStartRing({ ring, kind }: { ring: StartRing; kind: string }) {
-	const status = useOwnStatus();
-	const pct = Math.max(ring.at(), Math.min(99, status?.machine.percent ?? 0));
+	const percent = useOwn((s) => s.status?.machine.percent);
+	const pct = Math.max(ring.at(), Math.min(99, percent ?? 0));
 	return <StartRingCard pct={pct} line={ring.line()} kind={kind} />;
 }
 

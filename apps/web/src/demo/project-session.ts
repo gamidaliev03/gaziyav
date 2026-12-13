@@ -18,9 +18,10 @@ export function selectInTab(id: string | null) {
 
 /** A document owns its write lease until it is discarded, even if React remounts. */
 export function createLease(locks: LockManager | undefined) {
-	const pending = new Map<string, Promise<boolean>>();
-	return function claim(id: string): Promise<boolean> {
-		if (!locks) return Promise.resolve(true);
+	// A busy project (false) must never be treated as an unavailable API (null).
+	const pending = new Map<string, Promise<boolean | null>>();
+	return function claim(id: string): Promise<boolean | null> {
+		if (!locks) return Promise.resolve(null);
 		const active = pending.get(id);
 		if (active) return active;
 		const granted = new Promise<boolean>((resolve, reject) => {
@@ -34,20 +35,55 @@ export function createLease(locks: LockManager | undefined) {
 					},
 				)
 				.catch(reject);
-		});
+		}).catch(() => null);
 		pending.set(id, granted);
-		void granted.then(
-			(ok) => {
-				if (!ok) pending.delete(id);
-			},
-			() => pending.delete(id),
-		);
+		void granted.then((ok) => {
+			if (!ok) pending.delete(id);
+		});
 		return granted;
 	};
 }
-export const claimProject = createLease(
-	typeof navigator === "undefined" ? undefined : navigator.locks,
-);
+
+function browserLocks(): LockManager | undefined {
+	try {
+		const locks = globalThis.navigator?.locks;
+		return typeof locks?.request === "function" ? locks : undefined;
+	} catch {
+		// Restricted contexts may deny access to the lock manager itself.
+		return undefined;
+	}
+}
+
+export const claimProject = createLease(browserLocks());
+
+// A second tab may have Web Locks even when this one was denied. This marker
+// can only require a copy, never grant a lease. A crash may leave it behind.
+const unprotectedKey = (id: string) => "gzdemo.unlocked." + id;
+
+export function unprotectedProject(id: string): boolean {
+	try {
+		return window.localStorage.getItem(unprotectedKey(id)) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function markUnprotected(id: string) {
+	const key = unprotectedKey(id);
+	try {
+		window.localStorage.setItem(key, "1");
+	} catch {
+		return;
+	}
+	window.addEventListener("pagehide", (event) => {
+		if (event.persisted) return;
+		try {
+			window.localStorage.removeItem(key);
+		} catch {
+			// A stale marker only offers a separate copy on next open.
+		}
+	});
+}
 
 export function withoutAction(url: string) {
 	const clean = new URL(url);

@@ -24,10 +24,14 @@ export function removeAnimationPaths({
 export function buildResetPatch({ element, entries }: { element: TimelineElement; entries: ParamReset[] }): Partial<TimelineElement> {
 	let next = element;
 	for (const { param, value } of entries) next = writeElementParamValue({ element: next, param, value });
-	return {
-		...next,
-		animations: removeAnimationPaths({ animations: element.animations, paths: entries.map((entry) => entry.path ?? entry.param.key) }),
-	};
+	// Including unchanged timing fields would run the trim and speed rules on a parameter reset.
+	const changed = Object.entries(next).filter(([key, value]) => value !== element[key as keyof TimelineElement]);
+	const patch: Partial<TimelineElement> = Object.fromEntries(changed);
+	const paths = entries.map((entry) => entry.path ?? entry.param.key);
+	if (paths.some((path) => element.animations?.[path])) {
+		patch.animations = removeAnimationPaths({ animations: element.animations, paths });
+	}
+	return patch;
 }
 
 /** Resets parameters of one clip (row ↺ or the section's ↺): keys removed, defaults back — one ⌘Z. */
@@ -63,14 +67,18 @@ export function resetParamsOfClips({
 	/** The parameters to reset in this clip (their values: the defaults, or a flip kept as a flip). */
 	entriesFor: (element: TimelineElement) => ParamReset[];
 }): void {
-	const updates = clips.flatMap(({ trackId, element }) => {
+	// Another edit can commit between rendering the selection and activating reset.
+	const current = editor.timeline.getElementsWithTracks({
+		elements: clips.map(({ trackId, element }) => ({ trackId, elementId: element.id })),
+	});
+	const updates = current.flatMap(({ track, element }) => {
 		const params = getElementParams({ element });
 		const entries = entriesFor(element).flatMap((entry) => {
 			const own = params.find((candidate) => candidate.key === entry.param.key);
 			return own ? [{ ...entry, param: own }] : [];
 		});
 		if (entries.length === 0) return [];
-		return [{ trackId, elementId: element.id, patch: buildResetPatch({ element, entries }) }];
+		return [{ trackId: track.id, elementId: element.id, patch: buildResetPatch({ element, entries }) }];
 	});
 	if (updates.length > 0) editor.timeline.updateElements({ updates });
 }

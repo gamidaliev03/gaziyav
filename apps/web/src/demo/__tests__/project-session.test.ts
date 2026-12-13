@@ -30,3 +30,25 @@ test("a reload cannot replay a destructive or generative action", () => {
 		),
 	).toBe("/gaziyav/editor/?layout=phone");
 });
+
+test("without a lock manager neither tab may overwrite the project", async () => {
+	const first = createLease(undefined);
+	const second = createLease(undefined);
+	expect(await Promise.all([first("A"), second("A")])).toEqual([null, null]);
+});
+
+test("a denied request is distinct from a busy project and can be retried", async () => {
+	let attempt = 0;
+	const claim = createLease({
+		request(_name: string, _options: object, visit: (lock: object | null) => Promise<void>) {
+			attempt++;
+			if (attempt === 1) throw new DOMException("Denied", "SecurityError");
+			if (attempt === 2) return Promise.reject(new DOMException("Denied", "NotAllowedError"));
+			return visit(attempt === 3 ? null : {});
+		},
+	} as unknown as LockManager);
+	expect(await claim("B")).toBeNull();
+	expect(await claim("B")).toBeNull();
+	expect(await claim("B")).toBe(false);
+	expect(await claim("B")).toBe(true);
+});

@@ -56,7 +56,8 @@ import {
 	type VideoOptions,
 	videoProblem,
 } from "@/fal/video";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
+import HandoffPanel from "@/web/handoff/panel";
 import { cn } from "@/utils/ui";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { type PointInput, type PointModel, pointModels, pointUpload, usePoint } from "../client";
@@ -217,6 +218,7 @@ export function VideoComposer({
 	resultsCount?: number;
 }) {
 	const t = useT();
+	const ru = useLang((s) => s.lang === "ru");
 	const modePanelId = useId();
 	const editor = useEditor();
 	const prefs = usePoint((s) => s.video);
@@ -756,6 +758,9 @@ export function VideoComposer({
 						className="grid min-w-0 grid-cols-1 gap-3 @min-[50rem]/composer:grid-cols-[minmax(0,1.45fr)_minmax(18rem,23rem)] @min-[50rem]/composer:items-start"
 					>
 						<div data-composer-primary="" className="flex min-w-0 flex-col gap-2.5">
+							{!unsupportedModeMeta && (run?.hasPrompt ?? withPrompt) && (
+								<HandoffPanel side="mac" kind="video" prompt={prompt} ru={ru} onPrompt={setPrompt} />
+							)}
 							{unsupportedModeMeta ? (
 								<PromptComposer
 									kind="video"

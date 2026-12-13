@@ -42,8 +42,7 @@
 .gz-links,
 .gz-presets,
 .gz-projects button,
-.gz-go,
-.gz-onair {
+.gz-go {
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -78,23 +77,11 @@
 	outline: 3px dashed #ff9368;
 	outline-offset: -10px;
 }
-.gz-onair {
-	font: 600 10px var(--font-golos);
-	letter-spacing: 0.16em;
-	color: #ffe7d1;
-}
-.gz-onair i {
-	width: 7px;
-	height: 7px;
-	background: #ff865e;
-	box-shadow: 0 0 0 4px #fa987e28;
-	border-radius: 50%;
-}
 .gz-sky h1 {
 	font-size: clamp(44px, 6vw, 80px);
 	letter-spacing: -0.064em;
 	line-height: 1.06;
-	margin: 25px 0 12px;
+	margin: 0 0 12px;
 	font-weight: 500;
 	text-wrap: balance;
 }
@@ -125,6 +112,9 @@
 	width: 100%;
 	color: #fff;
 	resize: none;
+	field-sizing: content;
+	min-height: calc(2lh + 6px);
+	max-height: calc(8lh + 6px);
 	background: transparent;
 	outline: none;
 	padding: 3px 5px;
@@ -167,7 +157,8 @@
 .gz-go span {
 	font-size: 21px;
 }
-.gz-start button.gz-go:hover {
+.gz-start button.gz-go:disabled { opacity: 0.55; cursor: default; }
+.gz-start button.gz-go:enabled:hover {
 	transform: translateY(-1px);
 	background: #ff9a76;
 }
@@ -336,18 +327,17 @@
 }
 @media (max-width: 720px) {
 	.gz-start header {
-		height: 60px;
+		height: 54px;
 	}
 	.gz-start header a {
 		font-size: 18px;
 	}
 	.gz-sky {
-		padding: 32px 14px 12px;
+		padding: 22px 12px 12px;
 		border-radius: 20px;
 	}
 	.gz-sky h1 {
 		font-size: clamp(33px, 9.6vw, 48px);
-		margin: 20px 0 12px;
 	}
 	.gz-sky > p {
 		font-size: 14px;
@@ -355,21 +345,20 @@
 	.gz-presets {
 		width: 100%;
 		gap: 4px;
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
 	}
 	.gz-presets button {
+		flex: 1 0 auto;
 		padding: 4px 2px;
 		font-size: 11px;
 		min-height: 44px;
 		border-radius: 10px;
 	}
 	.gz-command {
-		padding: 11px;
-		margin-top: 24px;
+		padding: 10px;
+		margin-top: 16px;
 	}
 	.gz-actions {
-		margin-top: 12px;
+		margin-top: 8px;
 		gap: 9px;
 	}
 	.gz-command textarea {
@@ -417,11 +406,11 @@ html[data-gz-motion="reduced"] :is(.gz-start, .gz-wait) * {
 	.gz-start header { height: 46px; }
 	.gz-sky { padding: 10px 14px; }
 	.gz-sky h1 { font-size: 30px; margin: 2px 0 6px; }
-	.gz-sky > p, .gz-sky .gz-onair { display: none; }
+	.gz-sky > p { font-size: 13px; }
 	.gz-command { padding: 8px; margin-top: 10px; }
-	.gz-command textarea { min-height: 50px; }
+	.gz-command textarea { min-height: 50px; max-height: calc(4lh + 6px); }
 	.gz-actions { display: grid; grid-template-columns: minmax(0, 1fr) 38%; margin-top: 6px; gap: 6px; }
-	.gz-presets { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+	.gz-presets { width: 100%; gap: 2px; }
 	.gz-presets button { padding: 2px; font-size: 11px; min-height: 44px; }
 	.gz-start button.gz-go { font-size: 13px; line-height: 1.2; padding-inline: 4px; }
 	.gz-links { margin-top: 2px; }

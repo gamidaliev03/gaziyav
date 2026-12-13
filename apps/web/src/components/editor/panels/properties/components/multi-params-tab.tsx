@@ -97,8 +97,11 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	 * while the panel showed the new number.
 	 */
 	const preview = (build: (element: TimelineElement) => Array<{ key: string; value: ParamValue }>) => {
+		const current = editor.timeline.getElementsWithTracks({
+			elements: items.map(({ trackId, element }) => ({ trackId, elementId: element.id })),
+		});
 		editor.timeline.previewElements({
-			updates: items.map(({ trackId, element }) => {
+			updates: current.map(({ track, element }) => {
 				const params = fieldsOf(element);
 				const entries = build(element).flatMap(({ key, value }) => {
 					const param = params.get(key);
@@ -106,7 +109,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				});
 				const { localTime, isPlayheadWithinElementRange } = playheadOf(element);
 				return {
-					trackId,
+					trackId: track.id,
 					elementId: element.id,
 					updates: buildParamUpdates({ element, entries, localTime, isPlayheadWithinElementRange }),
 				};
@@ -252,7 +255,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 							&& items.every(({ element }) => Math.abs(Number(readElementParamValue({ element, param: scaleY }) ?? scaleY.default)) === scaleY.default)}
 						resetClearsKeys={animatedKeys.has(scaleX.key) || animatedKeys.has(scaleY.key)}
 						onReset={() => resetScale()}
-						onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}
+						onLabelPointerDown={labelScrub({ editor, value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}
 					>
 						<Split slider>
 							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} resetValue={100} onChange={setScale} onCommit={commit} onReset={() => resetScale(true)} />

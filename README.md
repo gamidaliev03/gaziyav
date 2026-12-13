@@ -1,10 +1,12 @@
 # Gaziyav
 
-**Gaziyav 1.4 · Where’s that squeak coming from?**
+**Gaziyav 1.5 · I caught the night**
 
-[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and type “Make a cartoon about a family of stools.” Watch the mystery unfold, rewrite the punchline or replace the music. Each shot and line lands on its own editable clip. For Russian dialogue, turn on voice and choose a speaker per shot.
+[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and choose Cartoon. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
 
-Four families and eight built-in stories run on your device. Bring your own script from a chat for a different story. On Mac a connected Codex or Claude Code session can place scenes directly into a blank project. External generators need a separate connection or a manual handoff. Provider fees may apply.
+**Working with footage?** Try “Vertical reel with music. Voice-over: Иногда нужен один вечер. Чтобы снова заметить море. И никуда не спешить.” Choose clips and a music file, then generate the Russian voice and listen before applying the cut. Every sentence, caption and shot remains editable.
+
+Four character families and Russian voices run on your device. On Mac, a connected Codex or Claude Code session can place scenes directly into a blank project. In the browser, exchange scripts with a chat by hand. External generators need a separate connection or a manual handoff. Provider fees may apply.
 
 **Prepare your assets.** Use the AI tab to narrate Russian text or remove the background from up to eight photos at once. The first run downloads up to 44 MB for speech or about 4.6 MB for photo cutouts. These two operations keep the text and photos on your device.
 

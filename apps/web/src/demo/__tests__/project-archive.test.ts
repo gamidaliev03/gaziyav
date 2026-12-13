@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { effectiveGraphicDefinitionId } from "@/generators/document";
 import { StorageQuotaExceededError } from "@/services/storage/quota";
 import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
@@ -98,6 +99,39 @@ test("an imported v1 archive keeps cut, cue and original IDs but drops links and
 	expect(importedOriginal.inPlace).toBeUndefined();
 	expect(importedOriginal.thumbnailUrl).toBeUndefined();
 	expect(Buffer.from(await importedOriginal.file.arrayBuffer())).toEqual(Buffer.from(await original.arrayBuffer()));
+});
+
+test("a v1 archive without speech fields keeps plain graphics, silent scenes and the original soundtrack", async () => {
+	const project = timeline();
+	delete project.settings.defaults;
+	const { tracks } = project.scenes[0];
+	const zero = 0 as typeof project.metadata.duration;
+	const half = 60000 as typeof project.metadata.duration;
+	const clip = { type: "graphic" as const, definitionId: "rectangle", duration: half, trimStart: zero, trimEnd: zero };
+	tracks.overlay.push({
+		id: "art", name: "Art", type: "graphic", hidden: false, elements: [
+			{ ...clip, id: "card", name: "Card", startTime: zero, params: { fill: "#fedcba" } },
+			{ ...clip, id: "shot", name: "Shot", startTime: half,
+				params: { "episode.v": 1, "episode.cast": "stools", "episode.action": "jump", "episode.portrait": false } },
+		],
+	});
+	const sound = await audio();
+	tracks.audio.push({ id: "music", name: "Music", type: "audio", muted: false, elements: [
+		{ id: "score", type: "audio", sourceType: "upload", mediaId: "original", name: "Score", startTime: zero,
+			duration: project.metadata.duration, trimStart: zero, trimEnd: zero, params: {} },
+	] });
+	const { m, save } = storageStubs();
+	const media = [entry("original", sound, { type: "audio", name: "Score" })];
+	await importProjectFile(encode({ project, media }, [sound]));
+	const opened = storageService.deserializeProject({ serializedProject: save.mock.calls[0][0].serialized });
+	const saved = storageService.serializeProject({ project: opened });
+	expect(saved.scenes[0].tracks).toEqual(tracks);
+	const graphics = saved.scenes[0].tracks.overlay[0].elements.filter(e => e.type === "graphic");
+	expect(graphics.map(effectiveGraphicDefinitionId)).toEqual(["rectangle", "ai.episode"]);
+	const asset = m.mock.calls[0][0].mediaAsset;
+	expect(asset).toMatchObject({ id: "original", name: "Score" });
+	expect([asset.file.name, asset.file.type]).toEqual([sound.name, sound.type]);
+	expect(await asset.file.arrayBuffer()).toEqual(await sound.arrayBuffer());
 });
 
 test("failed copy rolls back media without publishing a partial project", async () => {

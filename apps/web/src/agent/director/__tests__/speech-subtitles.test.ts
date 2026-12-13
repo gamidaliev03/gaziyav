@@ -45,6 +45,43 @@ describe("speech from source subtitles", () => {
 		]);
 	});
 
+	test("keeps the final turn of a two-column WebVTT at the minute boundary", () => {
+		const input = [
+			"\uFEFFWEBVTT\nKind: captions\nLanguage: ru",
+			"STYLE\n::cue(.offer) { color: cyan; }",
+			"REGION\nid:left\nwidth:45%",
+			"first\n00:58.000 --> 00:59.999 region:left\n<v Анна>Срок\tсогласован.</v>",
+			"last\n00:59.999 --> 01:02.000 position:75% size:45%\n<c.offer>Срок\n</c>\n<lang ru>согласован.</lang>",
+		].join("\n\n").replace(/\n/g, "\r\n");
+		const source = { ...clip(), startTime: ticks(0), trimStart: ticks(0), duration: ticks(62) };
+		const rows = subtitlePhrases({ fileName: "talk.vtt", input, clip: source });
+		expect(rows).toEqual([
+			{ id: "p1", text: "Срок\tсогласован.", start: 58, end: 59.999, firstWord: 0, lastWord: 0 },
+			{ id: "p2", text: "Срок согласован.", start: 59.999, end: 62, firstWord: 1, lastWord: 1 },
+		]);
+		const simultaneous = input.replace("00:59.999 -->", "00:58.000 -->");
+		expect(() => subtitlePhrases({ fileName: "talk.vtt", input: simultaneous, clip: source })).toThrow("subtitle-overlap");
+	});
+
+	test("decodes escaped text after removing WebVTT voice and timing tags", () => {
+		const input = "WEBVTT\n\n00:02.000 --> 00:04.000\n<v Leo>Read <00:03.000>&lt;c.red&gt;.</v>";
+		const rows = subtitlePhrases({ fileName: "quote.vtt", input, clip: clip() });
+		expect(rows.map(row => row.text)).toEqual(["Read <c.red>."]);
+	});
+
+	test("rejects missing separators, empty final cues and mapped clocks", () => {
+		const cue = "00:02.000 --> 00:03.000\nStart";
+		const last = "00:03.000 --> 00:04.000\nLast";
+		for (const input of [
+			"WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n" + cue,
+			"WEBVTT\n\n" + cue + "\n\nSTYLE\n::cue { color: red; }\n" + last,
+			"WEBVTT\n\n" + cue + "\n\n" + last.replace("Last", "<v Leo><c.a></c></v>"),
+			"WEBVTT\n\n" + cue + "\n\nREGION\nid:left\n" + last,
+		]) {
+			expect(() => subtitlePhrases({ fileName: "bad.vtt", input, clip: clip() })).toThrow("subtitle-invalid");
+		}
+	});
+
 	test("inverts a speed ramp at the true midpoint", () => {
 		const retime = { rate: 2.5, mode: "curve" as const, curve: { preset: "custom" as const, points: [{ x: 0, y: 4 }, { x: 1, y: 1 }] } };
 		const source = 2 + getSourceTimeAtClipTime({ clipTime: 4, retime, duration: 8 });

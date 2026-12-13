@@ -17,6 +17,39 @@ export class MediaDownloadError extends Error {
 	}
 }
 
+/** Bun 1.2.18 pipeTo can wait for another chunk after abort. Cancel a pending
+ * read directly and wait for the disk to settle before removing the file. */
+async function writeDownload(body: ReadableStream<Uint8Array>, file: FileSystemWritableFileStream, signal?: AbortSignal) {
+	if (!signal) return body.pipeTo(file);
+	const reader = body.getReader();
+	const writer = file.getWriter();
+	let stopping: Promise<unknown> | undefined;
+	const stop = (reason: unknown) => {
+		stopping ??= Promise.allSettled([reader.cancel(reason), writer.abort(reason)]);
+		return stopping;
+	};
+	const abort = () => { void stop(signal.reason); };
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		signal.throwIfAborted();
+		while (true) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			await writer.write(value);
+		}
+		await writer.close();
+		signal.throwIfAborted();
+	} catch (error) {
+		await stop(error);
+		throw signal.aborted ? signal.reason : error;
+	} finally {
+		signal.removeEventListener("abort", abort);
+		reader.releaseLock();
+		writer.releaseLock();
+	}
+}
+
 /** A fallback file stays readable until release. A media asset must switch to its saved copy before then. */
 export async function downloadMediaFile({ url, name, type, headers, signal }: {
 	url: string;
@@ -45,8 +78,9 @@ export async function downloadMediaFile({ url, name, type, headers, signal }: {
 		const retry = await fetch(url, request);
 		if (!retry.ok || !retry.body) throw new MediaDownloadError(retry.status);
 		const handle = await directory.getFileHandle(temp, { create: true });
-		await retry.body.pipeTo(await handle.createWritable(), { signal });
+		await writeDownload(retry.body, await handle.createWritable(), signal);
 		const file = await handle.getFile();
+		signal?.throwIfAborted();
 		const expected = Number(retry.headers.get("content-length"));
 		if (!file.size || (expected > 0 && file.size !== expected)) throw new Error("The downloaded media file is incomplete");
 		return { file: new File([file], name, { type: type || retry.headers.get("content-type") || "" }), release };

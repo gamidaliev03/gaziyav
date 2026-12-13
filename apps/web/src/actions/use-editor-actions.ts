@@ -26,7 +26,8 @@ import {
 	getActivePasteOverwriteMeta,
 	getActivePasteOverwritePreview,
 } from "@/commands/timeline/clipboard/paste";
-import { splitTargets } from "@/timeline/split-targets";
+import { stepFrameTime } from "@/timeline/frame-grid";
+import { frameSplit } from "@/timeline/split-targets";
 import { invokeAction } from "@/actions";
 import { canToggleSourceAudio } from "@/timeline/audio-separation";
 import { withoutLockedClips } from "@/timeline/track-lock";
@@ -152,49 +153,18 @@ export function useEditorActions() {
 		undefined,
 	);
 
-	useActionHandler(
-		"frame-step-forward",
-		() => {
-			const fps = editor.project.getActive().settings.fps;
-			const ticksPerFrame = mediaTime({
-				ticks: Math.round(
-					(TICKS_PER_SECOND * fps.denominator) / fps.numerator,
-				),
-			});
-			editor.playback.seek({
-				time: minMediaTime({
-					a: editor.timeline.getTotalDuration(),
-					b: addMediaTime({
-						a: editor.playback.getCurrentTime(),
-						b: ticksPerFrame,
-					}),
-				}),
-			});
-		},
-		undefined,
-	);
-
-	useActionHandler(
-		"frame-step-backward",
-		() => {
-			const fps = editor.project.getActive().settings.fps;
-			const ticksPerFrame = mediaTime({
-				ticks: Math.round(
-					(TICKS_PER_SECOND * fps.denominator) / fps.numerator,
-				),
-			});
-			editor.playback.seek({
-				time: maxMediaTime({
-					a: ZERO_MEDIA_TIME,
-					b: subMediaTime({
-						a: editor.playback.getCurrentTime(),
-						b: ticksPerFrame,
-					}),
-				}),
-			});
-		},
-		undefined,
-	);
+	const stepFrame = (direction: -1 | 1) => {
+		editor.playback.seek({
+			time: stepFrameTime({
+				time: editor.playback.getCurrentTime(),
+				duration: editor.timeline.getTotalDuration(),
+				fps: editor.project.getActive().settings.fps,
+				direction,
+			}),
+		});
+	};
+	useActionHandler("frame-step-forward", () => stepFrame(1), undefined);
+	useActionHandler("frame-step-backward", () => stepFrame(-1), undefined);
 
 	useActionHandler(
 		"jump-forward",
@@ -255,17 +225,14 @@ export function useEditorActions() {
 	useActionHandler(
 		"split",
 		() => {
-			const currentTime = editor.playback.getCurrentTime();
-			// timeline/split-targets.ts: the selected clips under the playhead, or with nothing selected the main track's
-			// clip there (its linked items stay with their piece); every track at once is ⇧⌘B. Locked tracks never.
-			const elementsToSplit = splitTargets({ tracks: editor.scenes.getActiveScene().tracks, time: currentTime, selected: selectedElements, all: false });
-
-			if (elementsToSplit.length === 0) return;
-
-			editor.timeline.splitElements({
-				elements: elementsToSplit,
-				splitTime: currentTime,
+			const plan = frameSplit({
+				tracks: editor.scenes.getActiveScene().tracks,
+				time: editor.playback.getCurrentTime(),
+				fps: editor.project.getActive().settings.fps,
+				selected: selectedElements,
+				all: false,
 			});
+			if (plan.elements.length) editor.timeline.splitElements(plan);
 		},
 		undefined,
 	);

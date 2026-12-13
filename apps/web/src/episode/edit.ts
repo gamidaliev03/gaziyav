@@ -1,4 +1,3 @@
-import { FORMATS } from "@/agent/director/plan";
 import type { Command } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
 import { AddMediaAssetCommand } from "@/commands/media/add-media-asset";
@@ -12,7 +11,9 @@ import { buildEmptyTrack } from "@/timeline/placement/track-factory";
 import { lockedTrackIds } from "@/timeline/track-lock";
 import { generateUUID } from "@/utils/id";
 import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
+import { episodeCaption, episodeFormat } from "./caption";
 import type { Episode } from "./plan";
+import { episodeAtNight } from "./night";
 import { actor, lineFile, type Take } from "./speech";
 import { episodeScore } from "./score";
 
@@ -58,7 +59,8 @@ export function addEpisode(editor: EditorCore, scope: Scope | null, film: Episod
 	}
 	const { projectId, sceneId, fps } = scope;
 	const before = editor.scenes.getActiveScene().tracks;
-	const format = FORMATS[film.portrait ? "9:16" : "16:9"];
+	const format = episodeFormat(film.portrait);
+	const night = episodeAtNight(film);
 	const { scaleX, scaleY } = fullFrameScale(format);
 	const artwork = buildEmptyTrack({ type: "graphic", id: generateUUID() });
 	const dialogue = buildEmptyTrack({ type: "text", id: generateUUID() });
@@ -82,8 +84,9 @@ export function addEpisode(editor: EditorCore, scope: Scope | null, film: Episod
 					"episode.actor": actor[take.role], "episode.energy": take.energy, "episode.lead": 2 / fps,
 				} : {}),
 				"episode.v": 1, "episode.cast": film.cast, "episode.action": scene.action,
+				...(night ? { "episode.night": true } : {}),
 				"episode.portrait": film.portrait, "transform.scaleX": scaleX, "transform.scaleY": scaleY,
-				fill: "#92d9e0", strokeWidth: 0, cornerRadius: 0,
+				fill: night ? "#162454" : "#92d9e0", strokeWidth: 0, cornerRadius: 0,
 			},
 		});
 		artwork.elements.push({ ...picture, id: generateUUID(), duration });
@@ -91,14 +94,7 @@ export function addEpisode(editor: EditorCore, scope: Scope | null, film: Episod
 			startTime,
 			raw: {
 				name: scene.line, duration,
-				params: {
-					content: scene.line, fontSize: film.portrait ? 3.2 : 5.5, fontWeight: "800",
-					fontFamily: "Golos Text", "box.width": 84, "box.autoFit": true,
-					"box.maxLines": film.portrait ? 3 : 2, textAlign: "center",
-					"transform.positionY": Math.round(format.height * (film.portrait ? -0.31 : -0.36)),
-					color: "#fff9ef", "stroke.enabled": true, "stroke.color": "#162337", "stroke.width": 6,
-					"anim.in": "fade", "anim.inDuration": 0.1, "anim.out": "fade", "anim.outDuration": 0.08,
-				},
+				params: episodeCaption(scene.line, film.portrait),
 			},
 		});
 		if (label.type !== "text") throw new Error("text");

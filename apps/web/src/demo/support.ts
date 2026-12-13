@@ -78,14 +78,18 @@ export function pickLanguage(stored: string | null, languages: readonly string[]
 	return "en";
 }
 
+export const siteHome = (ru: boolean) => (ru ? "../ru/" : "../?lang=en");
+
 const KEY = "gaziyav.language";
 
-export function demoLanguage(): "ru" | "en" {
-	let stored: string | null = null;
-	try {
-		stored = localStorage.getItem(KEY);
-	} catch {}
-	const lang = pickLanguage(stored, typeof navigator === "undefined" ? [] : (navigator.languages ?? [navigator.language]));
+export function demoLanguage(requested: string | null = null): "ru" | "en" {
+	let preferred = requested;
+	if (preferred !== "ru" && preferred !== "en") {
+		try {
+			preferred = localStorage.getItem(KEY);
+		} catch {}
+	}
+	const lang = pickLanguage(preferred, typeof navigator === "undefined" ? [] : (navigator.languages ?? [navigator.language]));
 	setLanguage(lang);
 	return lang;
 }

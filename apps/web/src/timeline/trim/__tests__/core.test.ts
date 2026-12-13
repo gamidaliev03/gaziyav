@@ -3,8 +3,7 @@ import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
 import type { TrimTarget } from "../types";
 
-// The trim model's rules (core.ts) on plain tracks: what each of the four trims changes, to the frame, at 23.976, 25
-// and 29.97 fps; where each stops; what follows on linked tracks.
+// The four trims on plain tracks, including source limits and linked audio.
 let core: typeof import("../core");
 let linkage: typeof import("@/timeline/linkage");
 
@@ -19,6 +18,7 @@ const RATES = {
 	"23.976": { numerator: 24000, denominator: 1001 },
 	"25": { numerator: 25, denominator: 1 },
 	"29.97": { numerator: 30000, denominator: 1001 },
+	"59.94": { numerator: 60000, denominator: 1001 },
 } as const;
 type Rate = keyof typeof RATES;
 const tpf = (rate: Rate) => (S * RATES[rate].denominator) / RATES[rate].numerator;
@@ -111,6 +111,61 @@ for (const rate of Object.keys(RATES) as Rate[]) {
 			expect([tight.max / f, tight.maxLimit]).toEqual([5, "media"]);
 			expect(tight.apply(5 * f).limit).toBeNull();
 			expect(tight.apply(5 * f + 1).limit).toBe("media");
+		});
+
+		test("roll reaches the last source frame at a 48 kHz cut six hours in", () => {
+			// Five project frames span whole samples at these rates. Frame 101 can round one tick later.
+			const start = Math.ceil((6 * 3600 * S) / (5 * f)) * 5;
+			const samples = Math.round((101 * f * 48_000) / S);
+			const duration = Math.round((samples * S) / 48_000);
+			const a = detached(clip(rate, "a", start, 101, 0, 105, { duration, trimEnd: 105 * f - duration }));
+			const b = detached(clip(rate, "b", start + 101, 100, 20));
+			const tracks = scene({ overlay: [a, b], audio: [soundOf(a), soundOf(b)] });
+			const roll = plan(rate, tracks, { kind: "roll", trackId: "o", leftId: "a", rightId: "b" });
+			expect(roll.apply(0).tracks).toBe(tracks);
+			const result = roll.apply(4 * f);
+			expect([result.delta, result.limit]).toEqual([4 * f, null]);
+			const beyond = roll.apply(5 * f);
+			expect([beyond.delta, beyond.limit]).toEqual([4 * f, "media"]);
+			const out = get(result.tracks, "a");
+			const into = get(result.tracks, "b");
+			expect([out.startTime + out.duration, out.trimEnd]).toEqual([into.startTime, 0]);
+			expect(into.startTime + into.duration).toBe((start + 201) * f);
+			expect(linkage.isLockstepPair(get(result.tracks, "sa"), out)).toBe(true);
+			expect(linkage.isLockstepPair(get(result.tracks, "sb"), into)).toBe(true);
+		});
+
+		test("a roll closes either one-tick mismatch only when the cut moves", () => {
+			const target = { kind: "roll", trackId: "main", leftId: "a", rightId: "b" } as const;
+			const a = clip(rate, "a", 0, 100);
+			for (const drift of [-1, 1]) {
+				const b = clip(rate, "b", 100, 100, 50, 400, { startTime: 100 * f + drift });
+				const tracks = scene({ main: [a, b] });
+				const roll = plan(rate, tracks, target);
+				const earlier = roll.apply(-f).tracks;
+				expect(at(rate, earlier, "a")).toEqual([0, 99, 0]);
+				const next = get(earlier, "b");
+				expect(Number(next.startTime)).toBe(99 * f);
+				expect(next.startTime + next.duration).toBe(200 * f + drift);
+				expect(roll.apply(0).tracks).toBe(tracks);
+			}
+			const gap = clip(rate, "b", 100, 100, 50, 400, { startTime: 100 * f + 2 });
+			expect(core.planTrim({ tracks: scene({ main: [a, gap] }), target, fps: RATES[rate] })).toBeNull();
+		});
+
+		test("a slide closes one-tick mismatches on both sides without moving the outer edges", () => {
+			for (const drift of [-1, 1]) {
+				const a = clip(rate, "a", 0, 100, 0, 400, { duration: 100 * f + drift, trimEnd: 300 * f - drift });
+				const b = clip(rate, "b", 100, 100, 50);
+				const c = clip(rate, "c", 200, 100, 20, 400, { startTime: 200 * f + drift });
+				const tracks = scene({ main: [a, b, c] });
+				const slid = plan(rate, tracks, { kind: "slide", trackId: "main", elementId: "b" }).apply(f).tracks;
+				expect(at(rate, slid, "a")).toEqual([0, 101, 0]);
+				expect(at(rate, slid, "b")).toEqual([101, 100, 50]);
+				const right = get(slid, "c");
+				expect(Number(right.startTime)).toBe(201 * f);
+				expect(right.startTime + right.duration).toBe(300 * f + drift);
+			}
 		});
 
 		test("a limit between frames is not reached: the cut stops on the last whole frame", () => {

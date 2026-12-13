@@ -34,7 +34,8 @@ function repeatLength(tokens: string[], first: number, limit: number) {
 		if (tokens[first] !== tokens[first + n]) continue;
 		let i = 1;
 		while (i < n && tokens[first + i] === tokens[first + i + n]) i++;
-		if (i === n) return n;
+		// Do not turn four repetitions of one word into two artificial takes.
+		if (i === n && tokens.slice(first + 1, first + n).some(t => t && t !== tokens[first])) return n;
 	}
 	return 0;
 }
@@ -84,7 +85,9 @@ export function speechPhrases({ source, words, from, to }: Transcript, ru: boole
 		const previous = words[i - 1].text.trim();
 		const gap = words[i].start - words[i - 1].end;
 		if (gap < 0 || closing.test(words[i].text.trim())) continue;
-		if (gap >= 0.55 || sentenceEnd.test(previous) || (gap >= 0.18 && clauseEnd.test(previous))) splitRun(i);
+		// Decimal timestamps can put an exact 550 ms pause just below the threshold.
+		const pause = gap + 1e-9;
+		if (pause >= 0.55 || sentenceEnd.test(previous) || (pause >= 0.18 && clauseEnd.test(previous))) splitRun(i);
 	}
 	splitRun(words.length);
 	if (first < words.length) throw new Error(invalid);
@@ -110,13 +113,21 @@ function ordinal(word: string) {
 
 function parse(query: string) {
 	const raw = query.trim();
-	const plain = { explicit: false, remove: false, needle: key(raw), take: false, index: undefined };
+	const plain = { explicit: false, intent: "find" as const, needle: key(raw), take: false, index: undefined };
 	const quoted = /^([^«“„"'‘]{0,100})([«“„"'‘])([\s\S]+)([»“”"'’])\s*[.!?…]*$/u.exec(raw);
 	if (quoted) {
 		if (!["«»", "“”", "„“", "„”", '""', "''", "‘’"].includes(quoted[2] + quoted[4]) ||
 			/[«»“”„"]/.test(quoted[3]) || !key(quoted[3])) return plain;
 	} else if (/[«»“”„"‘]|(?:^|\s)'/u.test(raw)) return plain;
-	const prefix = (quoted ? quoted[1] : raw).replace(/(\d+)[‑-](й|я|ю|е|го)(?=\s|$)/gu, "$1");
+	const prefix = (quoted ? quoted[1].trim() : raw).replace(/(\d+)[‑-](й|я|ю|е|го)(?=\s|$)/gu, "$1");
+	// Keeping one inverts the selection. Require an explicit ordinal and no extra instructions.
+	const keep = /^(?:пожалуйста,?\s+)?оставь\s+только\s+([а-яё]+|\d+)\s+(?:попытку|дубль)[.!]?$/iu.exec(prefix)
+		?? /^(?:please,?\s+)?keep\s+only\s+(?:the\s+)?([a-z0-9]+)\s+(?:take|attempt)[.!]?$/i.exec(prefix);
+	if (keep) {
+		const index = ordinal(key(keep[1]));
+		if (index === undefined || /\?[.!?…]*$/u.test(raw)) return plain;
+		return { explicit: true, intent: "keep" as const, needle: quoted ? key(quoted[3]) : "", take: true, index };
+	}
 	const parts = key(prefix).split(" ");
 	if (parts[0] === "пожалуйста" || parts[0] === "please") parts.shift();
 	const verb = parts.shift() ?? "";
@@ -138,7 +149,8 @@ function parse(query: string) {
 	if (quoted && parts.length && !(isTake && /^(с фразой|со словами|of|with the line|saying)$/.test(parts.join(" ")))) return plain;
 	const needle = quoted ? key(quoted[3]) : parts.join(" ");
 	const explicit = named || !!quoted;
-	return { explicit, remove: remove && explicit, needle, take: isTake, index };
+	const intent: SpeechMatch["intent"] = remove && explicit ? "remove" : "find";
+	return { explicit, intent, needle, take: isTake, index };
 }
 
 export function isSpeechRequest(query: string): boolean {
@@ -146,29 +158,37 @@ export function isSpeechRequest(query: string): boolean {
 }
 
 export interface SpeechMatch {
-	intent: "find" | "remove";
+	intent: "find" | "remove" | "keep";
 	matches: SpeechPhrase[];
+	/** Line IDs to review for removal, never the take to keep. */
 	suggested: string[];
 }
 
 /** Suggestions are only IDs for a review screen. A fragment of a longer
  * sentence, a search, or an ambiguous take never preselects a cut. */
 export function findSpeech(lines: readonly SpeechPhrase[], query: string): SpeechMatch {
-	const { remove, needle, take, index } = parse(query);
-	const intent = remove ? "remove" : "find";
-	const keys = lines.map((line) => key(line.text));
+	const { intent, needle, take, index } = parse(query);
+	const ordered = intent === "keep" ? [...lines].sort((a, b) => a.start - b.start) : lines;
+	const keys = ordered.map((line) => key(line.text));
 	const counts = new Map<string, number>();
 	for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
-	const matches = lines.filter((_, i) => needle
+	const matches = ordered.filter((_, i) => needle
 		? (" " + keys[i] + " ").includes(" " + needle + " ")
 		: !take || (counts.get(keys[i]) ?? 0) > 1);
 	const result: SpeechMatch = { intent, matches, suggested: [] };
-	if (!remove || lines.length < 2 || !matches.length || (!needle && !take)) return result;
+	if (intent === "find" || lines.length < 2 || !matches.length || (!needle && !take)) return result;
 	const target = needle || key(matches[0].text);
 	if (!target || matches.some((line) => key(line.text) !== target)) return result;
 	if (take && matches.length < 2) return result;
 	const pick = index === undefined ? (matches.length === 1 ? 0 : -1) : index === -1 ? matches.length - 1 : index - 1;
-	if (matches[pick]) result.suggested.push(matches[pick].id);
+	if (!matches[pick]) return result;
+	if (intent === "keep") {
+		// A later greeting after other dialogue may belong to another scene.
+		const first = ordered.indexOf(matches[0]);
+		if (matches.some((line, i) => line !== ordered[first + i] || !(line.start < line.end)
+			|| (i > 0 && line.start < matches[i - 1].end))) return result;
+		result.suggested = matches.filter((_, i) => i !== pick).map(line => line.id);
+	} else result.suggested.push(matches[pick].id);
 	return result;
 }
 

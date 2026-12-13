@@ -2,15 +2,17 @@
 
 import { t } from "@/i18n";
 import { normalizeVoice } from "@/web/local/tts-input";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { TTS_APP_FILES_ERROR } from "@/web/local/tts-models";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { invokeAction } from "@/actions";
 import { useEditor } from "@/editor/use-editor";
+import { registerAudioPreview, stopPreviews } from "@/preview/audio-focus";
 import { generateUUID } from "@/utils/id";
 import { mediaTime } from "@/wasm";
 import { addEpisode, episodeScope } from "./edit";
-import { ACTIONS, episodePrompt, planEpisode, readEpisode, suggestedRoles, type Role, type Episode, type Scene } from "./plan";
-import { reading, takeFor } from "./speech";
+import { ACTIONS, episodePrompt, hasOwnDialogue, planEpisode, readEpisode, suggestedRoles, type Episode, type Scene } from "./plan";
+import { playLine, voiceSession, type PlayingLine } from "./audition";
 import { Preview } from "./preview";
 import "./panel.css";
 
@@ -20,48 +22,116 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 	const editor = useEditor();
 	const [scope] = useState(() => episodeScope(editor));
 	const [brief, setBrief] = useState(initial || (ru ? "Семейство табуреток" : "A family of stools"));
+	const [first] = useState(() => {
+		try { return { film: planEpisode(brief, ru), issue: "" }; }
+		catch (error) {
+			const issue = error instanceof Error ? error.message : t("Could not read this script.");
+			return { film: null, issue };
+		}
+	});
 	const [script, setScript] = useState(brief);
-	const [film, setFilm] = useState(() => planEpisode(brief, ru));
-	const [roles, setRoles] = useState(() => suggestedRoles(film));
+	const [film, setFilm] = useState(first.film);
+	const [roles, setRoles] = useState(() => film ? suggestedRoles(film) : []);
 	const [index, select] = useState(0);
 	const [music, setMusic] = useState(true);
 	const [voice, setVoice] = useState(false);
+	const [renderLines] = useState(() => voiceSession());
+	const [playback, play] = useState<"story" | "loading" | PlayingLine | null>(null);
+	const audition = useRef<AbortController | null>(null);
 	const [progress, report] = useState(0);
 	const run = useRef<AbortController | null>(null);
 	useEffect(() => () => run.current?.abort(), []);
 
-	const [issue, warn] = useState("");
+	const [issue, warn] = useState(first.issue);
 	const [sending, setSending] = useState(false);
-	const [storyOpen, openStory] = useState(false);
+	const [storyOpen, openStory] = useState(!first.film);
 	const [exchange, propose] = useState<{ request: string; prompt: string }>();
 	const [response, answer] = useState("");
 	const [copied, confirmCopy] = useState(false);
 	const [source, setSource] = useState<"script" | "chat" | "edit">("script");
 	const actions = ru ? ["Вместе", "Прыжок", "Гонка", "Прятки", "Пирамида", "Танец", "Дома"]
 		: ["Together", "Jump", "Race", "Hide", "Stack", "Dance", "Home"];
-	const scene = film.scenes[index];
-	const duration = film.scenes.reduce((sum, s) => sum + Math.round(s.seconds * 10), 0) / 10;
-	const invalid = duration > 36 || film.scenes.some(s => !s.line.trim());
-	const dirty = script !== brief;
-	const voiceIssue = useMemo(() => {
-		if (!voice || invalid) return -1;
-		return film.scenes.findIndex(({ line }) => {
+	const scene = film?.scenes[index];
+	const role = roles[index];
+	const listening = playback !== null && playback !== "story";
+	const preparing = playback === "loading";
+	const stop = useCallback(() => {
+		audition.current?.abort();
+		audition.current = null;
+		play(null);
+	}, []);
+	const duration = film ? film.scenes.reduce((sum, s) => sum + Math.round(s.seconds * 10), 0) / 10 : 0;
+	const invalid = duration > 36 || film?.scenes.some(s => !s.line.trim());
+	const dirty = !film || script !== brief;
+	useEffect(() => {
+		if (!listening) return;
+		const stopLine = () => { if (audition.current) stop(); };
+		const unregister = registerAudioPreview(stopLine);
+		const hide = () => { if (document.hidden) stopLine(); };
+		document.addEventListener("visibilitychange", hide);
+		window.addEventListener("pagehide", stopLine);
+		return () => {
+			unregister();
+			document.removeEventListener("visibilitychange", hide);
+			window.removeEventListener("pagehide", stopLine);
+			stopLine();
+		};
+	}, [listening, index, scene?.line, role, voice, dirty, stop]);
+	const voiceErrors = useMemo(() => {
+		if (!film || !voice) return [];
+		return film.scenes.map(({ line }) => {
 			try { normalizeVoice(line); return false; }
 			catch { return true; }
 		});
-	}, [film.scenes, invalid, voice]);
+	}, [film, voice]);
+	const voiceIssue = voiceErrors[index] ? index : voiceErrors.indexOf(true);
 	const blocked = voiceIssue >= 0;
+	function voiceError(error: unknown) {
+		if (error instanceof Error && error.message === TTS_APP_FILES_ERROR) return t(TTS_APP_FILES_ERROR);
+		if (error instanceof Error && /^[А-ЯЁ]/u.test(error.message)) {
+			return ru ? error.message : t("Voice unavailable. Check your connection or add scenes without voice.");
+		}
+	}
+	async function listen() {
+		if (audition.current) return stop();
+		if (!voice || sending || dirty || !scene || !role || run.current || voiceErrors[index]) return;
+		editor.playback.pause();
+		stopPreviews();
+		const controller = new AbortController();
+		const { signal } = controller;
+		audition.current = controller;
+		play("loading");
+		report(0);
+		warn("");
+		try {
+			await playLine({
+				signal,
+				load: async () => (await renderLines({
+					lines: [scene.line], roles: [role], signal, progress: report,
+				}))[0],
+				started: play,
+			});
+		} catch (error) {
+			if (signal.aborted) return;
+			warn(voiceError(error) ?? (t("Could not play this voice. Tap Listen to retry.")));
+		} finally {
+			if (audition.current === controller) stop();
+		}
+	}
 	function clearExchange() {
 		propose(undefined);
 		answer("");
 		confirmCopy(false);
 		warn("");
 	}
-	function update(next: Episode, via: typeof source, at = 0) {
+	function update({ next, via, at = 0 }: { next: Episode; via: typeof source; at?: number }) {
 		clearExchange();
 		if (via !== "edit") {
+			stop();
 			openStory(false);
-			setRoles(suggestedRoles(next));
+			const sameLines = film && film.scenes.length === next.scenes.length &&
+				next.scenes.every((s, i) => s.line === film.scenes[i].line);
+			if (via !== "chat" || !sameLines) setRoles(suggestedRoles(next));
 		}
 		setSource(via);
 		select(at);
@@ -69,12 +139,19 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 		setScript(brief);
 	}
 	function change(patch: Partial<Scene>) {
-		update({ ...film, scenes: film.scenes.map((s, i) => i === index ? { ...s, ...patch } : s) }, "edit", index);
+		if (!film) return;
+		const scenes = film.scenes.map((s, i) => i === index ? { ...s, ...patch } : s);
+		update({ next: { ...film, scenes }, via: "edit", at: index });
+	}
+	function replaceStory() {
+		try { update({ next: planEpisode(brief, ru), via: "script" }); }
+		catch (error) { if (error instanceof Error) warn(error.message); }
 	}
 	function ask() {
 		clearExchange();
 		const request = generateUUID();
-		propose({ request, prompt: episodePrompt(brief, ru, request) });
+		try { propose({ request, prompt: episodePrompt(brief, ru, request) }); }
+		catch (error) { if (error instanceof Error) warn(error.message); }
 	}
 	function cancel() {
 		run.current?.abort();
@@ -82,17 +159,17 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 		setSending(false);
 	}
 	async function commit() {
-		if (invalid || blocked || sending || run.current || dirty) return;
+		if (!film || invalid || blocked || sending || run.current || dirty || preparing) return;
+		stop();
 		const controller = new AbortController();
 		run.current = controller;
 		setSending(true);
 		report(0);
 		warn("");
 		try {
-			const voices = voice ? await (await import("@/web/local/tts")).speakLines(film.scenes.map(s => s.line), {
-				signal: controller.signal, progress: report, readings: roles.map(role => reading[role]),
+			const takes = voice ? await renderLines({
+				lines: film.scenes.map(s => s.line), roles, signal: controller.signal, progress: report,
 			}) : [];
-			const takes = await Promise.all(voices.map((wav, i) => takeFor(wav, roles[i])));
 			controller.signal.throwIfAborted();
 			const revision = addEpisode(editor, scope, film, music, takes);
 			editor.playback.pause();
@@ -114,10 +191,8 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 		} catch (error) {
 			if (controller.signal.aborted) return;
 			cancel();
-			if (voice && error instanceof Error && /^[А-ЯЁ]/u.test(error.message)) {
-				warn(ru ? error.message : t("Voice unavailable. Check your connection or add scenes without voice."));
-				return;
-			}
+			const message = voice && voiceError(error);
+			if (message) return warn(message);
 			warn(error instanceof Error && error.message === "stale"
 				? t("The project changed. Reopen in an empty project.")
 				: t("Could not add the scenes. Try without music."));
@@ -126,26 +201,37 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 	return <section className="ep" data-episode="" aria-busy={sending}>
 		<div className="ep-title">
 			<button type="button" onClick={back} disabled={sending}>{ru ? "Назад" : "Back"}</button>
-			<strong title={film.title}>{film.title}</strong>
-			{voice && <select data-episode-speaker="" disabled={sending} value={roles[index]}
+			<strong title={film?.title}>{film?.title ?? t("Cartoon")}</strong>
+			{voice && <select data-episode-speaker="" disabled={sending || dirty} value={role}
 				aria-label={t("Speaker in this scene")}
 				onChange={e => {
-					const role = e.target.value as Role;
-					setRoles(old => old.map((value, i) => i === index ? role : value));
+					const next = e.target.value;
+					if (next !== "mom" && next !== "dad" && next !== "kid") return;
+					setRoles(old => old.map((value, i) => i === index ? next : value));
 				}}>
 				<option value="dad">{t("Dad")}</option>
 				<option value="mom">{t("Mom")}</option>
 				<option value="kid">{t("Child")}</option>
 			</select>}
 		</div>
-		<Preview film={film} index={index} select={select} ru={ru} />
+		{film && <Preview film={film} index={index} select={select} ru={ru} playback={playback} play={play} stop={stop} />}
 		<div className="ep-form">
-			<fieldset disabled={sending}>
-				<input aria-label={ru ? "Реплика" : "Line"} data-episode-line="" value={scene.line} maxLength={48}
-					onChange={e => change({ line: e.target.value })} />
+			{film && scene && <fieldset disabled={sending || dirty}>
+				<div className="ep-line">
+					<input aria-label={ru ? "Реплика" : "Line"} data-episode-line="" value={scene.line} maxLength={48}
+						onChange={e => change({ line: e.target.value })} />
+					{voice && <button type="button" data-episode-listen="" onClick={listen}
+						disabled={!listening && voiceErrors[index]}
+						title={listening ? t("Stop preview") : t("Preview this line · up to 44 MB")}>
+						{preparing ? (ru ? "Отмена" : "Cancel") : listening ? (ru ? "Стоп" : "Stop") : (ru ? "Слушать" : "Listen")}
+					</button>}
+				</div>
 				<div className="ep-tools">
 					<select aria-label={ru ? "Действие" : "Action"} value={scene.action}
-						onChange={e => change({ action: e.target.value as Scene["action"] })}>
+						onChange={e => {
+							const action = ACTIONS.find(item => item === e.target.value);
+							if (action) change({ action });
+						}}>
 						{ACTIONS.map((name, i) => <option key={name} value={name}>{actions[i]}</option>)}
 					</select>
 					<label>{scene.seconds.toFixed(1)} {ru ? "с" : "s"}
@@ -157,37 +243,38 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 					<label><input type="checkbox" checked={music} onChange={e => setMusic(e.target.checked)} />{ru ? "Музыка" : "Music"}</label>
 					<label><input data-episode-voice="" type="checkbox" checked={voice} onChange={e => { setVoice(e.target.checked); warn(""); }} />{ru ? "Голос" : "RU voice"}</label>
 					<select aria-label={ru ? "Формат" : "Aspect ratio"} value={film.portrait ? "9:16" : "16:9"}
-						onChange={e => update({ ...film, portrait: e.target.value === "9:16" }, "edit", index)}>
+						onChange={e => update({ next: { ...film, portrait: e.target.value === "9:16" }, via: "edit", at: index })}>
 						<option>16:9</option><option>9:16</option>
 					</select>
 				</div>
-			</fieldset>
-			{blocked && <p role="alert">#{voiceIssue + 1} · {t("For narration, use Russian text and spell out numbers.")}</p>}
+			</fieldset>}
+			{blocked && !invalid && <p role="alert">#{voiceIssue + 1} · {t("For narration, use Russian text and spell out numbers.")}</p>}
 
 			{invalid && <p role="alert">{t("Fill each line. Keep the total at 36 seconds or less.")}</p>}
 			{!dirty && <div className="ep-confirm">
-				<button type="button" data-episode-apply="" className="ep-main" disabled={invalid || blocked || sending} onClick={commit}>
+				<button type="button" data-episode-apply="" className="ep-main" disabled={invalid || blocked || sending || preparing} onClick={commit}>
 					{sending ? t("Adding scenes…") : voice ? (ru ? "Озвучить · до 44 МБ" : "Add voice · up to 44 MB") : (ru ? `На таймлайн · ${duration} с` : `Add to timeline · ${duration}s`)}
 				</button>
-				{sending && voice && <div className="ep-work" role="status">
-					{progress < 0.5 ? t("Preparing voice…") : t("Voicing scenes…")}
+				{(sending && voice || preparing) && <div className="ep-work" role="status">
+					{progress < 0.5 ? t("Preparing voice…") : preparing ? (t("Voicing line…")) : t("Voicing scenes…")}
 					<progress max={1} value={progress || undefined} />
-					<button type="button" onClick={cancel}>{ru ? "Отменить" : "Cancel"}</button>
+					{sending && <button type="button" onClick={cancel}>{ru ? "Отменить" : "Cancel"}</button>}
 				</div>}
 			</div>}
-			<p>{voice ? t("Longer lines extend their scenes.") : source === "script"
+			{film && <p>{voice ? t("Longer lines extend their scenes.") : source === "script" && !hasOwnDialogue(film)
 				? t("Built-in story. Dialogue appears as on-screen text.")
-				: t("Each scene and line stays editable.")}</p>
-			<details inert={sending} open={storyOpen} onToggle={event => {
+				: t("Each scene and line stays editable.")}</p>}
+			<details inert={sending} open={storyOpen || dirty} onToggle={event => {
+				if (dirty && !event.currentTarget.open) event.currentTarget.open = true;
 				openStory(event.currentTarget.open);
-				if (!event.currentTarget.open && dirty) { setBrief(script); clearExchange(); }
 			}}>
 				<summary>{t("Change story or use a chat script")}</summary>
-				<p>{t("Choose stools, kittens, cups or boxes. Try a race or hide-and-seek.")}</p>
-				<textarea aria-label={ru ? "Сюжет" : "Story"} value={brief} maxLength={640} onChange={e => { setBrief(e.target.value); clearExchange(); }} />
+				<p>{t("Write 3–8 lines starting with Mom:, Dad:, Kid: or a dash. Example — Kid: I caught the night!")}</p>
+				<textarea data-episode-story="" rows={4} aria-label={ru ? "Сюжет" : "Story"} value={brief} onChange={e => { setBrief(e.target.value); clearExchange(); }} />
+				{issue && storyOpen && <p role="alert">{issue}</p>}
 				{dirty && <div className="ep-tools">
-					<button type="button" onClick={() => { setBrief(script); clearExchange(); }}>{ru ? "Отмена" : "Cancel"}</button>
-					<button type="button" disabled={!brief.trim()} onClick={() => update(planEpisode(brief, ru), "script")}>{t("Replace story")}</button>
+					{film && <button type="button" onClick={() => { setBrief(script); clearExchange(); }}>{ru ? "Отмена" : "Cancel"}</button>}
+					<button type="button" data-episode-replace="" disabled={!brief.trim()} onClick={replaceStory}>{film ? t("Replace story") : t("Preview script")}</button>
 				</div>}
 				{!exchange ? <button type="button" disabled={!brief.trim()} onClick={ask}>{t("Script from ChatGPT or Claude")}</button> : <>
 					<p>{t("Check the prompt. Your chat receives the text you send.")}</p>
@@ -199,12 +286,12 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 					<textarea data-episode-answer="" placeholder={t("Paste the chat JSON here")}
 						value={response} maxLength={16384} onChange={e => answer(e.target.value)} />
 					<button type="button" disabled={!response.trim()} onClick={() => {
-						try { update(readEpisode(response, exchange.request, ru), "chat"); }
+						try { update({ next: readEpisode(response, exchange.request, ru, brief), via: "chat" }); }
 						catch (error) { if (error instanceof Error) warn(error.message); }
 					}}>{t("Preview script")}</button>
 				</>}
 			</details>
-			{issue && <p role="alert">{issue}</p>}
+			{issue && !storyOpen && <p role="alert">{issue}</p>}
 		</div>
 	</section>;
 }

@@ -6,6 +6,7 @@ export function requestPrice<T>(
 	setPrice: (value: T | null) => void,
 	debounceMs: number,
 	timeoutMs = 30_000,
+	page?: EventTarget & { readonly hidden: boolean },
 ) {
 	let current = true;
 	let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -15,17 +16,25 @@ export function requestPrice<T>(
 		clearTimeout(deadline);
 		setPrice(value);
 	};
-	const timer = setTimeout(async () => {
+	const start = async () => {
+		if (!current) return;
+		// The canvas can live on a second display. Only its document decides when to start the estimate.
+		if (page?.hidden) {
+			page.addEventListener("visibilitychange", start, { once: true });
+			return;
+		}
 		deadline = setTimeout(() => finish(null), timeoutMs);
 		try {
 			finish(await getPrice());
 		} catch {
 			finish(null);
 		}
-	}, debounceMs);
+	};
+	const timer = setTimeout(start, debounceMs);
 	return () => {
 		current = false;
 		clearTimeout(timer);
+		page?.removeEventListener("visibilitychange", start);
 		clearTimeout(deadline);
 	};
 }

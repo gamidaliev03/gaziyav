@@ -19,7 +19,8 @@ const strings = {
 	fast: ["Больше 20 знаков в секунду", "More than 20 characters per second"],
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
-	note: ["В копии сокращены только окончания реплик, максимум на 0,25 с. Слова сохранены.", "Only end times changed in the copy, by at most 0.25 seconds. All wording is intact."],
+	remaining: ["Осталось замечаний", "Issues left"],
+	note: ["Сокращены только окончания реплик, максимум на 0,25 с. Слова сохранены.", "Only end times changed in the copy, by at most 0.25 seconds. All wording is intact."],
 	language: ["EN — переключить на английский", "RU — switch to Russian"],
 	file: ["Файл для просмотра", "File to review"], count: ["Реплик", "Cues"], issues: ["Замечаний", "Issues"], clean: ["Замечаний нет", "No warnings"],
 	failure: ["Не удалось начать проверку. Откройте файл в другом браузере.", "Could not start the check. Try another browser."],
@@ -51,8 +52,16 @@ function locationOf(issue) {
 function info(row) {
 	return t("count") + " " + row.count + " · " + (row.issues.length ? t("issues") + " " + row.issues.length : t("clean"));
 }
+function copyNote(row) {
+	if (!row?.output) return "";
+	const fixed = row.issues.reduce((count, issue) => count + (issue.fixed ? 1 : 0), 0);
+	return `${t("fixed")} — ${fixed}. ${t("remaining")} — ${row.issues.length - fixed}. ${t("note")}`;
+}
 function render() {
 	const ready = results.length && !pending && !message;
+	const note = ready ? copyNote(results[index]) : "";
+	text("note", note);
+	show("note", !!note);
 	show("warning", !!message);
 	text("warning", message ? t(message) : "");
 	id("duration").ariaInvalid = message === "validTime" ? "true" : null;
@@ -79,7 +88,6 @@ function render() {
 	text("name", files[index].name);
 	text("info", info(row));
 	show("copy", row.output !== null);
-	show("note", row.output !== null);
 	text("report", t(files.length > 1 ? "all" : "report"));
 	id("rows").replaceChildren(...row.issues.slice(0, visible).map(issue => {
 		const li = document.createElement("li");
@@ -182,7 +190,15 @@ function save(name, body) {
 	a.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-id("lang").onclick = () => { en = !en; translate(); };
+id("lang").onclick = () => {
+	en = !en;
+	translate();
+	if (location.protocol === "http:" || location.protocol === "https:") {
+		const url = new URL(location.href);
+		url.searchParams.set("lang", document.documentElement.lang);
+		history.replaceState(history.state, "", url);
+	}
+};
 id("duration").oninput = () => start(files, 240);
 id("files").onchange = e => { if (e.target.files.length) start([...e.target.files]); e.target.value = ""; };
 id("picker").onchange = e => { index = Number(e.target.value); visible = 40; render(); };

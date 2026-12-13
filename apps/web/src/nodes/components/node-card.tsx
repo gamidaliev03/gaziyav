@@ -184,6 +184,8 @@ function useChainPrice(session: QuoteSession | undefined, nodeId: string, on: bo
 			},
 			(price) => setResult({ session, nodeId, price }),
 			350,
+			undefined,
+			session.page,
 		);
 	}, [session, nodeId, on]);
 	return on && result?.session === session && result?.nodeId === nodeId ? result : undefined;

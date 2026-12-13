@@ -1204,7 +1204,8 @@ export class ProjectManager {
 		});
 	}
 
-	private async saveSnapshotAsNewProject({
+	/** Copy media before publishing the new ID. The source journal belongs to its owner. */
+	async saveSnapshotAsNewProject({
 		sourceProjectId,
 		snapshot,
 		suffix,

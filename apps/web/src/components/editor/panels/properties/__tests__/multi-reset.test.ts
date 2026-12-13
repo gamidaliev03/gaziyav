@@ -92,6 +92,54 @@ describe("↺ of a row with several clips chosen", () => {
 		for (const id of ids) expect(element(id).animations?.["transform.scaleX"]).toBeDefined();
 	});
 
+	test("resetting rotation preserves keys committed after the selection rendered, including on undo and redo", () => {
+		const { editor, trackId, ids, element, clips, param } = setup();
+		editor.timeline.upsertKeyframes({
+			keyframes: ids.flatMap((elementId, i) => [
+				{ trackId, elementId, propertyPath: "transform.scaleX", time: sec(1), value: 1.2 + i },
+				{ trackId, elementId, propertyPath: "opacity", time: sec(1), value: 0.3 + i * 0.5 },
+			]),
+		});
+		const before = ids.map(element);
+		const depth = editor.command.depth();
+		reset.resetParamsOfClips({
+			editor,
+			clips,
+			entriesFor: (el) => [{ param: param(el, "transform.rotate"), value: 0 }],
+		});
+		const after = ids.map(element);
+		for (const [i, clip] of after.entries()) {
+			expect(clip.animations).toEqual({
+				"transform.scaleX": before[i].animations?.["transform.scaleX"],
+				opacity: before[i].animations?.opacity,
+			});
+		}
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(ids.map(element)).toEqual(before);
+		editor.command.redo();
+		expect(ids.map(element)).toEqual(after);
+	});
+
+	test("a reset leaves a retimed clip ending between frames and its neighbour in place", () => {
+		const { editor, trackId, ids, element, param } = setup();
+		editor.command.isRippleEnabled = true;
+		const scene = editor.scenes.getActiveScene();
+		const main = scene.tracks.main;
+		const elements = main.elements.map((clip, i) =>
+			i === 0 ? { ...clip, retime: { rate: 1 }, duration: sec(3.99), trimEnd: sec(6.01) } : { ...clip, startTime: sec(3.99) },
+		);
+		editor.scenes.setScenes({ scenes: [{ ...scene, tracks: { ...scene.tracks, main: { ...main, elements } } }], activeSceneId: scene.id });
+		reset.resetParamsOfClips({
+			editor,
+			clips: ids.map((id) => ({ trackId, element: element(id) })),
+			entriesFor: (el) => [{ param: param(el, "transform.rotate"), value: 0 }],
+		});
+		expect(element(ids[0]).duration).toBe(sec(3.99));
+		expect(element(ids[0]).trimEnd).toBe(sec(6.01));
+		expect(element(ids[1]).startTime).toBe(sec(3.99));
+	});
+
 	test("a flip stays a flip (the scale's sign is kept)", () => {
 		const { editor, ids, element, clips, param } = setup();
 		editor.timeline.updateElements({
@@ -149,4 +197,39 @@ test("the inspector offers reset for mixed values, a stretched Y axis and keys e
 	}
 	expect(html).not.toContain('aria-label="Reset Volume"');
 	expect(html).not.toContain('tabindex="-1" data-inspector-reset');
+});
+
+test("rapid keyboard edits from one render survive the first undo independently", async () => {
+	const { applyParamValues } = await import("@/components/editor/panels/properties/hooks/apply-params");
+	const { nudgeNumberInput } = await import("@/components/editor/panels/properties/hooks/number-input");
+	const { editor, trackId, ids, element, param, value } = setup();
+	const clip = element(ids[0]);
+	editor.selection.setSelectedElements({ elements: [{ trackId, elementId: clip.id }] });
+	const depth = editor.command.depth();
+	const edit = (key: string, input: string) => {
+		const next = nudgeNumberInput({ input, direction: 1, step: 1, shiftKey: false });
+		if (next === null) throw new Error(input);
+		applyParamValues({
+			editor,
+			trackId,
+			element: clip,
+			entries: [{ param: param(clip, key), value: next }],
+			localTime: sec(0),
+			isPlayheadWithinElementRange: true,
+			commit: true,
+		});
+	};
+	edit("transform.positionX", "19");
+	const first = element(clip.id);
+	edit("transform.positionY", "39");
+	const second = element(clip.id);
+	expect(editor.command.depth()).toBe(depth + 2);
+	editor.command.undo();
+	expect(element(clip.id)).toEqual(first);
+	expect(value(element(clip.id), "transform.positionX")).toBe(20);
+	editor.command.redo();
+	expect(element(clip.id)).toEqual(second);
+	expect(value(second, "transform.positionY")).toBe(40);
+	expect(value(second, "transform.positionX")).toBe(20);
+	expect(second.animations).toEqual(clip.animations);
 });

@@ -13,6 +13,7 @@ const HANGING_WORDS = new Set([
 	"через", "the", "a", "an", "to", "of", "and", "in", "on",
 ]);
 
+const NON_BREAKING_SPACE = /[\u00a0\u202f]/;
 const LEADING_GLUE = new Set(["же", "ж", "ли", "ль", "бы", "б", "—", "–", "-"]);
 const UNIT_GLUE = /^(₽|руб\.?|р\.?|%|\$|€|шт\.?|кг|г|мл|л|см|мм|м|км|мин\.?|сек\.?|ч\.?)$/i;
 
@@ -28,20 +29,23 @@ export function isHangingWord(word: string): boolean {
 export function buildGlueGroups(words: string[]): string[][] {
 	const groups: string[][] = [];
 	let current: string[] = [];
-	for (let index = 0; index < words.length; index++) {
-		const word = words[index];
-		const previous = current[current.length - 1];
+	let previous = "";
+	for (const word of words) {
+		// Check the outer words for prepositions, particles and units without splitting the token.
+		const parts = NON_BREAKING_SPACE.test(word) ? word.match(/\S+/g) : null;
+		const first = parts?.[0] ?? word;
 		const shouldAttachToPrevious =
 			current.length > 0 &&
 			(isHangingWord(previous) ||
-				LEADING_GLUE.has(normalizeWord(word)) ||
-				UNIT_GLUE.test(word) ||
-				(/^\d+$/.test(previous) && /^\d{3}$/.test(word)));
+				LEADING_GLUE.has(normalizeWord(first)) ||
+				UNIT_GLUE.test(first) ||
+				(/^\d+$/.test(previous) && /^\d{3}$/.test(first)));
 		if (current.length > 0 && !shouldAttachToPrevious) {
 			groups.push(current);
 			current = [];
 		}
 		current.push(word);
+		previous = parts?.at(-1) ?? word;
 	}
 	if (current.length > 0) groups.push(current);
 	return groups;
@@ -63,7 +67,8 @@ export function wrapParagraph({
 	measure: (text: string) => number;
 	balance?: boolean;
 }): string[] {
-	const words = text.trim().split(/\s+/).filter(Boolean);
+	// Keep NBSP and narrow NBSP inside the token, even when auto-fit has to shrink it.
+	const words = text.trim().match(/[\S\u00a0\u202f]+/g) ?? [];
 	if (words.length === 0) return [""];
 	if (!(maxWidth > 0)) return [words.join(" ")];
 

@@ -4,10 +4,15 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SceneTracks } from "@/timeline/types";
 
+let frameSplit: typeof import("@/timeline/split-targets").frameSplit;
+let stepFrameTime: typeof import("@/timeline/frame-grid").stepFrameTime;
+let mediaTime: typeof import("@/wasm").mediaTime;
 let splitTargets: typeof import("@/timeline/split-targets").splitTargets;
 beforeAll(async () => {
 	await installOpenCutWasm();
-	splitTargets = (await import("@/timeline/split-targets")).splitTargets;
+	({ splitTargets, frameSplit } = await import("@/timeline/split-targets"));
+	({ stepFrameTime } = await import("@/timeline/frame-grid"));
+	({ mediaTime } = await import("@/wasm"));
 });
 
 const S = 120000;
@@ -37,3 +42,41 @@ describe("what ⌘B and ⇧⌘B cut", () => {
 		expect(splitTargets({ tracks: locked, time: 3 * S, selected: [], all: false })).toEqual([]);
 	});
 });
+
+for (const numerator of [24_000, 30_000]) {
+	const fps = { numerator, denominator: 1001 };
+	const frame = numerator === 24_000 ? 5005 : 4004;
+	const t = (ticks: number) => mediaTime({ ticks });
+
+	test(`at ${numerator}/1001 the arrows, split and blade agree after changing project FPS`, () => {
+		// A playhead at exactly 2 s in a 30 fps project is now 240 ticks before a frame.
+		const time = t(2 * S);
+		const duration = t(14 * S);
+		const aligned = 240_240;
+		const right = stepFrameTime({ time, fps, duration, direction: 1 });
+		expect(right).toBe(t(aligned + frame));
+		expect(stepFrameTime({ time: right, fps, duration, direction: -1 })).toBe(t(aligned));
+		expect(stepFrameTime({ time, fps, duration, direction: -1 })).toBe(t(aligned - frame));
+		const args = { tracks: tracks(), fps, selected: [], all: false };
+		expect(frameSplit({ ...args, time }).splitTime).toBe(t(aligned));
+		const split = frameSplit({ ...args, time: right, all: true });
+		expect(split.splitTime).toBe(t(aligned + frame));
+		expect(ids(split.elements)).toEqual(["m1", "photo", "tone"]);
+		// A cut exactly at an original edge must not cut the clip rounded into.
+		expect(frameSplit({ ...args, time: t(8 * S) }).elements).toEqual([]);
+		expect(frameSplit({ ...args, time: t(8 * S - 1) }).elements).toEqual([]);
+		expect(frameSplit({ ...args, time: t(1) }).elements).toEqual([]);
+		expect(ids(frameSplit({ ...args, time, all: true }).elements)).toEqual(["m1", "tone"]);
+	});
+
+	test(`stepping at ${numerator}/1001 respects zero, a partial last frame and a long timeline`, () => {
+		const last = 200_000 * frame;
+		const duration = t(last + 1);
+		expect(stepFrameTime({ time: t(0), fps, duration, direction: -1 })).toBe(t(0));
+		expect(stepFrameTime({ time: t(last), fps, duration, direction: 1 })).toBe(duration);
+		expect(stepFrameTime({ time: duration, fps, duration, direction: -1 })).toBe(t(last));
+		let time = t(last);
+		for (let i = 0; i < 1000; i++) time = stepFrameTime({ time, fps, duration, direction: -1 });
+		expect(time).toBe(t(199_000 * frame));
+	});
+}

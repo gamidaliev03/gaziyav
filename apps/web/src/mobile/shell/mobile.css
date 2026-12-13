@@ -190,11 +190,14 @@
 }
 .gz-mobile .gz-welcome .gz-import { width: min(100%, 360px); min-height: 48px; font-size: 15px; }
 .gz-mobile .gz-welcome p { text-align: center; font-size: 13px; color: var(--muted-foreground); }
-/* In a fresh project the format picker is already on screen. Leave playback
-   and its duplicate format shortcut out until media is available. */
-.gz-mobile .gz-workspace:has(> .gz-start-formats) .gz-transport { visibility: hidden; }
+/* Picking a frame records a step before import. On a tablet keep history
+   reachable without showing playback or duplicating the format picker. */
+.gz-mobile .gz-workspace:has(> .gz-start-formats):not([data-start-history]) .gz-transport,
+.gz-mobile .gz-workspace[data-start-history] .gz-transport :is([data-phone-time], [data-phone-action="toggle-play"], .gz-ratio) {
+	visibility: hidden;
+}
 @media (orientation: portrait) {
-	.gz-mobile .gz-workspace:has(> .gz-start-formats) {
+	.gz-mobile .gz-workspace:has(> .gz-start-formats):not([data-start-history]) {
 		grid-template-rows: minmax(0, 1fr) 0 minmax(0, 1fr);
 	}
 	.gz-mobile .gz-welcome { justify-content: flex-end; padding-bottom: clamp(10px, 2.5dvh, 24px); }

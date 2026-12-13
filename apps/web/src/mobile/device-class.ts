@@ -75,7 +75,7 @@ export function readSignals(): DeviceSignals {
 
 const listeners = new Set<() => void>();
 let cached: DeviceClass | null = null;
-let pointerQuery: MediaQueryList | undefined;
+let stopWatching: (() => void) | undefined;
 function notify() {
 	cached = null;
 	for (const fn of listeners) fn();
@@ -86,20 +86,40 @@ export function deviceClass(): DeviceClass {
 	return cached;
 }
 
-function subscribe(fn: () => void): () => void {
+// A transient desktop layout unmounts the phone dialog and cancels its render.
+// Read resize and pointer changes together before paint. Explicit choices stay immediate.
+function watchDeviceSignals() {
+	const pointer = window.matchMedia?.("(pointer: coarse)");
+	let frame: number | undefined;
+	const schedule = () => {
+		if (frame !== undefined) return;
+		frame = window.requestAnimationFrame(() => {
+			if (frame === undefined) return;
+			frame = undefined;
+			notify();
+		});
+	};
+	window.addEventListener("resize", schedule);
+	pointer?.addEventListener?.("change", schedule);
+	return () => {
+		window.removeEventListener("resize", schedule);
+		pointer?.removeEventListener?.("change", schedule);
+		if (frame !== undefined) window.cancelAnimationFrame(frame);
+		frame = undefined;
+	};
+}
+
+export function subscribeDeviceClass(fn: () => void): () => void {
 	listeners.add(fn);
-	if (listeners.size === 1 && typeof window !== "undefined") {
-		window.addEventListener("resize", notify);
-		pointerQuery = window.matchMedia?.("(pointer: coarse)");
-		pointerQuery?.addEventListener?.("change", notify);
+	if (!stopWatching && typeof window !== "undefined") {
+		stopWatching = watchDeviceSignals();
 		notify();
 	}
 	return () => {
 		listeners.delete(fn);
-		if (listeners.size === 0 && typeof window !== "undefined") {
-			window.removeEventListener("resize", notify);
-			pointerQuery?.removeEventListener?.("change", notify);
-			pointerQuery = undefined;
+		if (listeners.size === 0) {
+			stopWatching?.();
+			stopWatching = undefined;
 			cached = null;
 		}
 	};
@@ -107,5 +127,5 @@ function subscribe(fn: () => void): () => void {
 
 /** The class for React; the server render (and the desktop app) is always «desktop». */
 export function useDeviceClass(): DeviceClass {
-	return useSyncExternalStore(subscribe, deviceClass, () => "desktop");
+	return useSyncExternalStore(subscribeDeviceClass, deviceClass, () => "desktop");
 }

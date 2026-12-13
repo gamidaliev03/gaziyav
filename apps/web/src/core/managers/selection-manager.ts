@@ -64,6 +64,7 @@ export class SelectionManager {
 	getSnapshot(): EditorSelectionSnapshot {
 		return {
 			selectedElements: [...this.selectedElements],
+			elementAnchor: this.elementAnchor,
 			selectedKeyframes: [...this.selectedKeyframes],
 			keyframeSelectionAnchor: this.keyframeSelectionAnchor,
 			selectedMaskPoints: this.selectedMaskPoints
@@ -77,7 +78,7 @@ export class SelectionManager {
 
 	setSelectedElements({ elements, anchor = null }: { elements: ElementRef[]; anchor?: ElementRef | null }): void {
 		this.selectedElements = elements;
-		this.elementAnchor = anchor;
+		this.elementAnchor = elements.length ? anchor : null;
 		this.selectedKeyframes = NO_KEYFRAMES;
 		this.keyframeSelectionAnchor = null;
 		this.selectedMaskPoints = null;
@@ -144,12 +145,14 @@ export class SelectionManager {
 		};
 		const elements = this.selectedElements.map(follow).filter((ref): ref is ElementRef => !!ref);
 		const keyframes = this.selectedKeyframes.map(follow).filter((ref): ref is SelectedKeyframeRef => !!ref);
-		const anchor = this.keyframeSelectionAnchor && follow(this.keyframeSelectionAnchor);
+		const elementAnchor = this.elementAnchor && follow(this.elementAnchor);
+		const keyframeAnchor = this.keyframeSelectionAnchor && follow(this.keyframeSelectionAnchor);
 		const maskPoints = this.selectedMaskPoints && follow(this.selectedMaskPoints);
 		if (!changed) return;
 		this.selectedElements = elements;
+		this.elementAnchor = elementAnchor;
 		this.selectedKeyframes = keyframes.length ? keyframes : NO_KEYFRAMES;
-		this.keyframeSelectionAnchor = anchor;
+		this.keyframeSelectionAnchor = keyframeAnchor;
 		this.selectedMaskPoints = maskPoints;
 		this.notify();
 	}
@@ -216,7 +219,7 @@ export class SelectionManager {
 
 	restoreSnapshot({ snapshot }: { snapshot: EditorSelectionSnapshot }): void {
 		this.selectedElements = [...snapshot.selectedElements];
-		this.elementAnchor = null;
+		this.elementAnchor = snapshot.elementAnchor;
 		this.selectedKeyframes = snapshot.selectedKeyframes.length
 			? [...snapshot.selectedKeyframes]
 			: NO_KEYFRAMES;

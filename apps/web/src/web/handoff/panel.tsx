@@ -1,7 +1,7 @@
 "use client";
 
-import { t } from "@/i18n";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useT } from "@/i18n";
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { downloadBlob } from "@/utils/browser";
@@ -44,7 +44,7 @@ export default function HandoffPanel(props: HandoffProps) {
 	}, [editor, key]);
 	const w = labels[props.ru ? "ru" : "en"];
 	return <div className="gz-handoff" translate="no" onKeyDown={event => {
-		if (props.side === "mac" && open && event.key === "Escape") {
+		if (props.side === "mac" && open && event.key === "Escape" && !event.nativeEvent.isComposing && !event.repeat) {
 			event.preventDefault();
 			event.stopPropagation();
 			setOpen(false);
@@ -78,6 +78,7 @@ function Preview({ file, ru }: { file: File; ru: boolean }) {
 function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, onPrompt }: HandoffProps & {
 	editor: EditorCore; binding: string; current: () => boolean;
 }) {
+	const t = useT();
 	const web = side === "web";
 	const image = kind === "image";
 	const w = labels[ru ? "ru" : "en"];
@@ -89,18 +90,27 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 	const [answer, setAnswer] = useState<Awaited<ReturnType<typeof packResult>>>();
 	const [text, setText] = useState("");
 	const [manual, setManual] = useState("");
-	const [busy, setBusy] = useState("");
-	const [status, setStatus] = useState("");
+	const [busy, setBusy] = useState<"" | "checking" | "copying">("");
+	const [status, setStatus] = useState<"" | "cancelled" | "copiedTask" | "copiedPrompt" | "verified">("");
 	const [error, setError] = useState<Problem>();
 	const op = useRef<AbortController | null>(null);
 	const body = useRef<HTMLDivElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const copyField = useRef<HTMLTextAreaElement>(null);
 	const primary = useRef<HTMLButtonElement>(null);
-	const nextStep = useRef<HTMLButtonElement>(null);
+	const fileAction = useRef<HTMLButtonElement>(null);
+	const copyAction = useRef<HTMLButtonElement>(null);
+	const cancelAction = useRef<HTMLButtonElement>(null);
+	const taskField = useRef<HTMLTextAreaElement>(null);
+	const resume = useRef<RefObject<HTMLElement | null> | null>(null);
+	const focusOnReturn = useRef<(() => void) | null>(null);
+	const errorId = useId();
+	const textError = error && text.trim() ? error : undefined;
 	const issue = web ? promptProblem(prompt.trim()) : undefined;
 
 	useLayoutEffect(() => () => op.current?.abort(), []);
+	// After a verified return, Studio replaces this panel with its Apply button.
+	useEffect(() => () => focusOnReturn.current?.(), []);
 	useLayoutEffect(() => {
 		// The generator can sit at the bottom of a short phone sheet. Don't scroll the author
 		// away from the prompt while typing in the parent form.
@@ -110,15 +120,41 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 			node.scrollIntoView({ block: "nearest" });
 		}
 	}, [task, answer, error, busy, manual]);
+	// The file action is remounted after a check. Resolve its ref after React commits.
 	useLayoutEffect(() => {
-		if (manual) {
-			copyField.current?.focus();
-			copyField.current?.select();
+		const target = busy ? cancelAction.current : resume.current?.current;
+		if (!busy) resume.current = null;
+		const active = document.activeElement;
+		if (!target || (active !== document.body && !body.current?.contains(active))) return;
+		if (target.matches(":disabled")) {
+			const form = body.current?.closest("[data-point-form]");
+			const field = form?.querySelector<HTMLTextAreaElement>('textarea[data-point-field="prompt"]:enabled');
+			(field ?? fileAction.current)?.focus();
+		} else {
+			target.focus();
+			if (target === copyField.current) copyField.current?.select();
 		}
-	}, [manual]);
-	function focusNext() {
-		requestAnimationFrame(() => (nextStep.current ?? primary.current)?.focus());
-	}
+	}, [task, answer, error, busy, manual, status, prompt]);
+
+	const cancel = useCallback(() => {
+		op.current?.abort();
+		op.current = null;
+		setBusy("");
+		setStatus("cancelled");
+	}, []);
+	// The enclosing dialog handles Escape in document capture, before React's onKeyDown.
+	useLayoutEffect(() => {
+		if (!busy) return;
+		const escape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
+			if (!(event.target instanceof Node) || !body.current?.contains(event.target)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			cancel();
+		};
+		window.addEventListener("keydown", escape, true);
+		return () => window.removeEventListener("keydown", escape, true);
+	}, [busy, cancel]);
 
 	function remember(next?: Task) {
 		if (next) pending.set(editor, { key: binding, task: next });
@@ -130,17 +166,14 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 		setStatus("");
 		setError(undefined);
 	}
-	function cancel() {
-		op.current?.abort();
-		op.current = null;
-		setBusy("");
-		setStatus(w.cancelled);
-		focusNext();
-	}
-	async function run(label: string, action: (signal: AbortSignal, live: () => boolean) => Promise<void>) {
+	async function run(
+		label: typeof busy, origin: RefObject<HTMLElement | null>,
+		action: (signal: AbortSignal, live: () => boolean) => Promise<void>,
+	) {
 		if (op.current || !current()) return;
 		const ctl = new AbortController();
 		op.current = ctl;
+		if (label) resume.current = origin;
 		const live = () => !ctl.signal.aborted && current();
 		setBusy(label);
 		setStatus("");
@@ -149,10 +182,7 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 		try {
 			await action(ctl.signal, live);
 		} catch (e) {
-			if (live()) {
-				setError(e instanceof TransferError ? e.problem : "read");
-				focusNext();
-			}
+			if (live()) setError(e instanceof TransferError ? e.problem : "read");
 		} finally {
 			if (op.current === ctl && live()) {
 				op.current = null;
@@ -163,13 +193,13 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 	async function copy(value: string, live: () => boolean) {
 		try {
 			await navigator.clipboard.writeText(value);
-			if (live()) setStatus(web ? w.copiedTask : w.copiedPrompt);
+			if (live()) setStatus(web ? "copiedTask" : "copiedPrompt");
 		} catch {
-			if (live()) setManual(value);
+			if (live()) { resume.current = copyField; setManual(value); }
 		}
 	}
 	function send(clipboard: boolean) {
-		void run(clipboard ? w.copying : "", async (_, live) => {
+		void run(clipboard ? "copying" : "", clipboard ? copyAction : primary, async (_, live) => {
 			const next = task ?? await createTask(kind, prompt);
 			if (!live()) return;
 			if (!task) remember(next);
@@ -177,17 +207,18 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 			if (clipboard) await copy(value, live);
 			else {
 				downloadBlob({ blob: new Blob([value], { type: "application/json" }), filename: `gaziyav-${next.id.slice(0, 8)}.json` });
-				primary.current?.focus({ preventScroll: true });
+				if (document.activeElement === document.body) primary.current?.focus({ preventScroll: true });
 			}
 		});
 	}
 	function receive(input: File | string) {
-		void run(w.checking, async (signal, live) => {
+		const origin = typeof input === "string" ? taskField : task ? fileAction : primary;
+		void run("checking", origin, async (signal, live) => {
 			if (!task && !web) {
 				const next = await readTask(input, kind);
 				if (live()) {
+					resume.current = primary;
 					remember(next);
-					requestAnimationFrame(() => primary.current?.focus());
 				}
 				return;
 			}
@@ -197,15 +228,20 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 				await checkMedia(file, signal);
 				if (!live() || pending.get(editor)?.task !== task) return;
 				if (!onResult) throw new TransferError("different");
+				const studio = body.current?.closest("[data-studio-editor]");
 				onResult(file);
+				focusOnReturn.current = () => {
+					if (!studio?.isConnected || !current() || document.activeElement !== document.body) return;
+					studio.querySelector<HTMLButtonElement>("[data-studio-apply]")?.focus();
+				};
 				remember();
-				setStatus(w.verified);
+				setStatus("verified");
 			} else {
 				const next = await packResult(task, input, signal);
 				await checkMedia(next.file, signal);
 				if (live() && pending.get(editor)?.task === task) {
+					resume.current = primary;
 					setAnswer(next);
-					focusNext();
 				}
 			}
 		});
@@ -223,13 +259,16 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 			<p>{issue ? messages[issue] : task ? w.next : w.privacy}</p>
 			{!issue && <div className="gz-handoff-actions">
 				<button ref={primary} type="button" disabled={!!busy} onClick={() => send(false)}>{w.downloadTask}</button>
-				<button type="button" disabled={!!busy} onClick={() => send(true)}>{w.copyTask}</button>
+				<button ref={copyAction} type="button" disabled={!!busy} onClick={() => send(true)}>{w.copyTask}</button>
 			</div>}
 		</> : !task ? <>
-			<textarea value={text} rows={3} maxLength={MAX_REQUEST} spellCheck={false} autoComplete="off"
+			<textarea ref={taskField} value={text} rows={3} maxLength={MAX_REQUEST} spellCheck={false} autoComplete="off"
 				aria-label={w.json} placeholder={w.paste}
+				aria-invalid={textError && textError !== "unavailable" && textError !== "read" ? true : undefined}
+				aria-describedby={textError ? errorId : undefined}
 				onChange={event => { setText(event.target.value); setError(undefined); setStatus(""); }} readOnly={!!busy} />
-			<button ref={primary} type="button" disabled={!!busy} onClick={() => text.trim() ? receive(text) : choose()}>
+			<button ref={primary} type="button" disabled={!!busy} aria-describedby={error && !textError ? errorId : undefined}
+				onClick={() => text.trim() ? receive(text) : choose()}>
 				{text.trim() ? w.checkTask : w.openTask}
 			</button>
 		</> : <>
@@ -237,14 +276,14 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 			{!answer && <>
 				{onPrompt ? <>
 					<button type="button" ref={primary} disabled={!!busy || prompt === task.prompt}
-						onClick={() => onPrompt(task.prompt)}>
+						onClick={() => { resume.current = primary; onPrompt(task.prompt); }}>
 						{prompt === task.prompt ? t("In the generator")
 							: prompt.trim() ? t("Replace current prompt")
 							: t("Use in generator")}
 					</button>
 					<p>{t("Check the model and cost before running.")}</p>
 				</> : <>
-					<button type="button" ref={primary} disabled={!!busy} onClick={() => void run(w.copying, (_, live) => copy(task.prompt, live))}>{w.copyPrompt}</button>
+					<button type="button" ref={primary} disabled={!!busy} onClick={() => void run("copying", primary, (_, live) => copy(task.prompt, live))}>{w.copyPrompt}</button>
 					<p>{w.generate}</p>
 				</>}
 			</>}
@@ -256,16 +295,18 @@ function Transfer({ editor, binding, current, side, kind, prompt, ru, onResult, 
 			<p>{w.task} {task.id.slice(0, 8)} · {web ? ".gzresult" : formats} · {w.upTo} {limit} {w.mb}</p>
 			{answer && <Preview file={answer.file} ru={ru} />}
 			{!busy && <div className="gz-handoff-actions">
-				{answer && <button ref={nextStep} type="button" onClick={() => {
+				{answer && <button ref={primary} type="button" onClick={() => {
 					if (current() && pending.get(editor)?.task === task) downloadBlob({ blob: answer.blob, filename: `gaziyav-${task.id.slice(0, 8)}.gzresult` });
 				}}>{w.downloadResult}</button>}
-				<button ref={answer ? undefined : nextStep} type="button" onClick={choose}>{web ? w.checkResult : answer ? w.replace : w.select}</button>
-				<button type="button" onClick={() => { remember(); requestAnimationFrame(() => primary.current?.focus()); }}>{w.reset}</button>
+				<button ref={fileAction} type="button" aria-describedby={error ? errorId : undefined} onClick={choose}>
+					{web ? w.checkResult : answer ? w.replace : w.select}
+				</button>
+				<button type="button" onClick={() => { resume.current = primary; remember(); }}>{w.reset}</button>
 			</div>}
 			{answer && <p>{w.metadata}</p>}
 		</>}
-		{error && <p role="alert">{messages[error]}</p>}
-		<p role="status">{busy || status}</p>
-		{busy && <button type="button" onClick={cancel}>{w.cancel}</button>}
+		{error && <p role="alert" id={errorId}>{messages[error]}</p>}
+		<p role="status">{busy ? w[busy] : status && w[status]}</p>
+		{busy && <button ref={cancelAction} type="button" onClick={cancel}>{w.cancel}</button>}
 	</div>;
 }

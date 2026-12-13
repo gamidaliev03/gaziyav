@@ -1,7 +1,7 @@
 import type { FrameRate } from "opencut-wasm";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { buildFrameDescriptor } from "./compositor/frame-descriptor";
-import type { RenderIssue } from "./compositor/types";
+import type { FrameDescriptor, LayerDescriptor, RenderIssue } from "./compositor/types";
 import { exportCompositor, wasmCompositor } from "./compositor/wasm-compositor";
 import { createLutLease, type LutLease } from "@/effects/luts/looks";
 import { VideoCache, videoCache as sharedVideoCache } from "@/services/video-cache/service";
@@ -93,6 +93,24 @@ export function previewDecodeScale({
 	return Math.min(1, Math.ceil(onScreen * headroom * 8) / 8);
 }
 
+// A fresh frame descriptor owns the scene-space quads. Keep textures in source space.
+// Masks, passes and transitions may depend on exact project pixels.
+function scalePreview(frame: FrameDescriptor, scale: number): void {
+	if (!frame.items.every((item): item is LayerDescriptor & { type: "layer" } =>
+		item.type === "layer" && !item.mask && !item.effectPassGroups.length && !item.afterMaskPassGroups?.length
+	)) return;
+	const width = Math.max(1, Math.round(frame.width * scale));
+	const height = Math.max(1, Math.round(frame.height * scale));
+	const x = width / frame.width;
+	const y = height / frame.height;
+	for (const item of frame.items) {
+		const t = item.transform;
+		item.transform = { ...t, centerX: t.centerX * x, centerY: t.centerY * y, width: t.width * x, height: t.height * y };
+	}
+	frame.width = width;
+	frame.height = height;
+}
+
 export class CanvasRenderer {
 	width: number;
 	height: number;
@@ -100,6 +118,7 @@ export class CanvasRenderer {
 	videoCache: VideoCache;
 	private capDecodeSize: boolean;
 	private background = false;
+	private presentation: CanvasRenderingContext2D | null = null;
 
 	constructor({
 		width,
@@ -129,6 +148,20 @@ export class CanvasRenderer {
 			width: Math.round(this.width * s),
 			height: Math.round(this.height * s),
 		});
+	}
+
+	/** WebGL draws effects thumbnails on the same canvas. Present only this renderer’s frames. */
+	getPreviewCanvas(): HTMLCanvasElement {
+		const surface = this.getOutputCanvas();
+		if (wasmCompositor.getOwnerDevice()) return surface;
+		if (!this.presentation) {
+			const canvas = document.createElement("canvas");
+			canvas.width = this.width;
+			canvas.height = this.height;
+			this.presentation = canvas.getContext("2d");
+			if (this.presentation) this.presentation.globalCompositeOperation = "copy";
+		}
+		return this.presentation?.canvas ?? surface;
 	}
 
 	getOutputCanvas(): HTMLCanvasElement {
@@ -210,6 +243,7 @@ export class CanvasRenderer {
 		time,
 		complete = false,
 		scrubBudgetMs,
+		previewScale = 1,
 		signal,
 	}: {
 		node: AnyBaseNode;
@@ -218,6 +252,7 @@ export class CanvasRenderer {
 		complete?: boolean;
 		/** While the user scrubs: a video layer still seeking after this long shows its last frame (see FrameBudget). */
 		scrubBudgetMs?: number;
+		previewScale?: number;
 		/** Optional cancellation signal for export decode recovery. */
 		signal?: AbortSignal;
 	}): Promise<boolean> {
@@ -233,10 +268,10 @@ export class CanvasRenderer {
 			// An export may have started while this frame was being resolved.
 			if (this.isBlocked()) return false;
 			const compositor = this.compositor();
-			compositor.ensureInitialized({
-				width: this.width,
-				height: this.height,
-			});
+			if (!strict && this.presentation && !frameTaps.size && previewScale < 1) {
+				scalePreview(frame, previewScale);
+			}
+			compositor.ensureInitialized({ width: frame.width, height: frame.height });
 			measureSpanSync({
 				name: "syncTextures",
 				fn: () => compositor.syncTextures(textures),
@@ -246,6 +281,16 @@ export class CanvasRenderer {
 				// The export draws every pass; the player's frames don't wait for a compile.
 				fn: () => compositor.render(frame, { complete: strict }),
 			});
+			// Copy in the same task, before the browser can discard the WebGL drawing buffer.
+			if (this.presentation) {
+				const { canvas } = this.presentation;
+				if (canvas.width !== frame.width || canvas.height !== frame.height) {
+					canvas.width = frame.width;
+					canvas.height = frame.height;
+					this.presentation.globalCompositeOperation = "copy";
+				}
+				this.presentation.drawImage(compositor.getCanvas(), 0, 0);
+			}
 			// Surface compositor shader compile/registration failures to preview diagnostics (RF-05).
 			if (compositor.lastFrameShaderIssues.length > 0) {
 				for (const issue of compositor.lastFrameShaderIssues) {

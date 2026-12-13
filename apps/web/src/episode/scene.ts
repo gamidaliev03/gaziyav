@@ -1,5 +1,4 @@
 import type { GraphicDefinition } from "@/graphics/types";
-import type { Action, Cast } from "./plan";
 import { mouthAt } from "./speech";
 import { drawScene } from "./draw";
 
@@ -19,8 +18,10 @@ export const episodeGraphic: GraphicDefinition = {
 		const openness = mouthAt(params["episode.energy"], time - (typeof lead === "number" ? lead : 0));
 		const progress = duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0;
 		drawScene(ctx, width, height,
-			typeof cast === "string" && /^(cats|cups|boxes)$/.test(cast) ? cast as Cast : "stools",
-			typeof action === "string" && /^(jump|race|hide|stack|dance|home)$/.test(action) ? action as Action : "gather",
-			progress, typeof actor === "number" && openness !== undefined ? { actor, openness } : undefined);
+			cast === "cats" || cast === "cups" || cast === "boxes" ? cast : "stools",
+			action === "jump" || action === "race" || action === "hide" || action === "stack" ||
+				action === "dance" || action === "home" ? action : "gather",
+			progress, typeof actor === "number" && openness !== undefined ? { actor, openness } : undefined,
+			params["episode.night"] === true);
 	},
 };

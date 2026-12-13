@@ -90,13 +90,27 @@ function buildVariablePitchPreservedBuffer({
 }): AudioBuffer {
 	const sr = sourceBuffer.sampleRate;
 	const numChannels = Math.max(1, Math.min(2, sourceBuffer.numberOfChannels));
-	const N = sr > 64000 ? 4096 : 2048;
-	const hop = N / 2;
-	const tol = N / 4;
-	const D = 4;
-	const outLen = Math.max(1, Math.ceil(clipDuration * sr));
-	const src = Array.from({ length: numChannels }, (_, c) => sourceBuffer.getChannelData(Math.min(c, sourceBuffer.numberOfChannels - 1)));
+	// The decoder includes neighbouring material. Keep both the similarity search and
+	// overlap-add inside the cut, even when a slow grain straddles either edge.
+	const sourceAt = sourceTimeMapper({ retime, duration: clipDuration });
+	const first = Math.max(0, Math.round(trimStart * sr));
+	const end = Math.max(first, Math.round((trimStart + sourceAt(clipDuration)) * sr));
+	const span = end - first;
+	const src = Array.from({ length: numChannels }, (_, c) => sourceBuffer.getChannelData(c).subarray(first, end));
 	const srcLen = src[0].length;
+	const finalLen = Math.max(1, Math.ceil(clipDuration * targetSampleRate));
+	const result = audioContext.createBuffer(numChannels, finalLen, targetSampleRate);
+	if (!srcLen) return result;
+	if (span === 1) {
+		for (let c = 0; c < numChannels; c++) result.getChannelData(c).fill(src[c][0]);
+		return result;
+	}
+	const outLen = Math.max(1, Math.ceil(clipDuration * sr));
+	// Even on a short cut, leave at least two windows for the two edges.
+	const hop = Math.min(sr > 64000 ? 2048 : 1024, Math.max(1, Math.floor(Math.min(span, outLen) / 4)));
+	const N = hop * 2;
+	const D = 4;
+	const tol = Math.floor(hop / (2 * D));
 	// Decimated mono for the similarity search.
 	const decLen = Math.floor(srcLen / D);
 	const dec = new Float32Array(decLen);
@@ -107,23 +121,29 @@ function buildVariablePitchPreservedBuffer({
 	}
 	const window = new Float32Array(N);
 	for (let n = 0; n < N; n++) window[n] = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / N);
-	const out = Array.from({ length: numChannels }, () => new Float32Array(outLen + N));
-	const weight = new Float32Array(outLen + N);
-	const L = (N / 2) / D;
-	const sourceAt = sourceTimeMapper({ retime, duration: clipDuration });
-	let prev = -1;
+	const out = Array.from({ length: numChannels }, (_, c) =>
+		targetSampleRate === sr ? result.getChannelData(c) : new Float32Array(outLen),
+	);
+	const L = Math.floor(hop / D);
+	let prev = 0;
 	for (let o = 0; o < outLen; o += hop) {
-		const centre = (o + N / 2) / sr;
-		const want = Math.round((trimStart + sourceAt(centre)) * sr - N / 2);
-		let pos = want;
-		if (prev >= 0) {
+		const count = Math.min(N, outLen - o);
+		const last = Math.max(0, span - count);
+		// Touching clips must meet at the original samples, even at different speeds.
+		// Only interior grains can move to improve the match.
+		let pos = o === 0 ? 0 : last;
+		if (o > 0 && o + N < outLen) {
+			const centre = (o + hop) / sr;
+			const mapped = Math.round((trimStart + sourceAt(centre)) * sr) - first - hop;
+			const want = Math.max(0, Math.min(last, mapped));
 			const natural = prev + hop;
 			const nd = Math.floor(natural / D);
 			let best = 0;
 			let bestScore = Number.NEGATIVE_INFINITY;
-			for (let d = -tol / D; d <= tol / D; d++) {
+			for (let d = -tol; d <= tol; d++) {
+				if (want + d * D < 0 || want + d * D > last) continue;
 				const cd = Math.floor(want / D) + d;
-				if (cd < 0 || cd + L >= decLen || nd < 0 || nd + L >= decLen) continue;
+				if (cd + L > decLen || nd + L > decLen) continue;
 				let dot = 0;
 				let energy = 1e-9;
 				for (let k = 0; k < L; k++) {
@@ -142,28 +162,20 @@ function buildVariablePitchPreservedBuffer({
 		for (let c = 0; c < numChannels; c++) {
 			const s = src[c];
 			const dst = out[c];
-			for (let n = 0; n < N; n++) {
-				const i = pos + n;
-				if (i >= 0 && i < srcLen) dst[o + n] += window[n] * s[i];
+			// Two half-overlapping Hann windows sum to one. The first half has no
+			// predecessor: play it dry so only the clip envelope adds a fade.
+			if (o === 0) dst.set(s.subarray(pos, pos + hop));
+			for (let n = o === 0 ? hop : 0; n < count && pos + n < srcLen; n++) {
+				dst[o + n] += window[n] * s[pos + n];
 			}
 		}
-		for (let n = 0; n < N; n++) weight[o + n] += window[n];
 		prev = pos;
 	}
-	for (let c = 0; c < numChannels; c++) {
-		const dst = out[c];
-		for (let i = 0; i < outLen; i++) dst[i] = weight[i] > 1e-3 ? dst[i] / Math.max(weight[i], 0.5) : 0;
-	}
 	// To the context's rate (linear) when the file's differs.
-	const finalLen = Math.max(1, Math.ceil(clipDuration * targetSampleRate));
-	const result = audioContext.createBuffer(numChannels, finalLen, targetSampleRate);
+	if (targetSampleRate === sr) return result;
+	const ratio = sr / targetSampleRate;
 	for (let c = 0; c < numChannels; c++) {
 		const dst = result.getChannelData(c);
-		if (targetSampleRate === sr) {
-			dst.set(out[c].subarray(0, finalLen));
-			continue;
-		}
-		const ratio = sr / targetSampleRate;
 		for (let i = 0; i < finalLen; i++) dst[i] = sampleLinear({ channelData: out[c], position: i * ratio });
 	}
 	return result;

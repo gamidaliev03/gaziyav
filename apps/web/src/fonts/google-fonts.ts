@@ -1,6 +1,7 @@
+import { DEMO } from "@/demo/flag";
 import type { FontAtlas } from "@/fonts/types";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
-import { isBundledFont, isRemoteFont, loadBundledFont, primeFont } from "@/fonts/bundled";
+import { isBundledFont, isRemoteFont, loadBundledFont, primeFont, withCanvasFallback } from "@/fonts/bundled";
 
 const GOOGLE_FONTS_CSS = "https://fonts.googleapis.com/css2";
 const FONT_ATLAS_PATH = "/fonts/font-atlas.json";
@@ -25,21 +26,28 @@ export function clearFontAtlasCache(): void {
 	fullLoaded.clear();
 }
 
-export function loadFontAtlas(): Promise<FontAtlas | null> {
-	if (cachedAtlas) return Promise.resolve(cachedAtlas);
+// Project imports only need the local family list. Leave the preview sheets to the picker.
+function readFontAtlas(): Promise<FontAtlas | null> {
 	if (atlasFetchPromise) return atlasFetchPromise;
 
 	atlasFetchPromise = fetch(FONT_ATLAS_PATH)
 		.then(async (response) => {
 			if (!response.ok) return null;
 			const data: FontAtlas = await response.json();
-			cachedAtlas = data;
-			preloadChunkImages({ atlas: data });
-			return data;
+			return data?.fonts ? data : null;
 		})
 		.catch(() => null);
 
 	return atlasFetchPromise;
+}
+
+export async function loadFontAtlas(): Promise<FontAtlas | null> {
+	const atlas = await readFontAtlas();
+	if (atlas && atlas !== cachedAtlas) {
+		cachedAtlas = atlas;
+		preloadChunkImages({ atlas });
+	}
+	return atlas;
 }
 
 function preloadChunkImages({ atlas }: { atlas: FontAtlas }): void {
@@ -92,9 +100,14 @@ export async function loadFonts({
 }: {
 	families: string[];
 }): Promise<void> {
-	// Golos Text is the bundled fallback for glyphs a display font lacks (₽, Ё…).
-	const googleFonts = [...new Set([...families, "Golos Text"])].filter(
-		(family) => !SYSTEM_FONTS.has(family),
-	);
-	await Promise.all(googleFonts.map((family) => loadFullFont({ family })));
+	await Promise.all(withCanvasFallback(families).map(async (family) => {
+		if (SYSTEM_FONTS.has(family)) return;
+		if (!isBundledFont(family)) {
+			// A project can name a private font. Only known online picker entries can use Google.
+			if (DEMO) return;
+			const atlas = await readFontAtlas();
+			if (!atlas || !Object.hasOwn(atlas.fonts, family)) return;
+		}
+		await loadFullFont({ family });
+	}));
 }

@@ -1,6 +1,8 @@
 import { parseSrt } from "@/subtitles/srt";
+import { isVttMetadata, vttCueText } from "@/subtitles/vtt";
 import type { TimelineElement } from "@/timeline/types";
 import { clipMapper } from "@/transcribe/timeline";
+import { TICKS_PER_SECOND } from "@/wasm";
 import type { SpeechPhrase } from "./speech-plan";
 
 function invalid(): never {
@@ -15,7 +17,10 @@ function sourceCues(fileName: string, input: string) {
 	const blocks = input.replace(/\r\n?/g, "\n").trim().split(/\n(?:[ \t]*\n)+/);
 	if (vtt) {
 		const header = blocks.shift() ?? "";
-		if (!/^WEBVTT(?:[ \t].*)?$/.test(header) || header.includes("-->")) invalid();
+		const [signature, ...fields] = header.split("\n");
+		if (!/^WEBVTT(?:[ \t].*)?$/.test(signature) || header.includes("-->")) invalid();
+		// Do not treat an external media clock (X-TIMESTAMP-MAP) as source time.
+		if (fields.some(line => !/^(?:Kind|Language):[ \t]*\S/i.test(line))) invalid();
 	}
 	function stamp(value: string) {
 		if (vtt) {
@@ -28,19 +33,20 @@ function sourceCues(fileName: string, input: string) {
 	}
 	const cues: string[] = [];
 	for (const block of blocks) {
-		if (vtt && /^NOTE(?:\s|$)/.test(block)) {
+		const lines = block.split("\n");
+		if (vtt && isVttMetadata(lines[0])) {
 			if (block.includes("-->")) invalid();
 			continue;
 		}
-		const lines = block.split("\n");
 		const index = lines[0].includes("-->") ? 0 : 1;
 		const times = lines[index]?.trim().match(/^(\S+?)\s*-->\s*(\S+)(?:\s+.*)?$/);
 		if (!times || block.indexOf("-->") !== block.lastIndexOf("-->")) invalid();
-		lines[index] = stamp(times[1]) + " --> " + stamp(times[2]);
-		cues.push(lines.join("\n"));
+		const timing = stamp(times[1]) + " --> " + stamp(times[2]);
+		const body = lines.slice(index + 1).join("\n");
+		cues.push(timing + "\n" + (vtt ? vttCueText(body) : body));
 	}
 	const { captions, skippedCueCount } = parseSrt({ input: cues.join("\n\n") });
-	if (skippedCueCount || !captions.length) invalid();
+	if (skippedCueCount || !captions.length || captions.length !== cues.length) invalid();
 	return captions;
 }
 
@@ -65,7 +71,8 @@ export function subtitlePhrases({ fileName, input, clip }: {
 		const start = Math.max(from, map(startMs / 1000));
 		const end = Math.min(to, map(endMs / 1000));
 		if (!Number.isFinite(start) || !Number.isFinite(end)) invalid();
-		if (end <= start) continue;
+		// A cue touching the trim can appear a fraction of a tick inside it after retiming.
+		if (Math.round(end * TICKS_PER_SECOND) <= Math.round(start * TICKS_PER_SECOND)) continue;
 		// A cue is one indivisible timed unit, even if the trim cuts through it.
 		phrases.push({
 			id: "p" + (phrases.length + 1), text: cue.text.replace(/\n/g, " "),

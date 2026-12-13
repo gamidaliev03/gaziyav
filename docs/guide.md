@@ -2,6 +2,24 @@
 
 [Русский](guide.ru.md) · [Project overview](../README.md)
 
+## Start editing in your browser
+
+[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start). Editing, saving projects and exporting on your device are free and require no account. Projects stay in this browser profile.
+
+- **Narrated edit.** End your brief with “Voice-over:” followed by up to eight Russian sentences of up to 72 characters each. Select footage, generate the voice and listen before committing. Leave the duration out to fit the cut to the voice. For short footage, add material or shorten the script.
+- **Cartoon → Preview cartoon**. Edit a line and choose **Add to timeline** for a version without narration. For narration, write the lines in Russian and spell out numbers. Turn on **RU voice**, choose a speaker for each scene and select **Add voice**.
+- **By speech → Choose a recording**. Set the language and choose **Recognize speech**. Audio stays on your device. The first model download is about 144 MB on a phone or 300 MB on a computer. To skip the download, choose **Open subtitles · SRT or VTT** (UTF-8, up to 2 MB). Mark a line to remove, choose **Review selected → Play join** and check the affected tracks before cutting.
+
+In a project, open **AI** on a computer or **AI → Create** on a phone. Tools under **On this device** need no API key.
+
+- **Russian voice-over**. Enter up to 1,200 characters in Russian and spell out numbers. Choose a voice and generate the narration. Download the WAV or add it to the timeline. The first download is up to 44 MB.
+- **Remove photo background**. Choose up to eight photos (24 MB and 24 MP each, 64 MB total). Download transparent PNGs or add them in order. The first download is up to 27 MB.
+- **Translate text** appears in browsers with built-in translation. Translating between English and Russian may require a language pack.
+
+The [subtitle checker](https://gamidaliev03.github.io/gaziyav/subtitles/?lang=en) works without a project or video. Choose **Try a sample**. The copy fixes the overlap at 00:02. Review the repeated line at 00:05 manually.
+
+Select up to 50 UTF-8 SRT or VTT files (2 MB each, 20 MB total). When **Save corrected copy** is available, only cue end times change, by up to 0.25 seconds. Check the wording against the audio yourself.
+
 ## Install and start a project
 
 Install Gaziyav on an Apple silicon Mac running macOS 14 or later. The install guide explains the download checksum and the first-launch prompt. [Install on Mac](en/install.md#macos)
@@ -24,17 +42,25 @@ Stabilize and Reverse preserve transparent areas. Stabilization shifts and crops
 
 In Gaziyav 1.0.102 or later, choose **File → Save project file…** to keep an editable `.gaziyav` file with the project's media. On Mac, choose a destination folder. On the other editor, use **File → Open project file…**. Gaziyav creates a separate project in that editor's library. Keep the `.gaziyav` file for another copy or use **Export** to render a video for sharing.
 
-To save a project with linked originals, keep those files accessible until saving finishes. The browser's media and codec support still applies when opening a project there.
+To save a project with linked originals, keep those files accessible until saving finishes. You can also choose **Open .gaziyav** on the browser start page. Your browser must support the original media formats. If it lacks a video encoder, open the project in Chrome or Edge on a computer to export.
 
 ## Connect the editing assistant
 
-Open **Settings → Claude / Codex** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.
+In the browser, open **Change story or use a chat script → Script from ChatGPT or Claude** in the cartoon preview. Review the prompt before sending it to your chat. Paste the JSON reply and choose **Preview script**.
+
+On Mac, open **Settings → Claude / Codex** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.
 
 In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 seconds.” Review the new title on the timeline. Use ⌘Z to undo the edit. To make an opening and a closing title from spoken material, add captions and choose **Text → Add text → Add AI titles from captions**. Both titles use the captions' language and undo together.
 
 To caption a single shot, give the assistant the clip’s name and language. Try “Add English captions to Interview 01.” On Mac it can transcribe the clip on your machine and add editable cues. Moving the clip moves its captions with it.
 
 ## Connect cloud generation
+
+In the browser, you choose which text and files to send to services under **In another app**. Sign-in and payment may be required.
+
+To create an image or video through your Mac, enter a prompt and choose **Gaziyav for Mac → Download task**. Keep the browser tab open without reloading. On Mac, open the JSON file under **Task from browser**, put the prompt in the generator and check the price before starting. Choose the finished file and select **Download result**. In the original tab, select **Check result** and open the `.gzresult` file.
+
+The settings below are for the Mac app.
 
 | Action | Where to do it |
 | --- | --- |
@@ -90,7 +116,7 @@ Each row is a completed request in Gaziyav 1.0.95. Time to file includes the GPU
 ## Reference media, voices and lip sync
 
 - In **AI → AI video**, choose a mode. Pick an image, video or frame from the **Media Pool**, **Timeline** or a **File**. Set the playhead to the frame you want and check the thumbnail before generating.
-- For speech, open **Audio → Voice-over** and select a voice and language. Use Play to hear a sample. Creating speech from your own text uses the selected service.
+- For cloud narration on Mac, open **Audio → Voice** and select a voice and language. Use Play to hear a sample. Creating speech from your own text uses the selected service.
 - To sync a face, select a clip and provide speech or text. Open the tool from the clip menu or assemble a job on the node canvas. Check which audio the job will use.
 
 **Replace a recorded voice.** Select an audio clip or a video with speech and open **Audio → Voice changer** in the Inspector. Under **My voices**, pick a saved reference, preview it and click **Change voice**. The first conversion downloads OpenVoice. The conversion runs locally with either cloud service selected. The processed clip retains its length, and ⌘Z restores the original. To use the chat, ask for the saved voice by name and specify the clip.
@@ -111,7 +137,7 @@ Open **Export**, pick a resolution and use the advanced controls for format and 
 
 In the right-hand chat, try “Lower the narration at 2 seconds by 6 dB.” If several clips fit, specify the clip or track. For a change across a whole track, name the track and ask for a mixer adjustment. Play the section, then use ⌘Z to compare. The Inspector lets you add volume keyframes to the selected clip.
 
-To generate captions locally, open **Settings → Performance → Models** and download the speech recognition model. Once the download completes, captions can run offline. If the downloaded file is damaged, choose **Repair** in the same window.
+To generate captions locally on Mac, open **Settings → Performance → Models** and download the speech recognition model. Once the download completes, captions can run offline. If the downloaded file is damaged, choose **Repair** in the same window.
 
 ## Links
 

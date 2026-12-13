@@ -34,3 +34,27 @@ test("a failed, throwing or stalled estimate offers retry and discards late pric
 	await Promise.resolve();
 	expect(results).toEqual([null, null, null, 0]);
 });
+
+test("only the latest hidden canvas estimate starts when its window returns", async () => {
+	const page = Object.assign(new EventTarget(), { hidden: false });
+	const starts: number[] = [];
+	const results: (number | null)[] = [];
+	const queue = (id: number) => requestPrice(async () => {
+		starts.push(id);
+		return id;
+	}, (price) => results.push(price), 0, 5, page);
+	const cancel = queue(1);
+	page.hidden = true;
+	const close = queue(2);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(starts).toEqual([]);
+	expect(results).toEqual([]);
+	cancel();
+	page.hidden = false;
+	page.dispatchEvent(new Event("visibilitychange"));
+	page.dispatchEvent(new Event("visibilitychange"));
+	await Promise.resolve();
+	expect(starts).toEqual([2]);
+	expect(results).toEqual([2]);
+	close();
+});

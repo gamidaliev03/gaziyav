@@ -75,7 +75,10 @@ export function applyParamValues({
 	isPlayheadWithinElementRange: boolean;
 	commit?: boolean;
 }) {
-	const updates = buildParamUpdates({ element, entries, localTime, isPlayheadWithinElementRange });
+	// The next field can receive input before the previous commit has rendered.
+	const [current] = editor.timeline.getElementsWithTracks({ elements: [{ trackId, elementId: element.id }] });
+	if (!current) return;
+	const updates = buildParamUpdates({ element: current.element, entries, localTime, isPlayheadWithinElementRange });
 	editor.timeline.previewElements({
 		updates: [{ trackId, elementId: element.id, updates }],
 	});

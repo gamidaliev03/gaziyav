@@ -104,7 +104,7 @@ export function ElementParamField({
 		isPlayheadWithinElementRange,
 		resolvedValue,
 		buildBaseUpdates: ({ value }) =>
-			writeElementParamValue({ element, param, value }),
+			param.write ? writeElementParamValue({ element, param, value }) : { params: { [param.key]: value } },
 	});
 
 	return (

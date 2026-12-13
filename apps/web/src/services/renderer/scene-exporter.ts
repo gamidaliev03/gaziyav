@@ -19,6 +19,7 @@ import type { FrameRate } from "opencut-wasm";
 import { mediaTimeToSeconds } from "opencut-wasm";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { frameRateToFloat } from "@/fps/utils";
+import { t } from "@/i18n";
 import type { RootNode } from "./nodes/root-node";
 import type { ExportFileWriter, ExportFormat, ExportQuality } from "@/export";
 import type { AlphaExportSink } from "@/export/alpha";
@@ -74,6 +75,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private primingEdit: PrimingEdit | null = null;
 
 	private activeOutput?: Output;
+	private scaleCanvas?: HTMLCanvasElement;
 	private isCancelled = false;
 	private abortController = new AbortController();
 
@@ -135,6 +137,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));
 		} finally {
 			this.audioBuffer = undefined;
+			this.releaseScaleCanvas();
 			// Rendering, decoding and encoder writes can all reject between start and
 			// finalize. Drop queued frames and close both encoders before a retry.
 			const output = this.activeOutput;
@@ -147,6 +150,13 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			if (this.alpha) requestCompositorRedraw();
 			if (output && this.isCancelled) this.emit("cancelled");
 		}
+	}
+
+	private releaseScaleCanvas() {
+		if (!this.scaleCanvas) return;
+		// Return the backing store before retry or the final MP4 buffer allocation.
+		this.scaleCanvas.width = this.scaleCanvas.height = 0;
+		this.scaleCanvas = undefined;
 	}
 
 	private async exportAlpha(rootNode: RootNode, sink: AlphaExportSink): Promise<{ bytes: number } | null> {
@@ -240,14 +250,17 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		const composed = this.renderer.getOutputCanvas();
 		const size = this.outputSize ?? (this.cover ? { width: this.renderer.width, height: this.renderer.height } : null);
 		const scaled = size ? document.createElement("canvas") : null;
-		const scaledContext = scaled?.getContext("2d") ?? null;
-		if (scaled && scaledContext && size) {
+		let scaledContext: CanvasRenderingContext2D | null = null;
+		if (scaled && size) {
+			this.scaleCanvas = scaled;
 			scaled.width = size.width;
 			scaled.height = size.height;
+			scaledContext = scaled.getContext("2d");
+			if (!scaledContext) throw new Error(t("Couldn't export the frame."));
 			scaledContext.imageSmoothingEnabled = true;
 			scaledContext.imageSmoothingQuality = "high";
 		}
-		const canvas = scaled && scaledContext ? scaled : composed;
+		const canvas = scaled ?? composed;
 		const videoSource = new VideoSampleSource(
 			videoEncodingConfig({
 				format: this.format,
@@ -304,11 +317,17 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 
 		this.audioBuffer = undefined;
 
+		let submitted = 0;
+		const writeFrame = async (timestamp: number, duration: number) => {
+			if (scaledContext?.isContextLost?.()) throw new Error(t("Couldn't export the frame."));
+			await addFrame(videoSource, canvas, timestamp, duration, this.abortController.signal);
+			if (!this.isCancelled) this.emit("progress", ++submitted / (coverFrames + frameCount));
+		};
 		if (this.cover && scaled && scaledContext) {
 			drawCover(scaledContext, this.cover.image, scaled.width, scaled.height);
 			for (let i = 0; i < coverFrames; i++) {
 				if (this.isCancelled) return null;
-				await addFrame(videoSource, canvas, i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
+				await writeFrame(i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
 			}
 		}
 
@@ -335,11 +354,10 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			if (scaled && scaledContext) {
 				scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 			}
-			await addFrame(videoSource, canvas, timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
-
-			this.emit("progress", (i + 1) / frameCount);
+			await writeFrame(timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
 		}
 
+		this.releaseScaleCanvas();
 		if (this.isCancelled) return null;
 
 		if (audioFeed) {
@@ -401,19 +419,33 @@ class ExportSample extends VideoSample {
 	}
 }
 
-async function addFrame(source: VideoSampleSource, canvas: HTMLCanvasElement, timestamp: number, duration: number) {
+async function addFrame(source: VideoSampleSource, canvas: HTMLCanvasElement, timestamp: number, duration: number, signal: AbortSignal) {
 	const frame = new VideoFrame(canvas, {
 		timestamp: Math.trunc(timestamp * 1e6),
 		duration: Math.trunc(duration * 1e6),
 	});
-	const sample = new ExportSample(frame, { timestamp, duration });
+	let sample: ExportSample | undefined;
+	let stop: (() => void) | undefined;
 	try {
-		await source.add(sample);
+		sample = new ExportSample(frame, { timestamp, duration });
+		const pending = source.add(sample);
+		// Never abandon an encoder still being configured. Once WebCodecs has
+		// taken its own frame, a full queue may wait indefinitely for dequeue.
+		if (!sample.encoderFrame) return await pending;
+		sample.close();
+		await new Promise<void>((resolve, reject) => {
+			stop = resolve;
+			pending.then(resolve, reject);
+			if (signal.aborted) resolve();
+			else signal.addEventListener("abort", stop, { once: true });
+		});
 	} catch (error) {
-		sample.encoderFrame?.close();
+		sample?.encoderFrame?.close();
 		throw error;
 	} finally {
-		sample.close();
+		if (stop) signal.removeEventListener("abort", stop);
+		if (sample) sample.close();
+		else frame.close();
 	}
 }
 

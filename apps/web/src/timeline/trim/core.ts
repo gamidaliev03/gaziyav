@@ -98,6 +98,21 @@ function edgePatch(member: GroupResizeMember, side: TrimSide, delta: number, fps
 	return patch;
 }
 
+// A touching edge can be one tick off the cut. Measure its limits from the shared cut before
+// rounding to frames, then move the edge from its own position to that cut's new time.
+function edgeAtCut(trackId: string, element: TimelineElement, side: TrimSide, cut: number, fps: FrameRate) {
+	const member = memberOf(trackId, element);
+	const offset = (side === "right" ? endOf(member) : member.startTime) - cut;
+	const range = edgeRange(member, side, fps);
+	if (range.min > -FREE) range.min += offset;
+	if (range.max < FREE) range.max += offset;
+	return {
+		id: element.id,
+		range,
+		patch: (delta: number) => edgePatch(member, side, delta - offset, fps),
+	};
+}
+
 const both = (a: Range, b: Range): Range => ({
 	min: Math.max(a.min, b.min),
 	max: Math.min(a.max, b.max),
@@ -116,6 +131,8 @@ function onFrames(range: Range, edge: number, fps: FrameRate): Range {
 /** The delta that puts the edge on the frame nearest to what was asked, inside the range. */
 function settle({ range, edge, delta, fps, exact }: { range: Range; edge: number; delta: number; fps: FrameRate; exact: boolean }): number {
 	const clamped = Math.min(range.max, Math.max(range.min, delta));
+	// Returning to the press or pushing against a stop must not shift an off-grid cut.
+	if (clamped === 0) return 0;
 	if (exact && clamped === delta) return delta;
 	let target = roundFrameTicks({ ticks: edge + clamped, fps });
 	if (target - edge > range.max) target = frameFloor(edge + range.max, fps);
@@ -244,16 +261,16 @@ export function planTrim({
 		const left = find(target.leftId);
 		const right = find(target.rightId);
 		if (!left || !right || Math.abs(endOf(left) - right.startTime) > TOUCH_TICKS) return null;
-		const out = memberOf(track.id, left);
+		const out = edgeAtCut(track.id, left, "right", right.startTime, fps);
 		const into = memberOf(track.id, right);
 		return make({
-			range: both(edgeRange(out, "right", fps), edgeRange(into, "left", fps)),
+			range: both(out.range, edgeRange(into, "left", fps)),
 			edge: right.startTime,
 			anchors: [right.startTime],
 			ids: [left.id, right.id],
 			patches: (delta) =>
 				new Map([
-					[left.id, edgePatch(out, "right", delta, fps)],
+					[left.id, out.patch(delta)],
 					[right.id, edgePatch(into, "left", delta, fps)],
 				]),
 		});
@@ -339,19 +356,21 @@ export function planTrim({
 	// slide
 	const before = index > 0 ? sorted[index - 1] : null;
 	const next = sorted[index + 1] ?? null;
-	const giver = before && Math.abs(endOf(before) - clip.startTime) <= TOUCH_TICKS ? before : null;
-	const taker = next && Math.abs(next.startTime - endOf(clip)) <= TOUCH_TICKS ? next : null;
+	const giver = before && Math.abs(endOf(before) - clip.startTime) <= TOUCH_TICKS
+		? edgeAtCut(track.id, before, "right", clip.startTime, fps)
+		: null;
+	const taker = next && Math.abs(next.startTime - endOf(clip)) <= TOUCH_TICKS
+		? edgeAtCut(track.id, next, "left", endOf(clip), fps)
+		: null;
 	let range: Range = { min: -FREE, max: FREE, minLimit: "start", maxLimit: "neighbour" };
-	const giverMember = giver ? memberOf(track.id, giver) : null;
-	const takerMember = taker ? memberOf(track.id, taker) : null;
-	if (giverMember) range = both(range, edgeRange(giverMember, "right", fps));
+	if (giver) range = both(range, giver.range);
 	else {
 		// A free left side: up to the clip before it, or the timeline's start. The main track's first clip stays at 0.
 		const floor = before ? endOf(before) : 0;
 		const pinned = track.id === tracks.main.id && !before;
 		range = both(range, { min: pinned ? 0 : floor - clip.startTime, max: pinned ? 0 : FREE, minLimit: before ? "neighbour" : "start", maxLimit: "start" });
 	}
-	if (takerMember) range = both(range, edgeRange(takerMember, "left", fps));
+	if (taker) range = both(range, taker.range);
 	else if (next) range = both(range, { min: -FREE, max: next.startTime - endOf(clip), minLimit: "start", maxLimit: "neighbour" });
 	return make({
 		range,
@@ -360,8 +379,8 @@ export function planTrim({
 		ids: [clip.id, ...(giver ? [giver.id] : []), ...(taker ? [taker.id] : [])],
 		patches: (delta) => {
 			const map = new Map<string, Patch>([[clip.id, { startTime: clip.startTime + delta }]]);
-			if (giver && giverMember) map.set(giver.id, edgePatch(giverMember, "right", delta, fps));
-			if (taker && takerMember) map.set(taker.id, edgePatch(takerMember, "left", delta, fps));
+			if (giver) map.set(giver.id, giver.patch(delta));
+			if (taker) map.set(taker.id, taker.patch(delta));
 			return map;
 		},
 	});

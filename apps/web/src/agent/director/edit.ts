@@ -1,3 +1,7 @@
+import type { Command } from "@/commands/base-command";
+import { AddMediaAssetCommand } from "@/commands/media/add-media-asset";
+import { lineFile } from "@/episode/speech";
+import { narrationTiming, type Narration } from "./narration";
 import { BatchCommand } from "@/commands/batch-command";
 import { UpdateProjectSettingsCommand } from "@/commands/project/update-project-settings";
 import { TracksSnapshotCommand } from "@/commands/timeline/tracks-snapshot";
@@ -104,9 +108,12 @@ export function currentCut(editor: EditorCore, draft: Draft): boolean {
 
 // The plan is a snapshot of one project and scene. It cannot land on a newly opened project
 // or overwrite work done while the audio decoder was running. A repeated click is stale too.
-export function applyCut(editor: EditorCore, draft: Draft) {
+export function applyCut(editor: EditorCore, draft: Draft, narration?: Narration) {
 	if (!currentCut(editor, draft)) throw new Error("stale");
 	const { at, plan, tracks, fps, byId, format, music, intent } = draft;
+	const voice = narration?.length ? narrationTiming(narration, fps) : null;
+	if (voice && voice.frames > plan.frames) throw new Error("too-short");
+	const commands: Command[] = [];
 	const ticks = (frame: number) => Math.round(frame * TICKS_PER_SECOND / fps);
 	const time = (frame: number) => mediaTime({ ticks: at + ticks(frame) });
 	const pictures = buildEmptyTrack({ id: at ? generateUUID() : tracks.main.id, type: "video" });
@@ -126,6 +133,7 @@ export function applyCut(editor: EditorCore, draft: Draft) {
 			clip.trimStart = mediaTime({ ticks: Math.max(0, Math.min(ticks(shot.from), sourceDuration - duration)) });
 			clip.trimEnd = mediaTime({ ticks: Math.max(0, sourceDuration - duration - clip.trimStart) });
 			clip.isSourceAudioEnabled = !intent.mute;
+			if (voice && !intent.mute) clip.params.volume = -18;
 			const fade = Math.min(0.025, duration / TICKS_PER_SECOND / 3);
 			Object.assign(clip.params, { fadeIn: fade, fadeOut: fade });
 		}
@@ -142,7 +150,7 @@ export function applyCut(editor: EditorCore, draft: Draft) {
 		clip.trimEnd = mediaTime({ ticks: total - clip.duration - clip.trimStart });
 		const fade = Math.min(0.75, clip.duration / TICKS_PER_SECOND / 3);
 		const underSpeech = !intent.mute && plan.shots.some((shot) => byId.get(shot.id)?.hasAudio);
-		clip.params = { ...clip.params, volume: underSpeech ? -15 : -4, fadeIn: Math.min(0.12, fade), fadeOut: fade, duckUnderVoice: underSpeech };
+		clip.params = { ...clip.params, volume: voice ? -19 : underSpeech ? -15 : -4, fadeIn: Math.min(0.12, fade), fadeOut: fade, duckUnderVoice: underSpeech };
 		track.elements.push({ ...clip, id: generateUUID() });
 		after.audio = [track, ...after.audio];
 	}
@@ -165,12 +173,47 @@ export function applyCut(editor: EditorCore, draft: Draft) {
 		track.elements.push({ ...title, id: generateUUID() });
 		after.overlay = [track, ...after.overlay];
 	}
+	if (voice) {
+		const audio = buildEmptyTrack({ type: "audio", id: generateUUID() });
+		const captions = buildEmptyTrack({ type: "text", id: generateUUID() });
+		const portrait = format.height > format.width;
+		for (const [i, { line, wav, seconds, start, frames }] of voice.cues.entries()) {
+			const file = new File([wav], lineFile(i, line), { type: "audio/wav" });
+			const add = new AddMediaAssetCommand({
+				projectId: draft.projectId, sceneId: draft.sceneId, skipFpsRatchet: true,
+				asset: { type: "audio", name: file.name, file, duration: seconds, hasAudio: true, origin: "result" },
+			});
+			const startTime = time(start);
+			const clip = buildElementFromMedia({
+				mediaId: add.getAssetId(), mediaType: "audio", name: line,
+				duration: mediaTimeFromSeconds({ seconds }), startTime,
+			});
+			const label = buildTextElement({
+				startTime, raw: {
+					name: line, duration: mediaTime({ ticks: ticks(start + frames) - ticks(start) }),
+					params: {
+						content: line, fontSize: portrait ? 3.2 : 4.5, fontWeight: "700", fontFamily: "Golos Text",
+						"box.width": 82, "box.autoFit": true, "box.maxLines": portrait ? 4 : 3,
+						"transform.positionY": Math.round(format.height * 0.26),
+						textAlign: "center", color: "#ffffff", "stroke.enabled": true,
+						"stroke.color": "#101014", "stroke.width": 5,
+					},
+				},
+			});
+			if (clip.type !== "audio" || label.type !== "text") throw new Error("source");
+			clip.params = { ...clip.params, volume: -1.5 };
+			audio.elements.push({ ...clip, id: generateUUID() });
+			captions.elements.push({ ...label, id: generateUUID() });
+			commands.push(add);
+		}
+		after.audio = [audio, ...after.audio];
+		after.overlay = [captions, ...after.overlay];
+	}
 	const output = new TracksSnapshotCommand({ before: tracks, after, sceneId: draft.sceneId, selection: [] });
-	const command = intent.aspect && at === 0
-		? new BatchCommand([new UpdateProjectSettingsCommand({
-			canvasSize: format, originalCanvasSize: format, canvasSizeMode: "preset", canvasFromClip: false,
-		}, { projectId: draft.projectId }), output])
-		: output;
+	if (intent.aspect && at === 0) commands.unshift(new UpdateProjectSettingsCommand({
+		canvasSize: format, originalCanvasSize: format, canvasSizeMode: "preset", canvasFromClip: false,
+	}, { projectId: draft.projectId }));
+	const command = commands.length ? new BatchCommand([...commands, output]) : output;
 	if (editor.command.executeWithStatus({ command }).status !== "committed") throw new Error("failed");
 	return { revision: editor.command.getRevision(), start: time(0), seconds: plan.frames / fps };
 }

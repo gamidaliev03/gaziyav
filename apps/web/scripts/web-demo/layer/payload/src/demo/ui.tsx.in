@@ -19,6 +19,7 @@ import {
 import { useEditor } from "@/editor/use-editor";
 
 import { importThroughPaste } from "@/mobile/shell/photos-button";
+import { desktopExportSizes } from "@/mobile/share-export";
 import { setLanguage, useLang, useT } from "@/i18n";
 import { downloadBuffer, type ExportFileWriter } from "@/export";
 import { downloadBlob } from "@/utils/browser";
@@ -28,6 +29,7 @@ import { invokeAction } from "@/actions";
 import { storageService } from "@/services/storage/service";
 import type { TProjectMetadata } from "@/project/types";
 import { selectInTab } from "./project-session";
+import { siteHome } from "./support";
 import { presentPlan } from "./pending-plan";
 import { CutDirector } from "@/agent/director/cut-director";
 import { Folder01Icon } from "@hugeicons/core-free-icons";
@@ -38,7 +40,6 @@ import {
 	projectArchiveName,
 	projectFileBlob,
 } from "./project-file";
-const APP_HREF = "../#download";
 
 type SavePicker = (o: {
 	suggestedName: string;
@@ -371,7 +372,7 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem asChild>
-								<a href={APP_HREF}>{tr("Get the app")}</a>
+								<a href={siteHome(ru) + "#download"}>{tr("Get the app")}</a>
 							</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
@@ -396,14 +397,10 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 
 /** Export sizes the menu offers (the project's own frame is the first). */
 function sizesFor(canvas: { width: number; height: number }) {
-	const scaled = (h: number) => {
-		const w = Math.round((canvas.width / canvas.height) * h);
-		return { width: w - (w % 2), height: h };
-	};
-	const out = [{ label: `${canvas.width}×${canvas.height}`, size: canvas }];
-	for (const h of [1080, 720, 480])
-		if (h < canvas.height) out.push({ label: `${h}p`, size: scaled(h) });
-	return out;
+	return desktopExportSizes(canvas).map(size => ({
+		label: `${size.width}×${size.height}`,
+		size,
+	}));
 }
 
 /** The file written as it grows (Chrome / Edge): no length limit but the disk's. */
@@ -451,6 +448,7 @@ export function DemoExportButton() {
 	const tr = useT();
 	const editor = useEditor();
 	const rendering = useRef(false);
+	const notice = useRef<string | number | null>(null);
 	const hasTimeline = useEditor(e => e.timeline.getTotalDuration() > 0, ["timeline", "scenes", "project"]);
 	const [kit, setKit] = useState(false);
 	const ru = useLang((s) => s.lang === "ru");
@@ -490,7 +488,6 @@ export function DemoExportButton() {
 		rendering.current = true;
 		let disk: Awaited<ReturnType<typeof diskWriter>> = null;
 		const retry = tr("Try a smaller size or another format.");
-		const notice = "demo-movie-export";
 		try {
 			disk = await diskWriter(name, format);
 			if (disk === "cancelled") return;
@@ -500,7 +497,9 @@ export function DemoExportButton() {
 				await disk?.abort();
 				return;
 			}
-			toast.dismiss(notice);
+			// A fast failure can arrive while the previous toast is still leaving.
+			// Reusing its id would remove the new message with it.
+			if (notice.current !== null) toast.dismiss(notice.current);
 			editor.playback.pause();
 			const started = performance.now();
 			const result = await editor.project.export({
@@ -517,7 +516,7 @@ export function DemoExportButton() {
 			if (!result.success || !(result.buffer?.byteLength || disk)) {
 				await disk?.abort();
 				if (!result.cancelled)
-					toast.error(retry, { id: notice, description: result.error });
+					notice.current = toast.error(retry, { description: result.error });
 				return;
 			}
 			if (disk) {
@@ -543,15 +542,13 @@ export function DemoExportButton() {
 					toDisk: !!disk,
 					buffer: result.buffer,
 				};
-			toast.success(
+			notice.current = toast.success(
 				disk ? tr("Exported: {name}", { name }) : tr("Download started for {file}", { file: name }),
-				{ id: notice, description: null },
 			);
 			document.dispatchEvent(new CustomEvent("gz-demo-exported"));
 		} catch (error) {
 			if (disk && disk !== "cancelled") await disk.abort();
-			toast.error(retry, {
-				id: notice,
+			notice.current = toast.error(retry, {
 				description: error instanceof Error ? error.message : undefined,
 			});
 		} finally {

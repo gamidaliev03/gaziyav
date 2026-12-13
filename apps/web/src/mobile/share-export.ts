@@ -1,15 +1,24 @@
+import { outputSize } from "@/export/target";
+
 export type MovieFormat = "mp4" | "webm";
 
 type Size = { width: number; height: number };
 
-/** Scale the short edge on both portrait and landscape videos. Never upscale.
- * The first option is a small render for sharing, with source resolution available. */
-export function phoneExportSizes({ width, height }: Size): Size[] {
-	const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-	const short = Math.min(width, height);
-	return [720, 1080, short]
-		.filter((edge, i, all) => edge <= short && all.indexOf(edge) === i)
-		.map((edge) => ({ width: even((width * edge) / short), height: even((height * edge) / short) }));
+/** Keep the largest even source frame last. Compare after rounding so e.g. 721px doesn't offer 720 twice. */
+function exportSizes(canvas: Size, shortEdges: number[]): Size[] {
+	const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+	const source = { width: even(canvas.width), height: even(canvas.height) };
+	const short = Math.min(source.width, source.height);
+	const smaller = shortEdges.filter(edge => edge < short).map(edge => outputSize(canvas, edge));
+	return [...smaller, source];
+}
+
+export function phoneExportSizes(canvas: Size): Size[] {
+	return exportSizes(canvas, [720, 1080]);
+}
+
+export function desktopExportSizes(canvas: Size): Size[] {
+	return exportSizes(canvas, [480, 720, 1080]).reverse();
 }
 
 export function movieFile(buffer: ArrayBuffer, name: string, format: MovieFormat): File {

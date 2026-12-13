@@ -37,6 +37,61 @@ describe("media: a file that is already in Media", () => {
 		expect(fresh).toEqual([clipA, clipB]);
 	});
 
+	test("reads only small ranges once per distinct iPhone take with the same name, size and date", async () => {
+		let bytesRead = 0;
+		const files = Array.from({ length: 48 }, (_, index) => {
+			const bytes = new Uint8Array(16 * 1024 + 1);
+			bytes[bytes.length - 1] = index;
+			const take = file("IMG_001.mov", bytes);
+			const slice = take.slice.bind(take);
+			take.slice = (start, end) => {
+				const part = slice(start, end);
+				bytesRead += part.size;
+				return part;
+			};
+			return take;
+		});
+		const { fresh, known } = await splitKnownFiles({ files, assets: [] });
+		expect(known).toHaveLength(0);
+		expect(fresh).toHaveLength(files.length);
+		files.forEach((take, index) => expect(fresh[index]).toBe(take));
+		expect(bytesRead).toBeLessThanOrEqual(files.length * 4096);
+	});
+
+	test("matching samples still require an exact match in the library and within the batch", async () => {
+		const name = "IMG_001.mov";
+		const bytes = new Uint8Array(64 * 1024 + 3);
+		const stored = asset("old", name, bytes);
+		const repeat = file(name, bytes);
+		bytes[13 * 1024] = 1;
+		const next = file(name, bytes);
+		const { fresh, known } = await splitKnownFiles({
+			files: [next, file(name, bytes), repeat],
+			assets: [stored],
+		});
+		expect(fresh).toHaveLength(1);
+		expect(fresh[0]).toBe(next);
+		expect(known).toHaveLength(1);
+		expect(known[0].file).toBe(repeat);
+		expect(known[0].assetId).toBe("old");
+	});
+
+	test("an editing copy cannot hide a different source, even after conversion changes the extension", async () => {
+		const original = file("IMG_001.mov", "takeA");
+		const picked = file("IMG_001.mp4", "takeB");
+		const repeat = file(original.name, "takeA");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked, repeat],
+			assets: [asset("old", picked.name, "takeB")],
+			originalOf: () => original,
+		});
+		expect(fresh).toHaveLength(1);
+		expect(fresh[0]).toBe(picked);
+		expect(known).toHaveLength(1);
+		expect(known[0].file).toBe(repeat);
+		expect(known[0].assetId).toBe("old");
+	});
+
 	test("detects a difference past the first block", async () => {
 		const a = new Uint8Array(2 * 1024 * 1024);
 		const b = a.slice();
@@ -81,6 +136,29 @@ describe("Media duplicate checks with interrupted reads", () => {
 		expect((await compare()).fresh).toEqual([picked]);
 		stored.file.slice = picked.slice = () => new Blob(["ab"]);
 		expect((await compare()).fresh).toEqual([picked]);
+	});
+
+	test("an unavailable source is retried on the next pick, once per batch", async () => {
+		const name = "IMG_001.mov";
+		const bytes = new Uint8Array(8192);
+		const stored = asset("old", name, bytes);
+		const first = file(name, bytes);
+		bytes[0] = 1;
+		const second = file(name, bytes);
+		const select = () => splitKnownFiles({ files: [first, second], assets: [stored] });
+		const slice = stored.file.slice.bind(stored.file);
+		let attempts = 0;
+		stored.file.slice = () => {
+			attempts++;
+			throw new Error("offline");
+		};
+		expect((await select()).fresh).toHaveLength(2);
+		expect(attempts).toBe(1);
+		stored.file.slice = slice;
+		const { fresh, known } = await select();
+		expect(fresh).toHaveLength(1);
+		expect(fresh[0]).toBe(second);
+		expect(known[0].file).toBe(first);
 	});
 
 	test("Stop interrupts a large file before the next block", async () => {

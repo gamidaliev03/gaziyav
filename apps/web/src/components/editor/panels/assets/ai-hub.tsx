@@ -156,7 +156,12 @@ export interface Tool {
 }
 
 /** AI: a shelf of tools. A tool takes the whole panel; «All AI tools» brings the shelf back. */
-export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; render: (section: string) => ReactNode }) {
+export function ToolHub({ tab, tools, render, renderLocal }: {
+	tab: Tab;
+	tools: Tool[];
+	render: (section: string) => ReactNode;
+	renderLocal?: (query: string) => ReactNode;
+}) {
 	const t = useT();
 	const stored = useAssetsPanelStore((s) => s.sections[tab]);
 	const setSection = useAssetsPanelStore((s) => s.setSection);
@@ -169,9 +174,10 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 		fields: (tool) => [t(tool.label), tool.label, tool.line ?? "", t(tool.line ?? ""), tool.chip ?? "", t(tool.chip ?? ""), tool.keywords ?? "", tool.key],
 	});
 	if (!open) {
+		const localTools = renderLocal?.(query);
 		return (
 			<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab}>
-				<div className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-2.5 pt-2.5 pb-4">
+				<div data-hub-shelf="" className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-2.5 pt-2.5 pb-4">
 					<div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
 						<div className="flex min-w-0 items-center gap-1.5">
 							<span className="grid size-6 shrink-0 place-items-center rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
@@ -226,6 +232,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 							/>
 						</div>
 					)}
+					{localTools}
 					{tab === "avatar" && <CanvasButton where="shelf" />}
 					<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-2" data-hub-grid>
 						{shown.map((tool) => {
@@ -267,7 +274,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 							);
 						})}
 					</div>
-					{!shown.length && (
+					{!shown.length && !localTools && (
 						<p data-gz-empty="" className="text-muted-foreground rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3 text-xs">
 							{t("No matching AI tools")}
 						</p>

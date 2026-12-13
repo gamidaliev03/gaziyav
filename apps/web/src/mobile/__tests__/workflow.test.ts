@@ -4,7 +4,7 @@ import type { MediaAsset } from "@/media/types";
 import { applyBudgetCeilings, BUDGETS, budgetLimit, type CacheName, joinBudget } from "@/platform/memory-budget";
 import { importFiles } from "../import-files";
 import { phoneBudget } from "../memory-tier";
-import { movieFile, phoneExportSizes } from "../share-export";
+import { desktopExportSizes, movieFile, phoneExportSizes } from "../share-export";
 
 const makeFile = (name: string, body = name) => new File([body], name, { type: "image/png" });
 const source = (file: File) => ({ file, type: "image" as const, name: file.name });
@@ -68,12 +68,40 @@ describe("mobile picker", () => {
 	}
 });
 
-describe("mobile rendering", () => {
-	test("portrait and landscape preserve aspect at even resolutions", () => {
-		expect(phoneExportSizes({ width: 1080, height: 1920 })).toEqual([{ width: 720, height: 1280 }, { width: 1080, height: 1920 }]);
-		expect(phoneExportSizes({ width: 3840, height: 2160 })).toEqual([{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 3840, height: 2160 }]);
-		expect(phoneExportSizes({ width: 640, height: 480 })).toEqual([{ width: 640, height: 480 }]);
+describe("browser export choices", () => {
+	const size = (width: number, height: number) => ({ width, height });
+
+	test("9:16 keeps a full 720px short edge, with no duplicate 1080 entry", () => {
+		const portrait = size(1080, 1920);
+		expect(desktopExportSizes(portrait)).toEqual([portrait, size(720, 1280), size(480, 854)]);
+		expect(phoneExportSizes(portrait)).toEqual([size(720, 1280), portrait]);
 	});
+	test("16:9 starts at source on desktop and at the sharing size on phones", () => {
+		const landscape = size(3840, 2160);
+		expect(desktopExportSizes(landscape)).toEqual([
+			landscape, size(1920, 1080), size(1280, 720), size(854, 480),
+		]);
+		expect(phoneExportSizes(landscape)).toEqual([size(1280, 720), size(1920, 1080), landscape]);
+	});
+	test("square projects stay square", () => {
+		const square = size(900, 900);
+		expect(desktopExportSizes(square)).toEqual([square, size(720, 720), size(480, 480)]);
+		expect(phoneExportSizes(square)).toEqual([size(720, 720), square]);
+	});
+	test("small projects offer only the original frame", () => {
+		for (const small of [size(640, 480), size(240, 426)]) {
+			expect(desktopExportSizes(small)).toEqual([small]);
+			expect(phoneExportSizes(small)).toEqual([small]);
+		}
+	});
+	test("odd source dimensions round down before checking for duplicate presets", () => {
+		const odd = size(721, 1281);
+		expect(desktopExportSizes(odd)).toEqual([size(720, 1280), size(480, 852)]);
+		expect(phoneExportSizes(odd)).toEqual([size(720, 1280)]);
+	});
+});
+
+describe("mobile rendering", () => {
 	test("file names and MIME type match the selected encoder", () => {
 		const ready = movieFile(new ArrayBuffer(12), "Day/1.webm", "mp4");
 		expect(ready.type).toBe("video/mp4");

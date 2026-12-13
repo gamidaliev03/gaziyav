@@ -1,6 +1,6 @@
 import type { FrameRate } from "opencut-wasm";
 import type { TimelineElement } from "@/timeline/types";
-import { TICKS_PER_SECOND } from "@/wasm";
+import { mediaTime, type MediaTime, TICKS_PER_SECOND } from "@/wasm";
 
 /**
  * Clip edges on the project's frames (pro-core, 09.11). A clip lasted as long as its file, so its end — and the start of
@@ -14,6 +14,23 @@ const ticksAt = (frames: number, fps: FrameRate) => Math.round((frames * fps.den
 
 export function isOnFrame(ticks: number, fps: FrameRate): boolean {
 	return ticks === ticksAt(Math.round(framesAt(ticks, fps)), fps);
+}
+
+/** A timestamp kept across a project FPS change can fall between frames. Step from its
+ * displayed frame instead of carrying the fractional offset into every subsequent cut. */
+export function stepFrameTime({
+	time, duration, fps, direction,
+}: {
+	time: MediaTime;
+	duration: MediaTime;
+	fps: FrameRate;
+	direction: -1 | 1;
+}): MediaTime {
+	const position = framesAt(time, fps);
+	// The end is exclusive. A partial final frame is still a valid previous frame.
+	const current = time === duration ? Math.ceil(position) : Math.round(position);
+	const ticks = ticksAt(current + direction, fps);
+	return mediaTime({ ticks: Math.max(0, Math.min(duration, ticks)) });
 }
 
 const rateOf = (element: TimelineElement): number | null => {

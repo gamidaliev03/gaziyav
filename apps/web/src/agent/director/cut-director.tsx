@@ -22,6 +22,8 @@ import { localFrame } from "./sequence";
 import { FORMATS, readCutBrief } from "./plan";
 import { DEMO } from "@/demo/flag";
 import { wantsEpisode } from "@/episode/intent";
+import { fitNarration, narrationTiming, splitVoiceBrief } from "./narration";
+import { NarrationPanel, type VoiceState } from "./narration-panel";
 import { isSpeechRequest } from "./speech-plan";
 
 const StudioPanel = lazy(() => import("@/web/studio-panel"));
@@ -66,7 +68,9 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 	const [answer, setAnswer] = useState<Draft | null>(null);
 	const [ratio, setRatio] = useState<FrameRatio | null>(null);
 	const planBox = useRef<HTMLDivElement>(null);
-	const variants = useMemo(() => base ? buildVariations(base) : [], [base]);
+	const [voice, changeVoice] = useState<VoiceState | null>(null);
+	const voiced = useMemo(() => base && voice?.takes ? fitNarration(base, voice.takes) : base, [base, voice?.takes]);
+	const variants = useMemo(() => voiced ? buildVariations(voiced) : [], [voiced]);
 	const picked = choice === "assistant" ? answer : variants.find(item => item.id === choice)?.draft;
 	const draft = useMemo(() => {
 		if (!picked) return null;
@@ -86,7 +90,8 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 	const picker = useRef<HTMLInputElement>(null);
 	const pending = useRef<AbortController | null>(null);
 	const started = useRef(false);
-	const intent = readCutBrief(brief);
+	const intent = readCutBrief(splitVoiceBrief(brief).edit);
+	const needsVoice = !!(draft && voice && (!voice.takes || narrationTiming(voice.takes, draft.fps).frames > draft.plan.frames));
 	const hasPicture = visuals.length > 0;
 	const canReplace = replace && duration > 0;
 	const importing = !!reading;
@@ -108,6 +113,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 		setCopyFallback("");
 		setAnswer(null);
 		setDraft(null);
+		changeVoice(null);
 		setError("");
 	}
 	async function arrange() {
@@ -151,8 +157,12 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 		pending.current = ctl;
 		setWorking(true);
 		try {
-			const result = await prepareCut(editor, { brief: text, ids: selection, replace: recut, signal: ctl.signal, musicId: music, progress: setProgress });
-			if (!ctl.signal.aborted) setDraft(result);
+			const { edit, script } = splitVoiceBrief(text);
+			const result = await prepareCut(editor, { brief: edit, ids: selection, replace: recut, signal: ctl.signal, musicId: music, progress: setProgress });
+			if (!ctl.signal.aborted) {
+				if (script !== null) changeVoice({ script, speaker: 0 });
+				setDraft(result);
+			}
 		} catch (e) {
 			if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "failed");
 		} finally {
@@ -188,9 +198,9 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 	}
 
 	function commit() {
-		if (!draft) return;
+		if (!draft || needsVoice) return;
 		try {
-			const { revision, start, seconds } = applyCut(editor, draft);
+			const { revision, start, seconds } = applyCut(editor, draft, voice?.takes);
 			editor.playback.pause();
 			editor.playback.seek({ time: start });
 			invokeAction("timeline-zoom-fit");
@@ -343,6 +353,11 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 				{draft && <div ref={planBox} className="grid min-w-0 gap-2">
 					<CutChoices available={alternatives} selected={choice} change={choose} ru={ru} />
 					<PlanPreview draft={draft} ru={ru} custom={choice === "assistant"} changeRatio={setRatio} />
+					<NarrationPanel ru={ru} voice={voice} fps={draft.fps} frames={draft.plan.frames} change={next => {
+						changeVoice(next);
+						if (choice === "assistant") choose("original");
+						setAnswer(null);
+					}} />
 				</div>}
 				{!draft && !working && <p className="text-muted-foreground text-xs">{speechBrief
 					? t("Find the words in a clip and check the cut before applying it.")
@@ -351,7 +366,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 					type="button"
 					data-cut-action={working ? "cancel" : draft ? "apply" : "preview"}
 					className="sticky bottom-1 z-10 min-h-10 w-full shrink-0 rounded-lg shadow-md pointer-coarse:min-h-11"
-					disabled={importing || (!hasPicture && !speechBrief) || !brief.trim()}
+					disabled={importing || needsVoice || (!hasPicture && !speechBrief) || !brief.trim()}
 					onClick={() => working ? reset() : draft ? commit() : void preview()}
 				>
 					{working ? (words.stop) : draft
@@ -361,7 +376,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 						</span>
 						: speechBrief ? t("Find spoken lines") : (words.preview)}
 				</Button>
-				{draft && visuals.length > 1 && visuals.length <= 24 && visuals.every(localFrame) && (
+				{draft && !voice && visuals.length > 1 && visuals.length <= 24 && visuals.every(localFrame) && (
 					<div className="text-muted-foreground flex flex-wrap items-center justify-between gap-1 text-xs">
 						{arranged && <span role="status">{arranged === "model"
 							? words.modelOrder
@@ -374,7 +389,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 						}}>{arranged ? words.originalOrder : words.sequence}</button>
 					</div>
 				)}
-				{draft ? <StoryExchange key={choice + (ratio ?? "")} base={draft} ru={ru} useAnswer={value => {
+				{draft ? !voice && <StoryExchange key={choice + (ratio ?? "")} base={draft} ru={ru} useAnswer={value => {
 					setAnswer(value);
 					choose("assistant");
 					requestAnimationFrame(() => planBox.current?.scrollIntoView({ block: "nearest" }));

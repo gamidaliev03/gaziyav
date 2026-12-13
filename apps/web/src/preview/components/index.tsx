@@ -238,13 +238,11 @@ function PreviewCanvas({
 		});
 	}, [nativeWidth, nativeHeight, projectSettings.fps]);
 
-	// Mount the compositor's output canvas directly into the preview. wgpu
-	// renders straight into this element, so there is no intermediate copy —
-	// the container div owns positioning/styling, the canvas itself fills it.
+	// WebGPU presents directly. WebGL keeps the player's last frame separate from effects thumbnails.
 	useEffect(() => {
 		const mount = canvasMountRef.current;
 		if (!mount) return;
-		const outputCanvas = renderer.getOutputCanvas();
+		const outputCanvas = renderer.getPreviewCanvas();
 		outputCanvas.style.display = "block";
 		outputCanvas.style.width = "100%";
 		outputCanvas.style.height = "100%";
@@ -278,6 +276,8 @@ function PreviewCanvas({
 	// smaller only once the size has settled.
 	const sceneWidth = viewport.sceneWidth;
 	const appliedScaleRef = useRef(0);
+	const playbackScaleRef = useRef(1);
+	const chosen = usePlaybackQuality((state) => state.chosen);
 	const quality = usePlaybackQuality(effectiveQuality);
 	useEffect(() => {
 		if (!nativeWidth || !sceneWidth) return;
@@ -289,6 +289,8 @@ function PreviewCanvas({
 		}) * QUALITY_FACTOR[quality];
 		const apply = () => {
 			appliedScaleRef.current = scale;
+			playbackScaleRef.current =
+				(chosen && quality === "full") || wasmCompositor.getOwnerDevice() ? 1 : Math.max(0.5, scale);
 			if (renderer.setDecodeScale(scale)) {
 				schedulerRef.current?.invalidatePresented();
 				wakeRef.current();
@@ -300,7 +302,7 @@ function PreviewCanvas({
 		}
 		const timer = setTimeout(apply, 400);
 		return () => clearTimeout(timer);
-	}, [renderer, sceneWidth, nativeWidth, quality]);
+	}, [renderer, sceneWidth, nativeWidth, quality, chosen]);
 
 	useEffect(() => {
 		const scheduler = new PreviewFrameScheduler({
@@ -318,11 +320,13 @@ function PreviewCanvas({
 					Math.round((TICKS_PER_SECOND * renderer.fps.denominator) / renderer.fps.numerator),
 				);
 				const frame = Math.floor(renderTime / ticksPerFrame);
+				const playing = editor.playback.getIsPlaying();
 				return {
 					scene: renderTree,
 					time: renderTime,
 					frame,
-					playing: editor.playback.getIsPlaying(),
+					playing,
+					previewScale: playing ? playbackScaleRef.current : 1,
 					scrubbing: editor.playback.getIsScrubbing(),
 				};
 			},

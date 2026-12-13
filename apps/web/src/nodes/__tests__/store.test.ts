@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { freshness, nodeSig, validateBoards } from "../model";
+import { type BoardsDoc, emptyDoc, freshness, nodeSig, validateBoards } from "../model";
 import { canRedo, canUndo, shownBoard, useNodesStore } from "../store";
 
 const S = () => useNodesStore.getState();
@@ -161,7 +161,64 @@ describe("the canvas store", () => {
 		// the project is opened again: the change is there, not lost
 		S().openFor("p-kept", undefined);
 		expect(board().nodes[0]?.params.prompt).toBe("cat");
+		expect(S().flushSave()).toBe(false); // still waiting for the project's saver
 	});
+
+	for (const detach of [false, true]) {
+		test(`undo restores both wires across a project switch ${detach ? "after the saver unmounts" : "without marking the next board dirty"}`, () => {
+			const a = `switch-a-${detach}`;
+			const b = `switch-b-${detach}`;
+			let active = a;
+			const saved = new Map<string, BoardsDoc>();
+			const save = (id: string, doc: BoardsDoc) => {
+				if (id !== active) return false;
+				saved.set(id, structuredClone(doc));
+				return true;
+			};
+			let release = S().setSaver(save);
+			try {
+				S().openFor(a, emptyDoc("lipsync"));
+				const original = structuredClone(board());
+				const voice = original.nodes.find((node) => node.kind === "voice")!;
+				expect(original.edges).toHaveLength(3);
+				S().removeSelection([voice.id], []);
+				expect(board().nodes.some((node) => node.id === voice.id)).toBe(false);
+				expect(board().edges).toEqual(original.edges.filter((edge) => edge.to.port === "face"));
+				expect(S().flushSave()).toBe(true);
+				expect(saved.get(a)?.list[0]).toEqual(board());
+				S().undo();
+				expect(board()).toEqual(original);
+
+				// The active project changes before the outgoing canvas can publish Undo.
+				active = b;
+				if (detach) release();
+				S().openFor(b, emptyDoc("voice"));
+				if (detach) release = S().setSaver(save);
+				expect(canRedo(S())).toBe(false);
+				expect(canUndo(S())).toBe(false);
+
+				active = a;
+				S().openFor(a, saved.get(a));
+				expect(board()).toEqual(original);
+				expect(S().flushSave()).toBe(true);
+				expect(saved.get(a)?.list[0]).toEqual(original);
+
+				// B was only viewed. Its latest saved graph must win on return.
+				active = b;
+				const latest = emptyDoc("video");
+				S().openFor(b, latest);
+				expect(board()).toEqual(latest.list[0]);
+				// Once Undo has been accepted, A must read subsequent edits from the project too.
+				active = a;
+				const edited = emptyDoc("dub");
+				S().openFor(a, edited);
+				expect(board()).toEqual(edited.list[0]);
+			} finally {
+				release();
+				S().unload();
+			}
+		});
+	}
 
 	test("run statuses", () => {
 		S().openFor("p1", undefined);

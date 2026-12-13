@@ -13,6 +13,7 @@ import {
 	InspectorRow,
 	Split,
 } from "../panels/properties/components/inspector-ui";
+import { InspectorTabs } from "../panels/properties/components/inspector-tabs";
 import { DetailsView } from "../panels/properties/details-view";
 import { MultiParamsTab } from "../panels/properties/components/multi-params-tab";
 import { PropertiesPanel } from "../panels/properties";
@@ -588,10 +589,19 @@ describe("4. DEF-04, DEF-18 & Inspector Consistency", () => {
 		const propsIndex = readRepoFile("../panels/properties/index.tsx");
 		const inspUi = readRepoFile("../panels/properties/components/inspector-ui.tsx");
 
-		expect(propsIndex).toContain("flex-nowrap items-center gap-0.5 overflow-x-auto");
-		expect(propsIndex).toContain("scrollbar-hidden");
-		expect(propsIndex).not.toContain("flex-wrap");
-		expect(propsIndex).not.toContain("border-white/[.07]");
+		const tabs = renderToStaticMarkup(
+			<InspectorTabs blocks={[{ id: "main", title: "Video" }, { id: "audio", title: "Audio" }]}
+				active="audio" panelId="clip-controls" onTabChange={() => {}} />,
+		);
+		expect(tabs).toContain('role="tablist"');
+		expect(tabs).toContain('aria-orientation="horizontal"');
+		expect(tabs.match(/aria-selected="true"/g)).toHaveLength(1);
+		expect(tabs).toContain("flex-nowrap");
+		expect(tabs).toContain("overflow-x-auto");
+		expect(tabs).toContain("scrollbar-hidden");
+		expect(tabs).not.toContain("flex-wrap");
+		expect(tabs).not.toContain("border-white/[.07]");
+		expect(tabs).toContain("border-border");
 		expect(propsIndex).toContain('t("Transition")');
 
 		expect(inspUi).not.toContain("border-white/[.07]");
@@ -626,7 +636,9 @@ describe("4. DEF-04, DEF-18 & Inspector Consistency", () => {
 			</TooltipProvider>,
 		);
 		expect(html).toContain("focus-visible:ring-2");
-		expect(html).toContain("bg-foreground/[0.1]");
+		expect(html).toContain("bg-[var(--gz-accent-soft)]");
+		expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+		expect(html.match(/data-inspector-tab-indicator=/g)).toHaveLength(1);
 		expect(html).toContain("32-бит цвет");
 		expect(html).not.toContain("С плавающей точкой");
 		expect(RU["Floating-point"]).toBe("32-бит цвет");

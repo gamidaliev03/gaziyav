@@ -1,4 +1,5 @@
 import { parseSrt } from "./srt";
+import { isVttMetadata, vttCueText } from "./vtt";
 
 interface Issue {
 	cue: number;
@@ -25,7 +26,6 @@ const MIN_REMAINING_MS = 500;
 // Reading suggestions, independent of the project's creative caption style.
 const LINE_CHARS = 42;
 const CHARS_PER_SECOND = 20;
-const VTT_MARKUP = /<\/?(?:c|v|lang|ruby|rt)(?=[. \t>])[^<>\n]*>|<\d{2,3}:[\d:.]+>/gi;
 
 function tooLarge(text: string): boolean {
 	// A UTF-16 code unit occupies at most three bytes in UTF-8.
@@ -61,12 +61,7 @@ function readCue({ block, first, vtt }: { block: string[]; first: number; vtt: b
 	const body = block.slice(index + 1).join("\n");
 	if (!timing || !start || !end || body.includes("-->") || timing[4].includes("-->") ||
 		(vtt && !/^[ \t]+-->[ \t]+$/.test(timing[2]))) return null;
-	// Remove WebVTT-specific markup only for reading metrics, before entity decoding.
-	const visible = vtt
-		? body.replace(VTT_MARKUP, "")
-			.replace(/&lrm;/g, "\u200e").replace(/&rlm;/g, "\u200f")
-			.trim().replace(/\n{2,}/g, "\n")
-		: body;
+	const visible = vtt ? vttCueText(body) : body;
 	const [parsed] = parseSrt({ input: start + " --> " + end + "\n" + visible }).captions;
 	if (!parsed) return null;
 
@@ -111,7 +106,7 @@ export function checkDelivery(text: string, durationMs?: number): Delivery {
 	const lines = text.split(/(\r\n?|\n)/, MAX_LINES * 2 + 1);
 	if (lines.length > MAX_LINES * 2) return rejected();
 	const edits = new Map<Cue, number>();
-	const mapped = vtt && /^[ \t]*X-TIMESTAMP-MAP[ \t]*=/im.test(text);
+	let mapped = false;
 	let count = 0;
 	let header = vtt;
 	let previous: Cue | undefined;
@@ -131,7 +126,9 @@ export function checkDelivery(text: string, durationMs?: number): Delivery {
 			i += 2;
 		}
 
-		if (header || (vtt && /^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)/.test(block[0].trim()))) {
+		if (header || (vtt && isVttMetadata(block[0]))) {
+			// A map quoted in a NOTE or in cue text does not set the media clock.
+			if (header) mapped = block.some((line) => /^[ \t]*X-TIMESTAMP-MAP[ \t]*=/i.test(line));
 			// A missing blank line must not silently swallow a cue into a header or comment.
 			if (block.some((line) => line.includes("-->"))) issues.push(invalid(0));
 			header = false;

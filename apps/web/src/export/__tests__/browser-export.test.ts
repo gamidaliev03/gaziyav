@@ -20,14 +20,17 @@ test("the browser waits for frames instead of reporting the soundtrack or ETA as
 
 describe("browser movie lifetime", () => {
 	const originalFrame = Object.getOwnPropertyDescriptor(globalThis, "VideoFrame");
+	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
 	afterEach(() => {
 		mock.restore();
 		if (originalFrame) Object.defineProperty(globalThis, "VideoFrame", originalFrame);
 		else Reflect.deleteProperty(globalThis, "VideoFrame");
+		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+		else Reflect.deleteProperty(globalThis, "document");
 	});
 
 	// Exercise the real muxer lifecycle. Only the DOM canvas, GPU and WebCodecs input are absent in Bun.
-	function setup() {
+	function setup(options: Pick<ConstructorParameters<typeof SceneExporter>[0], "outputSize" | "cover"> = {}) {
 		const closed = mock(() => {});
 		class Frame {
 			codedWidth = 16;
@@ -45,10 +48,78 @@ describe("browser movie lifetime", () => {
 		const cancel = spyOn(Output.prototype, "cancel");
 		const exporter = new SceneExporter({
 			width: 16, height: 16, fps: { numerator: 4, denominator: 1 }, format: "mp4", quality: "high",
+			...options,
 		});
 		const run = () => exporter.export({ rootNode: new RootNode({ duration: TICKS_PER_SECOND }) });
 		return { exporter, run, cancel, release, draw, add, closed };
 	}
+
+	function outputCanvas(context: Partial<CanvasRenderingContext2D> | null) {
+		const canvas = { width: 0, height: 0, getContext: () => context };
+		Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => canvas } });
+		return canvas;
+	}
+
+	test("an encoder stuck waiting for dequeue holds no canvas frame and cannot block Cancel", async () => {
+		const { run, exporter, add, release, closed, cancel } = setup();
+		const progress = mock(() => {});
+		exporter.on("progress", progress);
+		let drain!: () => void;
+		const blocked = new Promise<void>((resolve) => { drain = resolve; });
+		const submitted = new Promise<void>((resolve) => {
+			add.mockImplementationOnce((sample) => {
+				sample.toVideoFrame().close();
+				resolve();
+				return blocked;
+			});
+		});
+		const result = run();
+		await submitted;
+		const closedBeforeCancel = closed.mock.calls.length;
+		exporter.cancel();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const releasedBeforeDrain = release.mock.calls.length;
+		drain();
+		expect(await result).toBeNull();
+		expect(closedBeforeCancel).toBe(2);
+		expect(releasedBeforeDrain).toBe(1);
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(progress).not.toHaveBeenCalled();
+	});
+
+	test("failure constructing the sample still closes its original VideoFrame", async () => {
+		const { run, closed, cancel, add } = setup();
+		Object.defineProperty(VideoFrame.prototype, "visibleRect", {
+			get() { throw new RangeError("frame allocation failed"); },
+		});
+		await expect(run()).rejects.toThrow("frame allocation failed");
+		expect(closed).toHaveBeenCalledTimes(1);
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(add).not.toHaveBeenCalled();
+	});
+
+	test("a missing scaling surface cannot silently export at project size", async () => {
+		const { run, draw, release, add } = setup({ outputSize: { width: 8, height: 8 } });
+		const canvas = outputCanvas(null);
+		await expect(run()).rejects.toThrow();
+		expect(draw).not.toHaveBeenCalled();
+		expect(add).not.toHaveBeenCalled();
+		expect(release).toHaveBeenCalledTimes(1);
+		expect([canvas.width, canvas.height]).toEqual([0, 0]);
+	});
+
+	test("a lost surface after a cover never advances the counter with an empty frame", async () => {
+		const image = { width: 8, height: 8 } as HTMLCanvasElement;
+		const { run, exporter, add, cancel, draw } = setup({ cover: { image, seconds: 0.5 } });
+		const canvas = outputCanvas({ fillRect() {}, drawImage() {}, isContextLost: () => draw.mock.calls.length > 0 });
+		const progress: number[] = [];
+		exporter.on("progress", (value) => progress.push(value));
+		await expect(run()).rejects.toThrow();
+		expect(progress).toEqual([1 / 6, 2 / 6]);
+		expect(add).toHaveBeenCalledTimes(2);
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect([canvas.width, canvas.height]).toEqual([0, 0]);
+	});
 
 	test("a rejected encoder write cancels the started output and preserves the original error", async () => {
 		const { run, cancel, release, add, closed } = setup();

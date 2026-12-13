@@ -1,8 +1,12 @@
+import { dialogue } from "./dialogue";
+import { dialogueCues } from "./intent";
+import { episodeAtNight, isNightText } from "./night";
+
 export const ACTIONS = ["gather", "jump", "race", "hide", "stack", "dance", "home"] as const;
 export type Action = (typeof ACTIONS)[number];
 export type Cast = "stools" | "cups" | "boxes" | "cats";
 export type Scene = { action: Action; line: string; seconds: number };
-export type Episode = { title: string; cast: Cast; scenes: Scene[]; portrait: boolean };
+export type Episode = { title: string; cast: Cast; scenes: Scene[]; portrait: boolean; night?: true };
 
 // One line per shot. Both languages share the staging and the pause before the punchline.
 export type Role = "dad" | "mom" | "kid";
@@ -117,9 +121,27 @@ const moon: Story = {
 	],
 };
 
+const night: Story = {
+	title: ["Кто поймал ночь?", "Who Caught the Night?"],
+	roles: ["mom", "kid", "dad", "kid", "mom", "kid"],
+	beats: [
+		["gather", 2.2, "Кто выключил свет?", "Who turned out the lights?"],
+		["jump", 2, "Я поймал ночь!", "I caught the night!"],
+		["hide", 2.6, "А звёзды куда делись?", "Where did the stars go?"],
+		["gather", 2.5, "Мам, они щекочутся!", "Mum, they tickle!"],
+		["dance", 2.5, "Тогда выпусти звёзды.", "Then let the stars out."],
+		["home", 3.2, "Одну оставлю вместо ночника.", "I’ll keep one for a nightlight."],
+	],
+};
+
 // Keep cast direction out of the chat interchange, whose schema is deliberately strict.
+const dialogueRoles = new WeakMap<Episode, Role[]>();
+export const hasOwnDialogue = (film: Episode) => dialogueRoles.has(film);
+
 export function suggestedRoles(film: Episode): Role[] {
-	const stories = [...Object.values(introductions), hideAndSeek, race, dance, moon];
+	const roles = dialogueRoles.get(film);
+	if (roles) return [...roles];
+	const stories = [...Object.values(introductions), hideAndSeek, race, dance, moon, night];
 	const story = stories.find(item => item.title.includes(film.title) && item.roles.length === film.scenes.length);
 	if (story) return [...story.roles];
 	return film.scenes.map(({ line }, index) => {
@@ -150,35 +172,58 @@ function storyFor(text: string, cast: Cast): Story {
 	if (number === "3") return race;
 	if (number === "4") return dance;
 	if (number === "5") return moon;
+	if (isNightText(text)) return night;
 	return introductions[cast];
 }
 
+function withDirection({ film, direction }: { film: Episode; direction: string }): Episode {
+	// A direction in the brief can be absent from both the title and the spoken lines.
+	if (isNightText(direction) && !episodeAtNight(film)) film.night = true;
+	return film;
+}
+
 export function planEpisode(brief: string, ru: boolean): Episode {
-	const text = brief.slice(0, 2000).toLowerCase().replace(/ё/g, "е");
+	if (brief.length > 2000) throw new Error(ru ? "Сократите сюжет до 2000 знаков." : "Shorten the brief to 2,000 characters.");
+	const custom = dialogue(brief, ru);
+	const text = (custom?.header ?? brief).toLowerCase().replace(/ё/g, "е");
 	const cast = family(text.match(/\p{L}+/gu) ?? []);
 	const words = text.replace(/\d+\s*[:xх]\s*\d+/g, " ");
-	const story = storyFor(words, cast);
 	const russian = /на английском|\bin english\b/.test(text) ? false : /на русском|\bin russian\b/.test(text) || ru;
 	const portrait = /9\s*[:xх]\s*16/.test(text) ||
 		(!/16\s*[:xх]\s*9|горизонт|альбомн|\b(?:landscape|horizontal|widescreen)\b/.test(text) &&
 			/вертикал|рилс|шортс|сторис|тикток|для телефона|\b(?:portrait|vertical|reels?|shorts|tiktok)\b/.test(text));
 
+	let title: string;
+	let shots: Scene[];
+	if (custom) {
+		title = custom.title;
+		shots = custom.scenes;
+		if (!caption(title, 40)) throw new Error(ru ? "Нужно название до 40 знаков без разметки." : "Use a plain title of up to 40 characters.");
+		const bad = shots.findIndex(s => !caption(s.line, 48));
+		if (bad >= 0) throw new Error(ru ? `Реплика ${bad + 1} должна быть обычным текстом без разметки.` : `Use plain text for line ${bad + 1}.`);
+	} else {
+		const story = storyFor(words, cast);
+		title = story.title[russian ? 0 : 1];
+		shots = story.beats.map(([action, seconds, lineRu, lineEn]) => ({ action, seconds, line: russian ? lineRu : lineEn }));
+	}
 	// Allocate tenths from the remaining time so rounding never moves the ending.
 	const timing = words.replace(episodeNumber, "");
 	const duration = timing.match(/(\d+(?:[.,]\d+)?)\s*-?\s*(?:секунд[а-я]*|сек|с|seconds?|secs?|s)(?!\p{L})/u);
-	const requested = duration ? Number(duration[1].replace(",", ".")) : 15;
-	let remaining = Math.round(Math.min(36, Math.max(story.beats.length, requested)) * 10);
-	let weight = story.beats.reduce((sum, beat) => sum + Math.round(beat[1] * 10), 0);
-	const scenes = story.beats.map(([action, seconds, lineRu, lineEn], index) => {
-		const later = story.beats.length - index - 1;
+	let weight = shots.reduce((sum, shot) => sum + Math.round(shot.seconds * 10), 0);
+	const requested = duration ? Number(duration[1].replace(",", ".")) : custom ? weight / 10 : 15;
+	let remaining = Math.round(Math.min(36, shots.length * 6, Math.max(shots.length, requested)) * 10);
+	const scenes = shots.map(({ action, seconds, line }, index) => {
+		const later = shots.length - index - 1;
 		const share = Math.round(seconds * 10);
 		const ticks = Math.min(60, remaining - later * 10,
 			Math.max(10, remaining - later * 60, Math.round(remaining * share / weight)));
 		weight -= share;
 		remaining -= ticks;
-		return { action, seconds: ticks / 10, line: russian ? lineRu : lineEn };
+		return { action, seconds: ticks / 10, line };
 	});
-	return { cast, title: story.title[russian ? 0 : 1], portrait, scenes };
+	const film: Episode = { cast, title, portrait, scenes };
+	if (custom) dialogueRoles.set(film, custom.roles);
+	return withDirection({ film, direction: text });
 }
 
 function checkRequest(request: string, ru: boolean) {
@@ -197,17 +242,18 @@ export function episodePrompt(brief: string, ru: boolean, request: string): stri
 		"Сохрани язык, семейство и формат образца. Каждый кадр показывает только троих героев. За кадром можно упоминать то, чего нет в рисунке.",
 		"Действия — gather (собрались), jump (младший подпрыгнул), race (бегут), hide (прячутся), stack (пирамида), dance (танцуют), home (дома). Подбери действие к каждой реплике.",
 		"Верни только JSON по схеме образца. Скопируй request точно. От 3 до 8 сцен по 1–6 секунд с точностью до десятых, всего до 36 секунд. До 40 знаков в title и до 48 в каждой line. Одна строка без ссылок и разметки. Никаких других полей.",
-		"Придумай свой сюжет по этому заданию — " + story,
+		(hasOwnDialogue(example) ? "Сохрани реплики дословно и по порядку, подбери действия и темп — " : "Придумай свой сюжет по этому заданию — ") + story,
 		"Образец формата",
 	] : [
 		"Write a short cartoon for three characters. Give them a specific problem, an attempt to solve it and a surprising last line. Make the dialogue easy to say out loud.",
 		"Keep the language, cast and orientation of the example. Only the three characters appear on screen. Dialogue can refer to things off screen.",
 		"Choose an action for each line — gather (meet), jump (the youngest jumps), race (run), hide (hide together), stack (form a pyramid), dance or home.",
 		"Return only JSON in the example format. Copy request exactly. Use 3–8 scenes of 1–6 seconds in tenths, up to 36 seconds total. Limit title to 40 characters and each line to 48. Plain single lines without links or markup. No extra fields.",
-		"Write an original story based on this brief — " + story,
+		(hasOwnDialogue(example) ? "Keep the lines verbatim and in order. Choose actions and timing — " : "Write an original story based on this brief — ") + story,
 		"Format example",
 	];
-	return [...instructions, JSON.stringify({ request, ...example })].join("\n");
+	const { title, cast, portrait, scenes } = example;
+	return [...instructions, JSON.stringify({ request, title, cast, portrait, scenes })].join("\n");
 }
 
 function fields(value: unknown, keys: string[]): value is Record<string, unknown> {
@@ -224,7 +270,7 @@ function isAction(value: unknown): value is Action {
 	return ACTIONS.some(action => action === value);
 }
 
-export function readEpisode(text: string, request: string, ru: boolean): Episode {
+export function readEpisode(text: string, request: string, ru: boolean, brief = ""): Episode {
 	checkRequest(request, ru);
 	if (typeof text !== "string" || text.length > 16_384)
 		throw new Error(ru ? "Вставьте только план до 16 384 знаков." : "Paste just the plan, up to 16,384 characters.");
@@ -281,5 +327,6 @@ export function readEpisode(text: string, request: string, ru: boolean): Episode
 	});
 	if (tokens.split(":").length - 1 !== 5 + 3 * scenes.length)
 		throw new Error(ru ? "В JSON повторяются поля. Оставьте каждое поле один раз." : "Duplicate fields in the JSON. Use each field only once.");
-	return { title: title.trim(), cast, portrait, scenes: checked };
+	const direction = brief.slice(0, dialogueCues(brief)[0]?.index);
+	return withDirection({ film: { title: title.trim(), cast, portrait, scenes: checked }, direction });
 }

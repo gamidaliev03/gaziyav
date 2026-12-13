@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { usePoint } from "@/cloud/client";
+import { useDisplayHost } from "@/displays/host";
 import { useEditor } from "@/editor/use-editor";
 import { useFal } from "@/fal/client";
 import { useStudioStore } from "@/studio/client/studio-store";
@@ -24,11 +25,13 @@ function samePricingGraph(previous: Board | undefined, current: Board | undefine
 }
 
 export interface QuoteSession {
+	page: Document;
 	board: Board | undefined;
 	quotes: PreviewQuoteCache;
 }
 
 function usePricingSession(): [QuoteSession, () => void] {
+	const page = useDisplayHost("canvas")?.root.ownerDocument ?? globalThis.document;
 	const current = useNodesStore(shownBoard);
 	const projectId = useNodesStore((state) => state.projectId);
 	const [board, setBoard] = useState(current);
@@ -63,8 +66,8 @@ function usePricingSession(): [QuoteSession, () => void] {
 	const [revision, setRevision] = useState(0);
 	const refresh = useCallback(() => setRevision((value) => value + 1), []);
 	const session = useMemo<QuoteSession>(
-		() => ({ board: graph, quotes: new WeakMap() }),
-		[graph, projectId, point, fal, speechSpeed, portrait, assets, interrupted, revision],
+		() => ({ page, board: graph, quotes: new WeakMap() }),
+		[page, graph, projectId, point, fal, speechSpeed, portrait, assets, interrupted, revision],
 	);
 	return [session, refresh];
 }
@@ -90,6 +93,8 @@ export function CanvasPricingProvider({ children }: { children: ReactNode }) {
 			() => previewBoard(board, quotes),
 			(preview) => setResult({ session, preview }),
 			300,
+			undefined,
+			session.page,
 		);
 	}, [session]);
 	const preview = result?.session === session ? result.preview : null;

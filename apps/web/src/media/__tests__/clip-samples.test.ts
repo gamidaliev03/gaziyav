@@ -1,7 +1,7 @@
 // pro-heavy 09.11: a clip cut in two must tile the mix exactly — the old floor(start)/ceil(length) wrote the sample at
 // every other cut twice (a click), at 30 fps as at 29.97.
 import { describe, expect, test } from "bun:test";
-import { clipSampleSpan, clipTimeAtSample } from "../clip-samples";
+import { clipSampleSpan, clipTimeAtSample, smoothSpeechCut } from "../clip-samples";
 
 const TPS = 120000;
 
@@ -42,5 +42,41 @@ describe("clipSampleSpan", () => {
 		const t = clipTimeAtSample(span, startTime, 0, 48000);
 		expect((startTime + t) * 48000).toBeCloseTo(1602, 6);
 		expect(clipTimeAtSample({ start: 0 }, 0.00001, 0, 48000)).toBe(0);
+	});
+});
+
+describe("hard speech cuts", () => {
+	test("a step is spread across the retained samples without fading the music", () => {
+		const bed = Float32Array.from({ length: 48 }, (_, i) => 0.12 * Math.sin(i * 0.8));
+		const voice = bed.map((_, i) => i < 24 ? 0.5 : -0.25);
+		const mix = voice.map((v, i) => v + bed[i]);
+		const before = mix.slice();
+		const corrected = smoothSpeechCut(mix, bed);
+		if (!corrected) throw new Error("the discontinuity was missed");
+		expect(mix).toEqual(before);
+		expect(corrected.length).toBe(48);
+		const speech = corrected.map((v, i) => v - bed[i]);
+		const dry = smoothSpeechCut(voice, new Float32Array(48))!;
+		let maxStep = 0;
+		for (let i = 0; i < speech.length; i++) {
+			expect(speech[i]).toBeCloseTo(dry[i], 6);
+			expect(speech[i] + speech[47 - i]).toBeCloseTo(0.25, 6);
+			if (i) maxStep = Math.max(maxStep, Math.abs(speech[i] - speech[i - 1]));
+		}
+		expect(maxStep).toBeLessThan(0.06);
+	});
+
+	test("silence, a continuous tone and a natural transient are left intact", () => {
+		const quiet = new Float32Array(48);
+		expect(smoothSpeechCut(quiet, quiet)).toBeNull();
+		expect(smoothSpeechCut(quiet.map((_, i) => 0.6 * Math.sin(i * 0.1)), quiet)).toBeNull();
+		const impulse = quiet.slice();
+		impulse[24] = 0.8;
+		expect(smoothSpeechCut(impulse, quiet)).toBeNull();
+	});
+
+	test("skip a correction that would overload an existing track", () => {
+		const bed = new Float32Array(48).fill(0.91, 0, 24);
+		expect(smoothSpeechCut(bed.slice().fill(0.5, 24), bed)).toBeNull();
 	});
 });

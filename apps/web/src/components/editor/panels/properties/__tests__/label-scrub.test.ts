@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { SelectionManager } from "@/core/managers/selection-manager";
 import { cancelInteraction } from "@/editor/cancel-interaction";
 import { labelScrub, scrubModifier } from "@/components/editor/panels/properties/hooks/label-scrub";
 
@@ -25,8 +26,12 @@ function fire(type: string, event: Record<string, unknown>) {
 	for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
 }
 
+let selection: SelectionManager;
+let discarded: number;
+
 function press(event: { preview: number[]; commit: number[] }) {
 	const handler = labelScrub({
+		editor: { selection, timeline: { discardPreview: () => discarded++ } },
 		value: 120,
 		perPixel: 1,
 		onPreview: (value) => event.preview.push(value),
@@ -46,8 +51,10 @@ describe("label drag modifiers", () => {
 });
 
 
-describe("Esc lets go of a label drag", () => {
+describe("label drag", () => {
 	beforeEach(() => {
+		selection = new SelectionManager({} as never);
+		discarded = 0;
 		listeners.clear();
 		global.document = fakeDocument;
 	});
@@ -57,7 +64,7 @@ describe("Esc lets go of a label drag", () => {
 		else delete global.document;
 	});
 
-	test("the start value comes back and nothing is committed", () => {
+	test("Escape discards the preview instead of writing one starting value over a mixed selection", () => {
 		const log = { preview: [] as number[], commit: [] as number[] };
 		press(log);
 		fire("pointermove", { movementX: 5, clientX: 105 });
@@ -65,13 +72,39 @@ describe("Esc lets go of a label drag", () => {
 		expect(log.preview).toEqual([125, 128]);
 
 		expect(cancelInteraction()).toBe(true);
-		expect(log.preview[log.preview.length - 1]).toBe(120);
+		expect(log.preview).toEqual([125, 128]);
 		expect(log.commit).toEqual([]);
 		// the drag is over: the pointer no longer changes the value
 		fire("pointermove", { movementX: 20, clientX: 128 });
-		expect(log.preview[log.preview.length - 1]).toBe(120);
+		expect(discarded).toBe(1);
 		expect(listeners.get("pointermove")?.size ?? 0).toBe(0);
 		expect(listeners.get("pointerup")?.size ?? 0).toBe(0);
+	});
+
+	test("a selection change drops the preview and ignores late movement and release", () => {
+		const log = { preview: [] as number[], commit: [] as number[] };
+		selection.setSelectedElements({ elements: [{ trackId: "main", elementId: "A" }] });
+		press(log);
+		selection.setSelectedElements({ elements: [{ trackId: "main", elementId: "A" }] });
+		fire("pointermove", { movementX: 7, clientX: 107 });
+		selection.setSelectedElements({ elements: [{ trackId: "main", elementId: "B" }] });
+		fire("pointermove", { movementX: 5, clientX: 112 });
+		fire("pointerup", {});
+		expect(log.preview).toEqual([127]);
+		expect(log.commit).toEqual([]);
+		expect(discarded).toBe(1);
+		expect(cancelInteraction()).toBe(false);
+	});
+
+	test("pointer cancellation leaves no commit or listener", () => {
+		const log = { preview: [] as number[], commit: [] as number[] };
+		press(log);
+		fire("pointermove", { movementX: 7, clientX: 107 });
+		fire("pointercancel", {});
+		fire("pointerup", {});
+		expect(log.commit).toEqual([]);
+		expect(discarded).toBe(1);
+		expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
 	});
 
 	test("a plain release still commits once", () => {

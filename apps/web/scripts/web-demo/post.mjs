@@ -257,11 +257,13 @@ if (fs.existsSync(path.join(TOUR, "index.html"))) {
 fs.mkdirSync(path.join(site, "demo"), { recursive: true });
 fs.writeFileSync(path.join(site, "demo", "index.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=../editor/"><title>Gaziyav</title></head><body><a href="../editor/">Gaziyav</a></body></html>\n`);
 {
-	const script = `var p=location.pathname.split("/").filter(Boolean);location.replace(/\\.github\\.io$/.test(location.hostname)&&p.length?"/"+p[0]+"/":"/");`;
-	fs.writeFileSync(
-		path.join(site, "404.html"),
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src ${sha(script)}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gaziyav</title></head><body><p><a href="/">Gaziyav</a></p><script>${script}</script></body></html>\n`,
-	);
+	const home = new URL(stampPages("https://{{OWNER}}.github.io/{{REPO}}/")).pathname;
+	const script = `var home=document.querySelector("a");location.replace((location.pathname+"/").startsWith(home.pathname)?home.href:"/");`;
+	const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src ${sha(script)}"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Gaziyav</title></head><body><p><a href="${home}">Gaziyav</a></p><script>${script}</script></body></html>\n`;
+	fs.writeFileSync(path.join(site, "404.html"), html);
+	// The exported error page has no Studio to finish demo-boot. Use the same way home.
+	const missing = path.join(editor, "_not-found", "index.html");
+	if (fs.existsSync(missing)) fs.writeFileSync(missing, html);
 }
 fs.writeFileSync(path.join(site, ".nojekyll"), "");
 
@@ -277,12 +279,20 @@ for (const file of walk(site).filter(name => name.endsWith(".html"))) {
 		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
 	const worker = fs.readFileSync(path.join(S, "sw.template.js"), "utf8");
 	const digest = crypto.createHash("sha256").update(worker);
+	const integrity = [];
 	for (const file of files.sort()) {
-		digest.update(file).update("\0").update(crypto.createHash("sha256").update(fs.readFileSync(path.join(site, file))).digest());
+		const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(site, file))).digest();
+		digest.update(file).update("\0").update(hash);
+		// Bind the app shell, code and data to this build. Media may be fetched as byte ranges.
+		integrity.push(/\.(?:html|m?js|css|json|txt|wasm|webmanifest)$/.test(file) ? `sha256-${hash.toString("base64")}` : "");
 	}
 	const version = digest.digest("hex").slice(0, 12);
 	const list = files.map((f) => (f.endsWith("/index.html") ? f.slice(0, -"index.html".length) : f === "index.html" ? "./" : f));
-	fs.writeFileSync(path.join(site, "sw.js"), worker.replace("__VERSION__", version).replace("__FILES__", JSON.stringify(list)));
+	const script = worker
+		.replace("__VERSION__", version)
+		.replace("__FILES__", JSON.stringify(list))
+		.replace("__INTEGRITY__", JSON.stringify(integrity));
+	fs.writeFileSync(path.join(site, "sw.js"), script);
 }
 
 // 7. checks: sizes, no symlinks, no file over 50 MB (the words are the leak scan's: GZ_LEAK_SCAN=<leak-scan.mjs>)

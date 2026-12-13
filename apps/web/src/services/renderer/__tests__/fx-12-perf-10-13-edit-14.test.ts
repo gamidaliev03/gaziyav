@@ -315,6 +315,41 @@ describe("EDIT-14 & PERF-12: preview frame retry without caching failure and bus
 		};
 	}
 
+	test("a pause during the first playback draw restores full size at the same playhead", async () => {
+		const h = createHarness();
+		const scene = new RootNode({ duration: sec(10) });
+		let playing = false;
+		const scales: number[] = [];
+		const renderer: PreviewRendererLike = {
+			fps: { numerator: 30, denominator: 1 },
+			lastFrameLate: null,
+			showsOwnFrame: () => true,
+			isCompositorBlocked: () => false,
+			render: async ({ previewScale = 1 }) => {
+				scales.push(previewScale);
+				return true;
+			},
+		};
+		const scheduler = new PreviewFrameScheduler({
+			getRenderer: () => renderer,
+			getSnapshot: () => ({ scene, time: 0, frame: 0, playing, scrubbing: false, previewScale: playing ? 0.5 : 1 }),
+			onCompositorAvailable: h.onCompositorAvailable,
+			requestFrame: h.requestFrame,
+			cancelFrame: h.cancelFrame,
+		});
+
+		scheduler.tickNow();
+		await h.stepFrame();
+		playing = true;
+		scheduler.tickNow();
+		playing = false;
+		scheduler.schedule();
+		await h.stepFrame();
+		await h.stepFrame();
+		expect(scales).toEqual([1, 0.5, 1]);
+		scheduler.dispose();
+	});
+
 	test("EDIT-14: single failure recovers frame 12; frame 13 supersedes; permanent fault caps at 3 attempts", async () => {
 		const h = createHarness();
 		const scene = new RootNode({ duration: sec(10) });

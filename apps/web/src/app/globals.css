@@ -567,6 +567,25 @@ html.studio-desktop .select-text {
    Cancel or ✕ stays clickable. */
 [data-sonner-toast]:not(:has([data-button], [data-close-button])) { pointer-events: none; }
 
+/* Desktop compound clips: keep the block SVG in the path and let each name truncate independently. */
+[data-panel-host="timeline"] [data-nested-bar] > div {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: visible;
+}
+[data-panel-host="timeline"] [data-nested-bar] > div > button {
+  flex: none;
+  max-width: 40%;
+}
+[data-panel-host="timeline"] [data-nested-bar] > div > :is(button, span) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /*
    clip keeps both edge zones. Sizes are percentages of the clip (the handle's containing block is the clip wrapper):
    inside 9.5 px, at most a third of the clip (the middle third stays «move»), none under 9 px; outside 2.5 px on a wide

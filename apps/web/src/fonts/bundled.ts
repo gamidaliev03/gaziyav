@@ -277,12 +277,17 @@ export async function primeFont(family: string, waitMs = 250): Promise<void> {
 	await Promise.all((standIns.get(font.family) ?? []).map((face) => face.load().catch(() => null)));
 }
 
-/**
- * Export: every family the frames use, the real files — never a stand-in. Throws a readable error when one can't be
- * downloaded.
- */
+/** Canvas tries Golos Text after the requested family, including for missing Cyrillic glyphs. */
+export function withCanvasFallback(families: string[]): string[] {
+	const names = new Set(families.filter((name) => typeof name === "string" && name.trim().length > 0));
+	names.add("Golos Text");
+	return [...names];
+}
+
+/** Wait for the canvas fallback too, but never substitute it for a required catalog download. */
 export async function requireFonts(families: string[]): Promise<void> {
-	const wanted = [...new Set(families)].filter((family) => isBundledFont(family));
+	if (!families.length) return;
+	const wanted = withCanvasFallback(families).filter(isBundledFont);
 	await Promise.all(wanted.map((family) => loadBundledFont(family)));
 	const missing = wanted.filter((family) => isRemoteFont(family) && !ready.has(byFamily.get(family.toLowerCase())?.family ?? family));
 	if (missing.length) {

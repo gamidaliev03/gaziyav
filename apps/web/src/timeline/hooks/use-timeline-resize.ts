@@ -41,6 +41,7 @@ export function useTimelineResize({
 		getCurrentPlayheadTime: () => editor.playback.getCurrentTime(),
 		getActiveProjectFps: () => editor.project.getActive()?.settings.fps ?? null,
 		getScrollLeft: () => tracksScrollRef?.current?.scrollLeft ?? 0,
+		getViewportLeft: () => tracksScrollRef?.current?.getBoundingClientRect().left ?? 0,
 		getRippleTrackId: () => (editor.command.isRippleEnabled ? editor.scenes.getActiveScene().tracks.main.id : null),
 		// Read when a trim starts (live): this hook lives in the timeline shell, which no longer
 		// re-renders on selection changes.

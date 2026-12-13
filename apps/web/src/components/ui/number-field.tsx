@@ -109,6 +109,9 @@ interface NumberFieldProps
 	scrubClamp?: ScrubClamp;
 	onScrub?: (value: number) => void;
 	onScrubEnd?: () => void;
+	/** Subscribe only while dragging. A change of target cancels the gesture. */
+	watchScrub?: (cancel: () => void) => () => void;
+	onScrubCancel?: () => void;
 	allowExpressions?: boolean;
 	onReset?: () => void;
 	isDefault?: boolean;
@@ -128,7 +131,9 @@ export function beginNumberScrub({
 	dragSensitivity,
 	onScrub,
 	onScrubEnd,
-}: {
+	watchScrub,
+	onScrubCancel,
+}: Pick<NumberFieldProps, "watchScrub" | "onScrubCancel"> & {
 	event: { clientX: number };
 	/** The value shown when the drag starts (0 on a «Mixed» field: its onScrub then reads pixels). */
 	startValue: number;
@@ -144,11 +149,12 @@ export function beginNumberScrub({
 	let lastX = event.clientX;
 	let lastValue = startValue;
 	let released = false;
-	let cancelled = false;
-	let stopCanceller: () => void = () => {};
+	let previewed = false;
 	const stop = () => {
 		document.removeEventListener("pointermove", handlePointerMove);
 		document.removeEventListener("pointerup", handlePointerUp);
+		document.removeEventListener("pointercancel", cancel);
+		stopWatching?.();
 		document.exitPointerLock?.();
 		stopCanceller();
 	};
@@ -165,7 +171,7 @@ export function beginNumberScrub({
 		?.catch?.(() => {});
 
 	const handlePointerMove = (moveEvent: PointerEvent) => {
-		if (cancelled) return;
+		if (released) return;
 		// Locked: the cursor stays put and movementX carries the motion (its first value after the lock is often a
 		// bogus warp). Without movementX (lock refused, or a synthetic pointer) the cursor moves: read where it is.
 		const fromCursor = moveEvent.clientX - lastX;
@@ -187,26 +193,29 @@ export function beginNumberScrub({
 		// Crossing 0 or reaching an end of the range taps the trackpad once (haptics).
 		if (crossesDetent(lastValue, newValue, [0, ...(scrubClamp?.min != null ? [scrubClamp.min] : []), ...(scrubClamp?.max != null ? [scrubClamp.max] : [])])) haptic("limit");
 		lastValue = newValue;
+		previewed = true;
 		onScrub(newValue);
 	};
 
 	const handlePointerUp = () => {
-		if (released || cancelled) return;
+		if (released) return;
 		released = true;
 		stop();
-		onScrubEnd?.();
+		if (previewed || !watchScrub) onScrubEnd?.();
 	};
 
 	const cancel = () => {
-		if (released || cancelled) return;
-		cancelled = true;
+		if (released) return;
 		released = true;
 		stop();
-		// The number the drag started from, previewed only: no undo step for a drag the user let go of with Esc.
-		onScrub(startValue);
+		if (!previewed) return;
+		if (onScrubCancel) onScrubCancel();
+		else onScrub(startValue);
 	};
 
-	stopCanceller = registerCanceller({ fn: cancel });
+	const stopCanceller = registerCanceller({ fn: cancel });
+	const stopWatching = watchScrub?.(cancel);
+	document.addEventListener("pointercancel", cancel);
 	document.addEventListener("pointermove", handlePointerMove);
 	document.addEventListener("pointerup", handlePointerUp);
 }
@@ -222,6 +231,8 @@ function NumberField({
 	scrubClamp,
 	onScrub,
 	onScrubEnd,
+	watchScrub,
+	onScrubCancel,
 	value,
 	allowExpressions = true,
 	onKeyDown,
@@ -260,6 +271,8 @@ function NumberField({
 			dragSensitivity,
 			onScrub,
 			onScrubEnd,
+			watchScrub,
+			onScrubCancel,
 		});
 	};
 

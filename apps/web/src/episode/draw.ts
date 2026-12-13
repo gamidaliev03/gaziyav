@@ -121,13 +121,56 @@ type Stage = Shot & {
 	pan: number;
 	rise: number;
 	zoom: number;
+	moonlit: boolean;
 };
+
+function moonlight({ stage, sea, x }: { stage: Stage; sea: number; x: number }) {
+	const { c, w, h, pan, t } = stage;
+	const sky = wash(c, 0, sea, "#0b143e", "#b27eae");
+	sky.addColorStop(0.52, "#1d4184");
+	sky.addColorStop(0.84, "#5065a6");
+	c.fillStyle = sky;
+	c.fillRect(0, 0, w, h);
+	const y = h * (w < h ? 0.325 : 0.304);
+	const r = min(w, h) * 0.071;
+	// Keep star positions fixed across cuts. Only the larger stars breathe.
+	for (let i = 1; i <= 42; i++) {
+		const sx = w * ((i * 47) % 97) / 97 - pan * 0.018;
+		const sy = h * (0.018 + ((i * 31) % 71) / 171);
+		if ((sx - x) ** 2 + (sy - y) ** 2 < (1.4 * r) ** 2) continue;
+		if (i % 5) {
+			const size = 0.8 + (i % 3) * 0.4;
+			oval(c, i % 2 ? "#d2f3ffb8" : "#fff5bfde", sx, sy, size, size);
+			continue;
+		}
+		const a = 3.8 + (i % 3) + 0.9 * cos(TAU * t + i);
+		const b = a * 0.25;
+		polygon(c, "#fff2b9", sx, sy - a * 1.35, sx + b, sy - b, sx + a, sy,
+			sx + b, sy + b, sx, sy + a * 1.35, sx - b, sy + b, sx - a, sy, sx - b, sy - b);
+	}
+	const halo = c.createRadialGradient(x, y, 0, x, y, 3 * r);
+	halo.addColorStop(0, "#fff2ac94");
+	halo.addColorStop(0.48, "#acd9ff32");
+	halo.addColorStop(1, "#acd9ff00");
+	oval(c, halo, x, y, 3 * r, 3 * r);
+	c.save();
+	c.translate(x, y);
+	c.rotate(-0.52);
+	const angle = Math.acos(0.4);
+	c.beginPath();
+	c.arc(0, 0, r, -angle, angle, true);
+	c.arc(0.8 * r, 0, r, PI - angle, PI + angle);
+	c.fillStyle = wash(c, -r, r, "#fffef2", "#ffda83");
+	c.fill();
+	c.restore();
+}
 
 // The distant headlands barely move during a dolly. The sail and the lighthouse sit
 // on different planes, with the warm plaster of the quay closest to the viewer.
-function harbor({ c, w, h, t, action, pan, rise }: Stage) {
-	const night = action === "home";
-	const dusk = action === "dance";
+function harbor(stage: Stage) {
+	const { c, w, h, t, action, pan, rise, moonlit } = stage;
+	const night = moonlit || action === "home";
+	const dusk = !moonlit && action === "dance";
 	const horizon =
 		action === "race"
 			? 0.45
@@ -137,18 +180,22 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 					? 0.55
 					: 0.515;
 	const sea = h * horizon + rise * 0.25;
-	const sun = w * (night ? 0.724 : 0.76) - pan * 0.035;
-	c.fillStyle = night
-		? wash(c, 0, sea, "#171b49", "#856eaa")
-		: dusk
-			? wash(c, 0, sea, "#bb7594", "#ffce84")
-			: wash(c, 0, sea, "#58bdd2", "#fff1c7");
-	c.fillRect(0, 0, w, h);
-	const sy = sea - h * (dusk ? 0.055 : night ? 0.19 : 0.17);
-	const r = min(w, h) * (dusk ? 0.097 : 0.068);
-	glow(c, sun, sy, r * 3.2, dusk ? "#ffed9ca1" : "#ffed9c54");
-	oval(c, night ? "#fff3cf" : "#fff7cf", sun, sy, r, r);
-	if (night) {
+	const lightX = w * (moonlit ? 0.79 : night ? 0.724 : 0.76) - pan * 0.035;
+	if (moonlit) {
+		moonlight({ stage, sea, x: lightX });
+	} else {
+		c.fillStyle = night
+			? wash(c, 0, sea, "#171b49", "#856eaa")
+			: dusk
+				? wash(c, 0, sea, "#bb7594", "#ffce84")
+				: wash(c, 0, sea, "#58bdd2", "#fff1c7");
+		c.fillRect(0, 0, w, h);
+		const sy = sea - h * (dusk ? 0.055 : night ? 0.19 : 0.17);
+		const r = min(w, h) * (dusk ? 0.097 : 0.068);
+		glow(c, lightX, sy, r * 3.2, dusk ? "#ffed9ca1" : "#ffed9c54");
+		oval(c, night ? "#fff3cf" : "#fff7cf", lightX, sy, r, r);
+	}
+	if (night && !moonlit) {
 		for (let i = 0; i < 23; i++) {
 			oval(
 				c,
@@ -159,7 +206,7 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 				1.4 + 0.5 * sin(i + TAU * t),
 			);
 		}
-	} else {
+	} else if (!night) {
 		const cloud = dusk ? "#ffe7ae85" : "#fff9e4bc";
 		for (let i = 0; i < 3; i++) {
 			const x = w * (0.15 + 0.31 * i) + t * 24 - pan * 0.025;
@@ -195,7 +242,7 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 		c,
 		sea,
 		h * 0.74,
-		night ? "#294274" : dusk ? "#bf797d" : "#20979e",
+		moonlit ? "#467fa9" : night ? "#294274" : dusk ? "#bf797d" : "#20979e",
 		night ? "#192f5e" : dusk ? "#82527c" : "#80d8be",
 	);
 	c.fillRect(0, sea, w, h - sea);
@@ -204,7 +251,7 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 			((w * ((i * 47) % 101)) / 101 + 11 * sin(i + t * 4) - pan * 0.05 + w) % w;
 		oval(
 			c,
-			"#fff3cf61",
+			moonlit ? "#a8e5ff62" : "#fff3cf61",
 			x,
 			sea + 4 + ((i * 13) % 75),
 			5 + ((i * 29) % 24),
@@ -212,14 +259,13 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 		);
 	}
 	for (let i = 0; i < 10; i++) {
-		oval(
-			c,
-			"#fff7c69e",
-			sun + 15 * sin(i * 5 + t * 6),
-			sea + i * 6,
-			8 + i + 7 * cos(i + t * 3),
-			1.4,
-		);
+		const x = lightX + 15 * sin(i * 5 + t * 6);
+		const span = 8 + i + 7 * cos(i + t * 3);
+		if (moonlit) {
+			const y = sea + 2 + i * h * 0.011;
+			oval(c, "#ffe6a945", x, y, span + 17, 2.6);
+			oval(c, "#fff2bbdb", x - 3, y, span, 1.4);
+		} else oval(c, "#fff7c69e", x, sea + i * 6, span, 1.4);
 	}
 
 	// A cluster of whitewashed houses, steps and trees on the bluff.
@@ -282,7 +328,8 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 			x + 16,
 			y,
 		);
-		c.fillStyle = night ? "#ffc773" : "#52818a";
+		if (moonlit) glow(c, x + 25, y + 12, 18, "#ffab4899");
+		c.fillStyle = moonlit ? "#ffe599" : night ? "#ffc773" : "#52818a";
 		c.fillRect(x + 18, y + 7, 5, 10);
 		c.fillRect(x + 28, y + 7, 5, 10);
 	}
@@ -310,6 +357,7 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 	polygon(c, "#5a555f55", -15, -14, -9, -78, -1, -78, -5, -14);
 	c.fillStyle = cliff;
 	c.fillRect(-13, -82, 26, 5);
+	if (moonlit) glow(c, 0, -89, 44, "#ffcb66c2");
 	c.fillStyle = night ? "#ffde90" : "#31657a";
 	c.fillRect(-8, -95, 16, 13);
 	polygon(c, night ? "#493e72" : "#c35043", -13, -95, 0, -106, 13, -95);
@@ -334,26 +382,26 @@ function harbor({ c, w, h, t, action, pan, rise }: Stage) {
 	}
 }
 
-function floor({ c, w, h, edge, pan, action }: Stage) {
+function floor({ c, w, h, edge, pan, action, moonlit }: Stage) {
 	const home = action === "home";
 	const sunset = action === "dance";
-	const shadow = home ? "#42263f" : sunset ? "#984660" : "#b9604e";
-	const tile = home ? "#ae5547" : sunset ? "#eb8356" : "#e78d57";
+	const shadow = moonlit ? "#28264c" : home ? "#42263f" : sunset ? "#984660" : "#b9604e";
+	const tile = moonlit ? "#383c73" : home ? "#ae5547" : sunset ? "#eb8356" : "#e78d57";
 	c.fillStyle = wash(
 		c,
 		edge,
 		h,
-		home ? "#e49b62" : sunset ? "#ffcb7e" : "#ffdf98",
+		moonlit ? "#858cbe" : home ? "#e49b62" : sunset ? "#ffcb7e" : "#ffdf98",
 		tile,
 	);
 	c.fillRect(0, edge, w, h - edge + 1);
 	c.fillStyle = shadow;
 	c.fillRect(0, edge - 6, w, 6);
-	c.fillStyle = home ? "#89454b" : "#ffeab4";
+	c.fillStyle = moonlit ? "#b3cdea" : home ? "#89454b" : "#ffeab4";
 	c.fillRect(0, edge - 10, w, 5);
 	const depth = h - edge;
 	for (const y of [0.16, 0.44, 0.86]) {
-		c.fillStyle = home ? "#924339" : "#ab4b3c65";
+		c.fillStyle = moonlit ? "#303264" : home ? "#924339" : "#ab4b3c65";
 		c.fillRect(0, edge + y * depth, w, 1.8);
 		c.fillStyle = "#ffefc461";
 		c.fillRect(0, edge + y * depth + 2, w, 1.5);
@@ -368,7 +416,7 @@ function floor({ c, w, h, edge, pan, action }: Stage) {
 		const near = w / 2 + (x - w / 2) * 1.5;
 		polygon(
 			c,
-			home ? "#a54935a8" : "#aa493c5c",
+			moonlit ? "#27295787" : home ? "#a54935a8" : "#aa493c5c",
 			far - 0.7,
 			edge,
 			far + 0.7,
@@ -1219,8 +1267,8 @@ function windowFrame({ c, w, h, edge, t }: Stage) {
 	}
 }
 
-function festival({ c, w, h, t, pan }: Stage) {
-	const start = 0.26 * h;
+function festival({ c, w, h, t, pan, moonlit }: Stage) {
+	const start = (moonlit ? 0.325 : 0.26) * h;
 	const sag = h * 0.112;
 	curve(c, "#783754", 2, -24, start, w / 2, start + sag * 2, w + 24, start);
 	for (let i = 0; i < 13; i++) {
@@ -1230,7 +1278,10 @@ function festival({ c, w, h, t, pan }: Stage) {
 		const dx = 4 * sin(t * 6 + i * 0.42);
 		oval(c, "#783754", x, y + 3, 4, 5);
 		oval(c, "#fff09440", x + dx, y + 12, 15, 15);
-		oval(c, "#fff5ae", x + dx, y + 12, 6, 8, -dx / 10);
+		if (moonlit) {
+			oval(c, "#ffd577", x + dx, y + 12, 7, 7);
+			oval(c, "#fff5cf", x + dx, y + 10, 4, 4);
+		} else oval(c, "#fff5ae", x + dx, y + 12, 6, 8, -dx / 10);
 	}
 }
 
@@ -1266,6 +1317,7 @@ export function drawScene(
 	action: Action,
 	t: number,
 	speech?: { actor: number; openness: number },
+	moonlit = false,
 ): void {
 	if (!(width > 0 && height > 0)) return;
 	t = Number.isFinite(t) ? max(0, min(1, t)) : 0;
@@ -1280,7 +1332,7 @@ export function drawScene(
 		if (speaker) speaker.speech = speech.openness;
 	}
 	const edge = ground - h * 0.155 * zoom + rise;
-	const stage = { ...shot, c: ctx, edge, pan, rise, zoom };
+	const stage = { ...shot, c: ctx, edge, pan, rise, zoom, moonlit };
 	ctx.save();
 	try {
 		ctx.scale(scale, scale);
@@ -1322,7 +1374,7 @@ export function drawScene(
 		}
 		ctx.restore();
 		if (action === "gather" || action === "stack") foreground(stage);
-		if (action === "home" || action === "dance") {
+		if (!moonlit && (action === "home" || action === "dance")) {
 			const tint =
 				action === "home"
 					? wash(ctx, edge, h, "#41144900", "#41144966")

@@ -10,6 +10,7 @@ export interface SelectedMaskPointSelection {
 
 export interface EditorSelectionSnapshot {
 	selectedElements: ElementRef[];
+	elementAnchor: ElementRef | null;
 	selectedKeyframes: SelectedKeyframeRef[];
 	keyframeSelectionAnchor: SelectedKeyframeRef | null;
 	selectedMaskPoints: SelectedMaskPointSelection | null;

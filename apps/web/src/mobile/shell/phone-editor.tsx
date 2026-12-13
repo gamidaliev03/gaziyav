@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, lazy, memo, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Activity, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invokeAction } from "@/actions";
 import { onOpenCutDirector } from "@/agent/director/open";
 import { canvasIsChosen } from "@/canvas/first-clip";
@@ -12,7 +12,6 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { presentPlan } from "@/demo/pending-plan";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
-import { isTextEntryElement } from "@/keyboard/navigation";
 import { usePasteMedia } from "@/media/use-paste-media";
 import { applyBudgetCeilings } from "@/platform/memory-budget";
 import { formatOf } from "@/preview/canvas-format";
@@ -26,6 +25,7 @@ import { phoneBudget } from "../memory-tier";
 import { BottomBar, ICONS } from "./bottom-bar";
 import { FormatSheet } from "./format-sheet";
 import { MovieExport } from "./movie-export";
+import { attachPhoneViewport } from "./phone-viewport";
 import { PhotosButton, usePhoneImport } from "./photos-button";
 import { Sheet } from "./sheet";
 import { EDIT_ACTIONS, type SheetId, TOP_ACTIONS } from "./tools";
@@ -136,43 +136,8 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 		}
 	}, [sheet]);
 
-	// Safari's keyboard covers the layout viewport. Recheck the field after
-	// the tray has resized, leaving page zoom alone.
 	useEffect(() => {
-		const viewport = window.visualViewport;
-		const container = root.current;
-		if (!viewport || !container) return;
-		let frame = 0;
-		const reveal = () => {
-			const field = document.activeElement;
-			if (!field?.closest(".gz-sheet") || !container.contains(field) || !isTextEntryElement(field)) return;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => {
-				if (viewport.scale === 1 && document.activeElement === field) {
-					field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-				}
-			});
-		};
-		const resize = () => {
-			if (viewport.scale !== 1) return;
-			container.style.setProperty("--phone-height", viewport.height + "px");
-			container.style.setProperty("--phone-top", viewport.offsetTop + "px");
-			// Some browsers resize both viewports. Keep these short layouts
-			// stable through blur so tapping Close or Preview still lands.
-			const compact = viewport.height < 300 || (viewport.height <= 520 && viewport.width <= 520);
-			container.toggleAttribute("data-keyboard", compact || window.innerHeight - viewport.height > 100);
-			reveal();
-		};
-		resize();
-		container.addEventListener("focusin", reveal);
-		viewport.addEventListener("resize", resize);
-		viewport.addEventListener("scroll", resize);
-		return () => {
-			cancelAnimationFrame(frame);
-			container.removeEventListener("focusin", reveal);
-			viewport.removeEventListener("resize", resize);
-			viewport.removeEventListener("scroll", resize);
-		};
+		if (root.current) return attachPhoneViewport(root.current);
 	}, []);
 
 	const select = (next: SheetId | null, opener?: string) => {
@@ -200,13 +165,10 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 		} else invokeAction(action);
 	};
 	const add = <PhotosButton pick={pick} busy={!!progress} />;
-	// Undoing the first creation can remove both footage and soundtrack. Keep
-	// playback controls reachable until the redo stack has been cleared.
-	const canRedo = useSyncExternalStore(
-		(listener) => editor.command.subscribeHistory(listener),
-		() => editor.command.canRedo(),
-		() => false,
-	);
+	// History is committed after the timeline updates. A blank scene may still have a redo step.
+	const subscribeHistory = useCallback((notify: () => void) => editor.command.subscribeHistory(notify), [editor]);
+	const canUndo = useSyncExternalStore(subscribeHistory, () => editor.command.canUndo(), () => false);
+	const canRedo = useSyncExternalStore(subscribeHistory, () => editor.command.canRedo(), () => false);
 	const welcome = empty && poolEmpty && !sheet && !source && !canRedo;
 	return (
 		<div
@@ -246,7 +208,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 					<progress max={progress.count} value={progress.completed || undefined} aria-label={t("Adding media…")} />
 				</div>
 			)}
-			<div className="gz-workspace">
+			<div className="gz-workspace" data-start-history={(tablet && welcome && canUndo) || undefined}>
 				<div className="gz-viewer-stage">
 					<div className="gz-player" ref={playerRef}>
 						<PanelErrorBoundary name="Preview">
@@ -260,10 +222,16 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 						</div>
 					)}
 				</div>
-				<Transport empty={empty} formatActive={sheet === "format"} onFormat={() => toggle("format")} />
+				<Transport
+					empty={empty}
+					canUndo={canUndo}
+					canRedo={canRedo}
+					formatActive={sheet === "format"}
+					onFormat={() => toggle("format")}
+				/>
 				<div className="gz-timeline" ref={timelineRef} inert={welcome || (!!sheet && !tablet)}>
 					<PanelErrorBoundary name="Timeline">
-						<PhoneTimeline />
+						<PhoneTimeline externalHistory />
 					</PanelErrorBoundary>
 				</div>
 				{welcome && (
@@ -333,7 +301,13 @@ function QuickActions({ onAction }: { onAction: (id: (typeof EDIT_ACTIONS)[numbe
 	);
 }
 
-function Transport({ empty, formatActive, onFormat }: { empty: boolean; formatActive: boolean; onFormat: () => void }) {
+function Transport({ empty, canUndo, canRedo, formatActive, onFormat }: {
+	empty: boolean;
+	canUndo: boolean;
+	canRedo: boolean;
+	formatActive: boolean;
+	onFormat: () => void;
+}) {
 	const t = useT();
 	const playing = useEditor((e) => e.playback.getIsPlaying(), ["playback"]);
 	const settings = useEditor((e) => e.project.getActiveOrNull()?.settings, ["project"]);
@@ -350,7 +324,7 @@ function Transport({ empty, formatActive, onFormat }: { empty: boolean; formatAc
 							type="button"
 							className="gz-hit"
 							aria-label={t(play && playing ? "Pause" : label)}
-							disabled={play && empty}
+							disabled={(play && empty) || (action === "undo" && !canUndo) || (action === "redo" && !canRedo)}
 							data-phone-action={action}
 							onClick={() => {
 								if (useSourceStore.getState().assetId) useSourceStore.getState().close();

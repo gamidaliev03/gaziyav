@@ -11,7 +11,7 @@ import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { hasMediaId } from "@/timeline";
 import { canToggleSourceAudio } from "@/timeline/audio-separation";
 import { getElementsAtTime } from "@/timeline/element-utils";
-import { splitTargets } from "@/timeline/split-targets";
+import { frameSplit } from "@/timeline/split-targets";
 import { lockedTrackIds } from "@/timeline/track-lock";
 import { useTrimUi } from "@/timeline/trim/store";
 import type { ElementRef, SceneTracks } from "@/timeline/types";
@@ -52,9 +52,10 @@ const needOneClip = (editor: EditorCore): Why => needClips(editor) ?? (selectedC
 /** ⌘B: the selected clips under the playhead, else the main track's clip there (split-targets.ts). */
 const canSplit = (editor: EditorCore, all: boolean): Why => {
 	const tracks = tracksOf(editor);
-	const time = editor.playback.getCurrentTime() as number;
+	const time = editor.playback.getCurrentTime();
 	const selected = all ? [] : selectedClips(editor);
-	if (splitTargets({ tracks, time, selected, all }).length > 0) return null;
+	const fps = editor.project.getActive().settings.fps;
+	if (frameSplit({ tracks, time, selected, all, fps }).elements.length) return null;
 	const locked = lockedTrackIds(tracks);
 	if (selected.length) return locked.size && selected.every((ref) => locked.has(ref.trackId)) ? WHY.locked : WHY.inside;
 	// nothing selected: ⌘B cuts the main track's clip, ⇧⌘B every track's

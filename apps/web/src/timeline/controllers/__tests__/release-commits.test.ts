@@ -31,23 +31,25 @@ const clip = (id: string, start: number, frames: number) =>
 const tracks = (): SceneTracks =>
 	({ overlay: [], audio: [], main: { id: "main", type: "video", name: "Main", elements: [clip("a", 0, 50), clip("b", 50, 50)], muted: false, hidden: false, isMain: true } }) as never;
 
-function setup() {
+function setup(view = { fps: FPS, zoomLevel: 1, scrollLeft: 0, left: 0 }) {
+	const previews: unknown[] = [];
 	const committed: unknown[] = [];
 	const discarded: unknown[] = [];
 	const config = {
-		zoomLevel: 1, // 50 px a second: 2 px a frame at 25 fps
+		get zoomLevel() { return view.zoomLevel; },
 		snappingEnabled: false,
 		isShiftHeld: () => false,
 		getSceneTracks: tracks,
 		getCurrentPlayheadTime: () => 0 as never,
-		getActiveProjectFps: () => FPS,
-		getScrollLeft: () => 0,
+		getActiveProjectFps: () => view.fps,
+		getScrollLeft: () => view.scrollLeft,
+		getViewportLeft: () => view.left,
 		getRippleTrackId: () => null,
 		selectedElements: [],
 		discardPreview: () => {
 			discarded.push(1);
 		},
-		previewElements: () => {},
+		previewElements: (updates: unknown[]) => previews.push(updates),
 		commitElements: (updates: unknown[]) => committed.push(updates),
 	};
 	const controller = new ResizeController({ configRef: { current: config as never } });
@@ -56,7 +58,7 @@ function setup() {
 		const element = t.main.elements.find((e) => e.id === id) as never;
 		controller.onResizeStart({ event: { clientX, metaKey: false, shiftKey: false, stopPropagation() {}, preventDefault() {} } as never, element, track: t.main, side });
 	};
-	return { controller, committed, discarded, press };
+	return { controller, committed, discarded, press, previews };
 }
 const durationOf = (committed: unknown[]) => {
 	const updates = committed[0] as Array<{ elementId: string; patch: { duration?: number } }>;
@@ -104,3 +106,39 @@ describe("the edge trim (resize-controller) commits from the release", () => {
 		expect(committed.length).toBe(0);
 	});
 });
+
+for (const numerator of [24_000, 30_000]) {
+	const fps = { numerator, denominator: 1001 };
+	const frame = numerator === 24_000 ? 5005 : 4004;
+	for (const side of ["left", "right"] as const) {
+		test(`a wheel zoom anchored under a held ${side} trim keeps the preview and the cut on the same frame at ${numerator}/1001`, () => {
+			const view = { fps, zoomLevel: 4, scrollLeft: 200, left: 185 };
+			const { controller, committed, press, previews } = setup(view);
+			const direction = side === "right" ? -1 : 1;
+			const edge = (updates: unknown[]) => {
+				const [{ patch }] = updates.at(-1) as Array<{ patch: { startTime: number; duration: number } }>;
+				return patch.startTime + (side === "right" ? patch.duration : 0);
+			};
+			// Both handles meet at 2 s. Grab 4 px inside the clip and trim 300 ms.
+			const down = view.left + 400 - view.scrollLeft + direction * 4;
+			const held = down + direction * 60;
+			press(down, side, side === "right" ? "a" : "b");
+			try {
+				fire("mousemove", held);
+				const expected = Math.round((2 * T + direction * 36_000) / frame) * frame;
+				expect(edge(previews)).toBe(expected);
+				view.zoomLevel *= 2;
+				view.scrollLeft = 2 * view.scrollLeft + held - view.left;
+				controller.recompute();
+				expect(edge(previews)).toBe(expected);
+				// One more movement at 400 px/s, delivered only with the release.
+				fire("mouseup", held + direction * 20);
+				const final = Math.round((2 * T + direction * 42_000) / frame) * frame;
+				expect(edge(previews)).toBe(final);
+				expect(edge(committed)).toBe(final);
+			} finally {
+				controller.destroy();
+			}
+		});
+	}
+}

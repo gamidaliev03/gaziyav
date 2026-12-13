@@ -30,7 +30,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { usePropertyDraft } from "../hooks/use-property-draft";
-import { labelScrub } from "../hooks/label-scrub";
+import { labelScrub, watchClipSelection } from "../hooks/label-scrub";
 import { mixedScrubValue, parseDecimal, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/number-input";
 import { InspectorRow, InspectorSlider, Segmented, Split, type RowKeyframe } from "./inspector-ui";
 import type { RowValueClipboard } from "./row-value-menu";
@@ -125,6 +125,7 @@ export function PropertyParamField({
 	// Numbers: the label is the scrub zone, in the units the field shows (a Mixed row moves from the first clip's value).
 	const multiplier = param.type === "number" ? (param.displayMultiplier ?? 1) : 1;
 	const scrubLabel = labelScrub({
+		editor: EditorCore.getInstance(),
 		enabled: param.type === "number",
 		value: Number(value) * multiplier,
 		perPixel: param.type === "number" ? (scrubUnitsPerPixel(param) ?? 1) : 1,
@@ -472,6 +473,8 @@ export function NumberParamField({
 	onReset?: () => void;
 }) {
 	const mouseReset = useRef(false);
+	const stopWatching = useRef<(() => void) | undefined>(undefined);
+	useEffect(() => () => stopWatching.current?.(), []);
 	const { min, max, step, displayMultiplier = 1 } = param;
 	const displayValue = value * displayMultiplier;
 	const clampDisplayValue = (nextDisplayValue: number) =>
@@ -515,14 +518,24 @@ export function NumberParamField({
 			className="h-7 text-xs tabular-nums"
 			scrubRanges={mixed || perPixel === null ? undefined : [{ from: min, to: max ?? SCRUB_UNBOUNDED, pixelsPerUnit: 1 / perPixel }]}
 			scrubClamp={{ min, max }}
-			onFocus={draft.onFocus}
+			onFocus={(event) => {
+				const input = event.currentTarget;
+				stopWatching.current = watchClipSelection(EditorCore.getInstance().selection, () => input.blur());
+				draft.onFocus();
+			}}
 			onChange={draft.onChange}
 			onKeyDown={draft.onKeyDown}
-			onBlur={draft.onBlur}
+			onBlur={(event) => {
+				stopWatching.current?.();
+				stopWatching.current = undefined;
+				draft.onBlur(event);
+			}}
 			// "Mixed" isn't a number, so the field scrubs from 0 at one unit per pixel: the drag is a change from the first
 			// clip's value (it used to set every clip to the distance dragged).
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
+			watchScrub={(cancel) => watchClipSelection(EditorCore.getInstance().selection, cancel)}
+			onScrubCancel={() => EditorCore.getInstance().timeline.discardPreview()}
 			onPointerDown={(event) => { mouseReset.current = event.pointerType === "mouse"; }}
 			onDoubleClick={onReset ? (event) => {
 				// Touch browsers also emit dblclick when selecting digits. Only the mouse shortcut resets.

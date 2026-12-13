@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { TProject } from "@/project/types";
 import type { MediaAsset } from "@/media/types";
@@ -18,7 +18,7 @@ beforeAll(async () => {
 	(await import("@/services/storage/service")).storageService.saveProject = async () => {};
 });
 
-function setup() {
+function setup(liveMedia = false) {
 	core.EditorCore.reset();
 	const editor = core.EditorCore.getInstance();
 	editor.save.stop();
@@ -41,7 +41,8 @@ function setup() {
 		{ ...video, id: "hidden", ephemeral: true },
 		{ ...video, id: "offline", file: new File([], "missing.mp4") },
 	];
-	editor.media.getAssets = () => assets;
+	if (liveMedia) editor.media.setAssets({ assets: assets.slice(0, 2) });
+	else editor.media.getAssets = () => assets;
 	const controller = new AbortController();
 	return { editor, assets, scene, project, controller, signal: controller.signal };
 }
@@ -263,4 +264,41 @@ describe("Local auto edit and chat", () => {
 			if (!priorWindow) Reflect.deleteProperty(globalThis, "window");
 		}
 	});
+});
+
+test("narrated edits fit the spoken words, protect short takes and undo the WAVs together", async () => {
+	const { fitNarration, voiceTakes } = await import("../narration");
+	const { speechWav } = await import("@/web/local/tts-wav");
+	const { storageService } = await import("@/services/storage/service");
+	const { flushPendingMediaWrites } = await import("@/commands/media/add-media-asset");
+	const save = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+	const remove = spyOn(storageService, "deleteMediaAsset").mockResolvedValue();
+	const { editor, signal } = setup(true);
+	try {
+		const wav = speechWav([new Float32Array(28012).fill(0.1)]);
+		const takes = voiceTakes(["Ветер стих.", "Пора домой."], [wav, wav]);
+		const short = await director.prepareCut(editor, { brief: "1 сек", signal });
+		expect(fitNarration(short, takes)).toBe(short);
+		expect(() => director.applyCut(editor, short, takes)).toThrow("too-short");
+		expect(editor.media.getAssets()).toHaveLength(2);
+		const base = await director.prepareCut(editor, { brief: "9:16", signal });
+		const draft = fitNarration(base, takes);
+		expect(draft.plan.frames / draft.fps).toBeLessThan(3);
+		director.applyCut(editor, draft, takes);
+		const tracks = editor.scenes.getActiveScene().tracks;
+		expect(invariants.checkTimelineInvariants({ tracks, magnet: true })).toEqual([]);
+		expect(tracks.audio[0].elements).toHaveLength(2);
+		expect(tracks.overlay[0].elements.map(e => e.params.content)).toEqual(takes.map(t => t.line));
+		expect(editor.media.getAssets()).toHaveLength(4);
+		editor.command.undo();
+		expect(editor.media.getAssets()).toHaveLength(2);
+		expect(Number(editor.timeline.getTotalDuration())).toBe(0);
+		editor.command.redo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(tracks);
+		expect(editor.media.getAssets()).toHaveLength(4);
+	} finally {
+		await flushPendingMediaWrites("a");
+		save.mockRestore();
+		remove.mockRestore();
+	}
 });

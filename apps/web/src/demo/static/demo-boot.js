@@ -2,7 +2,8 @@
 (function () {
 	var lang = "en";
 	try {
-		var s = localStorage.getItem("gaziyav.language");
+		var s = new URLSearchParams(location.search).get("lang");
+		if (s !== "ru" && s !== "en") s = localStorage.getItem("gaziyav.language");
 		if (s === "ru" || s === "en") lang = s;
 		else {
 			var l = navigator.languages || [navigator.language || "en"];

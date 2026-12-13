@@ -13,7 +13,7 @@
 .ep-title { padding-right: 26px; }
 .ep-title strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ep-title select { margin-left: auto; flex: none; }
-.ep-title button { min-width: 44px; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.ep-title button { flex: none; min-width: 44px; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 .ep button, .ep select, .ep summary, .ep label { cursor: pointer; min-height: 44px; }
 .ep button:disabled { cursor: default; opacity: .6; }
 .ep :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
@@ -29,19 +29,7 @@
 }
 .ep-monitor canvas { width: 100%; height: 100%; }
 .ep-monitor[data-tall=true] { width: min(100%, 19vh); margin: 0 auto; aspect-ratio: 9 / 16; }
-.ep-line {
-	position: absolute;
-	top: 15%;
-	transform: translateY(-50%);
-	inset-inline: 7%;
-	color: #fff9ef;
-	font-size: 3.6cqw;
-	font-weight: 800;
-	line-height: 1.1;
-	text-shadow: 0 1px 2px #182235, 0 0 2px #182235;
-	overflow-wrap: anywhere;
-}
-.ep-monitor[data-tall=true] .ep-line { font-size: min(3.1cqw, 1.08vh); top: 18%; }
+.ep-caption { position: absolute; inset: 0; }
 .ep-play {
 	position: absolute;
 	bottom: 6px;
@@ -73,6 +61,8 @@
 	font-size: inherit;
 }
 .ep input:not([type]), .ep textarea { width: 100%; min-height: 44px; }
+.ep-line { display: flex; gap: 6px; min-width: 0; }
+.ep-line button { flex: none; min-width: 6.4em; padding-inline: 6px; color: var(--primary); }
 .ep input[type=range] { flex: 1; width: 50px; min-height: 42px; }
 .ep input[type=checkbox] { width: 18px; height: 18px; }
 .ep-tools { justify-content: space-between; flex-wrap: wrap; }
@@ -91,7 +81,6 @@
 	.ep-form { margin-top: 2px; }
 
 	.ep-monitor:not([data-tall=true]) { max-width: min(100%, 34vh); margin-inline: auto; }
-	.ep-monitor:not([data-tall=true]) .ep-line { font-size: min(3.6cqw, 1.25vh); }
 
 	.ep-tools, .ep-sequence { margin-block: 0; }
 }

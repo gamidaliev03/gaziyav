@@ -13,6 +13,7 @@ import { LipsyncView } from "@/studio/components/lipsync-view";
 import { VideoTranslator } from "@/generate/components/video-translator";
 import { DownloadsView, useWithDownloads } from "@/platform/desktop-sections";
 import { ToolHub, ToolRow, type Tool } from "./ai-hub";
+import { renderLocalStudio } from "./local-studio";
 import { AudioWave01Icon, Folder01Icon, Image01Icon, Mic01Icon, MusicNote01Icon, TranslateIcon, Video01Icon, VoiceIcon } from "@hugeicons/core-free-icons";
 
 // over them (polish3 D, 13.11): with one place there is no section column at all (MaterialsLayout).
@@ -97,7 +98,9 @@ export function renderAiTool(section: string) {
 }
 
 export function AvatarTab() {
-	return <ToolHub tab="avatar" tools={AI_TOOLS} render={renderAiTool} />;
+	return (
+		<ToolHub tab="avatar" tools={AI_TOOLS} render={renderAiTool} renderLocal={DEMO ? undefined : renderLocalStudio} />
+	);
 }
 
 // Captions (Auto captions · Templates · Auto lyrics · Add captions): subtitles/components/captions-tab.tsx.

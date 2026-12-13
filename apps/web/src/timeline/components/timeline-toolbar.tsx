@@ -83,10 +83,12 @@ import { MixerToolbarButton } from "@/sound/mixer/toolbar-button";
 
 
 export const TimelineToolbar = memo(function TimelineToolbar({
+	externalHistory = false,
 	zoomLevel,
 	minZoom,
 	setZoomLevel,
 }: {
+	externalHistory?: boolean;
 	zoomLevel: number;
 	minZoom: number;
 	setZoomLevel: ({ zoom }: { zoom: number }) => void;
@@ -110,7 +112,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 				// the two sides never touch (8 px at the least)
 				className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-px border-b border-[var(--gz-divider)] px-2 [&_button_svg]:size-3.5"
 			>
-				<ToolbarLeftSection />
+				<ToolbarLeftSection externalHistory={externalHistory} />
 
 				<ToolbarRightSection
 					zoomLevel={zoomLevel}
@@ -139,10 +141,8 @@ function handleToolbarAction({
  * then the tools for the selected clip (Freeze, Reverse, Mirror, Rotate, Extract audio). The buttons act on the
  * selection when clicked, so they don't watch it: only the selection tools (their own component) re-render on it.
  */
-const ToolbarLeftSection = memo(function ToolbarLeftSection() {
+function ToolbarHistory() {
 	const editor = useEditor();
-	// Grey when there is nothing to do (CapCut): no step to take back or redo; no clip under the playhead to split
-	// (a selection elsewhere splits nothing).
 	const canUndo = useSyncExternalStore(
 		(listener) => editor.command.subscribeHistory(listener),
 		() => editor.command.canUndo(),
@@ -153,6 +153,29 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 		() => editor.command.canRedo(),
 		() => editor.command.canRedo(),
 	);
+	return (
+		<>
+			<div className="bg-border mx-1 h-4 w-px" />
+
+			<ToolbarButton
+				icon={<HugeiconsIcon icon={UndoIcon} />}
+				tooltip="Undo"
+				shortcutAction="undo"
+				disabled={!canUndo}
+				onClick={({ event }) => handleToolbarAction({ action: "undo", event })}
+			/>
+			<ToolbarButton
+				icon={<HugeiconsIcon icon={RedoIcon} />}
+				tooltip="Redo"
+				shortcutAction="redo"
+				disabled={!canRedo}
+				onClick={({ event }) => handleToolbarAction({ action: "redo", event })}
+			/>
+		</>
+	);
+}
+
+const ToolbarLeftSection = memo(function ToolbarLeftSection({ externalHistory }: { externalHistory: boolean }) {
 	// CapCut shows a clip's own tools (Freeze, Reverse, Crop…) only while a clip is selected.
 	const hasSelection = useEditor((e) => e.selection.getSelectedElements().length > 0, ["selection"]);
 	// ⌫'s own precondition (actions/preconditions.ts): greyed with its reason, like Split, never a button that does nothing
@@ -170,22 +193,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 			<TooltipProvider delayDuration={200} skipDelayDuration={400} disableHoverableContent>
 				<ToolSelector />
 
-				<div className="bg-border mx-1 h-4 w-px" />
-
-				<ToolbarButton
-					icon={<HugeiconsIcon icon={UndoIcon} />}
-					tooltip="Undo"
-					shortcutAction="undo"
-					disabled={!canUndo}
-					onClick={({ event }) => handleToolbarAction({ action: "undo", event })}
-				/>
-				<ToolbarButton
-					icon={<HugeiconsIcon icon={RedoIcon} />}
-					tooltip="Redo"
-					shortcutAction="redo"
-					disabled={!canRedo}
-					onClick={({ event }) => handleToolbarAction({ action: "redo", event })}
-				/>
+				{!externalHistory && <ToolbarHistory />}
 
 				<div className="bg-border mx-1 h-4 w-px" />
 

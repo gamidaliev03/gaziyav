@@ -37,7 +37,8 @@ export class TracksSnapshotCommand extends Command {
 	execute(): CommandResult | undefined {
 		const editor = EditorCore.getInstance();
 		if (this.sceneId && editor.scenes.getActiveSceneOrNull()?.id !== this.sceneId) {
-			return undefined;
+			// A silent skip would commit earlier media and format changes in the batch.
+			return { status: "rejected" };
 		}
 		editor.timeline.updateTracks(this.after);
 		if (this.selectionPatch) {

@@ -9,7 +9,7 @@ import {
 import { toast } from "sonner";
 import { t as translate } from "@/i18n";
 import { countClips } from "@/actions/use-editor-actions";
-import { splitTargets } from "@/timeline/split-targets";
+import { frameSplit } from "@/timeline/split-targets";
 import { useActionHandler } from "@/actions/use-action-handler";
 import { useEditor } from "@/editor/use-editor";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
@@ -286,10 +286,14 @@ export function useHotkeyActions() {
 	useActionHandler(
 		"split-all",
 		() => {
-			const time = editor.playback.getCurrentTime();
-			const targets = splitTargets({ tracks: editor.scenes.getActiveScene().tracks, time, selected: [], all: true });
-			if (targets.length === 0) return;
-			editor.timeline.splitElements({ elements: targets, splitTime: time });
+			const plan = frameSplit({
+				tracks: editor.scenes.getActiveScene().tracks,
+				time: editor.playback.getCurrentTime(),
+				fps: editor.project.getActive().settings.fps,
+				selected: [],
+				all: true,
+			});
+			if (plan.elements.length) editor.timeline.splitElements(plan);
 		},
 		undefined,
 	);

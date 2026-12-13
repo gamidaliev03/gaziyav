@@ -451,6 +451,19 @@ describe("QA regression fixes (layout scroll, container scoping, size vs ratio, 
 		expect(imageRu).toContain("Добавьте референс или начните с нуля");
 	});
 
+	test("the Mac image and video text forms each offer exactly one browser task import", () => {
+		setLanguage("en");
+		for (const backend of ["modal", "wavespeed"] as const) {
+			withPointState({ status: { connected: true, configured: true, backend }, video: { mode: "text" } });
+			for (const kind of ["image", "video"] as const) {
+				const html = renderToStaticMarkup(<PointView kind={kind} />);
+				expect(html.match(/class="gz-handoff"/g) ?? []).toHaveLength(1);
+				expect(html).toContain("Task from browser");
+				expect(html).toContain('data-point-field="prompt"');
+			}
+		}
+	});
+
 	test("VideoComposer scopes @container/vc to [data-video-form] rather than outer ToolLayout", () => {
 		withPointState({ status: { connected: true, configured: true, backend: "modal" }, video: { mode: "image" } });
 		const html = renderToStaticMarkup(

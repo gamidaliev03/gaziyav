@@ -12,10 +12,14 @@ afterEach(() => {
 	else Reflect.deleteProperty(navigator, "storage");
 });
 
-function disk() {
+function disk(beforeWrite?: () => Promise<void>) {
 	const entries = new Map<string, File | null>();
 	const parts: Array<Uint8Array<ArrayBuffer>> = [];
-	const writes = mock((chunk: Uint8Array) => { parts.push(new Uint8Array(chunk)); });
+	const writes = mock(async (chunk: Uint8Array) => {
+		await beforeWrite?.();
+		parts.push(new Uint8Array(chunk));
+	});
+	const aborted = mock(async (_reason: unknown) => {});
 	const directory = {
 		keys: async function* () { yield* entries.keys(); },
 		getFileHandle: async (name: string) => {
@@ -24,6 +28,7 @@ function disk() {
 				getFile: async () => entries.get(name),
 				createWritable: async () => new WritableStream<Uint8Array>({
 					write: writes,
+					abort: aborted,
 					close: () => { entries.set(name, new File(parts, name)); },
 				}),
 			};
@@ -34,7 +39,7 @@ function disk() {
 		configurable: true,
 		value: { getDirectory: async () => ({ getDirectoryHandle: async () => directory }) },
 	});
-	return { entries, writes };
+	return { entries, writes, aborted };
 }
 
 function jsonError(status: number) {
@@ -85,6 +90,30 @@ test("a browser blob rejection streams the same result to a releasable file", as
 	expect(entries.size).toBe(0);
 });
 
+test("a cancellable download waits for each disk write before requesting more data", async () => {
+	let written = 0;
+	const { entries } = disk(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		written++;
+	});
+	let sent = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (sent !== written) throw new Error("Read ahead of disk");
+			controller.enqueue(bytes.subarray(sent, sent + 1));
+			sent++;
+			if (sent === bytes.length) controller.close();
+		},
+	}, { highWaterMark: 0 });
+	spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob()).mockResolvedValueOnce(new Response(body));
+	const result = await downloadMediaFile({ ...download, signal: new AbortController().signal });
+	expect(written).toBe(bytes.length);
+	expect(new Uint8Array(await result.file.arrayBuffer())).toEqual(bytes);
+	expect(body.locked).toBe(false);
+	await result.release?.();
+	expect(entries.size).toBe(0);
+});
+
 test("a failed or incomplete fallback leaves no staged download", async () => {
 	const { entries } = disk();
 	spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob()).mockResolvedValueOnce(new Response(bytes, { headers: { "content-length": "8" } }));
@@ -92,17 +121,43 @@ test("a failed or incomplete fallback leaves no staged download", async () => {
 	expect(entries.size).toBe(0);
 });
 
-test("an interrupted stream is cancelled and leaves no staged download", async () => {
-	const { entries } = disk();
+test.each([0, 1])("cancelling a stalled read releases both streams and the staged file (chunks written = %i)", async (chunks) => {
+	const { entries, writes, aborted } = disk();
 	const abort = new AbortController();
-	const cancel = mock(() => {});
-	const body = new ReadableStream<Uint8Array>({
-		pull() { setTimeout(() => abort.abort(), 0); },
-		cancel,
+	const reason = new DOMException("Download stopped", "AbortError");
+	const cancel = mock((_reason: unknown) => {});
+	let stagedDuringAbort = false;
+	aborted.mockImplementation(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		stagedDuringAbort = entries.size === 1;
 	});
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) { if (chunks) controller.enqueue(bytes); },
+		// The remote end stays silent. Cancellation must not depend on another chunk.
+		pull() { setTimeout(() => abort.abort(reason), 0); },
+		cancel,
+	}, { highWaterMark: 0 });
 	spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob()).mockResolvedValueOnce(new Response(body));
-	await expect(downloadMediaFile({ ...download, signal: abort.signal })).rejects.toThrow();
+	await expect(downloadMediaFile({ ...download, signal: abort.signal })).rejects.toBe(reason);
+	expect(writes).toHaveBeenCalledTimes(chunks);
 	expect(cancel).toHaveBeenCalledTimes(1);
+	expect(cancel).toHaveBeenCalledWith(reason);
+	expect(aborted).toHaveBeenCalledTimes(1);
+	expect(aborted).toHaveBeenCalledWith(reason);
+	expect(stagedDuringAbort).toBe(true);
+	expect(body.locked).toBe(false);
+	expect(entries.size).toBe(0);
+});
+
+test("a failed disk write cancels the response and keeps the original quota error", async () => {
+	const quota = new DOMException("No space left", "QuotaExceededError");
+	const { entries } = disk(async () => { throw quota; });
+	const cancel = mock((_reason: unknown) => {});
+	const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); }, cancel });
+	spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob()).mockResolvedValueOnce(new Response(body));
+	await expect(downloadMediaFile({ ...download, signal: new AbortController().signal })).rejects.toBe(quota);
+	expect(cancel).toHaveBeenCalledWith(quota);
+	expect(body.locked).toBe(false);
 	expect(entries.size).toBe(0);
 });
 

@@ -17,6 +17,32 @@ export type CutSource = {
 	range?: { start: number; end: number } | null;
 };
 
+function readCutAudio(words: string) {
+	// Normalize only the audio request. Keep "mute music" separate from "mute source".
+	const targets = words.trim().replace(/\s+/g, " ")
+		.replace(/\b(?:do not|don['’]t|never) (?:mute|remove|turn off)\b/g, "keep")
+		.replace(/\b(?:(?:the|any|an?) )?(?:(?:background|added|extra|original) )?(?:music|soundtrack|(?:backing|background) track)\b/g, "music")
+		.replace(/(?<![а-яё])(?:(?:фонов|дополнительн|нов)[а-яё]+ )?(?:музык(?:[ауие]|ой|альн[а-яё]+)|(?:саунд)?трек(?:а|у|ом|и|ов)?)(?![а-яё])/gu, "music")
+		.replace(/(?:исходн|оригинальн|родн)[а-яё]+ звук[а-яё]*|звук[а-яё]* (?:с )?(?:исходник|камер)[а-яё]*/gu, "source")
+		.replace(/\b(?:the )?(?:original|camera|source) (?:audio|sound)\b/g, "source")
+		.replace(/\bmute (?:the )?(?:original|camera|source)\b/g, "mute source");
+	const audio = targets
+		.replace(/(?<![а-яё])(?:(?:убери|удали|отключи|выключи|исключи)(?:те)?|убрать|удалить|отключить|выключить)(?![а-яё])/gu, "remove")
+		.replace(/(?<![а-яё])не (?:(?:добавляй|ставь|накладывай|используй|включай)(?:те)?|добавлять|хочу|нужна|(?:нужно|надо)(?: добавлять)?)(?![а-яё])/gu, "remove")
+		.replace(/\b(?:do not|don['’]t|never) (?:add|use|include|play)\b/g, "without")
+		.replace(/(?:без|никакой|\b(?:no|remove|mute|turn off|skip)) (?:only )?(?=(?:music|source)\b)/g, "without ");
+
+	// "Музыку убери" ends the command. In "с музыкой убери паузы" the verb has another object.
+	const noMusic = /\bwithout (?:source (?:и|and|or) )?music\b|\bmusic off\b/.test(audio) ||
+		/\bmusic remove(?=$|[,.;:!?—]| (?:и|но|а|пожалуйста)(?![а-яё]))/.test(audio);
+	const musicOnly = !noMusic && /только music\b|\b(?:music only|only music)\b/.test(audio);
+	const silent = /без звука|тихий ролик|\b(?:mute|silent|(?:no|without) (?:audio|sound))\b/.test(audio) ||
+		/\bwithout music (?:и звук|(?:or|and) (?:audio|sound)\b)/.test(audio);
+	const mute = silent || musicOnly || /\bwithout (?:music (?:и|and|or) )?source\b/.test(audio);
+	const music = !silent && !noMusic && /(?:под|в) бит(?![а-яё])|под песн|\b(?:music|beats?)\b/.test(audio);
+	return { music, mute };
+}
+
 export function readCutBrief(brief: string) {
 	const titleText = /(?:титр\S*|заголов\S*|названи\S*|title|headline)\s*[:—-]?\s*[«"“]([^"”»\n]+)[»"”]/iu;
 	const title = titleText.exec(brief)?.[1].trim().slice(0, 72);
@@ -29,9 +55,7 @@ export function readCutBrief(brief: string) {
 	const seconds = secondsIn(words.replace(/\b(?:9:16|16:9|4:5|1:1)\b/g, " ").replace(/(\d),(?=\d)/g, "$1.").replace(/(\d)\s*с(?![а-яё])/gu, "$1 сек"));
 	const pace = /быстр|бодр|энерг|динами|клипова|fast|quick|energetic|dynamic/.test(words) ? "fast"
 		: /медлен|плавн|споко|кино|slow|relaxed|cinematic|calm/.test(words) ? "slow" : "steady";
-	const muteSource = /без (?:исходн|оригинальн|родн)\S* звука|(?:убери|выключи|отключи) (?:исходн|оригинальн|родн)\S* звук|без звука (?:исходник|камер)|mute (?:the )?(?:source|original|camera)|no (?:source|original) audio|music only|только музыка/.test(words);
-	const mute = muteSource || /без звука|тихий ролик|mute|silent|no audio|no sound/.test(words);
-	const music = (!mute || muteSource) && !/без музык|no music|without music/.test(words) && /музык|трек|под бит|в бит|под песн|music|soundtrack|beat/.test(words);
+	const { music, mute } = readCutAudio(words);
 	const only = /только (из )?(фото|картин)|из фото|photo(s)? only|from photos|слайдшоу|slideshow/.test(words) ? "image"
 		: /только (из )?видео|videos? only/.test(words) ? "video" : null;
 	return {

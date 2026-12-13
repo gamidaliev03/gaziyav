@@ -682,7 +682,7 @@ export const LiteClip = memo(function LiteClip({
 				data-clip-box=""
 				data-clip-selected={isSelected ? "true" : undefined}
 				className={cn(
-					"absolute inset-y-0 overflow-hidden rounded-sm",
+					"absolute inset-y-0 overflow-hidden rounded-[2px]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
 					isVideo && "bg-[#33404d]",
 				)}
@@ -1042,7 +1042,7 @@ function ElementInnerImpl({
 				data-clip-box=""
 				data-clip-selected={isSelected ? "true" : undefined}
 				className={cn(
-					"absolute inset-y-0 overflow-hidden rounded-sm group-data-[narrow]/clip:bg-[#33404d]",
+					"absolute inset-y-0 overflow-hidden rounded-[2px] group-data-[narrow]/clip:bg-[#33404d]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
 					isExpanded && "bg-background",
 				)}
@@ -1348,7 +1348,7 @@ function StickerElementContent({
 	keyTag?: ReactNode;
 }) {
 	return (
-		<div className="@container/clipname flex size-full items-center gap-2 pl-2">
+		<div className="@container/clipname flex size-full items-center gap-[clamp(2px,5%,0.5rem)] pl-2">
 			<Image
 				src={resolveStickerId({
 					stickerId: element.stickerId,
@@ -1376,7 +1376,7 @@ function GraphicElementContent({
 	// A compound clip is an ordinary nest: the layers icon and its name, no AI artwork or badge on it.
 	const compound = element.params.compound === true;
 	return (
-		<div className="@container/clipname flex size-full items-center gap-2 pl-2">
+		<div className="@container/clipname flex size-full items-center gap-[clamp(2px,5%,0.5rem)] pl-2">
 			{!compound && (
 				<Image
 					src={buildGraphicPreviewUrl({
@@ -1718,7 +1718,7 @@ function MediaElementHeader({
 			{leading && <div className="flex pl-1">{leading}</div>}
 			{/* Give the name the entire bar until the duration is requested. */}
 			{name && (
-				<span className="min-w-0 truncate px-1.5 text-[clamp(10px,0.66rem,12px)] leading-[12px] font-medium text-white">
+				<span className="min-w-0 truncate px-[clamp(2px,5%,0.375rem)] text-[clamp(10px,0.66rem,12px)] leading-[12px] font-medium text-white">
 					{name}
 				</span>
 			)}

@@ -52,6 +52,9 @@ interface ResizeSession {
 	startX: number;
 	/** The tracks' scrollLeft at the press: the edge follows the time under the pointer while the view auto-scrolls. */
 	startScrollLeft: number;
+	/** Content coordinate under the pointer when the edge was grabbed, before any wheel zoom. */
+	startContentX: number;
+	startZoom: number;
 	/** The latest pointer x (edge auto-scroll speed). */
 	lastClientX: number;
 	fps: FrameRate;
@@ -78,6 +81,7 @@ export interface ResizeConfig {
 	getActiveProjectFps: () => FrameRate | null;
 	/** The tracks scroller's scrollLeft (0 when it isn't mounted). */
 	getScrollLeft?: () => number;
+	getViewportLeft?: () => number;
 	/** The magnetic track (the main track while the magnet is on), else null. */
 	getRippleTrackId?: () => string | null;
 	selectedElements: ElementRef[];
@@ -261,6 +265,7 @@ export class ResizeController {
 
 		this.config.discardPreview();
 
+		const startScrollLeft = this.config.getScrollLeft?.() ?? 0;
 		this.session = {
 			kind: "active",
 			side,
@@ -270,7 +275,9 @@ export class ResizeController {
 			range: event.shiftKey && !event.metaKey,
 			maxDeltaX: 0,
 			startX: event.clientX,
-			startScrollLeft: this.config.getScrollLeft?.() ?? 0,
+			startScrollLeft,
+			startContentX: event.clientX - (this.config.getViewportLeft?.() ?? 0) + startScrollLeft,
+			startZoom: this.config.zoomLevel,
 			lastClientX: event.clientX,
 			fps,
 			members,
@@ -470,12 +477,14 @@ export class ResizeController {
 		session.lastClientX = clientX;
 		session.maxDeltaX = Math.max(session.maxDeltaX, Math.abs(clientX - session.startX));
 		const scrolledPx = (this.config.getScrollLeft?.() ?? 0) - session.startScrollLeft;
-		const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel;
+		const zoom = this.config.zoomLevel;
+		const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * zoom;
+		// Wheel zoom scrolls the tracks to keep the pointer over the same time. Compare both
+		// positions at the current scale so that compensating scroll is not counted as a trim.
+		const movedPx = clientX - session.startX + scrolledPx;
+		const zoomShift = session.startContentX * (zoom / session.startZoom - 1);
 		const rawDeltaTime = mediaTime({
-			ticks:
-				pixelsPerSecond > 0
-					? Math.round(((clientX - session.startX + scrolledPx) / pixelsPerSecond) * TICKS_PER_SECOND)
-					: 0,
+			ticks: pixelsPerSecond > 0 ? Math.round(((movedPx - zoomShift) / pixelsPerSecond) * TICKS_PER_SECOND) : 0,
 		});
 		const shiftHeld = shiftOverride ?? this.config.isShiftHeld();
 		const plan = this.resolveResizePlan({ session, rawDeltaTime, shiftHeld });

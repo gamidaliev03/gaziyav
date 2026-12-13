@@ -192,7 +192,10 @@ export class WasmCompositor {
 		if (
 			!this.initializedSize ||
 			this.initializedSize.width !== width ||
-			this.initializedSize.height !== height
+			this.initializedSize.height !== height ||
+			// A WebGL thumbnail pass can resize the shared canvas outside this compositor.
+			this.canvas.width !== width ||
+			this.canvas.height !== height
 		) {
 			resizeCompositor(width, height, this.background);
 			this.initializedSize = { width, height };

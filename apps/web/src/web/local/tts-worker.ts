@@ -1,8 +1,10 @@
+import { DEMO } from "../../demo/flag";
 import { env, InferenceSession, Tensor } from "onnxruntime-web";
 import {
-	ACCENT, LOADER, TTS_MODEL_BYTES, TTS_RUNTIME_BYTES, VOICE, WASM,
+	ACCENT, LOADER, TTS_APP_FILES_ERROR, TTS_MODEL_BYTES, TTS_RUNTIME_BYTES, VOICE, WASM,
 	type SpeechReply, type SpeechRequest,
 } from "./tts-models";
+import { corruptFile, loadSpeechFile, openSpeechCache } from "./tts-files";
 import { phonemes, phrases } from "./tts-russian";
 import { speechWav } from "./tts-wav";
 
@@ -11,39 +13,9 @@ function send(message: SpeechReply) {
 }
 
 const totalBytes = TTS_MODEL_BYTES + TTS_RUNTIME_BYTES;
-const corruptFile = new Error("Файл озвучивания повреждён. Повторите загрузку.");
 
-async function load({ model, previous, cache }: { model: typeof VOICE; previous: number; cache?: Cache }) {
-	const saved = await cache?.match(model.url).catch(() => undefined);
-	const response = saved ?? await fetch(model.url, { credentials: "omit", referrerPolicy: "no-referrer" });
-	if (!response.ok || !response.body) throw new Error("download");
-	const reader = response.body.getReader();
-	const bytes = new Uint8Array(model.bytes);
-	let size = 0;
-	let reported = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		if (value.length > bytes.length - size) {
-			await cache?.delete(model.url).catch(() => {});
-			throw corruptFile;
-		}
-		bytes.set(value, size);
-		size += value.length;
-		if (size - reported >= 256 * 1024 && size < model.bytes) {
-			send({ progress: (previous + size) / (2 * totalBytes) });
-			reported = size;
-		}
-	}
-	const hash = await crypto.subtle.digest("SHA-256", bytes);
-	const hex = Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join("");
-	if (size !== model.bytes || hex !== model.sha256) {
-		await cache?.delete(model.url).catch(() => {});
-		throw corruptFile;
-	}
-	if (!saved) await cache?.put(model.url, new Response(bytes)).catch(() => {});
-	send({ progress: (previous + size) / (2 * totalBytes) });
-	return bytes;
+function load({ model, previous, cache }: { model: typeof VOICE; previous: number; cache?: Cache }) {
+	return loadSpeechFile({ model, cache, report: (size) => send({ progress: (previous + size) / (2 * totalBytes) }) });
 }
 
 function ints(values: number[]) {
@@ -82,20 +54,16 @@ async function stressIndex({ session, word }: { session: InferenceSession; word:
 self.onmessage = async ({ data }: MessageEvent<SpeechRequest>) => {
 	env.wasm.numThreads = 1;
 	env.wasm.initTimeout = 30_000;
-	let cache: Cache | undefined;
-	try {
-		cache = await self.caches?.open("gaziyav-tts-v1");
-	} catch {
-		// Private windows and full storage must still allow a one-off render.
-	}
+	const cache = await openSpeechCache();
 	const downloadError = "Не удалось загрузить файлы озвучивания. Проверьте соединение и повторите попытку.";
 	const runtimeError = "Браузер не смог запустить озвучивание через WebAssembly.";
-	let failure = downloadError;
+	let failure = DEMO ? downloadError : TTS_APP_FILES_ERROR;
 	try {
 		// The editor's service worker deliberately skips ./ort/. Keep these two files for offline repeats.
 		const local = (file: typeof WASM) => ({ ...file, url: new URL(file.url, data.wasmBase).href });
 		const loader = await load({ model: local(LOADER), previous: 0, cache });
 		const binary = await load({ model: local(WASM), previous: LOADER.bytes, cache });
+		failure = downloadError;
 		const accentBytes = await load({ model: ACCENT, previous: TTS_RUNTIME_BYTES, cache });
 		failure = runtimeError;
 		const options = { executionProviders: ["wasm"] };

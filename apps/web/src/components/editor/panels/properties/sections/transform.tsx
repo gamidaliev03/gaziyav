@@ -181,7 +181,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					// non-uniform scale, so 200/100 reset to 100/50 and never to default.
 					onReset={resetScale}
 					keyframe={keyframe([scaleX, scaleY], [sx, sy])}
-					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit })}
+					onLabelPointerDown={labelScrub({ editor, value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit })}
 				>
 					<Split slider>
 						<InspectorSlider
@@ -210,7 +210,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							isDefault={Math.abs(Math.abs(v) - param.default) < 1e-6}
 							onReset={() => reset([{ param, value: sign * param.default }])}
 							keyframe={keyframe([param], [v])}
-							onLabelPointerDown={labelScrub({ value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit })}
+							onLabelPointerDown={labelScrub({ editor, value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit })}
 						>
 							<Split slider>
 								<InspectorSlider
@@ -242,6 +242,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 				onReset={resetRotation}
 				keyframe={keyframe([rotate], [rot])}
 				onLabelPointerDown={labelScrub({
+					editor,
 					value: rot,
 					perPixel: 1,
 					onPreview: (v) => write([{ param: rotate, value: Math.max(rotate.min, Math.min(rotate.max ?? 360, Math.round(v))) }]),

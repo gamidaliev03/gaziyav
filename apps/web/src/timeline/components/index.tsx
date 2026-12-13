@@ -201,7 +201,7 @@ function useTimelineTrackLayout() {
 	return { tracks, mainTrackId: layout?.main.id };
 }
 
-export function Timeline() {
+export function Timeline({ externalHistory = false }: { externalHistory?: boolean } = {}) {
 	const snappingEnabled = useTimelineStore((s) => s.snappingEnabled);
 	const timelineTool = useTimelineStore((s) => s.tool);
 	const splitCursorOff = speedOff("cursor");
@@ -850,6 +850,7 @@ export function Timeline() {
 		>
 			<TimelineClipToolWindows />
 			<TimelineToolbar
+				externalHistory={externalHistory}
 				zoomLevel={zoomLevel}
 				minZoom={minZoomLevel}
 				setZoomLevel={setToolbarZoom}

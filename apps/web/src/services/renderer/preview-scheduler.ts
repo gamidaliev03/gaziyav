@@ -13,6 +13,7 @@ export interface PreviewRendererLike {
 		time: number;
 		complete?: boolean;
 		scrubBudgetMs?: number;
+		previewScale?: number;
 	}): Promise<boolean>;
 }
 
@@ -21,6 +22,7 @@ export interface PreviewSnapshot {
 	time: number;
 	frame: number;
 	playing: boolean;
+	previewScale?: number;
 	scrubbing: boolean;
 }
 
@@ -28,6 +30,7 @@ export interface PreviewFrameKey {
 	frame: number;
 	scene: AnyBaseNode;
 	rendererGen: number;
+	previewScale?: number;
 }
 
 export interface PreviewPersistentFailure {
@@ -68,7 +71,8 @@ export interface PreviewSchedulerOptions {
 }
 
 function keysEqual(a: PreviewFrameKey | null, b: PreviewFrameKey | null): boolean {
-	return a !== null && b !== null && a.frame === b.frame && a.scene === b.scene && a.rendererGen === b.rendererGen;
+	return a !== null && b !== null && a.frame === b.frame && a.scene === b.scene &&
+		a.rendererGen === b.rendererGen && a.previewScale === b.previewScale;
 }
 
 /**
@@ -260,17 +264,18 @@ export class PreviewFrameScheduler {
 		}
 	}
 
+	// Pausing on the same timeline frame can still require a full-size redraw.
+	private frameKey({ frame, scene, previewScale }: PreviewSnapshot): PreviewFrameKey {
+		return { frame, scene, previewScale, rendererGen: this.rendererGen };
+	}
+
 	private tick(): void {
 		if (this.stopped || this.inFlight) return;
 		const snapshot = this.options.getSnapshot();
 		if (!snapshot) return;
 
 		const renderer = this.options.getRenderer();
-		const key: PreviewFrameKey = {
-			frame: snapshot.frame,
-			scene: snapshot.scene,
-			rendererGen: this.rendererGen,
-		};
+		const key = this.frameKey(snapshot);
 
 		// A new requested key supersedes any previous failure counter or retry timer.
 		if (this.failedKey && !keysEqual(this.failedKey, key)) {
@@ -312,6 +317,7 @@ export class PreviewFrameScheduler {
 			.render({
 				node: snapshot.scene,
 				time: snapshot.time,
+				previewScale: snapshot.previewScale,
 				scrubBudgetMs: stillFrame ? this.scrubBudgetMs : undefined,
 			})
 			.then((rendered) => {
@@ -336,18 +342,13 @@ export class PreviewFrameScheduler {
 
 				// Check if a newer frame/scene has already been requested while this draw was in flight.
 				const latest = this.options.getSnapshot();
-				const latestKey: PreviewFrameKey | null = latest
-					? { frame: latest.frame, scene: latest.scene, rendererGen: this.rendererGen }
-					: null;
+				const latestKey = latest ? this.frameKey(latest) : null;
 				const superseded = latestKey !== null && !keysEqual(latestKey, key);
 
 				// EDIT-14 + FX-12 + RF-05: Publish presentedKey ONLY after a clean draw for the current key
 				// with no missing decoded layers, no cold/incomplete passes, and no shader compile failures.
-				if (!superseded && !isDegraded) {
-					this.presentedKey = key;
-				} else if (isDegraded) {
-					this.presentedKey = null;
-				}
+				// Even a superseded draw replaced the pixels of the previous frame.
+				this.presentedKey = !superseded && !isDegraded ? key : null;
 
 				// Clear failure state on successful draw.
 				if (keysEqual(this.failedKey, key)) {
@@ -394,9 +395,7 @@ export class PreviewFrameScheduler {
 				this.metrics.failedAttempts += 1;
 
 				const latest = this.options.getSnapshot();
-				const latestKey: PreviewFrameKey | null = latest
-					? { frame: latest.frame, scene: latest.scene, rendererGen: this.rendererGen }
-					: null;
+				const latestKey = latest ? this.frameKey(latest) : null;
 				if (latestKey && !keysEqual(latestKey, key)) {
 					// User already moved to a newer frame/scene; render that immediately instead of retrying the old one.
 					this.pendingAfterInFlight = true;

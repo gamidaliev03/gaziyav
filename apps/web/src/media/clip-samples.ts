@@ -23,3 +23,30 @@ export function clipSampleSpan({ startTime, duration }: { startTime: number; dur
 export function clipTimeAtSample(span: { start: number }, startTime: number, i: number, sampleRate: number): number {
 	return Math.max(0, (span.start + i) / sampleRate - startTime);
 }
+
+/** A short window centred on a speech edit. Return null for a normal waveform.
+ * Subtract the earlier tracks for detection and apply only the voice delta to the mix. */
+export function smoothSpeechCut(mix: Float32Array, bed: Float32Array): Float32Array | null {
+	const half = mix.length / 2;
+	if (half < 2 || !Number.isInteger(half) || bed.length !== mix.length) return null;
+	const voice = mix.map((value, i) => value - bed[i]);
+	const jump = Math.abs(voice[half] - voice[half - 1]);
+	// Ignore differences below -80 dBFS and edges comparable to a neighbouring slope.
+	if (jump <= 0.0001) return null;
+	for (let i = 1; i < voice.length; i++) {
+		const step = Math.abs(voice[i] - voice[i - 1]);
+		if (!Number.isFinite(step) || (i !== half && step * 4 >= jump)) return null;
+	}
+	// Transfer equal and opposite amounts between mirrored samples, keeping both in place.
+	const out = mix.slice();
+	for (let i = 0; i < half; i++) {
+		const a = half - 1 - i;
+		const b = half + i;
+		const weight = 0.25 * (1 + Math.cos(Math.PI * (i + 0.5) / half));
+		const delta = (voice[b] - voice[a]) * weight;
+		out[a] += delta;
+		out[b] -= delta;
+		if (Math.abs(out[a]) > 1 || Math.abs(out[b]) > 1) return null;
+	}
+	return out;
+}

@@ -118,6 +118,80 @@ describe("local speech requests", () => {
 	});
 });
 
+describe("keep only one take", () => {
+	const query = "оставь только вторую попытку";
+
+	test("keeps the second greeting, context and every gap, including an exact 550 ms pause", () => {
+		const lines = speechPhrases(transcript([
+			{ text: "Начало.", start: 10, end: 10.1 },
+			{ text: "Привет", start: 10.2, end: 10.4 },
+			{ text: "привет", start: 10.95, end: 11.25 },
+			{ text: "Привет", start: 11.8, end: 12.1 },
+			{ text: "ПРИВЕТ!", start: 13, end: 13.25 },
+			{ text: "Продолжим.", start: 14, end: 15 },
+		]), true);
+		expect(isSpeechRequest(query)).toBe(true);
+		const before = structuredClone(lines);
+		const review = findSpeech(lines, query);
+		expect(review.intent).toBe("keep");
+		expect(review.matches.map(p => p.start)).toEqual([10.2, 10.95, 11.8, 13]);
+		expect(review.suggested).toEqual(["p2", "p4", "p5"]);
+		expect(speechCuts(lines, review.suggested, true)).toEqual([
+			{ start: 10.2, end: 10.4 }, { start: 11.8, end: 12.1 }, { start: 13, end: 13.25 },
+		]);
+		expect(lines).toEqual(before);
+	});
+
+	test("uses timeline order, never ID order or array order, without reordering the input", () => {
+		const [a, b, c] = speechPhrases(continuous("Hi! Hi. Hi!"), false);
+		const shuffled = [{ ...c, id: "p7" }, { ...a, id: "p12" }, { ...b, id: "p1" }];
+		for (const request of ["Оставь только 2-ю попытку!", "Keep only the second take"]) {
+			const review = findSpeech(shuffled, request);
+			expect(review.matches.map(p => p.id)).toEqual(["p12", "p1", "p7"]);
+			expect(review.suggested).toEqual(["p12", "p7"]);
+		}
+		expect(shuffled.map(p => p.id)).toEqual(["p7", "p12", "p1"]);
+	});
+
+	test("a short hesitation or one continuous repeated word is not a series of takes", () => {
+		const short = speechPhrases(transcript([
+			{ text: "Привет", start: 10, end: 10.4 },
+			{ text: "привет", start: 10.949, end: 11.25 },
+		]), true);
+		expect(short).toHaveLength(1);
+		const comma = (start: number) => speechPhrases(transcript([
+			{ text: "Привет,", start: 10, end: 10.4 },
+			{ text: "привет", start, end: 11.25 },
+		]), true);
+		expect(comma(10.579)).toHaveLength(1);
+		expect(comma(10.58)).toHaveLength(2);
+		const run = speechPhrases(continuous("привет привет привет привет"), true);
+		expect(run).toHaveLength(1);
+		expect(findSpeech(run, query).suggested).toEqual([]);
+	});
+
+	test("no inferred removals for ambiguous groups, separated greetings or a missing take", () => {
+		const several = speechPhrases(continuous("Привет. Привет. Пока. Пока."), true);
+		expect(findSpeech(several, query).suggested).toEqual([]);
+		expect(findSpeech(several, query + " «Привет»").suggested).toEqual(["p1"]);
+		expect(findSpeech(several, "оставь только третью попытку «Привет»").suggested).toEqual([]);
+		const apart = speechPhrases(continuous("Привет. Привет. Новости. Привет."), true);
+		expect(findSpeech(apart, query).suggested).toEqual([]);
+		const [a, b] = several;
+		expect(findSpeech([a, { ...b, start: a.start }], query).suggested).toEqual([]);
+		expect(findSpeech([a], query).suggested).toEqual([]);
+		expect(findSpeech(scene(), query + " «парке»").suggested).toEqual([]);
+	});
+
+	test("negation, extra instructions and non-speech briefs do not enter keep mode", () => {
+		for (const request of ["не " + query, query + " и убери музыку", query + " кроме «Привет»",
+			"оставь только попытку", "оставь только вторую дорожку", query + "?", query + " «Мы в парке»?", "keep only the second clip"]) {
+			expect(isSpeechRequest(request)).toBe(false);
+			expect(findSpeech(scene(), request).suggested).toEqual([]);
+		}
+	});
+});
+
 describe("review-only speech edits", () => {
 	test("orders and combines only touching selected ranges, preserving all silence", () => {
 		const lines = scene();

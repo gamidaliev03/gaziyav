@@ -8,6 +8,7 @@ import { useEditor } from "@/editor/use-editor";
 import HandoffPanel from "./handoff/panel";
 import { placeResult, resultScope, type ResultKind } from "./result";
 import { canTranslate, translateHere } from "./translate";
+import { TTS_APP_FILES_ERROR } from "./local/tts-models";
 import { speakLocal, TTS_MAX_CHARS, TTS_MODEL_BYTES, TTS_RUNTIME_BYTES } from "./local/tts";
 import { cutoutPhotos, CUTOUT_MODEL_BYTES, PHOTO_LIMITS, PHOTO_TYPES, photoProblem, type PhotoResult, type PhotoStage } from "./local/cutout";
 import "./studio-panel.css";
@@ -29,37 +30,51 @@ const external = {
 	dub: "https://www.heygen.com/translate",
 } as const;
 type Outside = keyof typeof external;
+export type LocalTask = "voice" | "cutout";
 type Props = {
+	localTasks?: readonly LocalTask[];
 	ru: boolean;
 	initial: string;
 	empty: boolean;
-	cartoon: () => void;
-	done: () => void;
+	cartoon?: () => void;
+	done?: () => void;
 };
 
 export default function StudioPanel(props: Props) {
-	const { ru } = props;
+	const { ru, localTasks } = props;
+	const menu = useRef<HTMLElement>(null);
+	const returnTo = useRef<Task | undefined>(undefined);
 	const [task, choose] = useState<Task>();
 	const session = useEditor(resultScope, ["project", "media", "scenes"]);
-	if (task) return <Workspace {...props} done={() => { choose(undefined); props.done(); }} key={task + session} session={session} task={task} back={() => choose(undefined)} />;
+	useLayoutEffect(() => {
+		if (task || !returnTo.current) return;
+		menu.current?.querySelector<HTMLButtonElement>(`[data-studio-task="${returnTo.current}"]`)?.focus();
+		returnTo.current = undefined;
+	}, [task]);
+	function back() {
+		returnTo.current = task;
+		choose(undefined);
+	}
+	if (task) return <Workspace {...props} done={() => { back(); props.done?.(); }} key={task + session} session={session} task={task} back={back} />;
 	const row = (kind: Task) => (
 		<button type="button" key={kind} data-studio-task={kind} onClick={() => choose(kind)}>
 			{tasks[kind][ru ? 0 : 1]} <span aria-hidden="true">›</span>
 		</button>
 	);
-	return <section data-studio="" className="gz-create">
+	return <section ref={menu} data-studio="" className="gz-create">
 		<h3>{t("On this device")}</h3>
 		<div className="gz-create-list">
-			{row("voice")}
-			{row("cutout")}
-			{canTranslate() && row("translate")}
-			{props.empty && <button type="button" onClick={props.cartoon} data-episode-start="">
+			{(localTasks ?? ["voice", "cutout"] as const).map(row)}
+			{!localTasks && canTranslate() && row("translate")}
+			{props.empty && props.cartoon && <button type="button" onClick={props.cartoon} data-episode-start="">
 				{t("Cartoon from a story")} <span aria-hidden="true">›</span>
 			</button>}
 		</div>
-		<h3>{t("In another app")}</h3>
-		<div className="gz-create-list">{row("image")}{row("video")}{row("lipsync")}{row("dub")}</div>
-		<p>{t("You choose what to send. Bring the finished file back to your project.")}</p>
+		{!localTasks && <>
+			<h3>{t("In another app")}</h3>
+			<div className="gz-create-list">{row("image")}{row("video")}{row("lipsync")}{row("dub")}</div>
+			<p>{t("You choose what to send. Bring the finished file back to your project.")}</p>
+		</>}
 	</section>;
 }
 
@@ -95,7 +110,7 @@ function PhotoRow({ file, result, selected, select, number }: {
 	</div>;
 }
 
-function Workspace({ ru, task, initial, back, done, session }: Props & { task: Task; session: string | null; back: () => void }) {
+function Workspace({ ru, task, initial, back, done, session, localTasks }: Props & { done: () => void; task: Task; session: string | null; back: () => void }) {
 	const editor = useEditor();
 	const [mac, sendToMac] = useState(false);
 	const [script, setScript] = useState(task === "voice" ? "" : initial);
@@ -122,7 +137,10 @@ function Workspace({ ru, task, initial, back, done, session }: Props & { task: T
 	const current = cutouts[selected];
 	const display = result ?? (current ? ("png" in current ? current.png : undefined) : photos[selected]);
 	const src = usePreview(working && photoTask ? undefined : display);
-	useLayoutEffect(() => () => active.current?.abort(), []);
+	useLayoutEffect(() => () => {
+		// Activity can retain the form while the cancelled browser operation is still settling.
+		if (active.current) cancel();
+	}, []);
 	useLayoutEffect(() => {
 		if (focusPrimary.current) { primary.current?.focus(); focusPrimary.current = false; }
 	}, [working]);
@@ -164,7 +182,7 @@ function Workspace({ ru, task, initial, back, done, session }: Props & { task: T
 		active.current = job;
 		const { signal } = job;
 		const progress = (n: number, step?: PhotoStage) => {
-			if (signal.aborted) return;
+			if (signal.aborted || active.current !== job) return;
 			if (step) setStage(step);
 			setFraction(Math.min(1, Math.max(0, n)));
 		};
@@ -198,6 +216,7 @@ function Workspace({ ru, task, initial, back, done, session }: Props & { task: T
 			if (message === "stale") warn(t("The project changed. Check the insertion point."));
 			else if (insert) warn(t("Could not insert the file. Check the format and track."));
 			else if (task === "translate") warn(t("Check your browser language pack."));
+			else if (task === "voice" && message === TTS_APP_FILES_ERROR) warn(t(TTS_APP_FILES_ERROR));
 			else if (ru && /^[А-ЯЁ]/u.test(message)) warn(message);
 			else warn(t("Check your connection and try the model download again."));
 		} finally {
@@ -237,7 +256,7 @@ function Workspace({ ru, task, initial, back, done, session }: Props & { task: T
 			onChange={e => { reset(); setSpeaker(e.target.value === "1" ? 1 : 0); }}>
 			<option value="0">{t("Female voice")}</option><option value="1">{t("Male voice")}</option>
 		</select>}
-		{["voice", "translate", "image", "video"].includes(task) && <textarea data-studio-brief="" value={script} disabled={busy} rows={4}
+		{["voice", "translate", "image", "video"].includes(task) && <textarea autoFocus={!!localTasks} data-studio-brief="" value={script} disabled={busy} rows={4}
 			aria-label={ru ? "Текст" : "Text"} maxLength={task === "voice" ? TTS_MAX_CHARS : 2000}
 			placeholder={task === "voice" ? t("Russian text. Spell numbers out.") : t("Enter text…")}
 			onChange={e => { reset(); setScript(e.target.value); }} />}
@@ -250,7 +269,7 @@ function Workspace({ ru, task, initial, back, done, session }: Props & { task: T
 		{!mac && (outside || photoTask) && !busy && <div className="gz-create-files">
 			<label className="gz-create-pick">
 				{outside ? t("Choose the finished file") : photos.length ? t("Replace photos") : t("Choose photos")}
-				<input ref={picker} data-studio-file="" type="file" multiple={photoTask} accept={photoTask ? PHOTO_TYPES : kind + "/*"}
+				<input autoFocus={!!localTasks && photoTask} ref={picker} data-studio-file="" type="file" multiple={photoTask} accept={photoTask ? PHOTO_TYPES : kind + "/*"}
 					onChange={event => {
 						const files = Array.from(event.target.files ?? []);
 						event.target.value = "";

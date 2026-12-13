@@ -24,7 +24,7 @@ import { Input, ALL_FORMATS, AudioBufferSink } from "mediabunny";
 import "./aac-fallback";
 import { fileSource } from "@/media/file-source";
 import { gatherChunks, stereoSources, trackBase } from "@/media/audio-gather";
-import { clipSampleSpan, clipTimeAtSample } from "@/media/clip-samples";
+import { clipSampleSpan, clipTimeAtSample, smoothSpeechCut } from "@/media/clip-samples";
 import { TICKS_PER_SECOND } from "@/wasm";
 import {
 	computeRmsBuckets,
@@ -35,6 +35,7 @@ import {
 	type DuckRange,
 	collectVoiceElements,
 	collectVoiceRanges,
+	isVoiceElement,
 	voiceSourceOf,
 	isEnvelopeDynamic,
 	makeClipEnvelope,
@@ -1086,6 +1087,37 @@ export interface ClipAudioReader {
 	dispose: () => void;
 }
 
+// Removing a pause emits adjacent pieces of one take. Capture the existing mix
+// before either is added, so a music bed is never faded along with the speech.
+function captureSpeechCut(left: CollectedAudioElement, right: CollectedAudioElement | undefined, output: AudioBuffer) {
+	if (!right || right.muted || !left.trackId || left.trackId !== right.trackId) return;
+	const a = left.timelineElement;
+	const b = right.timelineElement;
+	if (a.startTime + a.duration !== b.startTime || left.envelope.settings.fadeOut || right.envelope.settings.fadeIn) return;
+	if (!hasMediaId(a) || !hasMediaId(b) || !a.mediaId || a.mediaId !== b.mediaId) return;
+	const sourceEnd = left.trimStart + getSourceTimeAtClipTime({
+		clipTime: left.duration, duration: left.duration, retime: left.retime,
+	});
+	// A split or a rounded retime boundary is still continuous, even on a transient.
+	if (right.trimStart - sourceEnd <= 1 / output.sampleRate) return;
+	if (!isVoiceElement({ element: a, mediaAsset: left.asset ?? null }) ||
+		!isVoiceElement({ element: b, mediaAsset: right.asset ?? null })) return;
+
+	const radius = Math.round(output.sampleRate * 0.0005);
+	const { start, length } = clipSampleSpan(right, output.sampleRate);
+	if (start < radius || start + radius > output.length) return;
+	if (length < 2 * radius || clipSampleSpan(left, output.sampleRate).length < 2 * radius) return;
+	const window = (c: number) => output.getChannelData(c).subarray(start - radius, start + radius);
+	const bed = [window(0).slice(), window(1).slice()];
+	return () => {
+		for (const [c, before] of bed.entries()) {
+			const mixed = window(c);
+			const corrected = smoothSpeechCut(mixed, before);
+			if (corrected) mixed.set(corrected);
+		}
+	};
+}
+
 export async function createTimelineAudioBuffer({
 	tracks,
 	mediaAssets,
@@ -1170,14 +1202,18 @@ export async function createTimelineAudioBuffer({
 					signal,
 				});
 			} else {
-				for (const element of audioElements) {
+				let finishCut: (() => void) | undefined;
+				for (const [i, element] of audioElements.entries()) {
 					throwIfAborted(signal);
 					if (element.muted) continue;
+					const nextCut = allowPartial ? undefined : captureSpeechCut(element, audioElements[i + 1], outputBuffer);
 					if (element.buffer) {
 						await mixDecodedClip({ element, buffer: element.buffer, trimStart: element.trimStart, context, outputBuffer, outputLength, sampleRate, signal });
 					} else if (element.asset) {
 						await mixClipFromFile({ element, asset: element.asset, reader, context, outputBuffer, outputLength, sampleRate, allowPartial, signal, onWarning });
 					}
+					finishCut?.();
+					finishCut = nextCut;
 				}
 			}
 		} finally {

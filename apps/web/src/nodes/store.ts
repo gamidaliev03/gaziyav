@@ -269,7 +269,6 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			// the boards of this project that could not be written when it was left come back (they are newer
 			// than what the project holds)
 			const kept = keptDocs.get(projectId);
-			if (kept) keptDocs.delete(projectId);
 			const loaded = kept ? { v: 1 as const, shown: kept.shown, list: kept.list } : validateBoards(saved);
 			// Resolve typed inputs before the first quote too. Empty text is known, not a future generation.
 			const initial = loaded ?? emptyDoc(hint);
@@ -283,11 +282,9 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			get().flushSave();
 		},
 		unload() {
-			const written = get().flushSave();
-			// the boards could not be written (the project is not the active one any more): they are kept and put
-			// back when that project is opened again
-			const { projectId, doc } = get();
-			if (!written && projectId && doc) keptDocs.set(projectId, doc);
+			get().flushSave();
+			// A deferred write belongs to the outgoing project only.
+			pending = false;
 			set({ open: false, projectId: null, doc: null, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
 		},
 
@@ -667,11 +664,14 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			if (saveTimer) clearTimeout(saveTimer);
 			saveTimer = null;
 			const { projectId, doc } = get();
-			if (!pending) return true;
-			if (!saver || !projectId || !doc) return true;
-			// the saver says whether the boards were written: when it could not, they wait (they are written when
-			// that project is the active one again) — never dropped
-			if (saver(projectId, doc) === false) return false;
+			if (!pending || !projectId || !doc) return true;
+			// The host can detach its saver before unload. A rejected write must stay pending until accepted.
+			if (!saver && !keptDocs.has(projectId)) return true;
+			if (!saver || saver(projectId, doc) === false) {
+				keptDocs.set(projectId, doc);
+				return false;
+			}
+			keptDocs.delete(projectId);
 			pending = false;
 			return true;
 		},

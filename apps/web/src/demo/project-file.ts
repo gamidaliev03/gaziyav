@@ -193,14 +193,19 @@ export function portableProject(project: SerializedProject, media: Entry[]): Ser
 	}
 	const { defaults: _defaults, ...settings } = project.settings;
 	const { trashedAt: _trashedAt, ...metadata } = project.metadata;
-	const originals = new Map(media.filter(({ meta }) => meta.type === "audio" && typeof meta.librarySourceUrl === "string")
-		.map(({ meta }) => [meta.librarySourceUrl, meta.id]));
+	const originals = new Map<string, string>();
 	const mediaById = new Map<string, MediaType>();
 	for (const { meta } of media) {
 		if (!isMediaType(meta.type)) {
 			throw archiveError("The project file contains an unknown media type.");
 		}
 		mediaById.set(meta.id, meta.type);
+		if (meta.type === "audio" && isNonEmptyString(meta.librarySourceUrl)) {
+			// An expired blob URL can still identify an embedded sound. Never dereference it.
+			const portable = portableLibraryUrl(meta.librarySourceUrl);
+			if (portable && !originals.has(portable)) originals.set(portable, meta.id);
+			originals.set(meta.librarySourceUrl, meta.id);
+		}
 	}
 	const boards = validateBoards(project.boards);
 
@@ -335,7 +340,9 @@ export function portableProject(project: SerializedProject, media: Entry[]): Ser
 
 					if (element.type === "video") {
 						if (!isNonEmptyString(element.mediaId) || !mediaById.has(element.mediaId)) {
-							throw archiveError(`The media for “${element.name}” is unavailable.`, loc);
+							throw new ProjectArchiveValidationError(
+								t("«{name}» could not be read. Retry loading the source.", { name: element.name || t("Video") }), loc,
+							);
 						}
 						if (mediaById.get(element.mediaId) !== "video") {
 							throw archiveError(`The media for “${element.name}” is not a video asset.`, loc);
@@ -476,11 +483,14 @@ export async function projectFileBlob(projectId: string): Promise<Blob> {
 	const { mediaItems } = await storageService.getProjectStorageInfo({ projectId });
 	const assets = await storageService.loadAllMediaAssets({ projectId });
 	try {
-		if (assets.length !== mediaItems) throw new Error("Some media is missing or damaged. Restore it before saving the project file.");
 		const files: Blob[] = assets.map(({ file }) => file);
-		if (files.some(({ size }) => !size)) throw new Error("An empty media file cannot be included.");
 		const media: Entry[] = assets.map(({ file, url: _url, ...meta }) => ({ meta, name: file.name, type: file.type, size: file.size }));
 		const serialized = storageService.serializeProject({ project: loaded.project });
+		if (assets.length !== mediaItems || files.some(({ size }) => !size)) {
+			// Report the affected clip first. An unreferenced library item can also be missing.
+			portableProject(serialized, media.filter(entry => entry.size > 0));
+			throw new Error("Some media is missing or damaged. Restore it before saving the project file.");
+		}
 		await embedLibrarySounds(serialized, media, files);
 		const project = portableProject(serialized, media);
 		return encode({ project, media: media.map(portableEntry) }, files);
@@ -502,7 +512,8 @@ export async function importProjectFile(file: Blob): Promise<string> {
 	const upgraded = await upgradeProjectSnapshot({ ...project, metadata: { ...project.metadata, id } });
 	if (!upgraded) throw new Error("This project file's timeline could not be upgraded.");
 	const media = header.media.map(portableEntry);
-	const serialized = portableProject(upgraded, media);
+	// Use archive-local keys for matching. Only the sanitized entries below reach storage.
+	const serialized = portableProject(upgraded, header.media);
 	if (!(await storageService.canStoreFile({ size: file.size })).canStore) {
 		throw archiveQuotaError(new StorageQuotaExceededError({ requiredBytes: file.size }));
 	}

@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+
+// Execute the static page handlers without a browser or a worker.
+function openPage(rows) {
+	const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+	const elements = {};
+	assert.match(html, /id="copy"[^>]*aria-describedby="note"/);
+	assert.match(html, /id="note"/);
+	const element = () => ({
+		replaceChildren(...items) { this.children = items; },
+		setAttribute() {}, removeAttribute() {}, append() {}, focus() {}, scrollIntoView() {},
+	});
+	const document = {
+		documentElement: {},
+		getElementById: key => elements[key] ??= element(),
+		createElement: element,
+		querySelectorAll: () => [...html.matchAll(/<\w+[^>]*?\bid="(\w+)"[^>]*?\bdata-k="(\w+)"/g)].map(([, key, k]) => {
+			const node = document.getElementById(key);
+			node.dataset = { k };
+			return node;
+		}),
+	};
+	const source = readFileSync(new URL("page.js", import.meta.url), "utf8");
+	runInNewContext(source + '\nfiles = batch.map(() => ({ name: "input.srt" })); results = batch; render();', {
+		document, URLSearchParams, location: { protocol: "file:" }, Option: class {}, batch: rows, clearTimeout,
+	});
+	return elements;
+}
+
+test("copy note follows the selected file and language without changing the original count", () => {
+	const overlap = { cue: 2, atMs: 2000, kind: "overlap", fixed: true };
+	const repeat = { cue: 3, atMs: 4000, kind: "duplicate", fixed: false };
+	const ui = openPage([
+		{ count: 3, issues: [overlap, repeat], output: "copy" },
+		{ count: 2, issues: [overlap], output: "copy" },
+		{ count: 3, issues: [repeat], output: null },
+	]);
+	assert.equal(ui.info.textContent, "Реплик 3 · Замечаний 2");
+	assert.equal(ui.note.hidden, false);
+	assert.match(ui.note.textContent, /Исправлено в копии — 1\. Осталось замечаний — 1\./);
+	ui.lang.onclick();
+	assert.match(ui.note.textContent, /Fixed in the copy — 1\. Issues left — 1\./);
+	ui.picker.onchange({ target: { value: "1" } });
+	assert.match(ui.note.textContent, /Issues left — 0\./);
+	ui.picker.onchange({ target: { value: "2" } });
+	assert.equal(ui.note.hidden, true);
+	assert.equal(ui.note.textContent, "");
+	ui.picker.onchange({ target: { value: "0" } });
+	ui.reset.onclick();
+	assert.equal(ui.note.hidden, true);
+	assert.equal(ui.note.textContent, "");
+});
+
+test("count every issue, including those past the first 40 and multiple issues on one cue", () => {
+	const issues = Array.from({ length: 41 }, (_, i) => ({ cue: i + 1, atMs: i * 1000, kind: "fast", fixed: false }));
+	issues.push({ cue: 41, atMs: 40000, kind: "overlap", fixed: true });
+	const ui = openPage([{ count: 41, issues, output: "copy" }]);
+	assert.equal(ui.rows.children.length, 40);
+	assert.match(ui.note.textContent, /Исправлено в копии — 1\. Осталось замечаний — 41\./);
+	ui.more.onclick();
+	assert.equal(ui.rows.children.length, 42);
+	assert.match(ui.note.textContent, /Осталось замечаний — 41\./);
+});

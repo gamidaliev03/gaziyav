@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { wantsEpisode } from "@/episode/intent";
 import { isSpeechRequest } from "@/agent/director/speech-plan";
-import { demoLanguage, missingFeatures } from "@/demo/support";
+import { demoLanguage, missingFeatures, siteHome } from "@/demo/support";
 import { installDemoApi } from "@/demo/api-shim";
 import { prepareBrowserFiles } from "@/demo/browser-files";
 import { selectInTab, tabProject, withoutAction } from "@/demo/project-session";
@@ -15,6 +15,19 @@ import type { Request } from "@/demo/start-project";
 import type { EditorBody } from "./editor/[project_id]/page";
 
 installDemoApi();
+const BRIEF_LIMIT = 640;
+const PRESETS = {
+	ru: [
+		["Монтаж", "Собери вертикальный ролик 9:16 на 15 секунд под музыку"],
+		["Мультфильм", "Мультфильм про котят 9:16.\nМама: Кто выключил свет?\nМалыш: Я поймал ночь!\nПапа: Тогда выпусти звёзды."],
+		["По речи", "Покажи реплики"],
+	],
+	en: [
+		["Edit", "Make a 15-second vertical video, 9:16, with music"],
+		["Cartoon", "Cartoon about kittens, 9:16.\nMom: Who turned off the light?\nKid: I caught the night!\nDad: Then let the stars out."],
+		["By speech", "Show lines"],
+	],
+} as const;
 type Progress = { done: number; count: number; name?: string };
 type Ready = { id: string; Editor: typeof EditorBody };
 const boot = (step: "message" | "ready") =>
@@ -58,8 +71,11 @@ export default function Studio() {
 	const [lang, language] = useState<"ru" | "en">("en");
 	const ru = lang === "ru";
 	const [projects, library] = useState<TProjectMetadata[]>([]);
-	const [brief, setBrief] = useState("");
-	const customBrief = useRef("");
+	const [customBrief, setCustomBrief] = useState("");
+	const [preset, setPreset] = useState<number | null>(null);
+	const presets = PRESETS[lang];
+	const brief = preset === null ? customBrief : presets[preset][1];
+	const tooLong = brief.length > BRIEF_LIMIT;
 	const [dragging, drag] = useState(false);
 	const [opening, setOpening] = useState<Request["kind"]>("blank");
 	const [cancel, setCancel] = useState<(() => void) | null>(null);
@@ -71,20 +87,28 @@ export default function Studio() {
 	const [error, fail] = useState("");
 	const [notice, note] = useState("");
 	const [light, setLight] = useState(false);
-	const [query, filter] = useState("");
+	// Keep search available once used, even if a refresh leaves only five projects.
+	const [query, filter] = useState<string>();
 	const input = useRef<HTMLInputElement>(null);
 	const archive = useRef<HTMLInputElement>(null);
 	const locked = useRef(false);
 	const started = useRef(false);
-	const returnFocus = useRef<string | null>(null);
+	const attempt = useRef(0);
+	const [returnFocus, restore] = useState<{
+		selector: string;
+		projectId?: string;
+		pending?: boolean;
+	} | null>(null);
 
 	async function refresh() {
+		const revision = attempt.current;
 		if (!(await hasLocalProjects())) {
-			library([]);
+			if (revision === attempt.current) library([]);
 			return;
 		}
 		const { storageService } = await import("@/services/storage/service");
 		const all = await storageService.loadAllProjectsMetadata();
+		if (revision !== attempt.current) return;
 		library(
 			all
 				.filter((p) => !p.trashedAt)
@@ -96,9 +120,8 @@ export default function Studio() {
 		locked.current = true;
 		fail("");
 		setOpening(request.kind);
-		returnFocus.current = request.kind === "open"
-			? `[data-start-project="${CSS.escape(request.id)}"]`
-			: `[data-start-${request.kind === "files" ? "import" : request.kind}]`;
+		attempt.current++;
+		restore(null);
 		setReload(false);
 		setCopyFirst(false);
 		progress({ done: 0, count: 0 });
@@ -115,7 +138,23 @@ export default function Studio() {
 			phase("home");
 			progress(null);
 			locked.current = false;
-			void refresh().catch(() => {});
+			const updated = refresh().catch(() => {});
+			if (request.kind === "open") {
+				// A restored tab can be refused before its project cards have loaded.
+				const target = {
+					projectId: request.id,
+					selector: `[data-start-project="${CSS.escape(request.id)}"]`,
+					pending: true,
+				};
+				restore(target);
+				void updated.then(() => {
+					restore((current) => current === target ? { ...target, pending: false } : current);
+				});
+			} else {
+				const action = request.kind === "files" || (request.kind === "blank" && request.brief)
+					? "import" : request.kind;
+				restore({ selector: `[data-start-${action}]` });
+			}
 		}
 		setCancel(() => () => {
 			if (!cancellable) return;
@@ -154,7 +193,7 @@ export default function Studio() {
 		}
 	}
 	function reloadEditor() {
-		if (brief && !rememberBrief(brief) && !copyFirst) {
+		if (brief && (tooLong || !rememberBrief(brief)) && !copyFirst) {
 			setCopyFirst(true);
 			fail(ru ? "Браузер не сохранил задание. Скопируйте текст перед обновлением." : "Your browser couldn't save the brief. Copy it before reloading.");
 			return;
@@ -164,7 +203,9 @@ export default function Studio() {
 	useEffect(() => {
 		if (started.current) return;
 		started.current = true;
-		const locale = demoLanguage();
+		const entry = new URL(location.href);
+		const args = entry.searchParams;
+		const locale = demoLanguage(args.get("lang"));
 		language(locale);
 		document.documentElement.lang = locale;
 		const compat = missingFeatures();
@@ -176,10 +217,10 @@ export default function Studio() {
 			return;
 		}
 		note(message);
-		const args = new URLSearchParams(location.search);
+		args.delete("lang");
 		const saved = tabProject();
 		const draft = takeBrief();
-		history.replaceState(history.state, "", withoutAction(location.href));
+		history.replaceState(history.state, "", withoutAction(entry.href));
 		void prepareBrowserFiles().then((limited) => {
 			setLight(limited);
 			if (limited && (saved || args.has("new") || args.has("sample")))
@@ -194,10 +235,10 @@ export default function Studio() {
 			if (saved && !args.has("start"))
 				return run({ kind: "open", id: saved }, locale === "ru");
 			selectInTab(null);
-			setBrief(draft);
+			setCustomBrief(draft);
 			phase("home");
 			void refresh().catch(() =>
-				!locked.current && fail(
+				attempt.current === 0 && fail(
 					locale === "ru"
 						? "Не удалось прочитать библиотеку браузера."
 						: "Could not read this browser’s library.",
@@ -210,7 +251,9 @@ export default function Studio() {
 		const project = files.find((f) =>
 			f.name.toLowerCase().endsWith(".gaziyav"),
 		);
+		if (!project && tooLong) return;
 		if (project && files.length > 1) {
+			restore(null);
 			fail(
 				ru
 					? "Откройте файл проекта отдельно."
@@ -221,6 +264,7 @@ export default function Studio() {
 		const oversized =
 			light && files.some((file) => file.size > 128 * 1024 * 1024);
 		if (oversized) {
+			restore(null);
 			fail(
 				ru
 					? "Для файлов больше 128 МБ откройте обычное окно браузера."
@@ -244,13 +288,16 @@ export default function Studio() {
 		return () => window.removeEventListener("keydown", stop);
 	}, [cancel]);
 	useEffect(() => {
-		if (busy || state !== "home" || !returnFocus.current) return;
-		const selector = reload ? "[data-start-retry]" : returnFocus.current;
-		returnFocus.current = null;
-		const button = document.querySelector<HTMLButtonElement>(selector)
-			?? document.querySelector<HTMLButtonElement>("[data-start-import]");
-		button?.focus();
-	}, [busy, state, reload]);
+		const selector = reload ? "[data-start-retry]" : returnFocus?.selector;
+		if (busy || state !== "home" || !selector || document.activeElement !== document.body) return;
+		const button = document.querySelector<HTMLButtonElement>(selector);
+		if (!button && returnFocus?.pending) return;
+		const target = button
+			?? document.querySelector<HTMLElement>("[data-start-search]")
+			?? document.querySelector<HTMLElement>("[data-demo-message]")
+			?? document.querySelector<HTMLElement>("[data-start-projects]");
+		target?.focus();
+	}, [busy, state, reload, returnFocus]);
 	if (ready) return <ready.Editor projectId={ready.id} />;
 	if (busy || state === "boot")
 		return (
@@ -292,25 +339,30 @@ export default function Studio() {
 				</section>
 			</main>
 		);
-	const cartoon = wantsEpisode(brief);
+	const search = query?.trim().toLowerCase() ?? "";
+	const cartoon = !tooLong && wantsEpisode(brief);
+	const speech = !tooLong && !cartoon && isSpeechRequest(brief);
+	function hint() {
+		if (tooLong) return ru
+			? `Сократите текст до ${BRIEF_LIMIT} знаков. Сейчас ${brief.length}.`
+			: `Shorten the text to ${BRIEF_LIMIT} characters. You have ${brief.length}.`;
+		if (cartoon) return ru
+			? "Файлы не нужны. Вставьте 3–8 реплик с именами героев или с тире."
+			: "No files needed. Enter 3–8 lines of dialogue with names or dashes.";
+		if (speech) return ru
+			? "Добавьте аудио или видео с речью, чтобы выбрать реплики для монтажа."
+			: "Choose an audio or video recording to edit by dialogue.";
+		return ru
+			? "Для мультфильма хватит текста. Для монтажа нужны файлы."
+			: "Start a cartoon with text or choose files to edit your footage.";
+	}
 	function importLabel() {
-		if (cartoon) return ru ? "Посмотреть мультфильм" : "Preview cartoon";
-		if (!brief.trim()) return ru ? "Выбрать файлы" : "Add media";
-		if (isSpeechRequest(brief)) return ru ? "Выбрать запись" : "Choose a recording";
-		return ru ? "Выбрать файлы и увидеть план" : "Choose files to preview the cut";
+		if (tooLong) return ru ? "Сократите текст" : "Shorten the text";
+		if (cartoon) return ru ? "Показать сцены" : "Preview scenes";
+		if (speech) return ru ? "Выбрать запись" : "Choose a recording";
+		return ru ? "Выбрать файлы" : "Choose files";
 	}
 
-	const presets = ru
-		? [
-				["Рилс · 15 с", "Динамичный рилс 9:16 на 15 секунд под музыку"],
-				["Мультик", "Сделай мультфильм про семейство табуреток на 15 секунд"],
-				["По речи", "Покажи реплики"],
-			]
-		: [
-				["Reel · 15s", "Fast 9:16 reel, 15 seconds with music"],
-				["Cartoon", "Make a 15 second cartoon about a family of stools"],
-				["By speech", "Show lines"],
-			];
 	return (
 		<main
 			data-gz-start=""
@@ -334,7 +386,7 @@ export default function Studio() {
 			}}
 		>
 			<header>
-				<a href={ru ? "../ru/" : "../"}>
+				<a href={siteHome(ru)}>
 					<img src="../icons/icon-32.png" width={28} height={28} alt="" />
 					Gaziyav
 				</a>
@@ -352,7 +404,7 @@ export default function Studio() {
 			</header>
 			<div className="gz-stage">
 				{(error || notice) && (
-					<p role="alert" data-demo-message>
+					<p role="alert" id="gz-start-message" tabIndex={-1} data-demo-message>
 						{error || notice}
 						{reload && (
 							<button type="button" data-start-retry onClick={reloadEditor}>
@@ -364,46 +416,40 @@ export default function Studio() {
 				{state === "home" && (
 					<>
 						<div className="gz-sky" data-hover={dragging}>
-							<div className="gz-onair">
-								<i /> {ru ? "НА ЭТОМ УСТРОЙСТВЕ" : "ON THIS DEVICE"}
-							</div>
 							<h1>
 								{ru ? "Что " : "What will you "}
-								<em>{ru ? "смонтируем?" : "make?"}</em>
+								<em>{ru ? "создадим?" : "make?"}</em>
 							</h1>
-							<p>
-								{ru
-									? "Опишите монтаж или начните с мультфильма без исходников."
-									: "Edit your footage or make a cartoon from a short description."}
-							</p>
+							<p id="gz-start-hint" aria-live="polite">{hint()}</p>
 							<div className="gz-command">
 								<textarea
 									data-start-brief
 									value={brief}
-									rows={2}
-									maxLength={640}
+									rows={cartoon ? 4 : 2}
+									aria-describedby="gz-start-hint"
+									aria-invalid={tooLong || undefined}
 									onChange={(e) => {
-										setBrief(e.target.value);
+										setPreset(null);
+										setCustomBrief(e.target.value);
 										if (!reload && e.target.value.trim()) prepareEditor();
 									}}
-									aria-label={ru ? "Задание для автомонтажа" : "Editing brief"}
+									aria-label={ru ? "Описание ролика или диалог" : "Video description or dialogue"}
 									placeholder={
 										ru
-											? "Например, сделай рилс на 15 секунд под музыку…"
-											: "Try a fast 15-second reel with music…"
+											? "Опишите ролик или вставьте диалог…"
+											: "Describe your video or paste a script…"
 									}
 								/>
 								<div className="gz-actions">
 									<div className="gz-presets">
-										{presets.map(([name, text]) => (
+										{presets.map(([name], index) => (
 											<button
 												key={name}
 												onClick={() => {
-													if (!presets.some(([, value]) => value === brief)) customBrief.current = brief;
-													setBrief(brief === text ? customBrief.current : text);
-													if (!reload && brief !== text) prepareEditor();
+													setPreset(preset === index ? null : index);
+													if (!reload && preset !== index) prepareEditor();
 												}}
-												aria-pressed={text === brief}
+												aria-pressed={preset === index}
 											>
 												{name}
 											</button>
@@ -411,6 +457,7 @@ export default function Studio() {
 									</div>
 									<button
 										data-start-import
+										disabled={tooLong}
 										className="gz-go"
 										onClick={() => {
 											if (cartoon) return void run({ kind: "blank", brief: brief.trim() }, ru);
@@ -418,7 +465,7 @@ export default function Studio() {
 											if (!reload) prepareEditor();
 										}}
 									>
-										{!cartoon && <span>＋</span>}
+										{!tooLong && !cartoon && <span aria-hidden="true">＋</span>}
 										{importLabel()}
 									</button>
 								</div>
@@ -449,7 +496,7 @@ export default function Studio() {
 									data-start-sample
 									onClick={() => run({ kind: "sample" })}
 								>
-									<span>▶</span>
+									<span aria-hidden="true">▶</span>
 									{ru ? "Открыть пример" : "Try a sample"}
 								</button>
 								<button data-start-blank onClick={() => run({ kind: "blank" })}>
@@ -467,13 +514,15 @@ export default function Studio() {
 							</div>
 						</div>
 						<div className="gz-recent">
-							<h2>{ru ? "Ваши проекты" : "Your projects"}</h2>
-							{projects.length > 5 && (
+							<h2 data-start-projects tabIndex={-1}>{ru ? "Ваши проекты" : "Your projects"}</h2>
+							{(projects.length > 5 || query !== undefined) && (
 								<input
 									type="search"
-									value={query}
+									data-start-search
+									value={query ?? ""}
+									onFocus={() => filter(query ?? "")}
 									onChange={(e) => filter(e.target.value)}
-									aria-label={ru ? "Поиск" : "Search"}
+									aria-label={ru ? "Поиск проектов" : "Search projects"}
 									placeholder={ru ? "Поиск" : "Search"}
 								/>
 							)}
@@ -489,35 +538,39 @@ export default function Studio() {
 						</p>
 						<div className="gz-projects">
 							{projects
-								.filter((p) =>
-									p.name.toLowerCase().includes(query.trim().toLowerCase()),
-								)
-								.map((p) => (
-									<button
-										data-start-project={p.id}
-										key={p.id}
-										onClick={() => run({ kind: "open", id: p.id })}
-									>
-										{p.thumbnail?.startsWith("data:image/") ? (
-											<img loading="lazy" alt="" src={p.thumbnail} />
-										) : (
-											<span className="gz-frame">▶</span>
-										)}
-										<span>
-											<strong>{p.name}</strong>
-											<small>
-												{p.updatedAt.toLocaleString(lang, {
-													dateStyle: "medium",
-													timeStyle: "short",
-												})}
-											</small>
-										</span>
-									</button>
-								))}
+								.filter((p) => p.name.toLowerCase().includes(search))
+								.map((p) => {
+									const updated = p.updatedAt.toLocaleString(lang, {
+										dateStyle: "medium",
+										timeStyle: "short",
+									});
+									return (
+										<button
+											data-start-project={p.id}
+											key={p.id}
+											aria-label={ru
+												? `Открыть проект «${p.name}», изменён ${updated}`
+												: `Open project “${p.name}”, updated ${updated}`}
+											aria-describedby={error && !reload && returnFocus?.projectId === p.id
+												? "gz-start-message" : undefined}
+											onClick={() => run({ kind: "open", id: p.id })}
+										>
+											{p.thumbnail?.startsWith("data:image/") ? (
+												<img loading="lazy" alt="" src={p.thumbnail} />
+											) : (
+												<span className="gz-frame" aria-hidden="true">▶</span>
+											)}
+											<span>
+												<strong>{p.name}</strong>
+												<small>{updated}</small>
+											</span>
+										</button>
+									);
+								})}
 						</div>
 					</>
 				)}
-				{state === "blocked" && <a href="../">Gaziyav</a>}
+				{state === "blocked" && <a href={siteHome(ru)}>Gaziyav</a>}
 			</div>
 		</main>
 	);

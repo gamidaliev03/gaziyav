@@ -10,14 +10,7 @@ import {
 } from "@/timeline";
 import { useScrollPosition } from "@/timeline/hooks/use-scroll-position";
 import { useTimelinePlayhead } from "@/timeline/hooks/use-timeline-playhead";
-import {
-	addMediaTime,
-	maxMediaTime,
-	mediaTime,
-	subMediaTime,
-	TICKS_PER_SECOND,
-	ZERO_MEDIA_TIME,
-} from "@/wasm";
+import { stepFrameTime } from "@/timeline/frame-grid";
 import { useEditor } from "@/editor/use-editor";
 import { TIMELINE_RULER_HEIGHT_PX, TIMELINE_SCROLLBAR_SIZE_PX } from "./layout";
 import { TIMELINE_LAYERS } from "./layers";
@@ -83,23 +76,12 @@ export function TimelinePlayhead({
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 
 		event.preventDefault();
-		const fps = editor.project.getActive().settings.fps;
-		const ticksPerFrame = mediaTime({
-			ticks: Math.round(
-				(TICKS_PER_SECOND * fps.denominator) / fps.numerator,
-			),
-		});
-		const direction = event.key === "ArrowRight" ? 1 : -1;
-		const now = editor.playback.getCurrentTime();
-		const nextTime =
-			direction > 0
-				? addMediaTime({ a: now, b: ticksPerFrame })
-				: subMediaTime({ a: now, b: ticksPerFrame });
-
 		editor.playback.seek({
-			time: maxMediaTime({
-				a: ZERO_MEDIA_TIME,
-				b: duration < nextTime ? duration : nextTime,
+			time: stepFrameTime({
+				time: editor.playback.getCurrentTime(),
+				duration,
+				fps: editor.project.getActive().settings.fps,
+				direction: event.key === "ArrowRight" ? 1 : -1,
 			}),
 		});
 	};
