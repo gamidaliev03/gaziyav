@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { t } from "@/i18n";
 import { EditorCore } from "@/core";
 import { evaluateMathExpression } from "@/utils/math";
-import { evaluateNumberInput, looksLikeExpression, normalizeDecimalInput, nudgeNumberInput } from "./number-input";
+import { evaluateNumberInput, looksLikeExpression, normalizeDecimalInput, nudgeNumberInput, stripPastedUnit } from "./number-input";
 
 /**
  * A typed value while its field has the focus. Typing previews live, Enter or leaving the field
@@ -21,6 +21,7 @@ export function usePropertyDraft<T>({
 	onCancel = discardTimelinePreview,
 	supportsExpressions = true,
 	numeric = false,
+	unit,
 	nudge,
 }: {
 	displayValue: string;
@@ -32,6 +33,7 @@ export function usePropertyDraft<T>({
 	onCancel?: () => void;
 	supportsExpressions?: boolean;
 	numeric?: boolean;
+	unit?: string;
 	nudge?: {
 		/** What one ↑/↓ adds, in the units the field shows. */
 		step: number;
@@ -70,7 +72,10 @@ export function usePropertyDraft<T>({
 		onChange: (
 			event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
-			const nextDraft = event.target.value;
+			const input = event.target.value;
+			const nextDraft = unit && (event.nativeEvent as InputEvent).inputType === "insertFromPaste"
+				? stripPastedUnit(input, unit, t(unit))
+				: input;
 			if (numeric) event.currentTarget.setCustomValidity("");
 			setDraft(nextDraft);
 

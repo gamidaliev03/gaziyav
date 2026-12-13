@@ -70,7 +70,7 @@
 	background:
 		linear-gradient(85deg, #0c191ef7 2%, #112027bd 48%, #11202713),
 		linear-gradient(0deg, #0a1118bb, transparent 65%),
-		url(../../../../assets/showcase/h3-sample-poster.webp) 50% 37% / cover;
+		url(../../scripts/web-demo/coast/hero-coast.webp) 50% 37% / cover;
 	box-shadow: inset 0 0 0 1px #ffffff1a;
 }
 .gz-sky[data-hover="true"] {

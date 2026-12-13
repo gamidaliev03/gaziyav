@@ -11,7 +11,8 @@ function openPage(rows) {
 	assert.match(html, /id="note"/);
 	const element = () => ({
 		replaceChildren(...items) { this.children = items; },
-		setAttribute() {}, removeAttribute() {}, append() {}, focus() {}, scrollIntoView() {},
+		append(...items) { this.textContent = items.map(item => item.textContent).join(" "); },
+		setAttribute() {}, removeAttribute() {}, focus() {}, scrollIntoView() {},
 	});
 	const document = {
 		documentElement: {},
@@ -63,4 +64,20 @@ test("count every issue, including those past the first 40 and multiple issues o
 	ui.more.onclick();
 	assert.equal(ui.rows.children.length, 42);
 	assert.match(ui.note.textContent, /Осталось замечаний — 41\./);
+});
+
+test("issue hints identify the shortened cue and keep unresolved overlaps manual", () => {
+	const overlap = { cue: 2, atMs: 2000, kind: "overlap", fixed: true };
+	const outside = { cue: 2, atMs: 2000, kind: "outside", fixed: true };
+	const ui = openPage([
+		{ count: 2, issues: [overlap, outside], output: "copy" },
+		{ count: 2, issues: [{ ...overlap, fixed: false }], output: null },
+	]);
+	assert.match(ui.rows.children[0].textContent, /#2 .*реплика №1/i);
+	assert.match(ui.rows.children[1].textContent, /реплика №2/i);
+	ui.lang.onclick();
+	assert.match(ui.rows.children[0].textContent, /Cue #1 now ends earlier/);
+	ui.picker.onchange({ target: { value: "1" } });
+	assert.match(ui.rows.children[0].textContent, /Review manually/);
+	assert.doesNotMatch(ui.rows.children[0].textContent, /ends earlier/);
 });

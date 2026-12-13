@@ -1,9 +1,10 @@
 "use client";
 
 import { t } from "@/i18n";
+import { TTS_APP_FILES_ERROR } from "@/web/local/tts-models";
 import { useEditor } from "@/editor/use-editor";
 import { registerAudioPreview, stopPreviews } from "@/preview/audio-focus";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { narrationLines, narrationTiming, voiceTakes, type Narration } from "./narration";
@@ -13,48 +14,60 @@ export type VoiceState = { script: string; takes?: Narration; speaker: 0 | 1 };
 function Audition({ takes, ru }: { takes: Narration; ru: boolean }) {
 	const editor = useEditor();
 	const player = useRef<HTMLAudioElement>(null);
-	const [playing, play] = useState(false);
-	const [failed, fail] = useState(false);
-	useEffect(() => {
-		const audio = player.current!;
-		const urls = takes.map(take => URL.createObjectURL(take.wav));
-		let active = true;
+	const cancel = useRef<(() => void) | null>(null);
+	const [state, setState] = useState<"idle" | "playing" | "failed">("idle");
+	useLayoutEffect(() => () => cancel.current?.(), [takes]);
+
+	function toggle() {
+		if (cancel.current) return cancel.current();
+		if (!player.current || !takes.length) return;
+		const audio = player.current;
+		stopPreviews();
+		editor.playback.pause();
+
 		let index = 0;
 		let next: ReturnType<typeof setTimeout> | undefined;
-		function start() {
-			audio.src = urls[index];
-			void audio.play().catch(() => {
-				if (active) { play(false); fail(true); }
-			});
-		}
-		audio.onended = () => {
-			if (++index === urls.length) play(false);
-			else next = setTimeout(start, 160);
-		};
-		let unregister: (() => void) | undefined;
-		if (playing) {
-			stopPreviews();
-			editor.playback.pause();
-			unregister = registerAudioPreview(() => { audio.pause(); play(false); });
-			start();
-		}
-		return () => {
-			unregister?.();
-			active = false;
+		const urls = takes.map(take => URL.createObjectURL(take.wav));
+		// Stop in the same turn, including during the gap before the next line.
+		function finish(result: "idle" | "failed") {
+			if (cancel.current !== stop) return;
+			cancel.current = null;
 			clearTimeout(next);
+			unregister();
 			audio.onended = null;
+			audio.onerror = null;
 			audio.pause();
 			audio.removeAttribute("src");
+			audio.load();
 			urls.forEach(url => URL.revokeObjectURL(url));
-		};
-	}, [editor, playing, takes]);
+			setState(result);
+		}
+		const stop = () => finish("idle");
+		const unregister = registerAudioPreview(stop);
+		cancel.current = stop;
+		function start() {
+			if (cancel.current !== stop) return;
+			next = undefined;
+			const line = index;
+			const failed = () => { if (line === index) finish("failed"); };
+			audio.onerror = failed;
+			audio.onended = () => {
+				if (cancel.current !== stop || line !== index) return;
+				if (++index === urls.length) stop();
+				else next = setTimeout(start, 160);
+			};
+			audio.src = urls[line];
+			void audio.play().catch(failed);
+		}
+		setState("playing");
+		start();
+	}
 	return <>
 		<audio ref={player} />
-		<Button type="button" variant="outline" data-narration-play="" className="min-h-10"
-			onClick={() => { fail(false); play(!playing); }}>
-			{playing ? (ru ? "Стоп" : "Stop") : (ru ? "Прослушать" : "Listen")}
+		<Button type="button" variant="outline" data-narration-play="" className="min-h-10" onClick={toggle}>
+			{state === "playing" ? (ru ? "Стоп" : "Stop") : (ru ? "Прослушать" : "Listen")}
 		</Button>
-		{failed && <p role="alert">{t("Couldn’t play the voice-over.")}</p>}
+		{state === "failed" && <p role="alert">{t("Couldn’t play the voice-over.")}</p>}
 	</>;
 }
 
@@ -105,6 +118,7 @@ export function NarrationPanel({ ru, voice, change, fps, frames }: {
 			const code = e instanceof Error ? e.message : "";
 			if (code === "lines" || code === "length")
 				warn(t("Use up to eight lines of 72 characters each. Separate them with a period or a line break."));
+			else if (code === TTS_APP_FILES_ERROR) warn(t(TTS_APP_FILES_ERROR));
 			else if (ru && /^[А-ЯЁ]/u.test(code)) warn(code);
 			else warn(t("Check the model download and use Russian text. Spell out numbers."));
 		} finally {

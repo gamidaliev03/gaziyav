@@ -45,6 +45,7 @@ type SavePicker = (o: {
 	suggestedName: string;
 	types: Array<{ description: string; accept: Record<string, string[]> }>;
 }) => Promise<{
+	name?: string;
 	createWritable: () => Promise<{
 		write: (d: unknown) => Promise<void>;
 		close: () => Promise<void>;
@@ -409,6 +410,7 @@ async function diskWriter(
 	format: "mp4" | "webm",
 ): Promise<
 	| {
+			name: string;
 			writer: ExportFileWriter;
 			close: () => Promise<void>;
 			abort: () => Promise<void>;
@@ -418,8 +420,9 @@ async function diskWriter(
 > {
 	const pick = savePicker();
 	if (!pick) return null;
+	let handle: Awaited<ReturnType<SavePicker>>;
 	try {
-		const handle = await pick({
+		handle = await pick({
 			suggestedName: name,
 			types: [
 				{
@@ -428,20 +431,22 @@ async function diskWriter(
 				},
 			],
 		});
-		const out = await handle.createWritable();
-		return {
-			writer: {
-				write: (position, data) => out.write({ type: "write", position, data }),
-				reset: () => out.write({ type: "truncate", size: 0 }),
-			},
-			close: () => out.close(),
-			abort: async () => {
-				await out.abort?.().catch(() => {});
-			},
-		};
 	} catch (error) {
 		return (error as Error)?.name === "AbortError" ? "cancelled" : null;
 	}
+	// Once a location was chosen, a write failure must not silently switch to an in-memory download.
+	const out = await handle.createWritable();
+	return {
+		name: handle.name || name,
+		writer: {
+			write: (position, data) => out.write({ type: "write", position, data }),
+			reset: () => out.write({ type: "truncate", size: 0 }),
+		},
+		close: () => out.close(),
+		abort: async () => {
+			await out.abort?.().catch(() => {});
+		},
+	};
 }
 
 export function DemoExportButton() {
@@ -454,8 +459,9 @@ export function DemoExportButton() {
 	const ru = useLang((s) => s.lang === "ru");
 	const [format, setFormat] = useState<"mp4" | "webm">("mp4");
 	const progress = useEditor((e) => browserExportProgress(e.project.getExportState()), ["project"]);
-	const [saving, setSaving] = useState(false);
-	const busy = progress !== null || saving;
+	const [fileStep, setFileStep] = useState<{ label: string; name: string } | null>(null);
+	const toDisk = typeof window !== "undefined" && !!savePicker();
+	const busy = progress !== null || fileStep !== null;
 	const { trigger, stopping, cancel } = useBrowserExportControls(busy, () => editor.project.cancelExport());
 	const canvas = useEditor(
 		(e) =>
@@ -488,7 +494,11 @@ export function DemoExportButton() {
 		rendering.current = true;
 		let disk: Awaited<ReturnType<typeof diskWriter>> = null;
 		const retry = tr("Try a smaller size or another format.");
+		const saveError = tr("Saving the file failed — check free disk space and save again.");
+		let failure = saveError;
 		try {
+			if (notice.current !== null) toast.dismiss(notice.current);
+			if (toDisk) setFileStep({ label: ru ? "Куда сохранить видео?" : "Choose where to save", name });
 			disk = await diskWriter(name, format);
 			if (disk === "cancelled") return;
 			if (
@@ -497,9 +507,8 @@ export function DemoExportButton() {
 				await disk?.abort();
 				return;
 			}
-			// A fast failure can arrive while the previous toast is still leaving.
-			// Reusing its id would remove the new message with it.
-			if (notice.current !== null) toast.dismiss(notice.current);
+			setFileStep(null);
+			failure = retry;
 			editor.playback.pause();
 			const started = performance.now();
 			const result = await editor.project.export({
@@ -514,13 +523,15 @@ export function DemoExportButton() {
 			if (editor.project.getExportState().result === result)
 				editor.project.clearExportState();
 			if (!result.success || !(result.buffer?.byteLength || disk)) {
+				if (disk) setFileStep({ label: tr("Stopping…"), name: disk.name });
 				await disk?.abort();
 				if (!result.cancelled)
 					notice.current = toast.error(retry, { description: result.error });
 				return;
 			}
+			failure = saveError;
 			if (disk) {
-				setSaving(true);
+				setFileStep({ label: tr("Saving the file"), name: disk.name });
 				await disk.close();
 			} else if (result.buffer)
 				downloadBuffer({
@@ -543,20 +554,26 @@ export function DemoExportButton() {
 					buffer: result.buffer,
 				};
 			notice.current = toast.success(
-				disk ? tr("Exported: {name}", { name }) : tr("Download started for {file}", { file: name }),
+				disk ? tr("Exported: {name}", { name: disk.name }) : tr("Download started for {file}", { file: name }),
 			);
 			document.dispatchEvent(new CustomEvent("gz-demo-exported"));
 		} catch (error) {
 			if (disk && disk !== "cancelled") await disk.abort();
-			notice.current = toast.error(retry, {
+			notice.current = toast.error(failure, {
 				description: error instanceof Error ? error.message : undefined,
 			});
 		} finally {
 			rendering.current = false;
-			setSaving(false);
+			setFileStep(null);
 		}
 	};
-	if (saving) return <span className="text-xs" role="status">{tr("Finishing the file")}</span>;
+	if (fileStep)
+		return (
+			<div role="status" aria-atomic="true" data-demo-file-step="" className="flex min-w-0 max-w-48 flex-col text-xs leading-tight">
+				<span className="font-medium">{fileStep.label}</span>
+				<span className="text-muted-foreground truncate" title={fileStep.name}>{fileStep.name}</span>
+			</div>
+		);
 	if (progress !== null)
 		return (
 			<div className="flex items-center gap-2" data-demo-exporting>
@@ -580,7 +597,6 @@ export function DemoExportButton() {
 			</div>
 		);
 	if (kit) return <PublicationDialog close={() => setKit(false)} />;
-	const toDisk = typeof window !== "undefined" && !!savePicker();
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>

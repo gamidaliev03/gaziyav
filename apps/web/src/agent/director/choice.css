@@ -45,6 +45,7 @@
 	overflow-wrap: anywhere;
 	min-width: 0;
 }
+.gz-picks .gz-options button { padding-inline: 2px; }
 .gz-options button:hover { color: var(--foreground); }
 .gz-ratios button:hover, .gz-exchange button:hover {
 	color: var(--foreground);

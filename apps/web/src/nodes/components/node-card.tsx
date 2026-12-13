@@ -415,6 +415,9 @@ function RunLine({ nodeId }: { nodeId: string }) {
 	);
 }
 
+// A paused sweep looks like 33% progress. Keep only the label when motion is reduced.
+const WAIT_SWEEP = "gaziyav-progress-wait absolute w-1/3 motion-reduce:hidden [[data-gz-motion=reduced]_&]:hidden";
+
 function MakeButton({
 	node,
 	board,
@@ -460,7 +463,7 @@ function MakeButton({
 				{pct !== null ? (
 					<span className="bg-[var(--gz-ai-fill)]/28 absolute inset-0 origin-left transition-transform duration-300 ease-out motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none" style={{ transform: `scaleX(${pct / 100})` }} />
 				) : !isWaiting ? (
-					<span className="gaziyav-progress-wait absolute inset-y-0 w-1/3 bg-[var(--gz-ai-fill)]/28" data-indeterminate-progress />
+					<span aria-hidden="true" className={cn(WAIT_SWEEP, "inset-y-0 bg-[var(--gz-ai-fill)]/28")} data-indeterminate-progress />
 				) : null}
 				<HugeiconsIcon icon={StopIcon} className="relative size-3.5" />
 				<span className="relative">{t("Stop")}</span>
@@ -520,7 +523,7 @@ function MakeButton({
 				data-node-price={canRetry ? "" : price?.usd ?? ""}
 				data-node-steps={canRetry ? "" : price?.steps ?? ""}
 			>
-				{!price && !canRetry && <span aria-hidden="true" className="gaziyav-progress-wait absolute bottom-0 h-0.5 w-1/3 rounded-full bg-[var(--gz-ai)]" />}
+				{!price && !canRetry && <span aria-hidden="true" className={cn(WAIT_SWEEP, "bottom-0 h-0.5 rounded-full bg-[var(--gz-ai)]")} />}
 				<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
 					{buttonLabel}
 				</span>

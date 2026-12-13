@@ -267,6 +267,14 @@
 .gz-mobile .gz-tool[data-tool="director"] { color: var(--gz-ai); }
 .gz-mobile .gz-tool[data-active] { color: var(--foreground); background: var(--phone-well); font-weight: 600; }
 .gz-mobile .gz-tool[data-tool="director"][data-active] { background: var(--gz-ai-fill); color: var(--gz-ai-fg); }
+/* Keep the full target under the finger, including the 44px landscape row. */
+.gz-mobile[data-device="phone"] .gz-dock .gz-tool[data-tool]:enabled:active {
+	transform: none;
+	transition: none;
+	box-shadow: none;
+	background-color: color-mix(in srgb, var(--foreground) 16%, var(--card));
+	color: var(--foreground);
+}
 .gz-mobile .gz-quick { overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; background: var(--background); }
 .gz-mobile .gz-quick::-webkit-scrollbar { display: none; }
 .gz-mobile .gz-quick .gz-tool { flex: 1 0 auto; min-width: 58px; min-height: 50px; padding-inline: 6px; color: var(--foreground); }
@@ -413,6 +421,11 @@
 	.gz-mobile .gz-top { padding-block: calc(2px + env(safe-area-inset-top)) 2px; }
 	.gz-mobile .gz-dock { padding-block: 0 env(safe-area-inset-bottom); }
 	.gz-mobile .gz-tool, .gz-mobile .gz-quick .gz-tool { min-height: 44px; }
+	.gz-mobile[data-device="phone"] .gz-dock .gz-tool {
+		gap: 2px;
+		font-size: clamp(10px, 2.1vw, 13px);
+	}
+	.gz-mobile[data-device="phone"] .gz-dock .gz-tool span { display: block; }
 	.gz-mobile .gz-transport { padding-inline: 2px; }
 	.gz-mobile [data-phone-time] { font-size: 11px; }
 	.gz-mobile .gz-ratio { padding-inline: 4px; font-size: 12px; }

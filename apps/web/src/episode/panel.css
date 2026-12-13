@@ -12,7 +12,6 @@
 }
 .ep-title { padding-right: 26px; }
 .ep-title strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ep-title select { margin-left: auto; flex: none; }
 .ep-title button { flex: none; min-width: 44px; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 .ep button, .ep select, .ep summary, .ep label { cursor: pointer; min-height: 44px; }
 .ep button:disabled { cursor: default; opacity: .6; }
@@ -50,7 +49,7 @@
 .ep-sequence button { flex: 1 0 34px; border-bottom: 2px solid var(--ep-border); font-variant-numeric: tabular-nums; }
 .ep-sequence button[aria-pressed=true] { border-color: var(--primary); font-weight: 700; color: var(--primary); }
 .ep-form, .ep fieldset, .ep details[open] { display: grid; gap: 6px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.ep-form { margin-top: 8px; }
+.ep-form { margin-top: 8px; container-type: inline-size; }
 .ep-form button, .ep select, .ep input:not([type]), .ep textarea {
 	display: block;
 	min-width: 0;
@@ -68,6 +67,8 @@
 .ep-tools { justify-content: space-between; flex-wrap: wrap; }
 .ep-tools label { min-width: max-content; }
 .ep-tools label { flex: 1; font-variant-numeric: tabular-nums; }
+.ep-sound label { flex: none; }
+.ep-voice { display: flex; align-items: center; gap: inherit; }
 .ep input { accent-color: var(--primary); }
 .ep-form .ep-main { background: var(--primary); color: var(--primary-foreground); font-weight: 600; border: none; }
 .ep summary { padding-block: 12px; }
@@ -106,7 +107,7 @@
 		background: color-mix(in srgb, var(--primary) 12%, transparent);
 	}
 }
-.ep-title select, .ep-tools select {
+.ep-tools select {
 	appearance: none;
 	background-image: linear-gradient(45deg, transparent 48%, currentColor 52%), linear-gradient(-45deg, transparent 48%, currentColor 52%);
 	background-size: 5px 5px;
@@ -130,7 +131,6 @@
 		gap: 4px 12px;
 		align-items: start;
 	}
-	.gz-mobile .ep-title:has(select) strong { display: none; }
 	.gz-mobile .ep-title { grid-row: 1; padding-right: 0; }
 	.gz-mobile .ep-frames { grid-column: 1; grid-row: 2; }
 	.gz-mobile .ep-frames[data-tall=true] {
@@ -182,4 +182,9 @@
 	.gz-mobile .ep .ep-monitor[data-tall=false] { max-width: clamp(80px, (100cqh - 152px) * 16 / 9, 34vh); }
 	.gz-mobile .ep .ep-title { margin-top: 0; }
 	.gz-mobile .ep-tools select { padding-inline: 6px 24px; }
+}
+
+@container (max-width: 340px) {
+	.ep .ep-tools.ep-sound, .ep-sound label { gap: 4px; }
+	.ep .ep-sound select { padding-inline: 4px 21px; }
 }

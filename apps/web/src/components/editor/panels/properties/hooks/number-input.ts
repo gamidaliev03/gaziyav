@@ -13,6 +13,17 @@ export function normalizeDecimalInput(input: string): string {
 	return input.replace(/,/g, ".");
 }
 
+/** A pasted measurement can include the suffix already drawn by this field. Keep bad drafts intact. */
+export function stripPastedUnit(input: string, unit: string, localizedUnit: string): string {
+	const text = input.trim();
+	for (const suffix of [unit, localizedUnit]) {
+		if (!suffix || !text.endsWith(suffix)) continue;
+		const literal = text.slice(0, -suffix.length).trim().replace(/^−/, "-");
+		if (parseDecimal(normalizeDecimalInput(literal)) !== null) return literal.replace(/^\+/, "");
+	}
+	return input;
+}
+
 /** A partial number is still a draft. Never turn "12.3.4" into 12.3 or pass Infinity to a parameter. */
 export function parseDecimal(input: string): number | null {
 	const text = input.trim();

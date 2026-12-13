@@ -27,7 +27,7 @@ header span { border-left: 1px solid var(--line); color: var(--quiet); padding-l
 h1 { font: italic 400 clamp(48px,6.45vw,104px)/1.03 Georgia, serif; letter-spacing: -.055em; margin: 23px 0 28px; text-wrap: balance }
 .actions { flex-wrap: wrap; margin-top: 26px }
 .story button { min-height: 50px; padding: 0 20px; font-size: 15px }
-.still { background: #1d292d url(../h3-sample-poster.webp) center / cover; border-radius: 18px; min-height: 310px; aspect-ratio: 1.22; display: flex; align-items: flex-end; padding: 7%; box-shadow: inset 0 0 0 1px var(--line) }
+.still { background: #1d292d url(../hero-coast.webp) center / cover; border-radius: 18px; min-height: 310px; aspect-ratio: 1.22; display: flex; align-items: flex-end; padding: 7%; box-shadow: inset 0 0 0 1px var(--line) }
 blockquote { padding: 13px 18px 15px; background: #151719f5; border-radius: 4px 14px 14px 14px; border-left: 2px solid var(--accent); box-shadow: 0 14px 34px #0004 }
 blockquote time { display: block; margin-bottom: 5px }
 time { font: 500 13px/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--accent) }

@@ -211,11 +211,14 @@ fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
 buildCheck(path.join(site, "subtitles", "index.html"));
 fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true });
-fs.copyFileSync(path.join(docs, "showcase/h3-sample-poster.webp"), path.join(site, "h3-sample-poster.webp"));
-fs.copyFileSync(path.join(docs, "showcase/minimax-h3-modal.mp4"), path.join(site, "h3-sample.mp4"));
+for (const name of ["h3-sample-poster.webp", "h3-sample.mp4", "h3-timeline.webp", "hero-coast.mp4", "hero-coast.webp"]) {
+	fs.copyFileSync(path.join(here, "coast", name), path.join(site, name));
+}
 fs.copyFileSync(path.join(docs, "gaziyav-desktop-88.webp"), path.join(site, "gaziyav-desktop-88.webp"));
 const TEXTS = JSON.parse(fs.readFileSync(path.join(S, "texts.json"), "utf8"));
 const template = fs.readFileSync(path.join(S, "landing.html"), "utf8");
+// Only Gaziyav’s own landing pages refer to the separate commission service.
+const isOfficial = stampPages("{{OWNER}}/{{REPO}}").toLowerCase() === "gamidaliev03/gaziyav";
 for (const lang of ["en", "ru"]) {
 	const t = TEXTS[lang];
 	const base = lang === "en" ? "./" : "../";
@@ -230,6 +233,9 @@ for (const lang of ["en", "ru"]) {
 		otherLang: lang === "en" ? "ru" : "en",
 		otherName: lang === "en" ? "Русский" : "English",
 		otherHref: lang === "en" ? "ru/" : "../",
+		studioLink: isOfficial
+			? `<aside class="commission" id="commission"><span>${t.t_commission}</span><a rel="noreferrer" href="https://gaziyav-studio.nicechaff9.chatgpt.site/?lang=${lang}">${t.t_commission_go} <span aria-hidden="true">↗</span></a></aside>`
+			: "",
 		tourLink: fs.existsSync(path.join(TOUR, `${lang}.html`)) ? `<a href="${base}tour/${lang}.html">${t.t_tour}</a>` : "",
 		tourHero: fs.existsSync(path.join(TOUR, `${lang}.html`)) ? ` <a class="plain" href="${base}tour/${lang}.html" data-tour>${t.t_tour} →</a>` : "",
 		...Object.fromEntries(Object.entries(t).map(([k, v]) => [k.startsWith("t_") ? k : k, v])),
@@ -276,7 +282,7 @@ for (const file of walk(site).filter(name => name.endsWith(".html"))) {
 {
 	const files = walk(site)
 		.map((f) => path.relative(site, f).split(path.sep).join("/"))
-		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
+		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "hero-coast.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
 	const worker = fs.readFileSync(path.join(S, "sw.template.js"), "utf8");
 	const digest = crypto.createHash("sha256").update(worker);
 	const integrity = [];

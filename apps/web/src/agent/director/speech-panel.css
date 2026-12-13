@@ -107,6 +107,10 @@
 	font-size: 12px;
 	color: var(--primary);
 }
+/* Keep the tap target and line wrapping stable when playback changes the label. */
+.gz-speech-play[data-speech-join] { display: inline-grid; }
+.gz-speech-play[data-speech-join] > span { grid-area: 1 / 2; }
+.gz-speech-play[data-speech-join] > span[aria-hidden=true] { visibility: hidden; }
 .gz-speech-play[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
 .gz-speech .gz-exchange summary { padding: 10px 0; color: var(--foreground); }
 .gz-speech :is(button, summary, .gz-speech-list label, input[type=checkbox]) { cursor: pointer; }

@@ -127,13 +127,6 @@ html[data-gz-theme] section.panel[aria-label="Timeline"] {
 	background-image: none;
 	box-shadow: none;
 }
-/* clips: one hue per kind, deep enough for the white label in both variants (white on the light mint was 2.3:1) —
-   colour only, nothing that animates or paints more inside the tracks */
-html[data-gz-theme] .bg-\[\#33404d\], html[data-gz-theme] .group-data-\[narrow\]\/clip\:bg-\[\#33404d\] { background-color: #3d3a35; }
-html[data-gz-theme] .bg-\[\#5DBAA0\] { background-color: #7566b5; }
-html[data-gz-theme] .bg-\[\#2E8C84\] { background-color: #2f8279; }
-html[data-gz-theme] .bg-\[\#BA5D7A\] { background-color: #a3566f; }
-html[data-gz-theme] .bg-\[\#5d93ba\] { background-color: #46779f; }
 /* Text and Scenes open over the timeline: opaque too */
 html[data-gz-theme] [data-project-view-open] > .panel.absolute {
 	background-color: var(--gz-timeline);

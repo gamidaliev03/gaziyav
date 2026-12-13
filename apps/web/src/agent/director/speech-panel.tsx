@@ -354,16 +354,20 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 			<ol className="gz-speech-list">
 				{plan.ranges.map((range, i) => {
 					const id = "join-" + i;
+					const active = playing === id;
+					const playLabel = t("Play join");
+					const stopLabel = t("Stop");
 					return <li key={id}>
 						<div className="gz-speech-text">
 							<small>{clock(range.start)} – {clock(range.end)}</small>
 							<span>{removed?.[i]}</span>
 						</div>
-						<button type="button" className="gz-speech-play" data-speech-join={i} aria-pressed={playing === id}
-							aria-label={(playing === id ? t("Stop") : t("Play join")) + " · " + clock(range.start)}
+						<button type="button" className="gz-speech-play" data-speech-join={i} aria-pressed={active}
+							aria-label={(active ? stopLabel : playLabel) + " · " + clock(range.start)}
 							onClick={() => void listen({ id, play: signal => previewSpeechCut(editor, plan, signal, i) })}>
-							<HugeiconsIcon icon={playing === id ? StopIcon : PlayIcon} />
-							{playing === id ? t("Stop") : t("Play join")}
+							<HugeiconsIcon icon={active ? StopIcon : PlayIcon} />
+							<span aria-hidden={active}>{playLabel}</span>
+							<span aria-hidden={!active}>{stopLabel}</span>
 						</button>
 					</li>;
 				})}

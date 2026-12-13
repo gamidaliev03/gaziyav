@@ -9,16 +9,15 @@ export const TIMELINE_TRACK_THEME: Record<
 		waveformColor?: string;
 	}
 > = {
-	// The colour of a media clip's name bar and sound bar (CapCut: the frames sit between them).
-	video: { elementClassName: "bg-[#33404d]" },
-	text: { elementClassName: "bg-[#5DBAA0]" },
+	// Opaque clip colours keep white labels legible in both editor themes.
+	video: { elementClassName: "bg-[#394c61]" },
+	text: { elementClassName: "bg-[#695aaa]" },
 	audio: {
-		// Glacier teal of the Gaziyav palette (the violet of the old brand is gone).
-		elementClassName: "bg-[#2E8C84]",
+		elementClassName: "bg-[#236f69]",
 		waveformColor: TIMELINE_AUDIO_WAVEFORM_COLOR,
 	},
-	graphic: { elementClassName: "bg-[#BA5D7A]" },
-	effect: { elementClassName: "bg-[#5d93ba]" },
+	graphic: { elementClassName: "bg-[#924969]" },
+	effect: { elementClassName: "bg-[#34678d]" },
 } as const;
 
 export const SELECTED_TRACK_ROW_CLASS = "bg-primary/[0.08]";

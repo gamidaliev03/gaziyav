@@ -17,6 +17,13 @@ const strings = {
 	outside: ["Выходит за конец видео", "Extends past the end"],
 	long: ["Больше двух строк или 42 знаков в строке", "Over two lines or 42 characters per line"],
 	fast: ["Больше 20 знаков в секунду", "More than 20 characters per second"],
+	overlapHint: ["Оба голоса звучат одновременно?", "Do both speakers talk at once?"],
+	duplicateHint: ["Фраза звучит дважды?", "Do you hear the line twice?"],
+	outsideHint: ["Сверьте конец реплики с длиной видео.", "Check the cue’s end time against the video length."],
+	longHint: ["Разделите реплику или сократите текст.", "Split the cue or shorten the text."],
+	fastHint: ["Сократите текст или продлите показ.", "Trim the text or allow more reading time."],
+	invalidHint: ["Проверьте UTF-8 и порядок реплик.", "Check UTF-8 encoding and cue order."],
+	shortened: ["Реплика №{cue} заканчивается раньше.", "Cue #{cue} now ends earlier."],
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
 	remaining: ["Осталось замечаний", "Issues left"],
@@ -57,6 +64,12 @@ function copyNote(row) {
 	const fixed = row.issues.reduce((count, issue) => count + (issue.fixed ? 1 : 0), 0);
 	return `${t("fixed")} — ${fixed}. ${t("remaining")} — ${row.issues.length - fixed}. ${t("note")}`;
 }
+function issueHint(issue) {
+	if (!issue.fixed) return t(issue.kind + "Hint");
+	// The overlap is reported on the later cue, but the previous one ends earlier.
+	const cue = issue.kind === "overlap" ? issue.cue - 1 : issue.cue;
+	return t("shortened").replace("{cue}", cue);
+}
 function render() {
 	const ready = results.length && !pending && !message;
 	const note = ready ? copyNote(results[index]) : "";
@@ -93,12 +106,18 @@ function render() {
 		const li = document.createElement("li");
 		const time = document.createElement("time");
 		time.textContent = locationOf(issue);
-		const what = document.createElement("div");
-		what.textContent = t(issue.kind);
+		const where = document.createElement("div");
+		where.className = "where";
 		const state = document.createElement("small");
 		state.textContent = t(issue.fixed ? "fixed" : "manual");
-		what.append(state);
-		li.append(time, what);
+		where.append(time, state);
+		const what = document.createElement("div");
+		const title = document.createElement("strong");
+		title.textContent = t(issue.kind);
+		const hint = document.createElement("p");
+		hint.textContent = issueHint(issue);
+		what.append(title, hint);
+		li.append(where, what);
 		if (issue.fixed) li.className = "fixed";
 		return li;
 	}));

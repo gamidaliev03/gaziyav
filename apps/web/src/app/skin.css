@@ -281,13 +281,6 @@
 }
 
 /* ───────────────────────── 8. The timeline: colour only (no transition, shadow or gradient in its scroll area) ───────────────────────── */
-/* Clips: one hue per kind, as editors know them (titles violet, sound teal), deep enough for the white label —
-   white on the old mint was 2.3:1, on the blue 3.3:1; every label here is 4.5:1 or more. */
-.dark .bg-\[\#33404d\], .dark .group-data-\[narrow\]\/clip\:bg-\[\#33404d\] { background-color: #3d3a35; } /* picture: the name bar */
-.dark .bg-\[\#5DBAA0\] { background-color: #7566b5; } /* words: titles, captions */
-.dark .bg-\[\#2E8C84\] { background-color: #2f8279; } /* sound */
-.dark .bg-\[\#BA5D7A\] { background-color: #a3566f; } /* graphics: stickers, shapes, templates */
-.dark .bg-\[\#5d93ba\] { background-color: #46779f; } /* effect and adjustment layers */
 /* the toolbar's dividers: shorter and softer, the groups read by rhythm */
 .dark [data-timeline-toolbar] .bg-border.w-px {
 	height: 14px;

@@ -38,19 +38,59 @@
 	border-color: color-mix(in srgb, var(--accent) 68%, var(--border));
 	box-shadow: 0 0 0 2px var(--accent-soft);
 }
+/* The native turn supplies the operation and elapsed time. Keep both still. */
+#of-chat .group\/reply .text-sweep {
+	animation: none;
+	background: none;
+	color: var(--text);
+	font-weight: 500;
+}
+#of-chat [role="status"]:has(> .text-sweep + [title]) {
+	height: auto;
+	min-height: 24px;
+	flex-wrap: wrap;
+	row-gap: 2px;
+}
+#of-chat [role="status"] > .text-sweep:has(+ [title]) {
+	max-width: none;
+	flex: 1 1 0;
+}
+#of-chat [role="status"] > .text-sweep + [title] {
+	order: 1;
+	flex: 0 0 100%;
+	white-space: normal;
+	color: var(--text-muted);
+	opacity: 1;
+	font-size: 12px;
+	line-height: 1.45;
+}
+#of-chat [role="status"] > .text-sweep ~ .tabular-nums,
+#of-chat [data-activity-header][aria-busy="true"] .tabular-nums {
+	white-space: nowrap;
+	color: var(--text-muted);
+	font-size: 12px;
+}
+#of-chat [data-activity-header][aria-busy="true"] [data-activity-label] {
+	max-width: 65%;
+	color: var(--text);
+	font-weight: 500;
+}
+#of-chat [data-activity-header][aria-busy="true"] > :has(> .tabular-nums) {
+	min-width: 3rem;
+	width: auto;
+}
 #of-chat [data-activity-header] {
 	min-height: 28px;
 	border-radius: 7px;
 	color: var(--text-muted);
 	transition: color 150ms ease, background 150ms ease;
 }
-#of-chat [data-activity-header]:is(:hover, :focus-visible) {
+#of-chat button[data-activity-header]:is(:hover, :focus-visible) {
 	background: var(--bg-hover);
 	color: var(--text);
 }
 @media (prefers-reduced-motion: no-preference) {
 	.gz-briefs:not([hidden]) { animation: gz-chat-enter 160ms ease-out; }
-	#of-chat [data-activity-header] { animation: gz-chat-enter 180ms ease-out; }
 	@keyframes gz-chat-enter {
 		from { opacity: 0; transform: translateY(3px); }
 		to { opacity: 1; transform: translateY(0); }

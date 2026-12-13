@@ -18,7 +18,7 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 	const [index, setIndex] = useState(0);
 	const [format, setFormat] = useState<MovieFormat>("mp4");
 	const [failure, setFailure] = useState<string | null>(null);
-	const [ready, setReady] = useState<File | null>(null);
+	const [ready, setReady] = useState<{ file: File; width: number; height: number } | null>(null);
 	const busy = useEditor((e) => e.project.getExportState().isExporting, ["project"]);
 	const ownJob = useRef(false);
 	const { trigger, stopping, cancel } = useBrowserExportControls(busy, () => editor.project.cancelExport());
@@ -38,14 +38,15 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 		setFailure(null);
 		editor.playback.pause();
 		const token = editor.media.getSessionToken();
+		const output = choices[index] ?? choices[0];
 		try {
 			const result = await editor.project.export({
-				options: { format, quality: "high", includeAudio: true, size: choices[index] ?? choices[0] },
+				options: { format, quality: "high", includeAudio: true, size: output },
 			});
 			if (editor.project.getExportState().result === result) editor.project.clearExportState();
 			if (result.cancelled || token !== editor.media.getSessionToken()) return;
 			if (result.success && result.buffer?.byteLength) {
-				setReady(movieFile(result.buffer, project.metadata.name, format));
+				setReady({ file: movieFile(result.buffer, project.metadata.name, format), ...output });
 			} else {
 				setFailure(result.error || t("Try a smaller size or another format."));
 			}
@@ -68,11 +69,21 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 			>
 				<DialogHeader>
 					<DialogTitle>{ready ? t("Video ready") : t("Export")}</DialogTitle>
-					<DialogDescription>{ready ? ready.name : t("The video is rendered on this device. Keep this tab open.")}</DialogDescription>
+					<DialogDescription className={ready ? "line-clamp-2 min-w-0" : undefined} title={ready?.file.name}>
+						{ready ? ready.file.name : t("The video is rendered on this device. Keep this tab open.")}
+					</DialogDescription>
 				</DialogHeader>
 				<DialogBody>
 					{ready ? (
-						<SaveMovie file={ready} />
+						<>
+							<div className="text-muted-foreground flex justify-between gap-2 text-sm tabular-nums">
+								<span>{ready.file.type === "video/mp4" ? "MP4" : "WebM"} · {ready.width} × {ready.height}</span>
+								<span>{ready.file.size < 1e6
+									? t("{n} KB", { n: Math.ceil(ready.file.size / 1e3) })
+									: t("{n} MB", { n: (ready.file.size / 1e6).toFixed(1) })}</span>
+							</div>
+							<SaveMovie file={ready.file} />
+						</>
 					) : busy ? (
 						<>
 							<RenderProgress />
@@ -148,40 +159,68 @@ function RenderProgress() {
 function SaveMovie({ file }: { file: File }) {
 	const t = useT();
 	const [url, setUrl] = useState("");
-	const [error, setError] = useState(false);
 	const [sharing, setSharing] = useState(false);
+	const [notice, setNotice] = useState<"error" | "download" | null>(null);
+	const shareButton = useRef<HTMLButtonElement>(null);
+	const download = useRef<HTMLAnchorElement>(null);
+	const canShare = canShareFiles(file);
 	useEffect(() => {
 		const link = URL.createObjectURL(file);
 		setUrl(link);
 		return () => URL.revokeObjectURL(link);
 	}, [file]);
+	useEffect(() => {
+		if (url && !canShare) download.current?.focus();
+	}, [url, canShare]);
+	useEffect(() => {
+		if (!sharing && document.activeElement === document.body) {
+			shareButton.current?.focus();
+		}
+	}, [sharing]);
 	const share = async () => {
-		setError(false);
+		if (sharing) return;
+		setNotice(null);
 		setSharing(true);
 		try {
 			await navigator.share({ files: [file] });
 		} catch (cause) {
-			if ((cause as DOMException)?.name !== "AbortError") setError(true);
+			if ((cause as DOMException)?.name !== "AbortError") setNotice("error");
 		} finally {
 			setSharing(false);
 		}
 	};
 	return (
-		<>
-			{canShareFiles(file) && (
-				<button type="button" autoFocus disabled={sharing} className="gz-export-run" onClick={() => void share()}>
+		<div className="grid gap-2">
+			{canShare && (
+				<button
+					type="button"
+					ref={shareButton}
+					autoFocus
+					disabled={sharing}
+					className="gz-export-run disabled:opacity-60"
+					onClick={() => void share()}
+				>
 					<HugeiconsIcon icon={Share01Icon} className="size-5" aria-hidden="true" />
 					{t("Share video")}
 				</button>
 			)}
-			{error && <p role="alert" className="text-sm">{t("Sharing failed. You can still download the video.")}</p>}
 			{url && (
-				<a href={url} download={file.name} className="gz-export-option text-center">
-					{t("Download")} · {file.size < 1e6
-						? t("{n} KB", { n: Math.ceil(file.size / 1e3) })
-						: t("{n} MB", { n: (file.size / 1e6).toFixed(1) })}
+				<a
+					ref={download}
+					href={url}
+					download={file.name}
+					className={canShare ? "gz-export-option" : "gz-export-run"}
+					onClick={() => setNotice("download")}
+				>
+					{t("Download")}
 				</a>
 			)}
-		</>
+			{notice === "error" && <p role="alert" className="text-sm">{t("Sharing failed. You can still download the video.")}</p>}
+			{notice === "download" && (
+				<p role="status" className="text-muted-foreground text-sm">
+					{t("Check your browser's downloads to confirm the file was saved.")}
+				</p>
+			)}
+		</div>
 	);
 }

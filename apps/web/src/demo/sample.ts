@@ -1,5 +1,5 @@
 // The demo's sample project: three seascape clips on the main track, a voice line and a music bed under them, a
-// title over the start — made by script/web-demo.sh (ffmpeg and the Mac's `say`), shipped with the site in sample/.
+// title over the start — procedural scenery, synthesised music and Tiny Voca narration ship in sample/.
 // The project is built with the editor's own commands, as the user would build it, then kept in the browser (the demo's
 // own IndexedDB / OPFS names): each explicit sample request builds an independent project.
 import { EditorCore } from "@/core";

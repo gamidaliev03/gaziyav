@@ -8,7 +8,7 @@
 #                        the tree itself is never changed: the desktop app builds from it exactly as before
 #   step build         → only the static export of the editor, in the build copy (<copy>/apps/web/out)
 #   step site          → only the site from an existing export (landing, editor/, worker, manifest, checks)
-#   step sample        → makes the sample media again (ffmpeg + the Mac's `say`, nothing downloaded)
+#   step sample        → regenerates the sample scenes and music (Metal, clang++, ffmpeg)
 #   step test          → the proof (web-demo/test.mjs) on the built site; GZ_ELECTRON=<a Chromium shell>
 # GZ_LEAK_SCAN=<leak-scan.mjs> runs the leak scan on the site at the end of `site`. GZ_DOCS_ASSETS = the docs' pictures
 # (default <tree>/assets: brand/banner-*, brand/social-preview-*).

@@ -415,12 +415,12 @@ function ElementBeatMarks({
 /** Moves with the selected main clip: a dashed hairline inside the clip, under the selection's ring and the handles. */
 const LINKED_MARK_CLASS = "pointer-events-none absolute inset-0 z-[1] rounded-sm outline-dashed outline-1 -outline-offset-1 outline-primary/70";
 const CLIP_BODY_STYLE = { display: "contents", "--timeline-pps": "0" } as React.CSSProperties;
-const LITE_BOX_STYLE = { left: `${ELEMENT_RING_WIDTH_PX}px`, right: `${ELEMENT_RING_WIDTH_PX}px`, "--timeline-pps": "0" } as React.CSSProperties;
-/** Selected clip outline uses pure CSS outline (zero box-shadow inside [data-timeline-tracks-scroll]), unmistakably distinct from hover's thin hairline and keyboard focus's dashed inner ring. */
-const LITE_BOX_SELECTED_STYLE: React.CSSProperties = {
-	...LITE_BOX_STYLE,
+const CLIP_BOX_STYLE = { left: `${ELEMENT_RING_WIDTH_PX}px`, right: `${ELEMENT_RING_WIDTH_PX}px`, "--timeline-pps": "0" } as React.CSSProperties;
+// With a 3px gap, each selected outline extends 1px outwards, leaving the cut visible.
+const CLIP_BOX_SELECTED_STYLE: React.CSSProperties = {
+	...CLIP_BOX_STYLE,
 	outline: "2px solid var(--primary)",
-	outlineOffset: "-0.5px",
+	outlineOffset: "-1px",
 };
 
 export const TimelineElement = memo(
@@ -684,9 +684,9 @@ export const LiteClip = memo(function LiteClip({
 				className={cn(
 					"absolute inset-y-0 overflow-hidden rounded-[2px]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
-					isVideo && "bg-[#33404d]",
+					isVideo && TIMELINE_TRACK_THEME.video.elementClassName,
 				)}
-				style={isSelected ? LITE_BOX_SELECTED_STYLE : LITE_BOX_STYLE}
+				style={isSelected ? CLIP_BOX_SELECTED_STYLE : CLIP_BOX_STYLE}
 			>
 				<button
 					type="button"
@@ -699,7 +699,7 @@ export const LiteClip = memo(function LiteClip({
 					onClick={(event) => onElementClick({ event, element })}
 					onMouseDown={(event) => onElementMouseDown({ event, element })}
 				/>
-				{isSelected && <span aria-hidden data-clip-selected-rail="" className="bg-primary pointer-events-none absolute inset-x-0 top-0 z-[2] h-[2px]" />}
+				{isSelected && <span aria-hidden data-clip-selected-rail="" className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-px bg-white" />}
 				{duplicate && (
 					<span
 						aria-hidden
@@ -1042,16 +1042,13 @@ function ElementInnerImpl({
 				data-clip-box=""
 				data-clip-selected={isSelected ? "true" : undefined}
 				className={cn(
-					"absolute inset-y-0 overflow-hidden rounded-[2px] group-data-[narrow]/clip:bg-[#33404d]",
+					"absolute inset-y-0 overflow-hidden rounded-[2px] group-data-[narrow]/clip:bg-[#394c61]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
 					isExpanded && "bg-background",
+					// Dim against black even on light tracks so the white labels remain readable.
+					isReducedOpacity && "bg-black",
 				)}
-				style={{
-					left: `${ELEMENT_RING_WIDTH_PX}px`,
-					right: `${ELEMENT_RING_WIDTH_PX}px`,
-					outline: isSelected ? "2px solid var(--primary)" : undefined,
-					outlineOffset: isSelected ? "-0.5px" : undefined,
-				}}
+				style={isSelected ? CLIP_BOX_SELECTED_STYLE : CLIP_BOX_STYLE}
 			>
 				<button
 					type="button"
@@ -1070,7 +1067,7 @@ function ElementInnerImpl({
 									elementType: element.type,
 								}),
 							}),
-							isReducedOpacity && "opacity-50",
+							isReducedOpacity && "opacity-75",
 						)}
 						style={{ height: `${baseTrackHeight}px` }}
 					>
@@ -1084,7 +1081,7 @@ function ElementInnerImpl({
 						</div>
 					</div>
 				</button>
-				{isSelected && <span aria-hidden data-clip-selected-rail="" className="bg-primary pointer-events-none absolute inset-x-0 top-0 z-[2] h-[2px]" />}
+				{isSelected && <span aria-hidden data-clip-selected-rail="" className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-px bg-white" />}
 				{/* the keyframe lanes: under the clip's row, outside its button (a press on a lane is not a press on the clip) */}
 				{expandedContent}
 				<ClipProgress elementId={element.id} />
@@ -1483,7 +1480,7 @@ function AudioElementContent({
 	return (
 		<div className="group/audio relative size-full">
 			<div className="@container/clipname flex size-full items-center pl-2">
-				<span className="text-foreground/80 truncate text-xs">
+				<span className="truncate text-xs text-white">
 					{element.name}
 				</span>
 				{keyTag}
@@ -1544,7 +1541,7 @@ function TiledMediaContent({
 
 	if (!imageUrl) {
 		return (
-			<span className="text-foreground/80 truncate text-xs">
+			<span className="truncate text-xs text-white">
 				{element.name}
 			</span>
 		);
@@ -1712,7 +1709,7 @@ function MediaElementHeader({
 	return (
 		<div
 			data-clip-name-bar=""
-			className="@container/clipname absolute top-0 left-0 flex w-full items-center bg-black/20"
+			className="@container/clipname absolute top-0 left-0 flex w-full items-center bg-black/40"
 			style={{ height: CLIP_NAME_BAR_PX }}
 		>
 			{leading && <div className="flex pl-1">{leading}</div>}

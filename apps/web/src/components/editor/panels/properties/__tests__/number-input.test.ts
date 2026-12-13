@@ -5,6 +5,7 @@ import {
 	normalizeDecimalInput,
 	nudgeNumberInput,
 	scrubUnitsPerPixel,
+	stripPastedUnit,
 } from "@/components/editor/panels/properties/hooks/number-input";
 
 describe("drag speed of a number field", () => {
@@ -47,6 +48,22 @@ describe("↑/↓ in a number field", () => {
 
 // A Russian keyboard types a decimal comma: «-3,5» dB was saved as -3 (parseFloat stops at the comma).
 describe("number field text", () => {
+	test("paste a measurement using the row's unit or its translation", () => {
+		const level = stripPastedUnit("−3,5\u00a0дБ", "dB", "дБ");
+		expect(level).toBe("-3,5");
+		expect(nudgeNumberInput({ input: level, direction: 1, step: 0.01, shiftKey: false })).toBe(-3.49);
+		expect(stripPastedUnit("+2 dB", "dB", "дБ")).toBe("2");
+		expect(stripPastedUnit("50\u202f%", "%", "%")).toBe("50");
+		expect(stripPastedUnit("90°", "°", "°")).toBe("90");
+		expect(stripPastedUnit("0,25 с", "s", "с")).toBe("0,25");
+	});
+
+	test("a different unit or an unfinished value must not be silently converted", () => {
+		for (const input of ["90°", "50%", "2 ms", "3 сс", "1,2,3 с", "1+ с", "− с", "2*3"]) {
+			expect(stripPastedUnit(input, "s", "с")).toBe(input);
+		}
+	});
+
 	test("a decimal comma reads as a point", () => {
 		expect(normalizeDecimalInput("1,5")).toBe("1.5");
 		expect(evaluateNumberInput({ input: "-3,5" })).toBe(-3.5);

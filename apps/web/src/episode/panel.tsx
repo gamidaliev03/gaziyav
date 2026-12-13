@@ -202,17 +202,6 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 		<div className="ep-title">
 			<button type="button" onClick={back} disabled={sending}>{ru ? "Назад" : "Back"}</button>
 			<strong title={film?.title}>{film?.title ?? t("Cartoon")}</strong>
-			{voice && <select data-episode-speaker="" disabled={sending || dirty} value={role}
-				aria-label={t("Speaker in this scene")}
-				onChange={e => {
-					const next = e.target.value;
-					if (next !== "mom" && next !== "dad" && next !== "kid") return;
-					setRoles(old => old.map((value, i) => i === index ? next : value));
-				}}>
-				<option value="dad">{t("Dad")}</option>
-				<option value="mom">{t("Mom")}</option>
-				<option value="kid">{t("Child")}</option>
-			</select>}
 		</div>
 		{film && <Preview film={film} index={index} select={select} ru={ru} playback={playback} play={play} stop={stop} />}
 		<div className="ep-form">
@@ -239,9 +228,22 @@ export default function EpisodePanel({ ru, initial, back, onDone }: Props) {
 							value={scene.seconds} onChange={e => change({ seconds: Number(e.target.value) })} />
 					</label>
 				</div>
-				<div className="ep-tools">
+				<div className="ep-tools ep-sound">
 					<label><input type="checkbox" checked={music} onChange={e => setMusic(e.target.checked)} />{ru ? "Музыка" : "Music"}</label>
-					<label><input data-episode-voice="" type="checkbox" checked={voice} onChange={e => { setVoice(e.target.checked); warn(""); }} />{ru ? "Голос" : "RU voice"}</label>
+					<div className="ep-voice">
+						<label><input data-episode-voice="" type="checkbox" checked={voice} onChange={e => { setVoice(e.target.checked); warn(""); }} />{ru ? "Голос" : "RU voice"}</label>
+						{voice && <select data-episode-speaker="" value={role}
+							aria-label={t("Speaker in this scene")}
+							onChange={e => {
+								const next = e.target.value;
+								if (next !== "mom" && next !== "dad" && next !== "kid") return;
+								setRoles(old => old.map((value, i) => i === index ? next : value));
+							}}>
+							<option value="dad">{t("Dad")}</option>
+							<option value="mom">{t("Mom")}</option>
+							<option value="kid">{t("Child")}</option>
+						</select>}
+					</div>
 					<select aria-label={ru ? "Формат" : "Aspect ratio"} value={film.portrait ? "9:16" : "16:9"}
 						onChange={e => update({ next: { ...film, portrait: e.target.value === "9:16" }, via: "edit", at: index })}>
 						<option>16:9</option><option>9:16</option>

@@ -503,6 +503,7 @@ export function NumberParamField({
 		onPreview: previewFromDisplay,
 		onCommit,
 		numeric: true,
+		unit,
 		nudge: { step, format },
 	});
 

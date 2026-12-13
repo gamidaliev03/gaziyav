@@ -198,6 +198,13 @@ export default function Studio() {
 			fail(ru ? "Браузер не сохранил задание. Скопируйте текст перед обновлением." : "Your browser couldn't save the brief. Copy it before reloading.");
 			return;
 		}
+		// Only an explicit retry can replay the sample. A new brief takes priority.
+		if (opening === "sample" && !brief) {
+			const retry = new URL(location.href);
+			retry.searchParams.set("sample", "");
+			retry.searchParams.set("lang", ru ? "ru" : "en");
+			history.replaceState(history.state, "", retry);
+		}
 		location.reload();
 	}
 	useEffect(() => {

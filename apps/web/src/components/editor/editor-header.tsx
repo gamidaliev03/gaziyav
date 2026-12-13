@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "../ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -217,6 +217,13 @@ function ProjectMenu() {
 	const setDialog = useShellStore((s) => s.setDialog);
 	const { exit, isExiting } = useExitProject();
 	const [versionsOpen, setVersionsOpen] = useState(false);
+	// The trigger remounts after editing. A blur must leave focus where the user moved it.
+	const focusAfterRename = useRef(false);
+	const attachTrigger = useCallback((button: HTMLButtonElement | null) => {
+		if (!button || !focusAfterRename.current) return;
+		focusAfterRename.current = false;
+		button.focus({ preventScroll: true });
+	}, []);
 
 	const openKeys = () => openSettings();
 	// «Собрать проект»: the files this project uses from their places on the Mac are copied into it (media/originals.ts)
@@ -238,7 +245,8 @@ function ProjectMenu() {
 		return (
 			<ProjectNameInput
 				name={projectName}
-				onDone={async (next) => {
+				onDone={async (next, restoreFocus) => {
+					focusAfterRename.current = restoreFocus;
 					setRenaming(false);
 					if (!next || next === projectName || !projectId) return;
 					try {
@@ -263,6 +271,7 @@ function ProjectMenu() {
 					size="sm"
 					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
 					title={projectName}
+					ref={attachTrigger}
 					onDoubleClick={() => setRenaming(true)}
 					data-testid="project-menu"
 				>
@@ -372,35 +381,37 @@ function LayoutSubmenu() {
 	);
 }
 
-function ProjectNameInput({ name, onDone }: { name: string; onDone: (name: string) => void }) {
+type ProjectNameInputProps = {
+	name: string;
+	onDone: (name: string, restoreFocus: boolean) => void;
+};
+
+function ProjectNameInput({ name, onDone }: ProjectNameInputProps) {
 	const ref = useRef<HTMLInputElement>(null);
 	const finished = useRef(false);
 	useEffect(() => {
 		ref.current?.select();
 	}, []);
-	const done = (value: string) => {
+	const done = (value: string, restoreFocus = false) => {
 		if (finished.current) return;
 		finished.current = true;
-		onDone(value.trim());
+		onDone(value.trim(), restoreFocus);
 	};
 	return (
 		<input
 			ref={ref}
 			type="text"
+			data-handles-escape
 			defaultValue={name}
 			aria-label={t("Project name")}
+			className={cn("h-7 min-w-24 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 py-0.5 text-[0.9rem] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40")}
 			onBlur={(e) => done(e.currentTarget.value)}
 			onKeyDown={(e) => {
-				if (e.key === "Enter") {
-					e.preventDefault();
-					done(e.currentTarget.value);
-				} else if (e.key === "Escape") {
-					e.preventDefault();
-					done(name);
-				}
+				if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+				e.preventDefault();
+				done(e.key === "Escape" ? name : e.currentTarget.value, true);
 			}}
 			style={{ fieldSizing: "content" }}
-			className={cn("h-7 min-w-24 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 py-0.5 text-[0.9rem] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40")}
 		/>
 	);
 }

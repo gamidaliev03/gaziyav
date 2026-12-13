@@ -112,6 +112,7 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { useLang, useT } from "@/i18n";
 import { getCutDirectorLabel, openCutDirector, registerCutSelection } from "@/agent/director/open";
+import { tileActivation } from "../tile-activation";
 import { isTileEnter } from "@/keyboard/navigation";
 
 type DisplaySort = MediaSortKey | "relevance";
@@ -697,6 +698,10 @@ function MediaAssetDraggable({
 			<HugeiconsIcon icon={playingHere ? PauseIcon : PlayIcon} className="size-3" />
 		</button>
 	);
+	const addToTimeline = () => insertMediaIntoRow({
+		editor,
+		assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item],
+	});
 	// In list mode the row itself is a button. Its playback control must be a sibling.
 	const tile = (
 		<DraggableItem
@@ -725,14 +730,44 @@ function MediaAssetDraggable({
 			// dragged out of the window: the file itself, into Finder or a chat
 			dragOut={item.file ? { id: item.id, name: item.name, file: item.file } : undefined}
 			// Enter adds the selection in display order. Double-click and + add this tile alone.
-			onAddToTimeline={() => insertMediaIntoRow({ editor, assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item] })}
+			onAddToTimeline={addToTimeline}
+			shouldShowLabel={variant !== "card"}
 			variant={variant}
 			aspectRatio={1}
 			isRounded={isRounded}
 			containerClassName={variant === "card" ? "w-full" : item.duration ? "pr-20" : "pr-5"}
 		/>
 	);
-	if (variant === "card") return tile;
+	if (variant === "card") {
+		// Keep the take number and extension visible even with a long shared prefix.
+		const characters = Array.from(item.name);
+		const tail = characters.length > 16
+			? characters.slice(-9).join("").replace(/^.*[ _-](?=[^ _-]+\.)/u, "")
+			: "";
+		return (
+			<>
+				{tile}
+				<span
+					title={item.name}
+					onDoubleClick={tileActivation(addToTimeline).onDoubleClick}
+					className={cn(
+						"mt-1 line-clamp-2 w-full cursor-pointer text-left text-[11px] leading-tight [overflow-wrap:anywhere] group-hover/media:text-foreground group-focus-visible/media:text-foreground",
+						selected ? "text-foreground" : "text-muted-foreground",
+					)}
+				>
+					<span className="sr-only">{item.name}</span>
+					<span aria-hidden="true">
+						{tail ? (
+							<>
+								<span className="block truncate">{item.name.slice(0, -tail.length)}</span>
+								<span className="block truncate font-medium tabular-nums">{tail}</span>
+							</>
+						) : item.name}
+					</span>
+				</span>
+			</>
+		);
+	}
 	return (
 		<>
 			{tile}
@@ -1027,7 +1062,7 @@ function MediaRows({
 						className={cn(
 							"rounded-xl border border-transparent group/media outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 							// A 70px thumbnail leaves room for the timecode and + without changing the grid pitch.
-							isGrid ? "min-w-0 rounded-lg p-[2px]" : "w-full px-1.5 py-0.5",
+							isGrid ? "group min-w-0 rounded-lg p-[2px]" : "w-full px-1.5 py-0.5",
 							landing?.has(row.asset.id) && SETTLE_CLASS,
 						)}
 						id={row.asset.id}
@@ -1062,7 +1097,11 @@ function MediaDurationBadge({ duration }: { duration?: number }) {
 
 	return (
 		// Bottom left: the «+» of the tile takes the bottom-right corner on hover.
-		<div data-timecode="" className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1 font-mono text-[10px] leading-[15px] font-medium tabular-nums text-white">
+		<div
+			data-timecode=""
+			style={duration >= 100 * 60 ? { paddingInline: 2, fontSize: 10 } : undefined}
+			className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/80 px-1 font-mono text-[11px] leading-4 font-semibold tabular-nums text-white"
+		>
 			{formatDuration({ duration })}
 		</div>
 	);

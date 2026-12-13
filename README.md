@@ -1,6 +1,12 @@
 # Gaziyav
 
-**Gaziyav 1.5 · I caught the night**
+**Gaziyav 1.6 · Last Ferry**
+
+[Open the seaside film](https://gamidaliev03.github.io/gaziyav/editor/?sample). Cut from the lighthouse to the sailboat, give the gulls a little more screen time, or add captions to the narration. Export your own version.
+
+Want us to edit it for you? [Gaziyav Studio samples and pricing](https://gaziyav-studio.nicechaff9.chatgpt.site/?lang=en).
+
+**Give your cartoon a voice**
 
 [Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and choose Cartoon. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
 
@@ -43,9 +49,9 @@ Browser transcription runs on your device after a model download of about 143 or
 
 Pick a frame under the playhead or grab a reference from your media pool. The fields follow the model you choose, including first and last frames, reference video or speaker audio where supported. Check the cost estimate and use the result in your edit. Build a repeatable chain on the node canvas. [Reference media and voices](docs/guide.md#reference-media-voices-and-lip-sync) · [See the node canvas](assets/screens/en/canvas.png)
 
-[![A timeline frame selected as a start frame for MiniMax H3](assets/gaziyav-desktop-88.webp)](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
+[![A timeline frame selected as a start frame for MiniMax H3](assets/gaziyav-desktop-88.webp)](assets/showcase/minimax-h3-modal.mp4)
 
-[Watch the MiniMax sample](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
+[Watch the MiniMax sample](assets/showcase/minimax-h3-modal.mp4)
 
 ### Ask ChatGPT to make an edit
 
