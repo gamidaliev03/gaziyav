@@ -42,11 +42,11 @@ export function features(): Features {
 
 /** The verdict for a set of features (pure: tested in __tests__/support.test.ts). */
 export function verdict(f: Features): Support {
-	if (!f.indexedDB || !f.opfs || !f.opfsWrite || !f.wasm)
+	if (!f.indexedDB || !f.wasm)
 		return {
 			fatal: true,
-			en: "This browser can't keep video files for the editor yet. Open the demo in Chrome or Edge — or get the app.",
-			ru: "Этот браузер пока не умеет хранить видео для редактора. Откройте демо в Chrome или Edge — или скачайте приложение.",
+			en: "This browser can't keep video files for the editor yet. Open the editor in Chrome or Edge — or get the app.",
+			ru: "Этот браузер пока не умеет хранить видео для редактора. Откройте редактор в Chrome или Edge — или скачайте приложение.",
 		};
 	if (f.oldSafari)
 		return {

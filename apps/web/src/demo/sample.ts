@@ -8,29 +8,24 @@ import { importToMedia, placeOnTimeline } from "@/studio/client/editor-bridge";
 import { TEXT_PRESETS } from "@/text/presets";
 import { buildPresetElement } from "@/text/insert-preset";
 
-export const SAMPLE_FILES = [
-	{ file: "clip-1.mp4", kind: "video" },
-	{ file: "clip-2.mp4", kind: "video" },
-	{ file: "clip-3.mp4", kind: "video" },
-	{ file: "voice-{lang}.m4a", kind: "audio" },
-	{ file: "music.m4a", kind: "audio" },
-] as const;
+import { downloadSample, SAMPLE_FILES } from "./sample-download";
 
-export async function buildSample({ ru, onStep }: { ru: boolean; onStep: (done: number, total: number) => void }): Promise<string> {
+export async function buildSample({ ru, onStep, signal, onLoaded }: {
+	ru: boolean;
+	onStep: (done: number, total: number, label?: string) => void;
+	signal?: AbortSignal;
+	onLoaded?: () => void;
+}): Promise<string> {
+	const files = await downloadSample({ ru, onStep, signal });
+	signal?.throwIfAborted();
+	onLoaded?.();
 	const editor = EditorCore.getInstance();
-	const total = SAMPLE_FILES.length + 1;
-	onStep(0, total);
-	const files = await Promise.all(
-		SAMPLE_FILES.map(async ({ file }) => {
-			const response = await fetch(`sample/${file.replace("{lang}", ru ? "ru" : "en")}`);
-			if (!response.ok) throw new Error(`sample/${file}: ${response.status}`);
-			const blob = await response.blob();
-			return new File([blob], file.replace("{lang}", ru ? "ru" : "en"), { type: blob.type || (file.endsWith(".mp4") ? "video/mp4" : "audio/mp4") });
-		}),
-	);
+	const total = files.length * 2 + 1;
+	const preparing = ru ? "Собираем дорожки…" : "Building tracks…";
+	onStep(files.length, total, preparing);
 	const id = await editor.project.createNewProject({ name: ru ? "Пример" : "Sample", canvasSize: { width: 1280, height: 720 } });
 	let at = 0;
-	let done = 0;
+	let done = files.length;
 	for (const [index, file] of files.entries()) {
 		const asset = await importToMedia(editor, file, undefined, "source");
 		const spec = SAMPLE_FILES[index];
@@ -40,7 +35,7 @@ export async function buildSample({ ru, onStep }: { ru: boolean; onStep: (done: 
 		} else {
 			placeOnTimeline(editor, asset, spec.file.startsWith("voice") ? 0.6 : 0);
 		}
-		onStep(++done, total);
+		onStep(++done, total, preparing);
 	}
 	const preset = TEXT_PRESETS.find((p) => p.id === "title-sub") ?? TEXT_PRESETS[0];
 	if (preset) {

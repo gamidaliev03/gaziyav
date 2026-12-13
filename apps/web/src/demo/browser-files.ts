@@ -1,12 +1,15 @@
 import { IndexedDBAdapter } from "@/services/storage/indexeddb-adapter";
 import { OPFSAdapter } from "@/services/storage/opfs-adapter";
+import { features } from "./support";
 
 // WebKit can advertise getDirectory and reject it on every call in a private window.
 // Decide once per document, before any editor access. Never switch mid-write.
 let fallback = false;
 export async function prepareBrowserFiles(): Promise<boolean> {
 	try {
-		await navigator.storage.getDirectory();
+		const { opfs, opfsWrite } = features();
+		if (!opfs || !opfsWrite) fallback = true;
+		else await navigator.storage.getDirectory();
 	} catch {
 		fallback = true;
 	}

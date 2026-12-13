@@ -10,7 +10,8 @@ import { storageService } from "@/services/storage/service";
 
 export type Request =
 	| { kind: "open"; id: string }
-	| { kind: "sample" | "blank" }
+	| { kind: "blank" }
+	| { kind: "sample"; signal?: AbortSignal; onLoaded?: () => void }
 	| { kind: "archive"; file: File }
 	| { kind: "files"; files: File[]; brief: string };
 
@@ -34,7 +35,7 @@ export async function startProject(
 		if (!(await storageService.loadProject({ id })))
 			throw new Error(ru ? "Проект не найден." : "Project not found.");
 	} else if (req.kind === "sample") {
-		id = await buildSample({ ru, onStep: report });
+		id = await buildSample({ ru, onStep: report, signal: req.signal, onLoaded: req.onLoaded });
 	} else if (req.kind === "archive") {
 		id = await importProjectFile(req.file);
 	} else {

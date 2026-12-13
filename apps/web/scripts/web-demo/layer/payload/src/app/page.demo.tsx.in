@@ -25,6 +25,7 @@ export default function Studio() {
 	const [projects, library] = useState<TProjectMetadata[]>([]);
 	const [brief, setBrief] = useState("");
 	const [dragging, drag] = useState(false);
+	const [download, cancelable] = useState<AbortController | null>(null);
 	const [busy, progress] = useState<Progress | null>(null);
 	const [state, phase] = useState<"boot" | "home" | "blocked">("boot");
 	const [ready, show] = useState<Ready | null>(null);
@@ -51,13 +52,15 @@ export default function Studio() {
 		locked.current = true;
 		fail("");
 		progress({ done: 0, count: 0 });
+		const pending = request.kind === "sample" ? new AbortController() : null;
+		cancelable(pending);
 		try {
 			const [core, { EditorBody: Editor }] = await Promise.all([
 				import("@/demo/start-project"),
 				import("./editor/[project_id]/page"),
 			]);
 			const { id, warning } = await core.startProject(
-				request,
+				pending ? { kind: "sample", signal: pending.signal, onLoaded: () => cancelable(null) } : request,
 				russian,
 				(done, count, name) => progress({ done, count, name }),
 			);
@@ -67,8 +70,9 @@ export default function Studio() {
 			show({ id, Editor });
 		} catch (err) {
 			selectInTab(null);
+			cancelable(null);
 			fail(
-				err instanceof Error
+				pending?.signal.aborted ? "" : err instanceof Error
 					? err.message
 					: russian
 						? "Не удалось открыть проект"
@@ -184,6 +188,11 @@ export default function Studio() {
 									: "Opening the studio…")}
 					</div>
 					<small id="demo-boot-privacy" suppressHydrationWarning />
+					{download && (
+						<button type="button" data-stop-sample className="gz-stop" onClick={() => download.abort()}>
+							{ru ? "Отменить" : "Cancel"}
+						</button>
+					)}
 				</section>
 			</main>
 		);

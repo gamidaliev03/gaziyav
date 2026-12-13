@@ -57,7 +57,13 @@ describe("browser support and language", () => {
 	});
 	// Safari up to 18: the video encoder is there, the audio one is not — the export writes its sound uncompressed
 	test("no audio encoder alone: nothing to say", () => expect(verdict({ ...all, audioEncoder: false })).toEqual({ fatal: false, en: "", ru: "" }));
-	test("no writable OPFS: one sentence instead of the editor", () => expect(verdict({ ...all, opfsWrite: false }).fatal).toBe(true));
+	test("limited storage opens in IndexedDB mode without OPFS", () => {
+		expect(verdict({ ...all, opfs: false }).fatal).toBe(false);
+		expect(verdict({ ...all, opfsWrite: false }).fatal).toBe(false);
+		expect(verdict({ ...all, indexedDB: false }).fatal).toBe(true);
+		expect(verdict({ ...all, wasm: false }).fatal).toBe(true);
+		expect(verdict({ ...all, oldSafari: true }).fatal).toBe(true);
+	});
 	test("the language: the stored choice, else the browser's, else English", () => {
 		expect(pickLanguage("ru", ["en-US"])).toBe("ru");
 		expect(pickLanguage(null, ["de-DE", "ru-RU", "en"])).toBe("ru");
