@@ -11,6 +11,7 @@ import { tabStaysInPanelControls } from "@/keyboard/navigation";
 import { createPortal } from "react-dom";
 import { useDisplayHost } from "@/displays/host";
 import { useT } from "@/i18n";
+import { DEMO } from "@/demo/flag";
 import { useEditor } from "@/editor/use-editor";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
 import { useNodesStore } from "../store";
@@ -99,6 +100,7 @@ export function CanvasHost() {
 	useEffect(() => {
 		// Prefetch is optional. A temporary network failure must not be
 		// reported as a crash while the user edits elsewhere.
+		if (DEMO) return;
 		const timer = window.setTimeout(() => void loadWindow().catch(() => {}), 5000);
 		return () => window.clearTimeout(timer);
 	}, []);

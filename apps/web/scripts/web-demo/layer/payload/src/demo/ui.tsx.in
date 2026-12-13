@@ -17,6 +17,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useEditor } from "@/editor/use-editor";
+import { openCanvas } from "@/nodes/components/open-canvas";
 
 import { importThroughPaste } from "@/mobile/shell/photos-button";
 import { desktopExportSizes } from "@/mobile/share-export";
@@ -358,6 +359,16 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 			</DropdownMenu>
 			{!compact && (
 				<>
+					<button
+						type="button"
+						data-demo-nodes
+						aria-haspopup="dialog"
+						onClick={() => openCanvas()}
+						className="hover:bg-accent h-7 rounded-md px-2 text-xs font-medium"
+						title={tr("Node canvas")}
+					>
+						{ru ? "Ноды" : "Nodes"}
+					</button>
 					<button
 						type="button"
 						data-demo-looks

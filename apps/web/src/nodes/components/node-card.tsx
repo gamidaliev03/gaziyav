@@ -25,6 +25,7 @@ import { BLOCK_TEXT, type ChainPrice } from "../types";
 import { type QuoteSession, useCanvasPricing } from "./canvas-pricing";
 import { useWireHover } from "./canvas-state";
 import { chainOf, saveChain } from "./my-chains";
+import { DEMO } from "@/demo/flag";
 import { requestPrice } from "./price-request";
 import { nodeEngine } from "./engine-slot";
 import { copyInit, isRunnable, makeLabel, type Need, NODE_W, needOf, nextSteps, OUT, sayNeed, wireVerdict } from "./flow";
@@ -132,7 +133,7 @@ export function resolveCardNotice({
 	}
 	if (gone === "result") {
 		return {
-			text: t("«{name}» was removed from Media: «Run» makes it again, or undo its removal", { name: goneName || t("The result") }),
+			text: t(DEMO ? "«{name}» is no longer in Media: pick another, or undo its removal" : "«{name}» was removed from Media: «Run» makes it again, or undo its removal", { name: goneName || t("The result") }),
 			tone: "error",
 		};
 	}
@@ -321,7 +322,7 @@ export function StateLine({ node, notice, fresh }: { node: BoardNode; notice: Ca
 				<p
 					className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
 					data-node-stale
-					title={t("Something it is made from changed. «Run» makes it again.")}
+					title={DEMO ? undefined : t("Something it is made from changed. «Run» makes it again.")}
 				>
 					<HugeiconsIcon icon={RefreshIcon} className="text-caution size-3.5 shrink-0" />
 					{t("Out of date")}
@@ -587,7 +588,7 @@ function CardMenu({ node }: { node: BoardNode }) {
 					{t("Duplicate")}
 					<DropdownMenuShortcut>⌘D</DropdownMenuShortcut>
 				</DropdownMenuItem>
-				{isRunnable(node) && (
+				{!DEMO && isRunnable(node) && (
 					<DropdownMenuItem onSelect={() => useNodesStore.getState().branchNode(node.id)} data-node-branch>
 						{t("Try another model")}
 					</DropdownMenuItem>
@@ -641,7 +642,7 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 	const canRetry = !!node?.job?.id;
 	const mode = node ? modeOf(node) : undefined;
 	const picked = node ? isPicked(node) || mode === "timeline" || mode === "typed" : false;
-	const runnable = !!node && !picked && isRunnable(node);
+	const runnable = !DEMO && !!node && !picked && isRunnable(node);
 	const quote = useChainPrice(pricing?.session, id, !!board && runnable && !busy && !canRetry);
 	const price = quote?.price ?? null;
 

@@ -272,7 +272,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mo
 					</Button>
 				)}
 				{creating ? <Suspense fallback={<Progress aria-label={ru ? "Создать" : "Create"} />}>
-					<StudioPanel ru={ru} initial={brief} empty={!duration} cartoon={() => setCartoon(true)} done={() => { if (!startCreating) setCreating(false); onDone?.(); }} />
+					<StudioPanel fromAssets={startCreating} ru={ru} initial={brief} empty={!duration} cartoon={() => setCartoon(true)} done={() => { if (!startCreating) setCreating(false); onDone?.(); }} />
 				</Suspense> : speech ? <Suspense fallback={<Progress aria-label={t("By speech")} />}>
 					<SpeechPanel initialQuery={speechBrief ? brief : ""} onDone={onDone} />
 				</Suspense> : <>

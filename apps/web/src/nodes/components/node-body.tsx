@@ -1,4 +1,7 @@
 "use client";
+import { DEMO } from "@/demo/flag";
+import { browserStep } from "../browser-step";
+import { BrowserNodeStep } from "./browser-step";
 import { isMediaPoolAsset } from "@/media/visibility";
 
 // A node's own controls, under its source switch: the words, the unified source picker (a file, a Media item, or a
@@ -1698,6 +1701,19 @@ function DubControls({ node, board }: { node: BoardNode; board: Board }) {
 
 export function NodeBody({ node, board }: { node: BoardNode; board: Board }) {
 	const mode = modeOf(node);
+	if (DEMO && (mode === "generate" || node.kind === "voice" || node.kind === "lipsync" || node.kind === "dub")) {
+		const step = browserStep(board, node);
+		const { port, wired } = step;
+		return (
+			<>
+				{wired && <WiredTextBanner node={node} board={board} portId={port} />}
+				{(!wired || port === "idea") && (mode === "generate" || node.kind === "voice") && (
+					<Words node={node} name={port === "text" ? PARAM.text : PARAM.prompt} placeholder={port === "text" ? "Type the text" : "Prompt"} />
+				)}
+				<BrowserNodeStep {...step} />
+			</>
+		);
+	}
 	switch (node.kind) {
 		case "voice":
 			return <VoiceControls node={node} board={board} />;

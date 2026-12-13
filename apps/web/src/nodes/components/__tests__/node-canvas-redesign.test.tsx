@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import { ru } from "@/i18n/ru";
+import { DEMO } from "@/demo/flag";
 import { emptyBoard, makeEdge, makeNode, NODE_KINDS, OUT_TYPE, portsOf } from "../../model";
 import { RECIPES } from "../../recipes";
 import { shownBoard, useNodesStore } from "../../store";
@@ -13,7 +14,7 @@ import { CanvasWindow } from "../canvas-window";
 import { wireVerdict } from "../flow";
 import { KIND_ACCENT, PORT_WIRE_COLOR, TYPE_DOT, wireColorForKind, wireColorForType } from "../kinds";
 import { NodeModelSelect, providerBadge } from "../model-select";
-import { detectUploadMediaType, fileFitsNodeKind, mediaFits } from "../node-body";
+import { NodeBody, detectUploadMediaType, fileFitsNodeKind, mediaFits } from "../node-body";
 import { NodeCard, partitionPorts, resolveCardNotice, shouldShowBlockedBelow, StateLine } from "../node-card";
 import { ReadyChains } from "../ready-chains";
 
@@ -494,7 +495,7 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 		expect(html).toContain("from-emerald-400/90");
 	});
 
-	test("CanvasWindow studio toolbar preserves all toolbar contracts with Add step and Run chain", () => {
+	test("CanvasWindow offers board editing everywhere and chain execution only on desktop", () => {
 		EditorCore.reset();
 		const s = useNodesStore.getState();
 		s.openFor("p-toolbar", undefined);
@@ -512,8 +513,20 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 		expect(html).toContain("data-canvas-tidy");
 		expect(html).toContain("data-canvas-add");
 		expect(html).toContain("Add step");
-		expect(html).toContain("data-canvas-run");
-		expect(html).toContain("Run chain");
+		if (DEMO) {
+			expect(html).toContain("data-canvas-local");
+			expect(html).not.toContain("data-canvas-run");
+			const board = emptyBoard();
+			for (const [kind, task] of [["voice", "wavevoice"], ["lipsync", "lipsync"], ["picture", "image"], ["video", "video"]] as const) {
+				const node = makeNode(kind, { x: 0, y: 0 }, { mode: "generate" });
+				const card = renderToStaticMarkup(<NodeBody node={node} board={board} />);
+				expect(card).toContain(`data-node-studio="${task}"`);
+				expect(card).not.toContain("data-studio-editor");
+			}
+		} else {
+			expect(html).toContain("data-canvas-run");
+			expect(html).toContain("Run chain");
+		}
 	});
 });
 

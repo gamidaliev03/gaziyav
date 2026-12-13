@@ -28,7 +28,8 @@ import { useFal } from "@/fal/client";
 import { usd } from "@/fal/models";
 import { toast } from "sonner";
 import { useChangePulse } from "@/generate/components/value-pulse";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
+import { DEMO } from "@/demo/flag";
 import { isTypableDOMElement } from "@/utils/browser";
 import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
@@ -252,7 +253,7 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 	// a board shown: results whose Media item is gone are emptied, then a saved job of a node is followed again (a run
 	// that was going when the page reloaded)
 	useEffect(() => {
-		if (boardId) void resumeBoard();
+		if (boardId && !DEMO) void resumeBoard();
 	}, [boardId]);
 
 	const middle = () => {
@@ -453,6 +454,15 @@ function RunButton() {
 	);
 }
 
+function BrowserBoardNote() {
+	const ru = useLang((s) => s.lang) === "ru";
+	return (
+		<p className="text-muted-foreground hidden text-xs min-[1024px]:block" data-canvas-local>
+			{ru ? "Схема в проекте · запуск по шагам" : "Project board · open one step at a time"}
+		</p>
+	);
+}
+
 function CanvasContent() {
 	const t = useT();
 	const undoable = useNodesStore(canUndo);
@@ -462,13 +472,14 @@ function CanvasContent() {
 	useBoardKeys();
 	// the keys as they are now (a node's «Add a key» read the page's first answer, before a key was saved): 1.0.74
 	useEffect(() => {
+		if (DEMO) return;
 		void useFal.getState().refresh();
 		void usePoint.getState().refresh();
 	}, []);
 	return (
 		<ReactFlowProvider>
 			<div className="flex size-full min-h-0 flex-col" data-node-canvas>
-				<header data-canvas-toolbar className="studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5 pl-[73px]">
+				<header data-canvas-toolbar className={cn("studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5", DEMO ? "pl-2.5" : "pl-[73px]")}>
 					<button
 						type="button"
 						onClick={() => useNodesStore.getState().close()}
@@ -501,7 +512,7 @@ function CanvasContent() {
 						<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
 						<span>{t("Add step")}</span>
 					</button>
-					<RunButton />
+					{DEMO ? <BrowserBoardNote /> : <RunButton />}
 				</header>
 				<CanvasBody drawer={drawer} />
 			</div>
@@ -510,5 +521,6 @@ function CanvasContent() {
 }
 
 export function CanvasWindow() {
+	if (DEMO) return <CanvasContent />;
 	return <CanvasPricingProvider><CanvasContent /></CanvasPricingProvider>;
 }

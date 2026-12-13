@@ -1,6 +1,8 @@
 {
-	"_": "Hosts the browser edition may talk to (CSP connect-src and the page's fetch guard); «*.x» = any sub-host of x. fal: only with a pasted key (fal.run: the AI editor's and the script writer's model; api.fal.ai: the balance). Hugging Face: the open speech model is DOWNLOADED from it on the first «Generate captions» (the sound itself never leaves the tab). Mixkit: the library's files that come from their publisher (public/sound-library.json).",
+	"_": "Hosts the browser edition may talk to (CSP connect-src and the page's fetch guard); «*.x» = any sub-host of x. WaveSpeed: explicit quote, submission and output download. fal: only with a pasted key (fal.run: the AI editor's and the script writer's model; api.fal.ai: the balance). Hugging Face: the open speech model is DOWNLOADED from it on the first «Generate captions» (the sound itself never leaves the tab). Mixkit: the library's files that come from their publisher (public/sound-library.json).",
 	"connect": [
+		"api.wavespeed.ai",
+		"*.wavespeed.ai",
 		"queue.fal.run",
 		"rest.fal.ai",
 		"fal.run",
