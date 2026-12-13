@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,903298,a=>a.a(async(t,e)=>{try{var p=a.i(609001),c=a.i(246343);a.i(7052);var i=t([p,c]);[p,c]=i.then?(await i)():i,a.s(["applyTemplate",()=>c.applyTemplate]),e()}catch(a){e(a)}},!1)]);

@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — edit video with ChatGPT on Mac</title>
-<meta name="description" content="Edit your timeline with ChatGPT through Codex on Mac. Try free video editing and watermark-free export in a compatible browser.">
-<meta name="theme-color" content="#0e0f12">
+<title>Gaziyav — edit video in your own words</title>
+<meta name="description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
+<meta name="theme-color" content="#0e1012">
 <link rel="icon" href="./icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="alternate" hreflang="en" href="https://gamidaliev03.github.io/gaziyav/">
@@ -15,66 +15,102 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Gaziyav — edit video with ChatGPT on Mac">
-<meta property="og:description" content="Edit your timeline with ChatGPT through Codex on Mac. Try free video editing and watermark-free export in a compatible browser.">
+<meta property="og:title" content="Gaziyav — edit video in your own words">
+<meta property="og:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
 <meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="800">
-<meta property="og:image:alt" content="Gaziyav editor with the AI reference picker, a video preview and the project timeline">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Gaziyav video editor with a preview, timeline and inspector.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — edit video with ChatGPT on Mac">
-<meta name="twitter:description" content="Edit your timeline with ChatGPT through Codex on Mac. Try free video editing and watermark-free export in a compatible browser.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
+<meta name="twitter:title" content="Gaziyav — edit video in your own words">
+<meta name="twitter:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
 <link rel="stylesheet" href="./site.css">
 <script src="./site.js" defer></script>
 </head>
 <body>
-<header class="bar">
-	<a class="brand" href="./"><img src="./icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
-	<nav>
-		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.md">User guide</a>
-		<a href="./tour/en.html">Product tour</a>
-		<a href="https://github.com/gamidaliev03/gaziyav">Source</a>
-		<a class="lang" href="ru/" data-lang="ru" hreflang="ru">Русский</a>
+<header class="bar wrap">
+	<a class="brand" href="./"><img src="./icons/icon-180.png" width="40" height="40" alt="">Gaziyav</a>
+	<nav aria-label="Main navigation">
+		<a href="#studio">How it works</a>
+		<a href="#download">For Mac</a>
+		<a href="https://github.com/gamidaliev03/gaziyav">GitHub <span aria-hidden="true">↗</span></a>
 	</nav>
+	<div class="bar-actions">
+		<a class="lang" href="ru/" data-lang="ru" hreflang="ru" aria-label="Русский" title="Русский"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></svg>ru</a>
+		<a class="launch" href="./editor/?start" data-open-editor>Open the editor</a>
+	</div>
 </header>
 <main>
-	<section class="hero">
-		<h1>Edit video with ChatGPT on Mac</h1>
-		<p class="lead">Connect ChatGPT through Codex to make changes on your timeline. Or open the sample project in a compatible browser to cut, color and export without an account.</p>
-		<p class="cta cta-desktop"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Mac</a><a class="secondary" href="./editor/" data-open-editor>Try the browser editor</a></p>
-		<p class="cta cta-mobile"><a class="primary" href="./editor/" data-open-editor>Try the browser editor</a><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Mac</a></p>
-		<p class="privacy">Editing and watermark-free exports are free. Cloud generation is billed by your provider.</p>
-		<p class="browser" data-browser-note hidden></p>
-		<figure class="editor-shot"><img src="./gaziyav-desktop-88.webp" width="1440" height="900" alt="Gaziyav editor with the AI reference picker, a video preview and the project timeline"><figcaption>Desktop editor · AI video references, viewer and timeline</figcaption></figure>
+	<section class="hero" data-grade="warm">
+		<div class="film" aria-hidden="true">
+			<div class="sky">
+				<span class="sun"></span>
+				<svg class="shore" viewBox="0 0 1200 120" preserveAspectRatio="none">
+					<path opacity=".42" d="M0 50 200 45l135 30 91-17 87 12 23 8 22 2 54 23 42-7 25 1 24 4 19-3 42 12 25 1 42 7 39-3 19-4 27-2 19-5 26-1 18-7 49-4 33-8 28-11 16 1 65-21 40 8 60-15v85H0Z"/>
+					<path opacity=".75" d="M0 70l168-7 84 11 50-8 47 10 55 4 49 2 29 5 32 10 17-1 33 8 33 1 26 4 48 8 53 3h195l35-4 44-9 28-1 54-13 47-19 27 2 36-14 42 4 38-9v68H0Z"/>
+					<path d="M970 120l33-3 38-3 21-7 10 1 24-9 19 2 7-5 16 1 39-17 23-2v44Z"/>
+				</svg>
+			</div>
+			<div class="water">
+				<video muted playsinline preload="none" poster="./h3-sample-poster.webp" data-video="./h3-sample.mp4"></video>
+				<svg class="wake" viewBox="0 0 240 240" preserveAspectRatio="none"></svg>
+			</div>
+		</div>
+		<div class="copy wrap">
+			<p class="eyebrow">Video studio <span>1.1</span></p>
+			<h1>Video editing <em>in your words.</em></h1>
+			<p class="lead">Add your footage and tell Gaziyav how the video should feel. Auto edit assembles a first cut to the beat of your music.</p>
+			<div class="actions">
+				<a class="primary" href="./editor/?start">Start editing<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="./editor/?sample"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Open sample</a>
+			</div>
+			<p class="privacy">Free to use. No account or watermark.</p>
+			<p class="browser" data-browser-note hidden></p>
+		</div>
+		<div class="transport wrap" hidden>
+			<button type="button" class="play" data-play="Play preview" data-pause="Pause preview" data-unavailable="Preview unavailable" aria-label="Play preview" title="Play preview">
+				<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="start" d="M6 4Q6 2 8 3l13 8q1.4 1 0 2L8 21Q6 22 6 20Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+			</button>
+			<span class="clock"><span class="position">00:00:00</span><span class="total"> / 00:05:04</span></span>
+			<div class="track">
+				<div class="stills" aria-hidden="true"></div>
+				<span class="needle" aria-hidden="true"></span>
+				<input type="range" min="0" max="124" step="1" value="0" aria-label="Preview position">
+			</div>
+			<div class="grades" role="group" aria-label="Preview color">
+				<button type="button" data-look="warm" aria-pressed="true" title="Sunset" aria-label="Sunset"></button>
+				<button type="button" data-look="cool" aria-pressed="false" title="Blue hour" aria-label="Blue hour"></button>
+				<button type="button" data-look="mono" aria-pressed="false" title="Monochrome" aria-label="Monochrome"></button>
+			</div>
+		</div>
 	</section>
-	<section class="hooks">
-		<div><h2>Cut and finish</h2><p>Trim and layer clips, animate with keyframes, grade a tracked color mask, and export a finished video.</p></div>
-		<div><h2>Create a shot</h2><p>Start from text, a picture, or the frame under your playhead. Move the result from your project media onto the timeline.</p></div>
-		<div><h2>Edit by chat</h2><p>Ask ChatGPT through Codex to add captions, place a title or edit a cut on the open timeline. You can also connect Claude.</p></div>
+	<section class="wrap studio" id="studio">
+		<p class="eyebrow">In the browser</p>
+		<h2>A first cut you can change.</h2>
+		<div class="steps">
+			<div><h3>Describe your edit</h3><p>Try “Make a fast 15-second vertical video with the title Summer.” Auto edit reads the format, pace, duration and title locally on this device.</p></div>
+			<div><h3>Make it yours</h3><p>Move clips on the timeline, trim a shot or change a title. You can undo the entire first cut in one step.</p></div>
+			<div><h3>Take the project with you</h3><p>Your projects stay in this browser. Save a .gaziyav file to continue on another device or keep a backup.</p></div>
+		</div>
+		<p class="compat">Editing on Windows, Linux or mobile? Open Gaziyav in your browser. Export formats depend on your device and browser.</p>
 	</section>
-	<section class="creator-workflow">
-		<h2>From an idea to a finished clip</h2>
-		<ol>
-			<li><strong>Start with your footage</strong><span>Import clips, find the right take in the Media Pool and make the first cut.</span></li>
-			<li><strong>Fill a gap</strong><span>Pick a reference from Media, Timeline or a file. Choose Modal with a daily limit or price the run on WaveSpeed.</span></li>
-			<li><strong>Make it yours</strong><span>Add a voice, sync it to a clip, refine the grade, then export.</span></li>
-		</ol>
-	</section>
-	<section class="example">
-		<div><h2>See a generated shot</h2><p>MiniMax H3 Quick made this 5-second clip on Modal. Its estimated compute cost was $0.0527.</p><p>A separate comparison used 5-second, 480p outputs.</p><dl class="comparison"><div><dt>Modal</dt><dd>159 s · $0.0463 metered compute</dd></div><div><dt>WaveSpeed</dt><dd>41 s · $0.10 account debit</dd></div></dl><p>Modal used downloaded weights. Times include local delivery.</p></div>
-		<video controls preload="none" playsinline width="864" height="480" poster="./h3-sample-poster.webp" aria-label="See a generated shot" src="./h3-sample.mp4"></video>
-	</section>
-	<section class="download" id="download">
-		<h2>Get Gaziyav for Mac</h2>
-		<p>Requires Apple silicon and macOS 14 or later. Connect Codex · ChatGPT in Settings with your ChatGPT account. Your plan’s usage limits apply.</p>
-		<p>To generate video or voice, connect your Modal workspace or WaveSpeed account in Services. Review the estimate before you run a job.</p>
-		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Mac</a><a class="secondary" href="./editor/" data-open-editor>Try the browser editor</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Source code</a></p>
+	<section class="wrap download" id="download">
+		<div>
+			<p class="eyebrow">Gaziyav for Mac</p>
+			<h2>Direct the edit in chat.</h2>
+			<p>Connect Codex or Claude on Mac. Ask for a shorter opening, a different title or a new sequence, then check the result on your timeline.</p>
+			<p>Cloud generation runs through your own provider account in the Mac app. The browser editor does not include cloud generation.</p>
+			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Mac <span aria-hidden="true">↗</span></a>
+			<small>Apple silicon · macOS 14+</small>
+		</div>
+		<img width="1440" height="900" loading="lazy" src="./gaziyav-desktop-88.webp" alt="A clip open in the Gaziyav desktop editor.">
 	</section>
 </main>
-<footer>
-	<p>MIT licence. Built on <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>).</p>
+<footer class="wrap">
+	<p>Built on <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<div><a href="./tour/en.html">Product tour</a> <a href="https://github.com/gamidaliev03/gaziyav">GitHub</a></div>
 </footer>
 </body>
 </html>

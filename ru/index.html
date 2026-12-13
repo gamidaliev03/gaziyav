@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — монтаж видео с ChatGPT на Mac</title>
-<meta name="description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
-<meta name="theme-color" content="#0e0f12">
+<title>Gaziyav — видеомонтаж своими словами</title>
+<meta name="description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
+<meta name="theme-color" content="#0e1012">
 <link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../icons/icon-180.png">
 <link rel="alternate" hreflang="en" href="https://gamidaliev03.github.io/gaziyav/">
@@ -15,66 +15,102 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Gaziyav — монтаж видео с ChatGPT на Mac">
-<meta property="og:description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
+<meta property="og:title" content="Gaziyav — видеомонтаж своими словами">
+<meta property="og:description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/ru/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
 <meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="800">
-<meta property="og:image:alt" content="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Редактор Gaziyav с окном просмотра, таймлайном и инспектором.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — монтаж видео с ChatGPT на Mac">
-<meta name="twitter:description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
+<meta name="twitter:title" content="Gaziyav — видеомонтаж своими словами">
+<meta name="twitter:description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
 </head>
 <body>
-<header class="bar">
-	<a class="brand" href="../ru/"><img src="../icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
-	<nav>
-		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.ru.md">Руководство</a>
-		<a href="../tour/ru.html">Тур по редактору</a>
-		<a href="https://github.com/gamidaliev03/gaziyav">Код</a>
-		<a class="lang" href="../" data-lang="en" hreflang="en">English</a>
+<header class="bar wrap">
+	<a class="brand" href="../ru/"><img src="../icons/icon-180.png" width="40" height="40" alt="">Gaziyav</a>
+	<nav aria-label="Основная навигация">
+		<a href="#studio">Как это работает</a>
+		<a href="#download">Для Mac</a>
+		<a href="https://github.com/gamidaliev03/gaziyav">GitHub <span aria-hidden="true">↗</span></a>
 	</nav>
+	<div class="bar-actions">
+		<a class="lang" href="../" data-lang="en" hreflang="en" aria-label="English" title="English"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></svg>en</a>
+		<a class="launch" href="../editor/?start" data-open-editor>Открыть редактор</a>
+	</div>
 </header>
 <main>
-	<section class="hero">
-		<h1>Монтируйте видео с ChatGPT на Mac</h1>
-		<p class="lead">Подключите ChatGPT через Codex, чтобы вносить правки на таймлайне. Или откройте пример проекта в совместимом браузере и попробуйте монтаж, цвет и экспорт без аккаунта.</p>
-		<p class="cta cta-desktop"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a></p>
-		<p class="cta cta-mobile"><a class="primary" href="../editor/" data-open-editor>Открыть редактор в браузере</a><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a></p>
-		<p class="privacy">Монтаж и экспорт без водяного знака бесплатны. Облачную генерацию оплачиваете у провайдера.</p>
-		<p class="browser" data-browser-note hidden></p>
-		<figure class="editor-shot"><img src="../gaziyav-desktop-88.webp" width="1440" height="900" alt="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта"><figcaption>Редактор для Mac · референсы ИИ-видео, просмотр и таймлайн</figcaption></figure>
+	<section class="hero" data-grade="warm">
+		<div class="film" aria-hidden="true">
+			<div class="sky">
+				<span class="sun"></span>
+				<svg class="shore" viewBox="0 0 1200 120" preserveAspectRatio="none">
+					<path opacity=".42" d="M0 50 200 45l135 30 91-17 87 12 23 8 22 2 54 23 42-7 25 1 24 4 19-3 42 12 25 1 42 7 39-3 19-4 27-2 19-5 26-1 18-7 49-4 33-8 28-11 16 1 65-21 40 8 60-15v85H0Z"/>
+					<path opacity=".75" d="M0 70l168-7 84 11 50-8 47 10 55 4 49 2 29 5 32 10 17-1 33 8 33 1 26 4 48 8 53 3h195l35-4 44-9 28-1 54-13 47-19 27 2 36-14 42 4 38-9v68H0Z"/>
+					<path d="M970 120l33-3 38-3 21-7 10 1 24-9 19 2 7-5 16 1 39-17 23-2v44Z"/>
+				</svg>
+			</div>
+			<div class="water">
+				<video muted playsinline preload="none" poster="../h3-sample-poster.webp" data-video="../h3-sample.mp4"></video>
+				<svg class="wake" viewBox="0 0 240 240" preserveAspectRatio="none"></svg>
+			</div>
+		</div>
+		<div class="copy wrap">
+			<p class="eyebrow">Видеостудия <span>1.1</span></p>
+			<h1>Монтаж <em>своими словами.</em></h1>
+			<p class="lead">Добавьте видео и опишите, каким видите ролик. Автомонтаж соберёт первый вариант в ритме вашей музыки.</p>
+			<div class="actions">
+				<a class="primary" href="../editor/?start">Начать монтаж<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="../editor/?sample"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Открыть пример</a>
+			</div>
+			<p class="privacy">Бесплатно, без регистрации и водяных знаков.</p>
+			<p class="browser" data-browser-note hidden></p>
+		</div>
+		<div class="transport wrap" hidden>
+			<button type="button" class="play" data-play="Включить превью" data-pause="Остановить превью" data-unavailable="Превью недоступно" aria-label="Включить превью" title="Включить превью">
+				<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="start" d="M6 4Q6 2 8 3l13 8q1.4 1 0 2L8 21Q6 22 6 20Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+			</button>
+			<span class="clock"><span class="position">00:00:00</span><span class="total"> / 00:05:04</span></span>
+			<div class="track">
+				<div class="stills" aria-hidden="true"></div>
+				<span class="needle" aria-hidden="true"></span>
+				<input type="range" min="0" max="124" step="1" value="0" aria-label="Позиция в превью">
+			</div>
+			<div class="grades" role="group" aria-label="Цвет превью">
+				<button type="button" data-look="warm" aria-pressed="true" title="Закат" aria-label="Закат"></button>
+				<button type="button" data-look="cool" aria-pressed="false" title="Сумерки" aria-label="Сумерки"></button>
+				<button type="button" data-look="mono" aria-pressed="false" title="Монохром" aria-label="Монохром"></button>
+			</div>
+		</div>
 	</section>
-	<section class="hooks">
-		<div><h2>От черновика до экспорта</h2><p>Подрезайте и накладывайте клипы, анимируйте кейфреймами и корректируйте цвет маской с трекингом.</p></div>
-		<div><h2>Доснимите недостающий кадр</h2><p>Начните с текста, фото или кадра под курсором. Заберите результат в медиапул и перетащите на таймлайн.</p></div>
-		<div><h2>Монтаж через чат</h2><p>Попросите ChatGPT через Codex добавить субтитры, поставить титр или изменить монтаж на открытом таймлайне. Также можно подключить Claude.</p></div>
+	<section class="wrap studio" id="studio">
+		<p class="eyebrow">В браузере</p>
+		<h2>Черновик под вашим контролем.</h2>
+		<div class="steps">
+			<div><h3>Опишите ролик</h3><p>Например, «Собери динамичное вертикальное видео на 15 секунд с заголовком „Лето“». Автомонтаж разберёт формат, темп, длину и заголовок прямо на устройстве.</p></div>
+			<div><h3>Уточните детали</h3><p>Поменяйте клипы местами на таймлайне, подрежьте кадр или поправьте титр. Всю сборку можно отменить одним действием.</p></div>
+			<div><h3>Возьмите проект с собой</h3><p>Проекты хранятся в этом браузере. Сохраните файл .gaziyav, чтобы продолжить монтаж на другом устройстве или оставить резервную копию.</p></div>
+		</div>
+		<p class="compat">На Windows, Linux и телефоне открывайте Gaziyav в браузере. Доступные форматы экспорта зависят от устройства и браузера.</p>
 	</section>
-	<section class="creator-workflow">
-		<h2>От идеи до готового ролика</h2>
-		<ol>
-			<li><strong>Начните с материала</strong><span>Импортируйте видео, найдите нужный дубль в медиапуле и соберите первый монтаж.</span></li>
-			<li><strong>Создайте то, чего не хватает</strong><span>Возьмите референс из медиапула, с таймлайна или из файла. Выберите Modal с дневным лимитом или посмотрите цену WaveSpeed.</span></li>
-			<li><strong>Доведите до публикации</strong><span>Добавьте голос, синхронизируйте его с видео, поправьте цвет и экспортируйте результат.</span></li>
-		</ol>
-	</section>
-	<section class="example">
-		<div><h2>Посмотрите сгенерированный кадр</h2><p>MiniMax H3 Quick создал этот пятисекундный ролик на Modal. Оценка стоимости вычислений — $0.0527.</p><p>В отдельном тесте сравнили пятисекундные ролики в 480p.</p><dl class="comparison"><div><dt>Modal</dt><dd>159 с · $0.0463 по счётчику вычислений</dd></div><div><dt>WaveSpeed</dt><dd>41 с · $0.10 списано с аккаунта</dd></div></dl><p>На Modal веса модели были уже скачаны. Время включает сохранение результата.</p></div>
-		<video controls preload="none" playsinline width="864" height="480" poster="../h3-sample-poster.webp" aria-label="Посмотрите готовый кадр" src="../h3-sample.mp4"></video>
-	</section>
-	<section class="download" id="download">
-		<h2>Скачать Gaziyav для Mac</h2>
-		<p>Нужен Mac с Apple silicon и macOS 14 или новее. В настройках подключите Codex · ChatGPT через свой аккаунт ChatGPT. Действуют лимиты вашего тарифа.</p>
-		<p>Для генерации видео или голоса подключите свой аккаунт WaveSpeed или рабочее пространство Modal в разделе «Сервисы». Перед запуском проверьте стоимость.</p>
-		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код</a></p>
+	<section class="wrap download" id="download">
+		<div>
+			<p class="eyebrow">Gaziyav для Mac</p>
+			<h2>Монтаж в чате.</h2>
+			<p>Подключите Codex или Claude на Mac. Попросите сократить вступление, заменить заголовок или переставить сцены и сразу проверьте результат на таймлайне.</p>
+			<p>Для облачной генерации в приложении на Mac нужен свой аккаунт у провайдера. В браузере облачная генерация недоступна.</p>
+			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac <span aria-hidden="true">↗</span></a>
+			<small>Apple silicon · macOS 14+</small>
+		</div>
+		<img width="1440" height="900" loading="lazy" src="../gaziyav-desktop-88.webp" alt="Клип в редакторе Gaziyav на Mac.">
 	</section>
 </main>
-<footer>
-	<p>Лицензия MIT. Сделан на основе <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>).</p>
+<footer class="wrap">
+	<p>На основе <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<div><a href="../tour/ru.html">Обзор</a> <a href="https://github.com/gamidaliev03/gaziyav">GitHub</a></div>
 </footer>
 </body>
 </html>

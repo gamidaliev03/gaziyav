@@ -15,8 +15,8 @@
 	} catch (e) {}
 	document.documentElement.lang = lang;
 	var T = lang === "ru"
-		? { files: "Загружаем редактор…", sample: "Кладём пример на таймлайн…", privacy: "Всё происходит в вашем браузере — файлы никуда не отправляются (кроме липсинка своим ключом, если вы его запустите).", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
-		: { files: "Loading the editor…", sample: "Putting the sample on the timeline…", privacy: "Everything runs in your browser — your files never leave it (except lipsync with your own key, if you run it).", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
+		? { files: "Загружаем редактор…", sample: "Готовим проект…", privacy: "Локальный монтаж. Файлы остаются на вашем устройстве.", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
+		: { files: "Loading the editor…", sample: "Preparing your project…", privacy: "Local editing. Your files stay on this device.", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
 	var phase = "files", share = 0, timer = 0, stalledTimer = 0;
 	var retryKey = "gaziyav.boot-retry:" + location.pathname;
 	var chunks = new URL("./_next/static/chunks/", location.href).href;
@@ -89,6 +89,7 @@
 			clearInterval(timer);
 			clearTimeout(stalledTimer);
 			phase = what;
+			if (what === "ready") window.dispatchEvent(new Event("gz-project-ready"));
 			try { sessionStorage.removeItem(retryKey); } catch (e) {}
 		}
 	};
@@ -112,9 +113,16 @@
 			document.body.appendChild(b);
 		});
 		function registerWorker() {
+			var c = navigator.connection;
+			if (c && (c.saveData || /2g/.test(c.effectiveType))) return;
 			if (navigator.onLine) navigator.serviceWorker.register("../sw.js", { scope: "../" }).catch(function () {});
 			else window.addEventListener("online", registerWorker, { once: true });
 		}
-		window.addEventListener("load", registerWorker);
+		// Leave the full offline copy until an editor is actually opened.
+		if (kept) window.addEventListener("load", registerWorker, { once: true });
+		else window.addEventListener("gz-project-ready", function () {
+			if (window.requestIdleCallback) window.requestIdleCallback(registerWorker, { timeout: 9000 });
+			else setTimeout(registerWorker, 2500);
+		}, { once: true });
 	}
 })();
