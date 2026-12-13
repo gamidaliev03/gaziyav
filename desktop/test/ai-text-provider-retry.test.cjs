@@ -75,7 +75,7 @@ test("a subscription rejection is reported without retrying the text job", async
 	});
 	const reply = new Promise((resolve) => server.once("ai-text", resolve));
 	server.emit("message", { type: "ai-text-request", id: "billing", prompt: "Caption" });
-	assert.deepEqual(await reply, { type: "ai-text", id: "billing", ok: false, error: billingMessage("claude", false) });
+	assert.deepEqual(await reply, { type: "ai-text", id: "billing", ok: false, error: billingMessage("claude", false), reason: "billing" });
 	assert.equal(calls, 1);
 });
 

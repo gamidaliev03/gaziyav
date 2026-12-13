@@ -3,6 +3,7 @@ import { defineShaderSource } from "@/effects/shader-sources";
 import type {
 	EffectDefinition,
 	EffectPass,
+	EffectPassTextureSlot,
 	EffectRenderParams,
 	EffectTimeContext,
 } from "@/effects/types";
@@ -64,7 +65,7 @@ export function defineShaderEffect({
 	wgsl: string;
 	pack: (ctx: PackContext) => number[];
 	hidden?: boolean;
-	textures?: (ctx: PackContext) => string[];
+	textures?: (ctx: PackContext) => EffectPassTextureSlot[];
 	thumbnailParams?: ParamValues;
 }): EffectDefinition {
 	const shaderId = shader ?? type;

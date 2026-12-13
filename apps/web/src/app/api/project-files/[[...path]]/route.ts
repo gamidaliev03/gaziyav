@@ -43,8 +43,30 @@ export async function POST(req: Request, ctx: Ctx) {
 	const [id] = (await ctx.params).path ?? [];
 	try {
 		if (!id) return json({ error: "No project" }, 400);
-		writeProjectFile(id, await readLimitedText(req, MAX_PROJECT_CODE_UNITS));
-		return json({ ok: true });
+		const result = writeProjectFile(id, await readLimitedText(req, MAX_PROJECT_CODE_UNITS));
+		if (result.written) {
+			return json({
+				ok: true,
+				status: "written",
+				...(result.generation !== undefined ? { generation: result.generation } : {}),
+				editedAt: result.editedAt,
+				...(result.writeId !== undefined ? { writeId: result.writeId } : {}),
+			});
+		}
+		if (result.status === "deleted") {
+			return json({ ok: false, status: "deleted", deletedAt: result.deletedAt }, 410);
+		}
+		return json(
+			{
+				ok: false,
+				status: "stale",
+				reason: result.reason,
+				...(result.currentGeneration !== undefined ? { currentGeneration: result.currentGeneration } : {}),
+				currentEditedAt: result.currentEditedAt,
+				...(result.currentSessionId !== undefined ? { currentSessionId: result.currentSessionId } : {}),
+			},
+			409,
+		);
 	} catch (error) {
 		if (error instanceof RequestBodyTooLarge) return json({ error: "The project copy is too large" }, 413);
 		return fail(error);

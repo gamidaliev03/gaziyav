@@ -100,37 +100,39 @@ export function EffectsView() {
 	// each tile over the photo of its own topic — the one whose heading it stands under
 	const photoOf = (i: Item) => previewPhotoFor(themesOfItem(i), null);
 	return (
-		<PanelView title="Effects">
+		<PanelView title="Effects" contentClassName="flex min-h-full flex-col">
 			{/*
 			    are headings inside the list — «Music» and its effects, below it «Fitness» and its effects */}
 			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
-			<FxBrowser
-				groupLabel="Video effects"
-				items={items}
-				getKey={itemKey}
-				getName={(i) => t(i.kind === "set" ? i.set.name : i.effect.name)}
-				getCategory={(i) => (i.kind === "set" ? SETS_CATEGORY : i.kind === "ai" ? AI_CATEGORY : (i.effect.category ?? "Style"))}
-				// the search finds a tile by its English and its Russian name, whatever the interface language — and by any
-				// of its topics («fitness» finds what suits fitness, wherever it stands)
-				getKeywords={(i) => [
-					...(i.kind === "set" ? [i.set.name, ru(i.set.name), ...setKeywords(i.set)] : [i.effect.name, ru(i.effect.name), ...(i.effect.keywords ?? [])]),
-					...topicSearchWords(themesOfItem(i), (topic) => themeName(topic as Theme), ru),
-				]}
-				categoryOrder={CATEGORY_ORDER}
-				getTopic={(i) => themesOfItem(i)[0]}
-				topicOrder={THEMES}
-				topicLabel={(topic) => themeName(topic as Theme)}
-				placeholder={`Search ${items.length} effects`}
-				renderTile={(i) =>
-					i.kind === "set" ? (
-						<SetTile set={i.set} photo={photoOf(i)} />
-					) : i.kind === "ai" ? (
-						<AiEffectTile effect={i.effect} />
-					) : (
-						<EffectItem effect={i.effect} photo={photoOf(i)} />
-					)
-				}
-			/>
+			<div className="min-h-0 flex-1">
+				<FxBrowser
+					groupLabel="Video effects"
+					items={items}
+					getKey={itemKey}
+					getName={(i) => t(i.kind === "set" ? i.set.name : i.effect.name)}
+					getCategory={(i) => (i.kind === "set" ? SETS_CATEGORY : i.kind === "ai" ? AI_CATEGORY : (i.effect.category ?? "Style"))}
+					// the search finds a tile by its English and its Russian name, whatever the interface language — and by any
+					// of its topics («fitness» finds what suits fitness, wherever it stands)
+					getKeywords={(i) => [
+						...(i.kind === "set" ? [i.set.name, ru(i.set.name), ...setKeywords(i.set)] : [i.effect.name, ru(i.effect.name), ...(i.effect.keywords ?? [])]),
+						...topicSearchWords(themesOfItem(i), (topic) => themeName(topic as Theme), ru),
+					]}
+					categoryOrder={CATEGORY_ORDER}
+					getTopic={(i) => themesOfItem(i)[0]}
+					topicOrder={THEMES}
+					topicLabel={(topic) => themeName(topic as Theme)}
+					placeholder={`Search ${items.length} effects`}
+					renderTile={(i) =>
+						i.kind === "set" ? (
+							<SetTile set={i.set} photo={photoOf(i)} />
+						) : i.kind === "ai" ? (
+							<AiEffectTile effect={i.effect} />
+						) : (
+							<EffectItem effect={i.effect} photo={photoOf(i)} />
+						)
+					}
+				/>
+			</div>
 		</PanelView>
 	);
 }

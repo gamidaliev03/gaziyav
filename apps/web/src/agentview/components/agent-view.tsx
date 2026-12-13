@@ -23,7 +23,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invokeAction } from "@/actions";
 import { ACTIONS } from "@/actions/definitions";
 import { useActionHandler } from "@/actions/use-action-handler";
-import { usePoint } from "@/cloud/client";
 import { Button } from "@/components/ui/button";
 import { useEditor } from "@/editor/use-editor";
 import { useLang } from "@/i18n";
@@ -93,38 +92,22 @@ function useProgress(call: Live | null): number | null {
 	const job = useJobsStore((s) => {
 		if (!since) return null;
 		let best: { startedAt: number; progress?: number } | null = null;
-		for (const j of s.jobs) if (j.status === "running" && j.startedAt >= since && (!best || j.startedAt > best.startedAt)) best = j;
+		for (const j of s.jobs) {
+			const owner = j.place?.media?.projectId;
+			if (owner && owner !== call?.project) continue;
+			if (j.status === "running" && j.startedAt >= since && (!best || j.startedAt > best.startedAt)) best = j;
+		}
 		return best && typeof best.progress === "number" ? Math.max(0, Math.min(1, best.progress)) : null;
 	});
 	// (an export Claude asked for is not a job of the job center: the project's own export state says how far it is)
 	const exporting = !!call && /^export(_project)?$/.test(call.tool);
 	const render = useEditor((e) => {
+		if (!exporting) return null;
 		const x = e.project.getExportState();
 		return x.isExporting ? Math.max(0, Math.min(1, x.progress)) : null;
 	}, ["project"]);
-	return useThrottled(job ?? (exporting ? render : null));
+	return useThrottled(exporting ? render : job);
 }
-
-/** What a paid generation will cost: the price locked for the job it started. */
-function useEstimate(call: Live | null): number | null {
-	const since = call?.paid ? call.at - 1500 : 0;
-	return usePoint((s) => {
-		if (!since) return null;
-		let best: { at: number; cost: number } | null = null;
-		for (const j of s.jobs) if (j.at >= since && (j.state === "queued" || j.state === "running") && (!best || j.at > best.at)) best = j;
-		return best && best.cost > 0 ? best.cost : null;
-	});
-}
-
-/** The pill in the header bar: off — the one activity icon (jobs-chip.tsx) shows Claude now (the owner, 12.11). */
-const SHOW_PILL = false;
-
-const STYLE = `
-.studio-titlebar:has([data-agent-pill]) [data-assemble-button] { display: none }
-@keyframes agentview-breathe { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
-.agentview-breathe { animation: agentview-breathe 1600ms ease-in-out infinite }
-@media (prefers-reduced-motion: reduce) { .agentview-breathe { animation: none } }
-`;
 
 /**
  * Claude's state in this project for the header's one activity icon (polish3, 12.11 — the owner: no text pills in the
@@ -174,9 +157,6 @@ export function AgentPill() {
 	const kind = pillState({ session, live: live.length, paused, open, seenAt, now: Math.max(now, Date.now()) });
 	// the newest call that is not just waiting its turn
 	const shown = [...live].reverse().find((c) => !c.waiting) ?? live[live.length - 1] ?? null;
-	const progress = useProgress(kind === "working" ? shown : null);
-	const estimate = useEstimate(kind === "working" ? shown : null);
-	const steps = stepsOf(session);
 
 	useEffect(() => {
 		editorOpened(project);
@@ -208,71 +188,8 @@ export function AgentPill() {
 	useActionHandler("agent-pause", () => void pauseClaude(), undefined);
 	useActionHandler("agent-resume", () => void resumeClaude(), undefined);
 
-	const phrase =
-		kind === "working" && shown
-			? `${say(shown.now)}…`
-			: kind === "thinking"
-				? say("thinking…")
-				: kind === "paused"
-					? say("paused")
-					: kind === "error"
-						? say("error in a step")
-						: kind === "done"
-							? say("done · {n} {n|step|steps}", { n: steps })
-							: "";
-	const more = kind === "working" ? live.length - 1 : 0;
-	const price = kind === "working" && estimate ? `≈ ${money(estimate)}` : "";
-	const percent = kind === "working" && progress !== null ? `${Math.round(progress * 100)} %` : "";
-	const title = kind === "done" || kind === "error" ? say("Assistant edits in this project") : say("The assistant is working. Click to see its steps");
-	const spoken = [say("Editing assistant"), phrase, price, more > 0 ? say("and {n} more", { n: more }) : "", percent].filter(Boolean).join(" · ");
-	return (
-		<>
-			<style>{STYLE}</style>
-			{SHOW_PILL && kind !== "none" && (
-				<button
-					type="button"
-					className="bg-accent animate-in fade-in flex h-[22px] max-w-[340px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] duration-[120ms] outline-none focus-visible:ring-1 focus-visible:ring-ring"
-					data-agent-pill={kind}
-					data-agent-ui
-					data-no-translate
-					aria-label={spoken}
-					aria-expanded={open}
-					title={`${title}\n${spoken}`}
-					onClick={() => showCard(!open)}
-				>
-					<span className={cn("relative grid size-3.5 shrink-0 place-items-center", kind === "working" && progress === null && "agentview-breathe")}>
-						{kind === "paused" ? (
-							<HugeiconsIcon icon={PauseIcon} className="text-foreground size-3.5" />
-						) : kind === "working" && progress !== null ? (
-							<Ring value={progress} />
-						) : (
-							<HugeiconsIcon icon={AiMagicIcon} className="text-primary size-3.5" />
-						)}
-						{kind === "done" && seenAt < (session?.lastAt ?? 0) && <span className="bg-primary absolute -top-0.5 -right-0.5 size-1.5 rounded-full" data-agent-dot />}
-					</span>
-					<span className="text-foreground font-semibold">{say("Editing assistant")}</span>
-					{kind === "error" && <span className="bg-destructive size-1.5 shrink-0 rounded-full" data-agent-error-dot />}
-					{phrase && (
-						<span className="text-muted-foreground max-w-[220px] truncate max-[1279px]:hidden" data-agent-phrase>
-							· {phrase}
-							{price && ` · ${price}`}
-						</span>
-					)}
-					{more > 0 && (
-						<span className="text-muted-foreground tabular-nums max-[1279px]:hidden" data-agent-more>
-							+{more}
-						</span>
-					)}
-					{percent && (
-						<span className="text-foreground min-w-[32px] text-right tabular-nums" data-agent-percent>
-							{percent}
-						</span>
-					)}
-				</button>
-			)}
-			{open && <AgentCard project={project} kind={kind} say={say} live={live} shown={shown} progress={progress} />}
-		</>
-	);
+	// Keep the job and export progress subscriptions out of the closed card.
+	return open ? <AgentCard project={project} kind={kind} say={say} live={live} shown={shown} /> : null;
 }
 
 /** Over the inspector, never over the player; under the header when there is no inspector (Assemble's placement). */
@@ -280,18 +197,35 @@ function useCardPlace(open: boolean) {
 	const [place, setPlace] = useState<React.CSSProperties>({ top: 44, right: 12 });
 	useLayoutEffect(() => {
 		if (!open) return;
+		let observed: Element | null = null;
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
+		const syncObserver = (inspector: Element | null) => {
+			if (!ro || inspector === observed) return;
+			if (observed) ro.unobserve(observed);
+			observed = inspector;
+			if (observed) ro.observe(observed);
+		};
 		const measure = () => {
-			const r = document.querySelector("[data-inspector]")?.getBoundingClientRect();
-			if (!r || r.width < 200) return setPlace({ top: 44, right: 12, maxHeight: "calc(100vh - 64px)" });
-			const top = Math.round(r.top + 8);
-			setPlace({ top, left: Math.max(8, Math.round(r.right - 328)), maxHeight: `calc(100vh - ${top}px - 20px)` });
+			const inspector = document.querySelector("[data-inspector]");
+			syncObserver(inspector);
+			const r = inspector?.getBoundingClientRect();
+			const next: React.CSSProperties =
+				!r || r.width < 200
+					? { top: 44, right: 12, maxHeight: "calc(100vh - 64px)" }
+					: (() => {
+							const top = Math.round(r.top + 8);
+							return { top, left: Math.max(8, Math.round(r.right - 328)), maxHeight: `calc(100vh - ${top}px - 20px)` };
+						})();
+			setPlace((prev) =>
+				prev.top === next.top && prev.left === next.left && prev.right === next.right && prev.maxHeight === next.maxHeight ? prev : next,
+			);
 		};
 		measure();
+		if (ro && document.documentElement) ro.observe(document.documentElement);
 		window.addEventListener("resize", measure);
-		const id = setInterval(measure, 1000);
 		return () => {
 			window.removeEventListener("resize", measure);
-			clearInterval(id);
+			ro?.disconnect();
 		};
 	}, [open]);
 	return place;
@@ -312,7 +246,8 @@ function duration(ms: number, say: Say): string {
 	return s < 90 ? say("{n} s", { n: s }) : say("{n} min", { n: Math.round(s / 60) });
 }
 
-function AgentCard({ project, kind, say, live, shown, progress }: { project: string; kind: ReturnType<typeof pillState>; say: Say; live: Live[]; shown: Live | null; progress: number | null }) {
+function AgentCard({ project, kind, say, live, shown }: { project: string; kind: ReturnType<typeof pillState>; say: Say; live: Live[]; shown: Live | null }) {
+	const progress = useProgress(kind === "working" ? shown : null);
 	const session = useAgent((s) => (project ? (s.sessions[project] ?? null) : null));
 	const line = useAgent((s) => s.line);
 	const epoch = useAgent((s) => s.epoch);

@@ -5,6 +5,7 @@ import { ThemeProvider } from "next-themes";
 import localFont from "next/font/local";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "../demo/start.css";
 import "./skin.css";
 import "../themes/themes.css";
 import { Toaster } from "../components/ui/sonner";
@@ -18,7 +19,7 @@ const uiFont = localFont({ src: "../../public/fonts/bundled/GolosText.ttf", weig
 const displayFont = localFont({ src: "../../public/fonts/bundled/Unbounded.ttf", weight: "200 900", variable: "--font-unbounded", display: "swap" });
 
 export const metadata: Metadata = {
-	title: "Gaziyav — demo",
+	title: "Gaziyav · Video Studio",
 	description: "The Gaziyav video editor in your browser. Everything runs in your browser — your files never leave it.",
 	robots: { index: true, follow: true },
 	// «Add to Home Screen» on a phone (src/mobile/head-tags.ts): the icon, the app title, a full-screen web app

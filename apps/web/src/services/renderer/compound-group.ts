@@ -11,6 +11,7 @@ import type { GraphicElement } from "@/timeline/types";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { CompoundGroupNode, type ResolvedCompoundGroupNodeState } from "./nodes/compound-group-node";
 import type { QuadTransformDescriptor } from "./compositor/types";
+import { isInHalfOpenInterval } from "./scene-intervals";
 
 export const GROUP_SHADER = "studio.compound.group";
 
@@ -59,7 +60,7 @@ export function nestCompoundGroups(nodes: AnyBaseNode[], level = 0): AnyBaseNode
 /** The compound's box at `time` (ticks), or null when it doesn't play then (its layers are drawn as usual). */
 export function resolveCompoundGroup(node: CompoundGroupNode, time: number, canvas: { width: number; height: number }): ResolvedCompoundGroupNodeState | null {
 	const el = node.params.compound;
-	if (time < el.startTime || time >= el.startTime + el.duration) return null;
+	if (!isInHalfOpenInterval(time, el.startTime, el.duration)) return null;
 	const tf = tfAt(el as never, time);
 	const transform: QuadTransformDescriptor = {
 		centerX: canvas.width / 2 + tf.x,

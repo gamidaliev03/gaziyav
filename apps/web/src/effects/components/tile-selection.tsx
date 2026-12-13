@@ -67,7 +67,7 @@ export function TileHint({ hint }: { hint: string }) {
 	);
 	if (!marked) return null;
 	return (
-		<p data-tile-hint className="text-muted-foreground px-1 pb-1 text-[11px] leading-tight">
+		<p data-tile-hint className="text-muted-foreground shrink-0 px-1 pb-3 text-[11px] leading-tight">
 			{t(hint)}
 		</p>
 	);

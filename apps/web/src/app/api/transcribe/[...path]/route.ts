@@ -4,6 +4,7 @@
 //   POST   /api/transcribe/jobs       → { fileId, language } → JobState (result: words, speech, language, duration)
 //   GET    /api/transcribe/jobs/:id   → JobState
 //   DELETE /api/transcribe/jobs/:id   → cancels (kills whisper-cli)
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -85,13 +86,17 @@ export async function POST(req: Request, ctx: Ctx) {
 			const name = new URL(req.url).searchParams.get("name") || "audio.wav";
 			if (!req.body) throw new StudioError("Empty file");
 			const slot = newFile(name);
+			const part = `${slot.path}.${process.pid}-${crypto.randomUUID()}.part`;
 			try {
-				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(slot.path));
-				if (fs.statSync(slot.path).size === 0) throw new StudioError("Empty file");
+				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(part), { signal: req.signal });
+				if (fs.statSync(part).size === 0) throw new StudioError("Empty file");
+				fs.renameSync(part, slot.path);
 				return json({ fileId: slot.id });
 			} catch (error) {
 				removeFile(slot.id);
 				throw error;
+			} finally {
+				fs.rmSync(part, { force: true });
 			}
 		}
 		const body = await req.json().catch(() => ({}));

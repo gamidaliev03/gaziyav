@@ -91,6 +91,9 @@ export const RU_EXPORT: Record<string, string> = {
 	"{n} more waiting to export.": "Ещё в очереди: {n}.",
 	"Saved {file}": "Сохранено {file}",
 	"Download started for {file}": "Скачивание {file} началось",
+	"Download started": "Скачивание началось",
+	"Not verified": "Не проверено",
+	"Check your browser's downloads to confirm the file was saved.": "Проверьте загрузки браузера, чтобы убедиться, что файл сохранён.",
 	"in {folder}": "в {folder}",
 	"manifest saved": "манифест сохранён",
 	"manifest not saved": "манифест не сохранён",
@@ -107,4 +110,5 @@ export const RU_EXPORT: Record<string, string> = {
 	"One section stays on: turn another on first.": "Один раздел остаётся включённым: сначала включите другой.",
 	"More below": "Ниже ещё",
 	"Unticked: the cover is not in the file.": "Без галки обложка в файл не попадает.",
+	"Free disk space couldn't be checked — continuing export.": "Не удалось проверить свободное место на диске — экспорт продолжается.",
 };

@@ -62,25 +62,35 @@ export interface StoredFile {
 }
 
 function safeName(name: string): string {
-	const base = path.basename(name || "file").replace(/[^\p{L}\p{N}._ -]+/gu, "_").slice(-120);
-	return base || "file";
+	const base = path
+		.basename(String(name || "file"))
+		.replace(/[^\p{L}\p{N}._ -]+/gu, "_")
+		.trim()
+		.replace(/^\.+/, "")
+		.slice(-120);
+	if (!base || /^\.+$/.test(base)) return "file";
+	return base;
 }
 
 /** A new empty slot; the caller writes the file at `path`. */
 export function newFile(name: string): StoredFile {
 	const id = crypto.randomBytes(8).toString("hex");
-	const dir = path.join(filesDir(), id);
+	const dir = path.resolve(filesDir(), id);
 	fs.mkdirSync(dir, { recursive: true });
 	const n = safeName(name);
-	return { id, name: n, path: path.join(dir, n) };
+	const full = path.resolve(dir, n);
+	if (!full.startsWith(`${dir}${path.sep}`)) throw new StudioError("Invalid file name");
+	return { id, name: n, path: full };
 }
 
 export function getFile(id: string): StoredFile {
 	if (!/^[0-9a-f]{16}$/.test(id)) throw new StudioError("Invalid file id");
-	const dir = path.join(filesDir(), id);
+	const dir = path.resolve(filesDir(), id);
 	const name = fs.existsSync(dir) ? fs.readdirSync(dir).find((n) => !n.startsWith(".")) : undefined;
 	if (!name) throw new StudioError("The file is no longer available (temporary files are kept for 2 days). Run the step again.");
-	return { id, name, path: path.join(dir, name) };
+	const full = path.resolve(dir, name);
+	if (!full.startsWith(`${dir}${path.sep}`)) throw new StudioError("Invalid file path");
+	return { id, name, path: full };
 }
 
 export function removeFile(id: string) {

@@ -9,7 +9,7 @@
  * there with the value the curve has; a drag over an empty lane selects the keys in its box. Every change is one ⌘Z.
  */
 import { PlusSignIcon } from "@hugeicons/core-free-icons";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { getElementKeyframes } from "@/animation";
 import type { AnimationPath, ElementKeyframe, SelectedKeyframeRef } from "@/animation/types";
 import {
@@ -96,8 +96,16 @@ export const KeyframeLanes = memo(function KeyframeLanes({
 	const toX = (ticks: number) => (ticks / TICKS_PER_SECOND) * pps - LANE_RING_PX;
 	const { isKeyframeSelected } = useKeyframeSelection();
 	const containerRef = useRef<HTMLDivElement>(null);
+	const marqueeCleanupRef = useRef<(() => void) | null>(null);
 	const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 	const [, setDragging] = useState(0);
+
+	useEffect(
+		() => () => {
+			marqueeCleanupRef.current?.();
+		},
+		[],
+	);
 
 	const lanes: Lane[] = useMemo(() => {
 		const keyframes = getElementKeyframes({ animations: element.animations });
@@ -170,20 +178,39 @@ export const KeyframeLanes = memo(function KeyframeLanes({
 	const startMarquee = (event: React.PointerEvent) => {
 		const box = containerRef.current?.getBoundingClientRect();
 		if (!box) return;
+		marqueeCleanupRef.current?.();
 		const ed = EditorCore.getInstance();
+		const pointerId = event.pointerId;
 		const x0 = event.clientX - box.left;
 		const y0 = event.clientY - box.top;
 		let moved = false;
 		const at = (e: PointerEvent) => ({ x1: e.clientX - box.left, y1: e.clientY - box.top });
 		const move = (e: PointerEvent) => {
+			if (e.pointerId !== pointerId) return;
 			const { x1, y1 } = at(e);
 			if (!moved && Math.hypot(x1 - x0, y1 - y0) < 3) return;
 			moved = true;
 			setMarquee({ x0, y0, x1, y1 });
 		};
-		const up = (e: PointerEvent) => {
+		const teardown = () => {
 			window.removeEventListener("pointermove", move, true);
 			window.removeEventListener("pointerup", up, true);
+			window.removeEventListener("pointercancel", cancel, true);
+			window.removeEventListener("blur", onBlur);
+			if (marqueeCleanupRef.current === teardown) marqueeCleanupRef.current = null;
+		};
+		const cancel = (e: PointerEvent) => {
+			if (e.pointerId !== pointerId) return;
+			teardown();
+			setMarquee(null);
+		};
+		const onBlur = () => {
+			teardown();
+			setMarquee(null);
+		};
+		const up = (e: PointerEvent) => {
+			if (e.pointerId !== pointerId) return;
+			teardown();
 			setMarquee(null);
 			const additive = e.shiftKey || e.metaKey;
 			if (!moved) {
@@ -206,8 +233,11 @@ export const KeyframeLanes = memo(function KeyframeLanes({
 			const before = additive ? ed.selection.getSelectedKeyframes() : [];
 			ed.selection.setSelectedKeyframes({ keyframes: [...before.filter((key) => !hits.some((hit) => sameKey(hit, key))), ...hits] });
 		};
+		marqueeCleanupRef.current = teardown;
 		window.addEventListener("pointermove", move, true);
 		window.addEventListener("pointerup", up, true);
+		window.addEventListener("pointercancel", cancel, true);
+		window.addEventListener("blur", onBlur);
 	};
 
 	const onPointerDown = (event: React.PointerEvent) => {

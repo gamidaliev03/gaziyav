@@ -43,17 +43,6 @@ const tooltipVariants = cva(
 				destructive:
 					"bg-destructive/10 text-destructive dark:bg-destructive/20 border-destructive [border-width:0.5px]",
 				outline: "border-border",
-				important:
-					"bg-amber-100/90 text-amber-900 dark:bg-amber-900/20 dark:text-amber-300 border-amber-900 [border-width:0.5px]",
-				promotions:
-					"bg-red-100/90 text-redb-900 dark:bg-red-900/20 dark:text-red-300 border-red-900 [border-width:0.5px]",
-				personal:
-					"bg-green-100/90 text-green-900 dark:bg-green-900/20 dark:text-green-300 border-green-900 [border-width:0.5px]",
-				updates:
-					"bg-amber-100/90 text-amber-900 dark:bg-amber-900/20 dark:text-amber-300 border-amber-900 [border-width:0.5px]",
-				forums:
-					"bg-blue-100/90 text-blue-900 dark:bg-blue-900/20 dark:text-blue-300 border-blue-900 [border-width:0.5px]",
-				sidebar: "bg-white dark:bg-[#413F3E] p-2.5 flex flex-col gap-2",
 			},
 		},
 		defaultVariants: {
@@ -69,36 +58,21 @@ interface TooltipContentProps
 const TooltipContent = React.forwardRef<
 	React.ElementRef<typeof TooltipPrimitive.Content>,
 	TooltipContentProps
->(({ className, sideOffset = 4, variant, collisionPadding, ...props }, ref) => {
+>(({ className, sideOffset = 4, variant, collisionPadding = 8, ...props }, ref) => {
 	const chat = useChatInset();
 	// in a portal (on the page, over everything): a tooltip is never cut by a panel's overflow (design-owners.md)
 	return (
 	<TooltipPortalHere>
 	<TooltipPrimitive.Content
 		ref={ref}
+		data-gz-surface="tooltip"
 		sideOffset={sideOffset}
 		collisionPadding={withChatPadding(collisionPadding, chat)}
-			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
-			sticky={chat ? "always" : undefined}
+		// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+		sticky={chat ? "always" : undefined}
 		className={cn(tooltipVariants({ variant }), className)}
 		{...props}
 	>
-		{variant === "sidebar" && (
-			<svg
-				width="6"
-				height="10"
-				viewBox="0 0 6 10"
-				fill="none"
-				xmlns="http://www.w3.org/2000/svg"
-				className="absolute top-1/2 left-[-6px] -translate-y-1/2"
-				aria-hidden="true"
-			>
-				<path
-					d="M6 0L0 5L6 10V0Z"
-					className="fill-white/80 dark:fill-[#413F3E]"
-				/>
-			</svg>
-		)}
 		{props.children}
 	</TooltipPrimitive.Content>
 	</TooltipPortalHere>
@@ -128,7 +102,11 @@ function Hint({
 			<TooltipTrigger asChild>{children}</TooltipTrigger>
 			<TooltipContent side={side} className="flex max-w-72 items-baseline gap-2 px-2 py-1 text-xs leading-snug">
 				<span className="whitespace-pre-line">{label}</span>
-				{shortcut && <kbd className="text-muted-foreground shrink-0 font-sans text-[11px]">{shortcut}</kbd>}
+				{shortcut && (
+					<kbd className="bg-foreground/[0.08] border-foreground/10 text-muted-foreground shrink-0 rounded border px-1 py-px font-sans text-[10.5px] leading-none tabular-nums">
+						{shortcut}
+					</kbd>
+				)}
 			</TooltipContent>
 		</Tooltip>
 	);

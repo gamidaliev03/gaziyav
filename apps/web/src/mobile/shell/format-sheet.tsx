@@ -1,38 +1,50 @@
 "use client";
-// The «Format» sheet (mobile, 14.11): the project's frame — 9:16 first (Reels / Shorts / TikTok), then 4:5, 1:1, 16:9.
-// One UpdateProjectSettingsCommand per tap: the same command the desktop's project settings run, one undo step.
-import { UpdateProjectSettingsCommand } from "@/commands/project/update-project-settings";
+
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
+import { canvasIsChosen } from "@/canvas/first-clip";
+import { CANVAS_FORMATS, formatOf, sizeInFormat } from "@/preview/canvas-format";
 
-export const FORMATS = [
-	{ id: "9:16", label: "9:16 · Reels", width: 1080, height: 1920 },
-	{ id: "4:5", label: "4:5 · Feed", width: 1080, height: 1350 },
-	{ id: "1:1", label: "1:1", width: 1080, height: 1080 },
-	{ id: "16:9", label: "16:9 · YouTube", width: 1920, height: 1080 },
-] as const;
-
+/** Match the player's aspect-ratio menu, preserving the project's short edge. */
 export function FormatSheet() {
 	const t = useT();
 	const editor = useEditor();
-	const size = useEditor((e) => e.project.getActive()?.settings.canvasSize ?? null);
+	const settings = useEditor((e) => e.project.getActiveOrNull()?.settings, ["project"]);
+	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0, ["timeline", "scenes"]);
+	if (!settings) return null;
+	const size = settings.canvasSize;
+	// By default an empty project adopts its first clip's shape. Tapping even
+	// a 16:9 preset must make that an explicit choice for the next import.
+	const active = empty && !canvasIsChosen(settings) ? null : formatOf(size);
 	return (
-		<div className="grid grid-cols-2 gap-2 p-3">
-			{FORMATS.map((f) => {
-				const on = size?.width === f.width && size?.height === f.height;
+		<div className="gz-formats">
+			{CANVAS_FORMATS.map((format) => {
+				const on = active === format.id;
+				const next = sizeInFormat(size, format.id);
+				const unit = 28 / Math.max(format.width, format.height);
 				return (
 					<button
-						key={f.id}
+						key={format.id}
 						type="button"
-						className="gz-hit border-border rounded-xl border px-3 py-4 text-sm data-[on]:border-primary"
-						data-on={on ? "" : undefined}
-						onClick={() =>
-							editor.command.execute({
-								command: new UpdateProjectSettingsCommand({ canvasSize: { width: f.width, height: f.height }, canvasSizeMode: "preset" }),
-							})
-						}
+						aria-pressed={on}
+						aria-label={format.id + " · " + t(format.label)}
+						onClick={() => {
+							if (on) return;
+							void editor.project.updateSettings({
+								settings: {
+									canvasSize: next,
+									canvasSizeMode: "preset",
+									originalCanvasSize: settings.originalCanvasSize ?? next,
+									canvasFromClip: false,
+								},
+							});
+						}}
 					>
-						{t(f.label)}
+						<span aria-hidden="true">
+							<i style={{ width: unit * format.width, height: unit * format.height }} />
+						</span>
+						<strong>{format.id}</strong>
+						<small>{next.width}×{next.height}</small>
 					</button>
 				);
 			})}

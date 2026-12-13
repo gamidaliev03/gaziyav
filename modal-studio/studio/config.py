@@ -30,7 +30,29 @@ COMFY_INPUT = COMFY_HOME / "input"
 COMFY_OUTPUT = COMFY_HOME / "output"
 OUT_DIR = DATA_DIR / "out"
 UPLOAD_DIR = DATA_DIR / "uploads"
+VOICE_PRESETS_DIR = DATA_DIR / "voice-presets"
 HF_HOME = Path(os.environ.get("HF_HOME", DATA_DIR / "hf")).resolve()
+
+
+def approved_media_roots() -> dict[str, Path]:
+    """Approved media roots resolved dynamically from the current DATA_DIR/OUT_DIR/UPLOAD_DIR."""
+    data_root = DATA_DIR.resolve()
+    out_root = OUT_DIR.resolve()
+    upload_root = UPLOAD_DIR.resolve()
+    # Keep uploads/voice-presets anchored to DATA_DIR if a test monkeypatched DATA_DIR alone.
+    try:
+        upload_root.relative_to(data_root)
+    except ValueError:
+        upload_root = (data_root / "uploads").resolve()
+    try:
+        out_root.relative_to(data_root)
+    except ValueError:
+        out_root = (data_root / "out").resolve()
+    return {
+        "uploads": upload_root,
+        "out": out_root,
+        "voice-presets": (data_root / "voice-presets").resolve(),
+    }
 
 COMFY_SRC = Path(os.environ.get("STUDIO_COMFY_SRC", "/opt/ComfyUI"))
 COMFY_PORT = int(os.environ.get("STUDIO_COMFY_PORT", "8188"))

@@ -1,0 +1,348 @@
+"use client";
+
+import { AiMagicIcon, Copy01Icon, Add01Icon, MusicNote01Icon } from "@hugeicons/core-free-icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { invokeAction } from "@/actions";
+import { Button } from "@/components/ui/button";
+import { HugeiconsIcon } from "@/components/ui/icon";
+import { Progress } from "@/components/ui/progress";
+import { useEditor } from "@/editor/use-editor";
+import { useLang } from "@/i18n";
+import { processMediaAssets } from "@/media/processing";
+import { importFiles, type ImportProgress } from "@/mobile/import-files";
+import { directorWords } from "@/i18n/director";
+import { chatBrief } from "./brief";
+import { applyCut, inputs, prepareCut, type Draft } from "./edit";
+import { getCutDirectorLabel } from "./open";
+import { localFrame } from "./sequence";
+import { FORMATS, readCutBrief } from "./plan";
+
+type Props = {
+	sourceIds?: readonly string[];
+	initialBrief?: string;
+	onDone?: () => void;
+	onImport?: () => void;
+};
+
+export function CutDirector(props: Props) {
+	const scope = useEditor((e) => [e.project.getActiveOrNull()?.metadata.id, e.scenes.getActiveSceneOrNull()?.id, e.media.getSessionToken()].join("/"), ["project", "scenes", "media"]);
+	return <Composer key={JSON.stringify([scope, props.sourceIds, props.initialBrief])} {...props} />;
+}
+
+function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
+	const editor = useEditor();
+	const lang = useLang((s) => s.lang);
+	const ru = lang === "ru";
+	const words = directorWords[lang];
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const duration = useEditor((e) => e.timeline.getTotalDuration(), ["scenes", "timeline"]);
+	const [ids, setSelection] = useState(sourceIds);
+	const sources = useMemo(() => inputs(assets, ids), [assets, ids]);
+	const visuals = sources.filter((a) => a.type !== "audio");
+	const audio = sources.filter((a) => a.type === "audio");
+	const [brief, setBrief] = useState(initialBrief ?? "");
+	const [replace, setReplace] = useState(false);
+	const [musicId, setMusicId] = useState("");
+	const [draft, setDraft] = useState<Draft | null>(null);
+	const [error, setError] = useState("");
+	const [ordering, setOrdering] = useState(false);
+	const [arranged, setArranged] = useState<"model" | "colour" | null>(null);
+	const [working, setWorking] = useState(false);
+	const [progress, setProgress] = useState<number | null>(null);
+	const [reading, setReading] = useState<ImportProgress | null>(null);
+	const [copied, setCopied] = useState(false);
+	const [copyFallback, setCopyFallback] = useState("");
+	const picker = useRef<HTMLInputElement>(null);
+	const pending = useRef<AbortController | null>(null);
+	const started = useRef(false);
+	const intent = readCutBrief(brief);
+	const hasPicture = visuals.length > 0;
+	const canReplace = replace && duration > 0;
+	const importing = !!reading;
+	const presets = [
+		[words.reelLabel, words.reel + (audio.length ? (words.withMusic) : "")],
+		[words.filmLabel, words.film],
+		[words.postLabel, words.post],
+	];
+
+	function reset() {
+		pending.current?.abort();
+		pending.current = null;
+		setOrdering(false);
+		setWorking(false);
+		setProgress(null);
+		setDraft(null);
+		setError("");
+	}
+	async function arrange() {
+		if (working || importing) return;
+		const session = editor.media.getSessionToken();
+		const revision = editor.command.getRevision();
+		reset();
+		setWorking(true);
+		setOrdering(true);
+		setArranged(null);
+		const ctl = new AbortController();
+		pending.current = ctl;
+		try {
+			const { arrangeFrames } = await import("./sequence");
+			const order = await arrangeFrames(visuals, ctl.signal, value => {
+				if (!ctl.signal.aborted) setProgress(value === 1 ? null : value);
+			});
+			ctl.signal.throwIfAborted();
+			if (editor.media.getSessionToken() !== session || editor.command.getRevision() !== revision) throw new Error("stale");
+			const next = [...order.ids, ...audio.map(a => a.id)];
+			setSelection(next);
+			setArranged(order.model ? "model" : "colour");
+			await preview(brief, canReplace, musicId, next);
+		} catch (err) {
+			if (!ctl.signal.aborted) {
+				reset();
+				setError(err instanceof Error && err.message === "stale" ? "stale" : "frames");
+			}
+		}
+	}
+	async function preview(text = brief, recut = canReplace, music = musicId, selection = ids) {
+		if (!hasPicture || importing || !text.trim()) return;
+		reset();
+		const ctl = new AbortController();
+		pending.current = ctl;
+		setWorking(true);
+		try {
+			const result = await prepareCut(editor, { brief: text, ids: selection, replace: recut, signal: ctl.signal, musicId: music, progress: setProgress });
+			if (!ctl.signal.aborted) setDraft(result);
+		} catch (e) {
+			if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "failed");
+		} finally {
+			if (!ctl.signal.aborted) setWorking(false);
+		}
+	}
+	useEffect(() => () => pending.current?.abort(), []);
+	useEffect(() => {
+		// An onboarding brief opens to a proposed cut only. The user commits it.
+		if (!initialBrief || !hasPicture || brief !== initialBrief || started.current) return;
+		started.current = true;
+		void preview(initialBrief);
+		return () => { if (pending.current?.signal.aborted) started.current = false; };
+	}, [initialBrief, hasPicture, brief]);
+
+	async function add(files: File[]) {
+		if (!files.length || reading) return;
+		reset();
+		setReading({ completed: 0, count: files.length, name: files[0].name });
+		try {
+			const n = await importFiles({
+				editor, files, report: setReading,
+				read: async (file) => (await processMediaAssets({ files: [file] }))[0],
+				place: (added) => { if (ids) setSelection([...new Set([...ids, ...added.map((asset) => asset.id)])]); },
+			});
+			if (n === 0) setError("source");
+		} catch {
+			setError("source");
+		} finally {
+			setReading(null);
+		}
+	}
+
+	function commit() {
+		if (!draft) return;
+		try {
+			const { revision, start, seconds } = applyCut(editor, draft);
+			editor.playback.pause();
+			editor.playback.seek({ time: start });
+			invokeAction("timeline-zoom-fit");
+			toast.success(ru ? `Смонтировано · ${seconds.toFixed(1)} с` : `Edit ready · ${seconds.toFixed(1)}s`, {
+				action: {
+					label: words.undo,
+					onClick: () => {
+						if (editor.command.getRevision() === revision && editor.media.getSessionToken() === draft.session &&
+							editor.project.getActiveOrNull()?.metadata.id === draft.projectId && editor.scenes.getActiveSceneOrNull()?.id === draft.sceneId) editor.command.undo();
+						else toast.info(words.newerEdits);
+					},
+				},
+			});
+			reset();
+			setReplace(false);
+			onDone?.();
+		} catch (e) {
+			reset();
+			setError(e instanceof Error ? e.message : "failed");
+		}
+	}
+
+	async function copy() {
+		const prompt = chatBrief(sources, ru);
+		try {
+			await navigator.clipboard.writeText(prompt);
+			setCopied(true);
+			setCopyFallback("");
+		} catch {
+			setCopyFallback(prompt);
+		}
+	}
+
+	const problems: Record<string, string> = {
+		frames: words.framesError,
+		picture: words.noPicture,
+		source: words.noSource,
+		locked: words.locked,
+		stale: words.stale,
+	};
+	const waiting = ordering ? words.comparing : reading ? `${reading.completed + 1} / ${reading.count} · ${reading.name}` : words.listening;
+	return (
+		<div data-cut-director="" data-no-translate="" className="text-foreground flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain text-[13px] leading-snug">
+			<div className="flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pr-7">
+					<span className="text-primary flex items-center gap-1.5 text-sm font-semibold">
+						<HugeiconsIcon icon={AiMagicIcon} className="size-4" />{getCutDirectorLabel(lang)}
+					</span>
+					<span className="text-muted-foreground text-xs">{words.onDevice}</span>
+				</div>
+				<div className="flex min-w-0 items-center justify-between gap-2">
+					<div className="min-w-0">
+						{hasPicture
+							? <span className="font-medium">{ids ? (words.selected) : (words.media)} · {visuals.length}{audio.length > 0 && ` + ${audio.length} ${words.audio}`}</span>
+							: <span>{words.addVisuals}</span>}
+						{ids && <button type="button" className="text-primary ml-2 py-1 text-xs underline-offset-2 hover:underline" onClick={() => { reset(); setArranged(null); setSelection(undefined); }}>{words.useAll}</button>}
+					</div>
+					<Button type="button" size="sm" variant="outline" className="shrink-0 text-xs pointer-coarse:min-h-11" disabled={importing} onClick={() => onImport ? onImport() : picker.current?.click()}>
+						<HugeiconsIcon icon={Add01Icon} />{words.addFiles}
+					</Button>
+					<input hidden multiple type="file" accept="video/*,image/*,audio/*" ref={picker} onChange={(e) => {
+						const files = Array.from(e.currentTarget.files ?? []);
+						e.currentTarget.value = "";
+						void add(files);
+					}} />
+				</div>
+				<div className="bg-background focus-within:border-primary/70 rounded-xl border p-2.5 transition-colors">
+					<textarea
+						value={brief}
+						data-cut-brief=""
+						maxLength={1000}
+						rows={3}
+						aria-label={words.brief}
+						placeholder={words.placeholder}
+						onChange={(e) => { reset(); setBrief(e.currentTarget.value); setCopied(false); }}
+						onKeyDown={(e) => {
+							if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !working) {
+								e.preventDefault();
+								void preview();
+							}
+						}}
+						className="placeholder:text-muted-foreground w-full resize-none bg-transparent text-sm leading-normal outline-none pointer-coarse:text-base"
+					/>
+					<div className="flex flex-wrap gap-1.5">
+						{presets.map(([label, text]) => <button key={label} type="button" disabled={importing}
+							className="bg-muted text-foreground hover:bg-accent focus-visible:ring-primary rounded-md px-2 py-1.5 text-xs transition-colors focus-visible:ring-1 pointer-coarse:min-h-10"
+							onClick={() => { reset(); setBrief(text); void preview(text); }}>{label}</button>)}
+					</div>
+				</div>
+				{intent.music && audio.length > 1 && (
+					<label className="flex min-w-0 items-center gap-2">
+						<HugeiconsIcon icon={MusicNote01Icon} className="size-4 shrink-0" />
+						<select aria-label={words.music} value={musicId || audio[0].id} className="bg-background min-w-0 flex-1 rounded-md border p-2" onChange={(e) => {
+							setMusicId(e.currentTarget.value);
+							void preview(brief, canReplace, e.currentTarget.value);
+						}}>
+							{audio.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+						</select>
+					</label>
+				)}
+				{duration > 0 && <label className="flex cursor-pointer items-start gap-2 py-1">
+					<input type="checkbox" checked={canReplace} className="accent-primary mt-0.5 size-4 shrink-0" onChange={(e) => {
+						reset();
+						setReplace(e.currentTarget.checked);
+						void preview(brief, e.currentTarget.checked);
+					}} />
+					<span>{words.replace}
+						<span className="text-muted-foreground mt-0.5 block text-xs">{canReplace
+							? (words.replaceHint)
+							: (words.appendHint)}</span>
+					</span>
+				</label>}
+				{(working || reading) && <div role="status" className="grid min-w-0 gap-2">
+					<div className="truncate text-xs">{waiting}</div>
+					<Progress aria-label={waiting} value={reading ? 100 * reading.completed / reading.count : progress == null ? null : 100 * progress} />
+				</div>}
+				{error && <p role="alert" className="text-destructive text-xs">{problems[error] ?? (words.error)}</p>}
+				{draft && <PlanPreview draft={draft} ru={ru} />}
+				{!draft && !working && <p className="text-muted-foreground text-xs">{words.help}</p>}
+				<Button
+					type="button"
+					data-cut-action={working ? "cancel" : draft ? "apply" : "preview"}
+					className="w-full rounded-lg pointer-coarse:min-h-11"
+					disabled={importing || !hasPicture || !brief.trim()}
+					onClick={() => working ? reset() : draft ? commit() : void preview()}
+				>
+					{working ? (words.stop) : draft
+						? canReplace ? (words.replaceAction) : draft.at ? (words.append) : (words.build)
+						: (words.preview)}
+				</Button>
+				{draft && visuals.length > 1 && visuals.length <= 24 && visuals.every(localFrame) && (
+					<div className="text-muted-foreground flex flex-wrap items-center justify-between gap-1 text-xs">
+						{arranged && <span role="status">{arranged === "model"
+							? words.modelOrder
+							: words.contrastOrder}</span>}
+						<button type="button" data-cut-sequence="" className="text-primary rounded-md py-1.5 underline-offset-4 hover:underline pointer-coarse:min-h-11" onClick={() => {
+							if (!arranged) { void arrange(); return; }
+							setSelection(sourceIds);
+							setArranged(null);
+							void preview(brief, canReplace, musicId, sourceIds ?? inputs(assets).map(a => a.id));
+						}}>{arranged ? words.originalOrder : words.sequence}</button>
+					</div>
+				)}
+				<details className="text-muted-foreground text-xs">
+					<summary className="cursor-pointer py-1">{words.external}</summary>
+					<p className="mt-2">{words.copyHint}</p>
+					<Button variant="outline" className="text-foreground mt-2 text-xs" onClick={copy}><HugeiconsIcon icon={Copy01Icon} />{copied ? (words.copied) : (words.copy)}</Button>
+					{copyFallback && <textarea readOnly className="mt-2 w-full" aria-label={words.prompt} value={copyFallback} onFocus={(e) => e.currentTarget.select()} />}
+				</details>
+			</div>
+		</div>
+	);
+}
+
+function PlanPreview({ draft, ru }: { draft: Draft; ru: boolean }) {
+	const { plan, format, fps, intent, byId, music, bpm } = draft;
+	const words = directorWords[ru ? "ru" : "en"];
+	const aspect = Object.entries(FORMATS).find(([, frame]) => frame.width * format.height === frame.height * format.width)?.[0] ?? `${format.width}×${format.height}`;
+	const seconds = (frames: number) => `${(frames / fps).toFixed(1)} ${words.sec}`;
+	const pace = ru ? { fast: "Быстро", steady: "Ровно", slow: "Спокойно" }[intent.pace] : intent.pace;
+	return (
+		<div data-cut-plan="" role="status" className="bg-muted/60 grid min-w-0 gap-2 rounded-xl p-3 text-xs motion-safe:animate-in motion-safe:fade-in">
+			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+				<strong className="text-sm tabular-nums">{seconds(plan.frames)}</strong>
+				<span>{aspect}</span>
+				<span>{pace}</span>
+				<span>{words.shots} · {plan.shots.length}</span>
+			</div>
+			<div className="flex h-11 min-w-0 gap-0.5 overflow-hidden rounded-md" aria-hidden="true">
+				{plan.shots.slice(0, 14).map((shot, i) => {
+					const asset = byId.get(shot.id)!;
+					const thumb = asset.thumbnailUrl;
+					return <span key={i} title={asset.name} className="bg-primary/15 relative grid min-w-0 place-items-center overflow-hidden text-xs" style={{ flex: shot.frames }}>
+						{thumb && /^(?:data:image\/|blob:)/.test(thumb)
+							? <img src={thumb} alt="" className="absolute inset-0 size-full object-cover" />
+							: <span>{i + 1}</span>}
+					</span>;
+				})}
+			</div>
+			{intent.title && <p className="break-words">«{intent.title}»</p>}
+			{intent.mute && <p>{music ? words.muteSource : words.mute}</p>}
+			{music && <p className="break-words">{music.asset.name} · {seconds(Math.min(music.count, plan.frames))} · {bpm ? `≈ ${bpm} BPM` : words.noBeat}</p>}
+			{intent.music && !music && <p>{words.noMusic}</p>}
+			{plan.frames < plan.target && <p>{words.shorter}</p>}
+			<details>
+				<summary className="text-muted-foreground cursor-pointer py-1">{words.order}</summary>
+				<ol className="mt-2 grid gap-1">
+					{plan.shots.map((shot) => <li key={shot.at} className="flex min-w-0 gap-2">
+						<span className="text-muted-foreground shrink-0 tabular-nums">{seconds(shot.at)}</span>
+						<span className="min-w-0 flex-1 truncate">{byId.get(shot.id)?.name}</span>
+						<span className="shrink-0 tabular-nums">{seconds(shot.frames)}</span>
+					</li>)}
+				</ol>
+			</details>
+		</div>
+	);
+}

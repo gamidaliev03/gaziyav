@@ -7,7 +7,8 @@
 import { translateText } from "./lookup";
 
 const ATTRS = ["title", "aria-label", "placeholder", "alt"] as const;
-const SKIP = "input, textarea, select, script, style, code, pre, [contenteditable=''], [contenteditable='true'], [data-no-translate]";
+const NO_TRANSLATE = "[data-no-translate], [translate='no']";
+const SKIP = `input, textarea, select, script, style, code, pre, [contenteditable=''], [contenteditable='true'], ${NO_TRANSLATE}`;
 
 /** What each changed node said in English and what we wrote, to put the English back (or retranslate) later. */
 let originals: Array<{ node: WeakRef<Text>; text: string; wrote: string } | { el: WeakRef<Element>; attr: string; text: string; wrote: string }> = [];
@@ -38,7 +39,7 @@ function textNode(node: Text) {
 }
 
 function attributes(el: Element) {
-	if (el.closest("[data-no-translate]")) return;
+	if (el.closest(NO_TRANSLATE)) return;
 	for (const attr of ATTRS) {
 		const value = el.getAttribute(attr);
 		if (!value) continue;

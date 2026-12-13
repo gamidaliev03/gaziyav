@@ -1,17 +1,18 @@
 // The proof of Gaziyav in the browser: serves the built site from a sub-path and drives it in a plain sandboxed
 // Chromium window (the project's own Electron: no preload, no node integration — only a browser), or in Brave headless
 // with a throwaway profile (GZ_BROWSER=brave). Checks: the landing page in English and Russian by browser language;
-// the editor opens with the sample; a cut (⌘B), a trim (W), a title, undo / redo change the timeline as the app's
+// direct sample access, reload, an Auto edit preview, the project library and archive round trip; a cut (⌘B), a trim (W), a title, undo / redo change the timeline as the app's
 // suites assert; a look switches; an export writes an MP4 with the right frame count (in memory and streamed to a
 // file); requests after load (to the server and to any other host); the console; offline start through the worker.
-//   node script/web-demo/test.mjs <site dir> [port=4011] [debug port=10011]
+//   node scripts/web-demo/test.mjs <site dir> [port=4011] [debug port=10011]
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-const [SITE, PORT = "4011", DEBUG = "10011"] = process.argv.slice(2);
+const [SITE_DIR, PORT = "4011", DEBUG = "10011"] = process.argv.slice(2);
+const SITE = path.resolve(SITE_DIR);
 const BASE = "/gaziyav-test";
 const SCRATCH = process.env.GZ_SCRATCH ?? fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-web-"));
 const BROWSER = process.env.GZ_BROWSER ?? "electron";
@@ -40,10 +41,10 @@ const server = http.createServer((req, res) => {
 		return res.end();
 	}
 	let file = path.join(SITE, decodeURIComponent(url.pathname.slice(BASE.length)));
-	if (!file.startsWith(path.resolve(SITE))) return res.writeHead(403).end();
+	if (file !== SITE && !file.startsWith(SITE + path.sep)) return res.writeHead(403).end();
 	if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
 		if (!url.pathname.endsWith("/")) {
-			res.writeHead(301, { Location: `${url.pathname}/` });
+			res.writeHead(301, { Location: `${url.pathname}/${url.search}` });
 			return res.end();
 		}
 		file = path.join(file, "index.html");
@@ -164,6 +165,19 @@ const click = async (sel) => {
 	for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: b.x, y: b.y, button: "left", clickCount: 1 });
 	await sleep(350);
 };
+const waitForDownload = async (extension, expectedSize) => {
+	const end = Date.now() + 30000;
+	while (Date.now() < end) {
+		const name = fs.readdirSync(downloads).find((file) => file.endsWith(extension));
+		if (name) {
+			const file = path.resolve(downloads, name);
+			const size = fs.statSync(file).size;
+			if (size && (expectedSize === undefined || size === expectedSize)) return file;
+		}
+		await sleep(150);
+	}
+	throw new Error(`missing or incomplete ${extension} download`);
+};
 const META = 4,
 	SHIFT = 8;
 
@@ -201,28 +215,43 @@ const clearSite = () => send("Storage.clearDataForOrigin", { origin: ORIGIN, sto
 try {
 	// ---- 1. the landing page by browser language
 	if (process.env.GZ_SKIP_LANDING !== "1") {
-	await lang("en-US,en");
-	await go(SITE_URL);
-	await sleep(500);
-	const en = await evaluate(`({ lang: document.documentElement.lang, path: location.pathname, h1: document.querySelector("h1")?.textContent, open: document.querySelector("[data-open-editor]")?.textContent, og: document.querySelector('meta[property="og:image"]')?.content, csp: !!document.querySelector('meta[http-equiv="Content-Security-Policy"]') })`);
-	check("landing in English for an English browser", en.lang === "en" && en.path === `${BASE}/` && en.open === "Open the editor" && en.csp && /og-en\.png$/.test(en.og), JSON.stringify(en));
-	await clearSite();
-	await lang("ru-RU,ru,en");
-	await go(SITE_URL);
-	await waitFor(`location.pathname.endsWith("/ru/")`, 8000, "redirect to /ru/");
-	const ru = await evaluate(`({ lang: document.documentElement.lang, path: location.pathname, open: document.querySelector("[data-open-editor]")?.textContent, og: document.querySelector('meta[property="og:image"]')?.content })`);
-	check("landing in Russian for a Russian browser (first visit, remembered)", ru.lang === "ru" && ru.open === "Открыть редактор" && /og-ru\.png$/.test(ru.og), JSON.stringify(ru));
-	await click("[data-lang]");
-	await sleep(800);
-	const switched = await evaluate(`({ lang: document.documentElement.lang, stored: localStorage.getItem("gaziyav.language") })`);
-	check("the language switch goes to English and is remembered", switched.lang === "en" && switched.stored === "en", JSON.stringify(switched));
-	const landingBytes = await evaluate(`performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation")).reduce((n, e) => n + (e.transferSize || e.encodedBodySize || 0), 0)`);
-	check("landing first screen under 300 KB", landingBytes < 300 * 1024, `${Math.round(landingBytes / 1024)} KB transferred`);
-	// the landing's own words: the owner's headline, no Windows build offered, the tour link (when there) is not dead
-	const words = await evaluate(`({ h1: document.querySelector("h1")?.textContent, win: /windows/i.test([...document.querySelectorAll("a")].map((a) => a.textContent).join(" ")), other: !!/Windows, Linux/.test(document.body.innerText), tours: [...document.querySelectorAll("a[href*='tour/']")].map((a) => a.href) })`);
-	const tourOk = [];
-	for (const href of [...new Set(words.tours)]) tourOk.push((await fetch(href)).status === 200);
-	check("landing: the published English headline, no Windows download, the browser line for other computers, tour links live", words.h1 === JSON.parse(fs.readFileSync(new URL("./site/texts.json", import.meta.url), "utf8")).en.t_h1 && !words.win && words.other && tourOk.every(Boolean), `${JSON.stringify(words)} ${JSON.stringify(tourOk)}`);
+		const copy = JSON.parse(fs.readFileSync(new URL("./site/texts.json", import.meta.url), "utf8"));
+		for (const code of ["en", "ru"]) {
+			await clearSite();
+			await lang(code === "ru" ? "ru-RU,ru,en" : "en-US,en");
+			await go(SITE_URL);
+			const pathname = code === "ru" ? BASE + "/ru/" : BASE + "/";
+			await waitFor(`location.pathname === ${JSON.stringify(pathname)} && document.readyState === "complete" && localStorage.getItem("gaziyav.language") === "${code}"`, 10000, "localized landing");
+			const landing = await evaluate(`(() => {
+				const el = s => document.querySelector(s);
+				const links = [...document.querySelectorAll("a")];
+				return {
+					lang: document.documentElement.lang, h1: el("h1")?.textContent,
+					nav: el("[data-open-editor]")?.href, start: el(".hero .primary")?.href,
+					sample: el(".hero .secondary")?.href, startLabel: el(".hero .primary")?.textContent,
+					sampleLabel: el(".hero .secondary")?.textContent,
+					og: el('meta[property="og:image"]')?.content, csp: !!el('meta[http-equiv="Content-Security-Policy"]'),
+					release: links.some(a => a.href.endsWith("/releases/latest")),
+					win: links.some(a => /windows/i.test(a.textContent)),
+					browser: /Windows, Linux/.test(document.body.innerText),
+					tours: links.filter(a => a.href.includes("tour/")).map(a => a.href),
+					bytes: performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"))
+						.reduce((n, e) => n + (e.transferSize || e.encodedBodySize || 0), 0)
+				};
+			})()`);
+			const words = copy[code];
+			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-" + code + ".png"), JSON.stringify(landing));
+			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start" && landing.nav === landing.start && landing.sample === SITE_URL + "editor/?sample" && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
+			check(`landing ${code}: under 300 KB before interaction, no video requested`, landing.bytes > 0 && landing.bytes < 300 * 1024 && !served.some(r => r.path.endsWith(".mp4")), Math.round(landing.bytes / 1024) + " KB");
+			const tourOk = [];
+			for (const href of new Set(landing.tours)) tourOk.push(href.startsWith(SITE_URL) && (await fetch(href)).ok);
+			check(`landing ${code}: Mac release, browser on other platforms, local tour links live`, landing.release && !landing.win && landing.browser && tourOk.every(Boolean));
+			await click('[data-look="cool"]');
+			check(`landing ${code}: preview grade changes without loading the film`, await evaluate(`document.querySelector(".hero").dataset.grade === "cool" && !document.querySelector(".hero video").hasAttribute("src")`));
+		}
+		await click("[data-lang]");
+		await waitFor(`document.documentElement.lang === "en" && location.pathname === "${BASE}/"`, 8000, "switch language");
+		check("the language switch goes to English and is remembered", await evaluate(`localStorage.getItem("gaziyav.language") === "en"`));
 	}
 
 	// ---- 2. the editor opens with the sample (Russian browser: the Russian sample and UI)
@@ -230,7 +259,7 @@ try {
 	await lang("ru-RU,ru");
 	consoleErrors.length = 0;
 	const t0 = Date.now();
-	await go(`${SITE_URL}editor/`);
+	await go(`${SITE_URL}editor/?sample`);
 	await waitFor(`document.documentElement.dataset.demoReady === "1"`, Number(process.env.GZ_READY_MS ?? 180000), "editor ready");
 	await waitFor(`!!document.querySelector("[data-timeline-element-id]")`, 30000, "timeline drawn");
 	const readyMs = Date.now() - t0;
@@ -239,9 +268,22 @@ try {
 	const ED = "window.__studioBridge.editor()";
 	const TR = `${ED}.scenes.getActiveScene().tracks`;
 	const S = await evaluate(`window.__studioBridge.ticksPerSecond()`);
-	const state = () => evaluate(`(() => { const t = ${TR}; const m = (e) => ({ id: e.id, type: e.type, s: e.startTime / ${S}, d: e.duration / ${S}, text: e.content ?? null }); return { main: t.main.elements.map(m), overlay: t.overlay.flatMap((x) => x.elements.map(m)), audio: t.audio.flatMap((x) => x.elements.map(m)) }; })()`);
+	const state = () => evaluate(`(() => { const t = ${TR}; const m = (e) => ({ id: e.id, type: e.type, s: e.startTime / ${S}, d: e.duration / ${S}, text: e.params?.content ?? e.content ?? null }); return { main: t.main.elements.map(m), overlay: t.overlay.flatMap((x) => x.elements.map(m)), audio: t.audio.flatMap((x) => x.elements.map(m)) }; })()`);
 	let st = await state();
 	check("the editor opens with the sample project (3 clips, voice + music, a title)", st.main.length === 3 && st.audio.length === 2 && st.overlay.some((e) => e.type === "text"), `${readyMs} ms; main ${st.main.length}, audio ${st.audio.length}, overlay ${st.overlay.map((e) => e.type)}`);
+	const tabId = () => evaluate(`sessionStorage.getItem("gzdemo.tab-project")`);
+	const sampleId = await tabId();
+	const cleanEditor = `location.pathname === "${BASE}/editor/" && !location.search && !location.hash`;
+	check("sample action consumed, project selected in this tab", !!sampleId && await evaluate(cleanEditor));
+	const reloadProject = async (label) => {
+		const oldPage = await evaluate("performance.timeOrigin");
+		await send("Page.reload", { ignoreCache: false });
+		await waitFor(`performance.timeOrigin !== ${oldPage} && document.documentElement.dataset.demoReady === "1" && !!document.querySelector("[data-timeline-element-id]")`, 120000, label);
+	};
+	await reloadProject("reopen sample without repeating the action");
+	const original = st;
+	st = await state();
+	check("a plain reload keeps the same sample and tracks", await tabId() === sampleId && await evaluate(cleanEditor) && JSON.stringify(original) === JSON.stringify(st));
 	const beforePlay = await evaluate(`${ED}.playback.getCurrentTime()`);
 	await key("Space", " ");
 	await waitFor(`${ED}.playback.getCurrentTime() > ${beforePlay} + ${S} / 4`, 8000, "sample playback advances");
@@ -249,15 +291,17 @@ try {
 	const afterPlay = await evaluate(`${ED}.playback.getCurrentTime()`);
 	check("Play advances the sample timeline and Pause stops playback", afterPlay > beforePlay && !await evaluate(`${ED}.playback.getIsPlaying()`), `${((afterPlay - beforePlay) / S).toFixed(2)} seconds played`);
 	const ui = await evaluate(`({ lang: document.documentElement.lang, file: document.querySelector("[data-demo-file]")?.textContent, export: document.querySelector("[data-demo-export]")?.textContent, demoWord: /\\bdemo\\b|демо/i.test(document.body.innerText), tabs: [...document.querySelectorAll("[data-tab-group]")].map((e) => e.getAttribute("data-tab-group")), title: JSON.stringify(${TR}.overlay.flatMap((x) => x.elements).find((e) => e.type === "text")) })`);
-	check("the editor speaks Russian (UI and sample), never says «demo»", ui.lang === "ru" && ui.file === "Файл" && ui.export === "Экспорт" && !ui.demoWord && /Привет/.test(ui.title ?? ""), JSON.stringify(ui));
-	// (14.11: the site got its own sounds tab and the AI tab's sections AI image · AI video · Lipsync on the visitor's key)
-	check("the panel's groups: Media, Sounds, Text, Effects, AI", JSON.stringify(ui.tabs) === JSON.stringify(["media", "sounds", "text", "effects", "avatar"]), JSON.stringify(ui.tabs));
-	await click(`[data-tab-group="avatar"]`);
-	await waitFor(`!!document.querySelector('[data-materials="avatar"] [data-nav-item="photo"]')`, 15000, "the AI tab's sections");
-	await click(`[data-materials="avatar"] [data-nav-item="photo"]`);
-	await sleep(800);
-	const lip = await evaluate(`({ beta: document.querySelector("[data-demo-lipsync-beta]")?.innerText.split("\\n")[0], all: document.querySelector("[data-demo-lipsync-beta]")?.innerText.slice(0, 60), key: !!document.querySelector("[data-weblip-key]"), keyStored: Object.keys(localStorage).filter((k) => /lipsync-key/.test(k)).length })`);
-	check("AI tab: «Lipsync with your own key — beta», the key panel and the app's lipsync view; no key, nothing sent", /своим ключом|own key/.test(lip.beta ?? "") && /бета|beta/i.test(lip.all ?? "") && lip.key && lip.keyStored === 0, JSON.stringify(lip));
+	check("the editor speaks Russian (UI and sample), never says «demo»", ui.lang === "ru" && ui.file === "Файл" && ui.export === "Экспорт" && !ui.demoWord && /Последний свет/.test(ui.title ?? ""), JSON.stringify(ui));
+	check("the panel's groups: Media, Sounds, Text, Effects, Auto edit", JSON.stringify(ui.tabs) === JSON.stringify(["media", "sounds", "text", "effects", "avatar"]), JSON.stringify(ui.tabs));
+	await click('[data-tab-group="avatar"]');
+	await waitFor(`!!document.querySelector("[data-assets-panel] [data-cut-director] [data-cut-brief]")`, 15000, "local Auto edit panel");
+	await click("[data-cut-brief]");
+	await send("Input.insertText", { text: "Быстрый ролик 16:9 на 3 секунды с титром «Закат»" });
+	await waitFor(`!!document.querySelector('[data-cut-action="preview"]:enabled')`, 5000, "brief entered");
+	await click('[data-cut-action="preview"]');
+	await waitFor(`!!document.querySelector("[data-cut-plan]") && !!document.querySelector('[data-cut-action="apply"]:enabled')`, 30000, "local edit plan");
+	const plan = await evaluate(`document.querySelector("[data-cut-plan]").innerText`);
+	check("Auto edit previews the requested title without changing the timeline", plan.includes("Закат") && JSON.stringify(st) === JSON.stringify(await state()), plan.slice(0, 180));
 	await click(`[data-tab-group="media"]`);
 	const serverAtReady = served.length;
 	const requestsAtReady = requests.length;
@@ -348,58 +392,71 @@ try {
 	check("Themes: another look changes the window", look1 !== look0, `${tiles.length} looks; ${look0} → ${look1}`);
 	await key("Escape", "Escape");
 	await sleep(400);
-	const tried = await evaluate(`[...document.querySelectorAll("[data-demo-try-step]")].map((e) => e.getAttribute("data-demo-try-step") + "=" + e.getAttribute("data-done"))`);
-	check("«Try it in a minute» ticked cut, title and look by itself", ["cut=1", "title=1", "look=1"].every((x) => tried.includes(x)), JSON.stringify(tried));
 
 	// ---- 5. export: in memory → a downloaded file; streamed to a picked file → its bytes
 	const fps = await evaluate(`(() => { const f = ${ED}.project.getActive().settings.fps; return typeof f === "number" ? f : f.numerator / f.denominator; })()`);
 	const total = await evaluate(`${ED}.timeline.getTotalDuration() / ${S}`);
 	const ffFrames = (file) => Number(execFileSync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,width,height", "-of", "csv=p=0", file], { encoding: "utf8" }).trim().split(",").pop());
 	const ffSize = (file) => execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file], { encoding: "utf8" }).trim();
-	await evaluate(`window.showSaveFilePicker = undefined; true`);
+	await evaluate(`window.__demoCapture = true; window.showSaveFilePicker = undefined; true`);
 	const exportStart = Date.now();
-	await evaluate(`document.querySelector("[data-demo-export]").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })); true`);
+	await waitFor(`!!document.querySelector("[data-demo-export]")`, 5000, "export button");
+	await click("[data-demo-export]");
 	await waitFor(`!!document.querySelector("[data-demo-export-size]")`, 5000, "export menu");
 	const sizes = await evaluate(`[...document.querySelectorAll("[data-demo-export-size]")].map((e) => e.getAttribute("data-demo-export-size"))`);
-	await evaluate(`document.querySelector('[data-demo-export-size="1280x720"]').click(); true`);
+	check("MP4 is selected by default, WebM and 720p are offered", sizes.includes("1280x720") && await evaluate(`!!document.querySelector('[data-demo-format="mp4"][aria-pressed="true"]') && !!document.querySelector('[data-demo-format="webm"]')`));
+	await click('[data-demo-export-size="1280x720"]');
 	await waitFor(`!!window.__demoExport`, 300000, "export done");
 	const exp = await evaluate(`({ ...window.__demoExport, buffer: undefined })`);
 	const exportMs = Date.now() - exportStart;
-	await sleep(1500);
-	const file = fs.readdirSync(downloads).find((f) => f.endsWith(".mp4"));
 	const expected = Math.round(total * fps);
-	if (file) {
-		const frames = ffFrames(path.join(downloads, file));
-		check("Export → MP4 1280×720 writes a file with every frame", Math.abs(frames - expected) <= 1 && ffSize(path.join(downloads, file)) === "1280,720", `${file}: ${frames} frames (expected ${expected} = ${total.toFixed(2)} s × ${fps}), ${ffSize(path.join(downloads, file))}, ${(exp.bytes / 1024).toFixed(0)} KB in ${(exportMs / 1000).toFixed(1)} s; sizes offered ${JSON.stringify(sizes)}`);
-	} else {
-		// a headless browser may keep the download to itself: the bytes the page made
-		const b64 = await evaluate(`(async () => { const b = new Uint8Array(window.__demoExport.buffer); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); })()`);
-		const out = path.join(downloads, "memory.mp4");
-		fs.writeFileSync(out, Buffer.from(b64, "base64"));
-		const frames = ffFrames(out);
-		check("Export → MP4 1280×720 (the page's bytes; no download folder here)", Math.abs(frames - expected) <= 1, `${frames} frames (expected ${expected}), ${(exp.bytes / 1024).toFixed(0)} KB in ${(exportMs / 1000).toFixed(1)} s`);
-	}
+	const movie = await waitForDownload(".mp4", exp.bytes);
+	const frames = ffFrames(movie);
+	const dimensions = ffSize(movie);
+	check("Export → MP4 1280×720 downloads every frame", !exp.toDisk && Math.abs(frames - expected) <= 1 && dimensions === "1280,720", `${path.basename(movie)}: ${frames} frames (expected ${expected} at ${fps} fps), ${dimensions}, ${(exp.bytes / 1024).toFixed(0)} KB in ${(exportMs / 1000).toFixed(1)} s; sizes offered ${JSON.stringify(sizes)}`);
 	// the streamed path (Chrome / Edge's file picker): a stand-in picker that keeps what the page writes
 	await evaluate(`(() => { window.__disk = []; window.__demoExport = null; window.showSaveFilePicker = async () => ({ createWritable: async () => { const parts = []; return { write: async (d) => { if (d && d.type === "write") parts.push([d.position, new Uint8Array(d.data)]); else if (d && d.type === "truncate") parts.length = 0; }, close: async () => { let n = 0; for (const [p, b] of parts) n = Math.max(n, p + b.length); const out = new Uint8Array(n); for (const [p, b] of parts) out.set(b, p); window.__disk = out; }, abort: async () => {} }; } }); return true; })()`);
-	await evaluate(`document.querySelector("[data-demo-export]").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })); true`);
+	await waitFor(`!!document.querySelector("[data-demo-export]")`, 5000, "export button");
+	await click("[data-demo-export]");
 	await waitFor(`!!document.querySelector("[data-demo-export-size]")`, 5000, "export menu 2");
-	await evaluate(`document.querySelector("[data-demo-export-size]").click(); true`);
+	await click('[data-demo-export-size="1280x720"]');
 	await waitFor(`!!window.__demoExport`, 300000, "streamed export done");
 	const b64 = await evaluate(`(() => { const b = window.__disk; let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); })()`);
 	const streamed = path.join(downloads, "streamed.mp4");
 	fs.writeFileSync(streamed, Buffer.from(b64, "base64"));
 	const sframes = ffFrames(streamed);
-	check("Export streamed to a picked file (any length) has every frame", Math.abs(sframes - expected) <= 1, `${sframes} frames at ${ffSize(streamed)}, ${(fs.statSync(streamed).size / 1024).toFixed(0)} KB`);
-	const tried2 = await evaluate(`document.querySelector('[data-demo-try-step="export"]')?.getAttribute("data-done")`);
-	check("«Try it in a minute» ticked the export", tried2 === "1");
+	check("Export streamed to a picked file has every frame", await evaluate("window.__demoExport.toDisk") && ffSize(streamed) === "1280,720" && Math.abs(sframes - expected) <= 1, `${sframes} frames at ${ffSize(streamed)}, ${(fs.statSync(streamed).size / 1024).toFixed(0)} KB`);
+	await evaluate(`window.__demoCapture = false; window.__demoExport = null; window.__disk = null; window.showSaveFilePicker = undefined; true`);
 
-	// ---- 6. a project file: saved, opened back as a new project with the same timeline
-	const fileBack = await evaluate(`(async () => { const ed = ${ED}; await ed.project.saveCurrentProject(); const { projectFileBlob, importProjectFile } = window.__demoProjectFile; const blob = await projectFileBlob(ed.project.getActive().metadata.id); const id = await importProjectFile(blob); const { storageService } = window.__demoStorage; const p = await storageService.loadProject({ id }); const media = await storageService.loadAllMediaAssets({ projectId: id }); return { bytes: blob.size, main: p.project.scenes[0].tracks.main.elements.length, media: media.length }; })()`).catch((e) => ({ error: String(e) }));
-	check("Save project file → Open project file brings the same timeline and its media back", fileBack.main === (await state()).main.length && fileBack.media === 5, JSON.stringify(fileBack));
+	// ---- 6. Save an actual download. Open it through the same input as a visitor on the start page.
+	const archived = await state();
+	await waitFor(`!!document.querySelector("[data-demo-export]")`, 5000, "stream closed");
+	await click("[data-demo-file]");
+	await waitFor(`!!document.querySelector("[data-demo-save-file]")`, 5000, "project file menu");
+	await click("[data-demo-save-file]");
+	const archive = await waitForDownload(".gaziyav");
+	const bytes = fs.statSync(archive).size;
+	check("Save project file downloads an editable .gaziyav", bytes > 0, `${bytes} bytes`);
+	await go(`${SITE_URL}editor/?start`);
+	await waitFor(`!!document.querySelector("[data-gz-start] [data-start-brief]") && !!document.querySelector("[data-start-project]")`, 60000, "project library");
+	check("start offers import, sample, blank project and archive without opening the last edit",
+		await tabId() === null && await evaluate(`${cleanEditor} && ["import", "sample", "blank", "archive"].every(action => document.querySelector("[data-start-" + action + "]")) && !document.querySelector("[data-timeline-element-id]")`));
+	const { root } = await send("DOM.getDocument");
+	const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"][accept=".gaziyav"]' });
+	await send("DOM.setFileInputFiles", { nodeId, files: [archive] });
+	await waitFor(`document.documentElement.dataset.demoReady === "1" && !!document.querySelector("[data-timeline-element-id]") && ${ED}.media.getAssets().length === 5`, 90000, "archive media and timeline");
+	const restoredId = await tabId();
+	const sameEdit = (a, b) => {
+		const shape = (value) => JSON.stringify(value, (k, v) => k === "id" ? undefined : v);
+		return shape(a) === shape(b);
+	};
+	check("archive opens as a separate project with the same timeline and five originals",
+		!!restoredId && restoredId !== sampleId && sameEdit(archived, await state()) &&
+		await evaluate(`${ED}.media.getAssets().every(a => a.file?.size > 0)`));
 
 	// ---- 7. requests after load, other hosts, the console
 	const after = served.slice(serverAtReady).map((r) => r.path);
-	const external = requests.filter((r) => !r.url.startsWith(ORIGIN) && !/^(blob|data|chrome|devtools|about):/.test(r.url));
+	const external = requests.filter((r) => !r.url.startsWith(ORIGIN + "/") && !/^(blob|data|chrome|devtools|about):/.test(r.url));
 	const outside = served.filter((r) => !r.path.startsWith(`${BASE}/`) && r.path !== BASE).map((r) => r.path);
 	check("nothing asked outside the site's own folder (the paths work under a sub-path)", outside.length === 0, outside.slice(0, 5).join(" "));
 	check("no request to any other host, ever", external.length === 0, external.slice(0, 5).map((r) => r.url).join(" "));
@@ -418,7 +475,6 @@ try {
 	if (BROWSER !== "brave" || process.env.GZ_OFFLINE === "1") {
 		await waitFor(`navigator.serviceWorker && navigator.serviceWorker.controller !== null`, 120000, "worker in control");
 		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); if (!k) return false; const n = (await (await caches.open(k)).keys()).length; return n > 50; })()`, 300000, "worker cache filled");
-		const want = JSON.parse(/const FILES = (\[.*?\]);/s.exec(fs.readFileSync(path.join(SITE, "sw.js"), "utf8"))[1]).length;
 		const wantList = JSON.parse(/const FILES = (\[.*?\]);/s.exec(fs.readFileSync(path.join(SITE, "sw.js"), "utf8"))[1]);
 		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); if (!k) return false; const c = await caches.open(k); const have = new Set((await c.keys()).map((r) => r.url)); const scope = (await navigator.serviceWorker.ready).scope; return ${JSON.stringify(wantList)}.every((f) => have.has(new URL(f, scope).href)); })()`, 300000, "worker copy complete (every listed file)");
 		const cached = await evaluate(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); return (await (await caches.open(k)).keys()).length; })()`);
@@ -437,10 +493,8 @@ try {
 		if (process.env.GZ_OFFLINE_LISTENER !== "1") { server.close(); server.closeAllConnections(); }
 		await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 		const before = served.length;
-		await send("Page.reload", { ignoreCache: false });
-		await sleep(1000);
-		await waitFor(`document.documentElement.dataset.demoReady === "1"`, 120000, "offline ready");
-		await waitFor(`!!document.querySelector("[data-timeline-element-id]")`, 30000, "offline timeline");
+		await reloadProject("offline timeline");
+		check("offline reload restores the imported project and edits in the current tab", await tabId() === restoredId && sameEdit(archived, await state()));
 		await click('[data-tab-group="sounds"]');
 		await click('[data-nav-item="music"]');
 		const music = '[data-library-id="km-gaziyav-sample"]';

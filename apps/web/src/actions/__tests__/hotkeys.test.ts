@@ -188,9 +188,20 @@ describe("timeline edits", () => {
 		});
 		Object.assign(source, { type: "video" });
 		const patch = buildAttributesPatch({ source: captureAttributes(source), target, newId: () => "fx2" });
-		// Same base opacity, but the fade comes along; the effect's keys follow it to its new id.
-		expect(patch?.animations?.opacity).toEqual(fade);
-		expect(patch?.animations?.["effects.fx2.params.amount"]).toEqual(fade);
+		// Same base opacity, but the fade comes along with freshly minted keyframe IDs; the effect's keys follow it to its new id.
+		const opacityKeys = (patch?.animations?.opacity as { keys: Array<{ id: string; time: number; value: number }> } | undefined)?.keys;
+		const effectKeys = (patch?.animations?.["effects.fx2.params.amount"] as { keys: Array<{ id: string; time: number; value: number }> } | undefined)?.keys;
+		expect(opacityKeys?.map(({ time, value }) => ({ time, value }))).toEqual([
+			{ time: 0, value: 1 },
+			{ time: 50, value: 0.2 },
+		]);
+		expect(opacityKeys?.map((k) => k.id)).not.toEqual(["k1", "k2"]);
+		expect(effectKeys?.map(({ time, value }) => ({ time, value }))).toEqual([
+			{ time: 0, value: 1 },
+			{ time: 50, value: 0.2 },
+		]);
+		expect(effectKeys?.map((k) => k.id)).not.toEqual(["k1", "k2"]);
+		expect(new Set([...(opacityKeys?.map((k) => k.id) ?? []), ...(effectKeys?.map((k) => k.id) ?? [])]).size).toBe(4);
 		expect(patch?.animations?.["effects.fx1.params.amount"]).toBeUndefined();
 		// The target's own effects are replaced, and their keys go with them.
 		expect(patch?.animations?.["effects.fxT.params.amount"]).toBeUndefined();
@@ -241,7 +252,14 @@ describe("timeline edits", () => {
 		};
 		const withKeys = buildAttributesPatch({ ...options, include: new Set(["color", "keyframes"]) });
 		expect(withKeys).toMatchObject({ effects: [blur, { ...color, id: "new-color" }] });
-		expect(withKeys?.animations).toEqual({ "effects.blur.params.amount": keyframes, "effects.new-color.params.amount": keyframes });
+		expect(withKeys?.animations?.["effects.blur.params.amount"]).toEqual(keyframes);
+		const pastedColorKeys = (
+			withKeys?.animations?.["effects.new-color.params.amount"] as
+				| { keys: Array<{ id: string; time: number; value: number }> }
+				| undefined
+		)?.keys;
+		expect(pastedColorKeys?.map(({ time, value }) => ({ time, value }))).toEqual([{ time: 0, value: 1 }]);
+		expect(pastedColorKeys?.[0]?.id).not.toBe("k");
 		const withoutKeys = buildAttributesPatch({ ...options, include: new Set(["color"]) });
 		expect(withoutKeys?.animations).toEqual({ "effects.blur.params.amount": keyframes });
 	});

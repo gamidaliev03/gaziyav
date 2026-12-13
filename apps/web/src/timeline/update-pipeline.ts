@@ -1,14 +1,17 @@
-import { clampAnimationsToDuration } from "@/animation";
+import { clampAnimationsToDuration, splitAnimationsAtTime } from "@/animation";
+import { getChannelsFromData, isAnimationStorageKey } from "@/animation/channel-data";
 import { remapAnimationsForContentChange } from "@/animation/remap-time";
+import type { ElementAnimations } from "@/animation/types";
 import { remapBeats } from "@/timeline/beats";
 import {
 	clampRetimeRate,
+	getRetimeCurveTable,
 	getSourceSpanAtClipTime,
 	getTimelineDurationForSourceSpan,
 } from "@/retime";
 import type { RetimeConfig, SceneTracks, TimelineElement } from "@/timeline";
 import { isRetimableElement } from "@/timeline";
-import { TICKS_PER_SECOND, ZERO_MEDIA_TIME, roundMediaTime } from "@/wasm";
+import { type MediaTime, TICKS_PER_SECOND, ZERO_MEDIA_TIME, roundMediaTime } from "@/wasm";
 
 type ElementUpdateField = keyof TimelineElement | string;
 
@@ -54,6 +57,19 @@ const deriveRules: ElementUpdateRule[] = [
 						rate: clampRetimeRate({ rate: patch.retime.rate }),
 					}
 				: undefined;
+
+			// A trim patch that supplies both `retime` (the sliced/extended speed curve) and exact
+			// `duration` already resolved them jointly (EDIT-05): honor `patch.duration` instead of
+			// re-deriving duration from average speed.
+			if ("duration" in patch && patch.duration !== undefined) {
+				return {
+					element: {
+						...element,
+						retime: nextRetime,
+					},
+					changedFields: ["retime"],
+				};
+			}
 
 			const sourceDuration = getSourceDuration({
 				trimStart: originalElement.trimStart,
@@ -103,6 +119,46 @@ const enforceRules: ElementUpdateRule[] = [
 				trimStart: element.trimStart,
 				retime: isRetimableElement(element) ? element.retime : undefined,
 			};
+			const isCurveTrim =
+				"duration" in patch &&
+				("trimStart" in patch || "trimEnd" in patch) &&
+				(getRetimeCurveTable(before.retime) !== null || getRetimeCurveTable(after.retime) !== null);
+			if (isCurveTrim) {
+				// Speed-ramp trims preserve frame timing across the retained subcurve: a right trim does
+				// not shift clip-local times at all; a left trim shifts retained frames by `newDuration - oldDuration`
+				// at 1:1 clip time (scale = 1), matching `split-elements.ts` (EDIT-05).
+				if (element.trimStart === originalElement.trimStart) {
+					return { element };
+				}
+				const clipTimeShift = element.duration - originalElement.duration;
+				const shiftBefore = { trimStart: 0 };
+				const shiftAfter = { trimStart: -clipTimeShift };
+				return {
+					element: {
+						...element,
+						...("animations" in patch
+							? {}
+							: {
+									animations: remapAnimationsForContentChange({
+										animations: element.animations,
+										before: shiftBefore,
+										after: shiftAfter,
+										duration: element.duration,
+									}),
+								}),
+						...("beats" in patch
+							? {}
+							: {
+									beats: remapBeats({
+										beats: element.beats,
+										before: shiftBefore,
+										after: shiftAfter,
+										duration: element.duration,
+									}),
+								}),
+					},
+				};
+			}
 			return {
 				element: {
 					...element,
@@ -131,11 +187,11 @@ const enforceRules: ElementUpdateRule[] = [
 		},
 	},
 	{
-		triggers: ["duration"],
+		triggers: ["duration", "animations"],
 		apply: ({ element }) => ({
 			element: {
 				...element,
-				animations: clampAnimationsToDuration({
+				animations: boundAnimationsToDuration({
 					animations: element.animations,
 					duration: element.duration,
 				}),
@@ -206,13 +262,42 @@ export function applyElementUpdate({
 	patch: Partial<TimelineElement>;
 	context: ElementUpdateContext;
 }): TimelineElement {
+	const mergedParams = {
+		...element.params,
+		...(patch.params ?? {}),
+	};
+	// Preserve destination composition ownership and intentional gap discriminators across generic element updates (EDIT-03).
+	if (
+		element.type === "graphic" &&
+		typeof element.params.sceneId === "string" &&
+		element.params.sceneId.length > 0
+	) {
+		mergedParams.sceneId = element.params.sceneId;
+		if ("compound" in element.params) {
+			mergedParams.compound = element.params.compound;
+		} else {
+			delete mergedParams.compound;
+		}
+	}
+	if (
+		element.type === "image" &&
+		element.hidden === true &&
+		element.mediaId === "" &&
+		element.params.gap === true
+	) {
+		mergedParams.gap = true;
+		if ("gapVersion" in element.params) {
+			mergedParams.gapVersion = element.params.gapVersion;
+		}
+	}
+
 	let nextElement = {
 		...element,
 		...patch,
-		params: {
-			...element.params,
-			...(patch.params ?? {}),
-		},
+		id: element.id,
+		type: element.type,
+		...(element.type === "graphic" ? { definitionId: element.definitionId } : {}),
+		params: mergedParams,
 	} as TimelineElement;
 	const changedFields = new Set(
 		Object.keys(patch) as ElementUpdateField[],
@@ -283,7 +368,71 @@ function getSourceDuration({
 		getSourceSpanAtClipTime({
 			clipTime: duration,
 			retime,
+			duration,
 		}) +
 		trimEnd
 	);
+}
+
+/**
+ * Enforces `[0, duration]` bounds across scalar, discrete, and compound animation channels
+ * whenever duration or animations change (EDIT-08). Channels already inside `[0, duration]`
+ * are kept intact without introducing spurious boundary keys or mutating keyframe IDs.
+ */
+function boundAnimationsToDuration({
+	animations,
+	duration,
+}: {
+	animations: ElementAnimations | undefined;
+	duration: MediaTime;
+}): ElementAnimations | undefined {
+	if (!animations || duration <= 0) {
+		return undefined;
+	}
+
+	let changed = false;
+	const next: ElementAnimations = {};
+	for (const [propertyPath, data] of Object.entries(animations)) {
+		if (!data) continue;
+		if (!isAnimationStorageKey({ key: propertyPath })) {
+			next[propertyPath] = data;
+			continue;
+		}
+		const channels = getChannelsFromData({ data });
+		const hasNegative = channels.some((channel) =>
+			channel.keys.some((key) => key.time < ZERO_MEDIA_TIME),
+		);
+		const hasPastEnd = channels.some((channel) =>
+			channel.keys.some((key) => key.time > duration),
+		);
+		if (!hasNegative && !hasPastEnd) {
+			next[propertyPath] = data;
+			continue;
+		}
+
+		changed = true;
+		let bounded: ElementAnimations | undefined = { [propertyPath]: data };
+		if (hasNegative) {
+			bounded = splitAnimationsAtTime({
+				animations: bounded,
+				splitTime: ZERO_MEDIA_TIME,
+				shouldIncludeSplitBoundary: true,
+			}).rightAnimations;
+		}
+		if (bounded && hasPastEnd) {
+			bounded = clampAnimationsToDuration({
+				animations: bounded,
+				duration,
+			});
+		}
+		const resolvedData = bounded?.[propertyPath];
+		if (resolvedData) {
+			next[propertyPath] = resolvedData;
+		}
+	}
+
+	if (!changed) {
+		return animations;
+	}
+	return Object.keys(next).length > 0 ? next : undefined;
 }

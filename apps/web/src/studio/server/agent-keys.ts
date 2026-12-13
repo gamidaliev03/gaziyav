@@ -30,9 +30,102 @@ export const KEYCHAIN_SERVICE = "com.gaziyav.app.agent";
 /** The Keychain service in use (a self-test of the Keychain itself runs on a stand-in service). */
 const service = () => process.env.GAZIYAV_KEYCHAIN_SERVICE || KEYCHAIN_SERVICE;
 /** Test runs (the app's self-tests, unit tests) keep keys in their profile, unless a test checks the Keychain itself. */
-const fileStore = () => process.env.GAZIYAV_REAL_KEYCHAIN !== "1" && (process.env.STUDIO_TEST === "1" || process.env.NODE_ENV === "test");
+const fileStore = () => !customKeychainRunner && process.env.GAZIYAV_REAL_KEYCHAIN !== "1" && (process.env.STUDIO_TEST === "1" || process.env.NODE_ENV === "test");
 const cache = new Map<AgentProvider, string>();
 const testFile = () => path.join(studioHome(), "test-keychain.json");
+
+export type KeyDeleteStatus = "deleted" | "absent" | "denied" | "unavailable";
+
+export interface KeyDeleteResult {
+	status: KeyDeleteStatus;
+	ok: boolean;
+	retryable?: boolean;
+	message?: string;
+}
+
+export interface KeychainRunResult {
+	status: number | null;
+	stdout?: string;
+	stderr?: string;
+	error?: NodeJS.ErrnoException | Error;
+}
+
+export type KeychainRunner = (args: string[], opts?: { input?: string }) => KeychainRunResult;
+
+let customKeychainRunner: KeychainRunner | null = null;
+
+function runKeychain(args: string[], opts?: { input?: string }): KeychainRunResult {
+	if (customKeychainRunner) return customKeychainRunner(args, opts);
+	const r = spawnSync("/usr/bin/security", args, {
+		...(opts?.input !== undefined ? { input: opts.input } : {}),
+		encoding: "utf8",
+	});
+	return {
+		status: r.status,
+		stdout: typeof r.stdout === "string" ? r.stdout : "",
+		stderr: typeof r.stderr === "string" ? r.stderr : "",
+		...(r.error ? { error: r.error } : {}),
+	};
+}
+
+/** Tests: inject a mock `/usr/bin/security` process adapter (bypasses `fileStore()` to exercise the real Keychain path). */
+export function setKeychainRunnerForTests(runner: KeychainRunner | null) {
+	customKeychainRunner = runner;
+}
+
+/** Tests: clear the in-memory Keychain cache (simulating a process restart). */
+export function clearKeyCacheForTests() {
+	cache.clear();
+}
+
+export class KeychainDeleteError extends StudioError {
+	readonly status: "denied" | "unavailable";
+	readonly httpStatus: 403 | 503;
+	readonly retryable = true;
+	constructor(status: "denied" | "unavailable", message: string) {
+		super(message, { key: `keychain.${status}` });
+		this.name = "KeychainDeleteError";
+		this.status = status;
+		this.httpStatus = status === "denied" ? 403 : 503;
+	}
+}
+
+function classifyDeleteFailure(r: KeychainRunResult): KeyDeleteResult {
+	if (r.error || r.status === null) {
+		return {
+			status: "unavailable",
+			ok: false,
+			retryable: true,
+			message: "The Keychain is currently unavailable. Unlock the login Keychain and try again.",
+		};
+	}
+	if (r.status === 0) return { status: "deleted", ok: true };
+	const stderr = String(r.stderr ?? "");
+	// macOS `security` returns exit code 44 (errSecItemNotFound / -25300) when the item is already absent
+	if (r.status === 44 || /could not be found|errSecItemNotFound|-25300/i.test(stderr)) {
+		return { status: "absent", ok: true };
+	}
+	// Exit codes 36 (errSecAuthFailed / locked), 51 (errSecInteractionNotAllowed), 128 (errSecUserCanceled)
+	if (
+		r.status === 36
+		|| r.status === 51
+		|| r.status === 128
+		|| /user canceled|denied|not allowed|locked|interaction is not allowed|auth failed|-128|-25293|-25308/i.test(stderr)
+	) {
+		return {
+			status: "denied",
+			ok: false,
+			retryable: true,
+			message: "Keychain access was denied or the Keychain is locked. Unlock the login Keychain and try again.",
+		};
+	}
+	return {
+		status: "unavailable",
+		ok: false,
+		retryable: true,
+		message: "Couldn't remove the key from the Keychain. Unlock the login Keychain and try again.",
+	};
+}
 
 function readTest(): Record<string, string> {
 	try {
@@ -48,10 +141,17 @@ export function getKey(provider: AgentProvider): string {
 	if (fileStore()) return readTest()[provider] ?? "";
 	const hit = cache.get(provider);
 	if (hit !== undefined) return hit;
-	const r = spawnSync("/usr/bin/security", ["find-generic-password", "-s", service(), "-a", provider, "-w"], { encoding: "utf8" });
-	const key = r.status === 0 ? r.stdout.trim() : "";
-	cache.set(provider, key);
-	return key;
+	const r = runKeychain(["find-generic-password", "-s", service(), "-a", provider, "-w"]);
+	if (r.status === 0) {
+		const key = String(r.stdout ?? "").trim();
+		cache.set(provider, key);
+		return key;
+	}
+	const stderr = String(r.stderr ?? "");
+	if (r.status === 44 || /could not be found|errSecItemNotFound|-25300/i.test(stderr)) {
+		cache.set(provider, "");
+	}
+	return "";
 }
 
 export function storeKey(provider: AgentProvider, key: string) {
@@ -62,24 +162,35 @@ export function storeKey(provider: AgentProvider, key: string) {
 		return;
 	}
 	// `security` asks for the secret twice; both answers go in on stdin.
-	const r = spawnSync("/usr/bin/security", ["add-generic-password", "-s", service(), "-a", provider, "-l", `Gaziyav — ${providerInfo(provider)?.name ?? provider} key`, "-U", "-w"], {
+	const r = runKeychain(["add-generic-password", "-s", service(), "-a", provider, "-l", `Gaziyav — ${providerInfo(provider)?.name ?? provider} key`, "-U", "-w"], {
 		input: `${key}\n${key}\n`,
-		encoding: "utf8",
 	});
-	if (r.status !== 0) throw new StudioError("The key couldn't be saved in the Keychain. Unlock the login keychain and try again.");
+	if (r.error || r.status !== 0) throw new StudioError("The key couldn't be saved in the Keychain. Unlock the login keychain and try again.");
 	cache.set(provider, key);
 }
 
-export function deleteKey(provider: AgentProvider) {
+export function deleteKey(provider: AgentProvider): KeyDeleteResult {
 	if (fileStore()) {
 		const all = readTest();
+		if (!Object.hasOwn(all, provider)) return { status: "absent", ok: true };
 		delete all[provider];
-		fs.mkdirSync(studioHome(), { recursive: true });
-		fs.writeFileSync(testFile(), JSON.stringify(all), { mode: 0o600 });
-		return;
+		try {
+			fs.mkdirSync(studioHome(), { recursive: true });
+			fs.writeFileSync(testFile(), JSON.stringify(all), { mode: 0o600 });
+			return { status: "deleted", ok: true };
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException)?.code;
+			if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+				return { status: "denied", ok: false, retryable: true, message: "Key storage access was denied. Check permissions and try again." };
+			}
+			return { status: "unavailable", ok: false, retryable: true, message: "Key storage is currently unavailable. Try again." };
+		}
 	}
-	spawnSync("/usr/bin/security", ["delete-generic-password", "-s", service(), "-a", provider], { stdio: "ignore" });
-	cache.set(provider, "");
+	const r = runKeychain(["delete-generic-password", "-s", service(), "-a", provider]);
+	const result = classifyDeleteFailure(r);
+	// Only clear the in-memory cache once deletion or absence is confirmed; never clear on denied/unavailable.
+	if (result.ok) cache.set(provider, "");
+	return result;
 }
 
 /** "•••• a1b2": enough to recognise the key, nothing to use it. */
@@ -191,7 +302,12 @@ export async function setKey(provider: AgentProvider, raw: string, { baseUrl = "
 	const kept = models()[provider];
 	const model = kept && ids.includes(kept) ? kept : recommendModel(provider, ids);
 	if (key) storeKey(provider, key);
-	else deleteKey(provider);
+	else {
+		const removed = deleteKey(provider);
+		if (!removed.ok) {
+			throw new KeychainDeleteError(removed.status === "denied" ? "denied" : "unavailable", removed.message ?? "Couldn't remove the key from the Keychain.");
+		}
+	}
 	saveSettings({
 		agentProvider: provider,
 		agentModels: { ...models(), [provider]: model },
@@ -223,7 +339,13 @@ export function setProvider(provider: AgentProvider) {
 }
 
 export function removeKey(provider: AgentProvider) {
-	deleteKey(provider);
+	const removed = deleteKey(provider);
+	if (!removed.ok) {
+		throw new KeychainDeleteError(
+			removed.status === "denied" ? "denied" : "unavailable",
+			removed.message ?? "Couldn't remove the key from the Keychain. Unlock the login Keychain and try again.",
+		);
+	}
 	const rest = { ...models() };
 	delete rest[provider];
 	const s = loadSettings();

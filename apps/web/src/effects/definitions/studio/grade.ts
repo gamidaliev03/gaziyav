@@ -18,9 +18,9 @@ import { CHROMA_FULL } from "@/colour/grade/secondaries/hue";
 import { parseWindows, windowsTextureId } from "@/colour/grade/secondaries/windows";
 import { buildGaussianBlurPasses } from "@/effects/definitions/blur";
 import { IDENTITY_CURVE } from "@/colour/grade/spline";
-import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
+import { attachCustomLutPayload, customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
-import type { EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
+import type { EffectDefinition, EffectPass, EffectPassTextureSlot, EffectRenderParams, EffectResourceIssue } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
 import { registerAuxTextureProvider } from "@/services/renderer/compositor/aux-textures";
 import { numberParam } from "./shader-effect";
@@ -277,6 +277,37 @@ export function gradeLutTextureId(p: ParamValues): string | null {
 	return lookTextureId(lut);
 }
 
+/**
+ * Validates required custom LUT data on an active Grade node before pass generation can
+ * collapse an invalid custom LUT into zero passes (RF-02).
+ * Mix at 0 (intentionally bypassed node) and `lut !== "custom"` are valid.
+ */
+export function validateGradeResources(p: ParamValues): EffectResourceIssue[] {
+	if (nodeNumber(p, "mix") <= 0) return [];
+	const lut = typeof p.lut === "string" ? p.lut : "none";
+	if (lut !== "custom") return [];
+	const lutName = typeof p.lutName === "string" && p.lutName.trim() ? ` «${p.lutName.trim()}»` : "";
+	if (typeof p.lutData !== "string" || p.lutData.trim().length === 0) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "missing-lut-data",
+				message: `Custom LUT${lutName} in Grade is missing its LUT data. Re-import the .cube file or set LUT to None.`,
+			},
+		];
+	}
+	if (customLutTextureId(p.lutData) === null) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "corrupt-lut-data",
+				message: `Custom LUT${lutName} in Grade has damaged or invalid LUT data. Re-import the .cube file or set LUT to None.`,
+			},
+		];
+	}
+	return [];
+}
+
 const LABELS: Record<string, string> = {
 	contrast: "Contrast",
 	pivot: "Pivot",
@@ -346,8 +377,12 @@ export function resetGrade(p: ParamValues): ParamValues {
 	return { ...DEFAULTS, ...(typeof p.label === "string" ? { label: p.label } : {}) };
 }
 
-/** The id that stands in aux0 when the node has a LUT but no curves (no texture is bound; the shader does not read it). */
-const NO_TEXTURE = "grade:none";
+/**
+ * Explicit unbound optional slot for aux0 when the node has a LUT on aux1 but neutral curves
+ * (the shader skips aux0 when FLAG_CURVES is clear; `null` maps to Rust `None`, distinct from
+ * a missing required texture id).
+ */
+const UNBOUND_AUX_TEXTURE: null = null;
 
 function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	const p = ctx.effectParams;
@@ -357,13 +392,16 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	if (isGradeNeutral(p) && view === VIEW_OFF) return [];
 	const curves = curvesTextureId(p);
 	const lut = gradeLutTextureId(p);
-	const textures = lut ? [curves ?? NO_TEXTURE, lut] : curves ? [curves] : [];
+	const textures: EffectPassTextureSlot[] = lut ? [curves ?? UNBOUND_AUX_TEXTURE, lut] : curves ? [curves] : [];
 	const time = { u_time: ctx.time?.time ?? 0, u_progress: ctx.time?.progress ?? 0, u_frame: ctx.time?.frame ?? 0 };
 	const u = gradeUniforms(p, { curves: !curvesNeutral(p), lut: lut !== null, lutSize: LUT_SIZE });
 	// P5.z: the flags; P5.w: the preview view of the key
 	u[22] = u[22] | (hueCurvesNeutral(p) ? 0 : FLAG_HUE_CURVES) | (keyed ? FLAG_KEYED : 0);
 	u[23] = view;
 	const main: EffectPass = { shader: GRADE_EFFECT_TYPE, uniforms: { ...time, u_params: u }, ...(textures.length > 0 ? { textures } : {}) };
+	if (lut && p.lut === "custom" && typeof p.lutData === "string" && p.lutData.length > 0) {
+		attachCustomLutPayload(main, lut, p.lutData);
+	}
 	if (!keyed) return [main];
 	const matte: EffectPass = { shader: GRADE_MATTE_SHADER, uniforms: { ...time, u_params: matteUniforms(p, windows !== null) }, ...(windows ? { textures: [windows] } : {}) };
 	// the matte blur: ‰ of the picture's height
@@ -379,5 +417,6 @@ export const gradeEffect: EffectDefinition = {
 	hidden: true,
 	params,
 	shaders: SHADERS,
+	validateResources: validateGradeResources,
 	renderer: { passes: [], buildPasses },
 };

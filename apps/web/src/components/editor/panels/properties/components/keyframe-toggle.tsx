@@ -63,7 +63,7 @@ export function KeyframeToggle({
 			data-keyframe-toggle
 			className={cn(
 				"-m-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] outline-none",
-				"hover:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+				"hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
 				"disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
 				isActive || isAnimated
 					? "text-primary"

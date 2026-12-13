@@ -50,17 +50,6 @@ const hosts = (() => {
 		return [];
 	}
 })().map((h) => (h.startsWith("http") ? h : `https://${h}`));
-// TEST-ONLY: GZ_TEST_PROVIDER=http://127.0.0.1:<port> makes a test site whose lipsync talks to a local stand-in
-// provider (the page's placeholder below is filled, the CSP lets that one origin through). Unset (the published site),
-// the placeholder stays as it is and the page never routes anywhere but the provider's own https hosts.
-const TEST_PROVIDER = process.env.GZ_TEST_PROVIDER ?? "";
-const PLACEHOLDER = "__GZ_TEST_PROVIDER_ORIGIN_UNSET__";
-if (TEST_PROVIDER) {
-	if (!/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(TEST_PROVIDER)) throw new Error("GZ_TEST_PROVIDER must be http://127.0.0.1:<port>");
-	hosts.push(TEST_PROVIDER);
-	console.log(`TEST SITE: lipsync routed to ${TEST_PROVIDER} — never publish this folder`);
-}
-
 fs.rmSync(site, { recursive: true, force: true });
 const editor = path.join(site, "editor");
 fs.mkdirSync(editor, { recursive: true });
@@ -84,43 +73,17 @@ for (const [name, digest] of Object.entries(resources)) {
 }
 fs.copyFileSync(new URL("./sound-library.json", import.meta.url), path.join(editor, "sound-library.json"));
 for (const p of PRUNE_DEEP) fs.rmSync(path.join(editor, p), { recursive: true, force: true });
-const voiceSource = [
-	path.resolve(webDir, "../../desktop/native/voices"),
-	path.resolve(webDir, "../../../GaziyavShell-modal/native/voices"),
-].find((dir) => fs.existsSync(path.join(dir, "voices.json")));
-if (!voiceSource) throw new Error("Could not find the packaged Qwen voice samples");
-const readyDir = path.join(editor, "voice-samples", "ready");
-fs.mkdirSync(readyDir, { recursive: true });
-const voiceSamples = JSON.parse(fs.readFileSync(new URL("./ready-voice-samples.json", import.meta.url), "utf8"));
-for (const [speaker, digest] of Object.entries(voiceSamples)) {
-	if (!/^[a-z_]{2,20}$/.test(speaker)) throw new Error("Invalid packaged voice sample id");
-	const source = path.join(voiceSource, speaker + "-neutral.m4a");
-	if (!fs.lstatSync(source).isFile()) throw new Error("Invalid packaged voice sample: " + speaker);
-	const audio = fs.readFileSync(source);
-	if (audio.subarray(4, 8).toString("ascii") !== "ftyp" || blobHash(audio) !== digest) {
-		throw new Error("Unexpected packaged voice sample: " + speaker);
-	}
-	fs.writeFileSync(path.join(readyDir, speaker + ".m4a"), audio);
-}
-fs.writeFileSync(path.join(readyDir, "..", "NOTICE.txt"),
-	"These synthetic speech examples were generated with Qwen3-TTS CustomVoice (Apache-2.0). https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice\n");
 fs.cpSync(path.join(webDir, "src/demo/static/demo-boot.js"), path.join(editor, "demo-boot.js"));
 const sampleDir = path.join(editor, "sample");
 fs.mkdirSync(sampleDir, { recursive: true });
 for (const name of ["clip-1.mp4", "clip-2.mp4", "clip-3.mp4", "music.m4a", "voice-en.m4a", "voice-ru.m4a"]) {
 	fs.copyFileSync(path.join(here, "sample", name), path.join(sampleDir, name));
 }
-fs.mkdirSync(path.join(editor, "media"), { recursive: true });
-for (const lang of ["en", "ru"]) {
-	const loop = path.join(docs, "loops", `lipsync-${lang}.mp4`);
-	if (fs.existsSync(loop)) fs.cpSync(loop, path.join(editor, "media", `lipsync-${lang}.mp4`));
-}
-
 // 2. every path relative: the export's prefix, and the public folders the code names from the site's root.
 // Worker scripts come out as «.ts» (GitHub Pages would serve them as MPEG video): renamed «.js».
 const renamed = [];
 const media = path.join(editor, "_next", "static", "media");
-// the speech model's runtime (captions run in the desktop app only): 21 MB nobody in the browser edition loads
+// The bundled speech runtime is served once, from /ort/; skip the duplicated media asset.
 if (fs.existsSync(media)) for (const f of fs.readdirSync(media)) if (/^ort-wasm.*\.wasm$/.test(f)) fs.rmSync(path.join(media, f));
 if (fs.existsSync(media))
 	for (const f of fs.readdirSync(media))
@@ -146,9 +109,15 @@ for (const file of walk(editor)) {
 		s = s.split(PREFIX).join("./").split(PREFIX.slice(0, -1)).join(".");
 		s = s.replace(publicRe, "$1./$2/");
 		for (const f of renamed) s = s.split(f).join(`${f.slice(0, -3)}.js`);
-		if (TEST_PROVIDER) s = s.split(PLACEHOLDER).join(TEST_PROVIDER);
 		// the runtime's blob workers load chunks from the site's origin + the page's chunk path: from the editor's folder
 		s = s.split("self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(location.origin)}").join('self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(new URL("./", location.href).href)}');
+		// Worker bootstrap uses location.origin, which loses the Pages repo and editor
+		// directories. Keep normal chunk identifiers relative for Next's hydration.
+		if (path.basename(file).startsWith("turbopack-")) {
+			const root = path.basename(file).startsWith("turbopack-worker-")
+				? 'new URL("../../../",location.href).href' : 'location.href';
+			s = s.replace(/new URL\(([^,]{1,60}),location\.origin\)/g, (_, name) => `new URL(${name},${root})`);
+		}
 		// the caption style «karaoke» reads «word highlight» in Russian here (the public edition's word list)
 		s = s.replace(/\u041a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u041f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432").replace(/\u043a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u043f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432");
 	} else if (file.endsWith(".css")) {
@@ -225,6 +194,9 @@ for (const size of [32, 180, 192, 512]) {
 }
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
+fs.copyFileSync(path.join(docs, "showcase/h3-sample-poster.webp"), path.join(site, "h3-sample-poster.webp"));
+fs.copyFileSync(path.join(docs, "showcase/minimax-h3-modal.mp4"), path.join(site, "h3-sample.mp4"));
+fs.copyFileSync(path.join(docs, "gaziyav-desktop-88.webp"), path.join(site, "gaziyav-desktop-88.webp"));
 const TEXTS = JSON.parse(fs.readFileSync(path.join(S, "texts.json"), "utf8"));
 const template = fs.readFileSync(path.join(S, "landing.html"), "utf8");
 for (const lang of ["en", "ru"]) {
@@ -304,7 +276,7 @@ for (const file of walk(site).filter(name => name.endsWith(".html"))) {
 {
 	const files = walk(site)
 		.map((f) => path.relative(site, f).split(path.sep).join("/"))
-		.filter((f) => !f.startsWith(".") && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
+		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
 	const worker = fs.readFileSync(path.join(S, "sw.template.js"), "utf8");
 	const digest = crypto.createHash("sha256").update(worker);
 	for (const file of files.sort()) {

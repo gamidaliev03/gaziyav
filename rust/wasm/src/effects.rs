@@ -26,7 +26,7 @@ struct EffectPassInput {
     shader: String,
     uniforms: Vec<EffectUniformInput>,
     #[serde(default)]
-    textures: Vec<String>,
+    textures: Vec<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +69,7 @@ pub fn apply_effect_passes(options: JsValue) -> Result<wgpu::web_sys::OffscreenC
                     height,
                     passes: &effect_passes,
                     textures: &|_| None,
+                    strict: false,
                 },
             )
             .map_err(|error| JsValue::from_str(&error.to_string()))?;

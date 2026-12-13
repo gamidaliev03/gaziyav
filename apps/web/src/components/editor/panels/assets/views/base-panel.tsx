@@ -58,6 +58,7 @@ export function PanelView({
 					"pt-2",
 					scrollClassName,
 				)}
+				data-panel-scroll=""
 				ref={scrollRef}
 				onScroll={onScroll}
 			>

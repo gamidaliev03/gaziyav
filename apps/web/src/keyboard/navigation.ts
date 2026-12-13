@@ -116,13 +116,35 @@ function findTileButton(tile: HTMLElement, pattern: RegExp, exclude?: RegExp): H
 let enterOnTile = false;
 export const isTileEnter = (): boolean => enterOnTile;
 
+/** Named Inspect action on an inspectable tile (e.g. AI effect tiles reveal settings without applying). */
+export function inspectTile(tile: HTMLElement): boolean {
+	const inspectTarget =
+		tile.querySelector<HTMLElement>("[data-tile-inspect]") ??
+		tile.closest<HTMLElement>(".group")?.querySelector<HTMLElement>("[data-tile-inspect]") ??
+		null;
+	if (!inspectTarget) return false;
+	inspectTarget.click();
+	return true;
+}
+
+function isInspectableTile(tile: HTMLElement): boolean {
+	return (
+		tile.hasAttribute("data-tile-inspectable") ||
+		tile.querySelector("[data-tile-inspect]") !== null
+	);
+}
+
 /** Enter on a tile: same as a double-click on it (apply / add), else its «+» / «Add» button. */
 function addTile(tile: HTMLElement) {
 	const target = tile.matches("[data-asset-tile]") ? tile : tile.querySelector<HTMLElement>("[data-asset-tile]") ?? tile.closest<HTMLElement>("[data-asset-tile]");
 	if (target) {
 		enterOnTile = true;
 		try {
-			target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+			const dblClickEvent =
+				typeof MouseEvent === "function"
+					? new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 })
+					: new Event("dblclick", { bubbles: true, cancelable: true });
+			target.dispatchEvent(dblClickEvent);
 		} finally {
 			enterOnTile = false;
 		}
@@ -176,7 +198,20 @@ export function handleTileKey(ev: KeyboardEvent): boolean {
 	}
 	if (ev.key === "Enter") {
 		ev.preventDefault();
+		if (isInspectableTile(tile)) {
+			if (ev.shiftKey) {
+				addTile(tile);
+			} else {
+				inspectTile(tile);
+			}
+			return true;
+		}
 		addTile(tile);
+		return true;
+	}
+	if (!ev.shiftKey && ev.key.toLowerCase() === "i" && isInspectableTile(tile)) {
+		ev.preventDefault();
+		inspectTile(tile);
 		return true;
 	}
 	if (ev.key === "Escape") {
@@ -227,34 +262,50 @@ export function focusPanelSearch(): boolean {
 	return false;
 }
 
-const CANCEL_LABEL = /^(cancel|close|not now|back|no|keep)\b/i;
+const DIALOG_SELECTOR = '[role="alertdialog"][data-state="open"], [role="dialog"][data-state="open"]';
 
-/** Enter in an open dialog presses its confirm button. True when handled. */
+/** Enter in the topmost dialog presses its semantic primary action, never an enabled substitute for it. */
 export function handleDialogEnter(ev: KeyboardEvent): boolean {
-	if (ev.key !== "Enter" || ev.shiftKey || ev.altKey || ev.metaKey || ev.ctrlKey || ev.isComposing) {
+	if (ev.key !== "Enter" || ev.defaultPrevented || ev.shiftKey || ev.altKey || ev.metaKey || ev.ctrlKey || ev.isComposing) {
 		return false;
 	}
-	const dialogs = [
-		...document.querySelectorAll<HTMLElement>('[role="alertdialog"][data-state="open"], [role="dialog"][data-state="open"]'),
-	].filter((dialog) => dialog.querySelector("[data-dialog-footer], [data-dialog-confirm]"));
-	const dialog = dialogs[dialogs.length - 1];
-	if (!dialog) return false;
+	// Pick the overlay before looking for an action: a nested picker or a dialog without a footer must not
+	// send Enter to an underlying dialog. Query afresh because a previous handler can have just opened it.
+	const overlay = [...document.querySelectorAll<HTMLElement>(OPEN_OVERLAYS)].at(-1);
+	if (!overlay?.matches(DIALOG_SELECTOR)) return false;
 	const active = document.activeElement as HTMLElement | null;
-	if (active && dialog.contains(active)) {
-		const tag = active.tagName;
-		// Buttons, links, multi-line text and pickers keep their own Enter, and so do fields that apply their value on
-		// Enter (data-keep-enter: a time in the YouTube dialog started the download with the other time not typed yet).
-		if (tag === "BUTTON" || tag === "A" || tag === "TEXTAREA" || active.isContentEditable || active.closest("[data-keep-enter]")) return false;
-		if (active.getAttribute("role") && active.getAttribute("role") !== "dialog" && active.getAttribute("role") !== "alertdialog") {
-			return false;
-		}
-	}
-	const explicit = dialog.querySelector<HTMLElement>("[data-dialog-confirm]:not([disabled])");
-	const footerButtons = [
-		...dialog.querySelectorAll<HTMLButtonElement>("[data-dialog-footer] button:not([disabled])"),
-	].filter((button) => !CANCEL_LABEL.test(button.innerText.trim()));
-	const confirm = explicit ?? footerButtons[footerButtons.length - 1];
+	if (!active || !overlay.contains(active)) return false;
+	// Interactive controls keep native Enter (notably focused Cancel), as do multiline fields and local commits.
+	if (
+		active.closest("button, a, textarea, select, [data-keep-enter]") ||
+		active.isContentEditable ||
+		(active.getAttribute("role") && !active.matches(DIALOG_SELECTOR))
+	) return false;
+
+	const belongsToDialog = (element: HTMLElement) => element.closest(DIALOG_SELECTOR) === overlay;
+	const explicit = [...overlay.querySelectorAll<HTMLElement>("[data-dialog-confirm]")].find(belongsToDialog);
+	// Button exposes its primary/destructive variant as a stable marker; translated text is never an action ID.
+	// Native submit also remains supported. Select first, then test disabled: a disabled primary does not fall
+	// back to Cancel, a secondary action, or an earlier enabled primary.
+	const primary = [...overlay.querySelectorAll<HTMLElement>(
+		'[data-dialog-footer] button[data-variant="default"], [data-dialog-footer] button[data-variant="destructive"], [data-dialog-footer] button[type="submit"], [data-dialog-footer] input[type="submit"]',
+	)].filter(belongsToDialog).at(-1);
+	const confirm = explicit ?? primary;
 	if (!confirm) return false;
+	if (
+		ev.repeat ||
+		confirm.hasAttribute("data-dialog-cancel") ||
+		confirm.matches(":disabled") ||
+		confirm.getAttribute("aria-disabled") === "true" ||
+		confirm.closest("[inert], [aria-hidden='true']") ||
+		!isVisible(confirm)
+	) {
+		// Consume held Enter too. Returning early for repeat would let the browser's implicit form submit
+		// activate a different enabled button even though the first Enter was correctly blocked.
+		ev.preventDefault();
+		return true;
+	}
+
 	ev.preventDefault();
 	confirm.click();
 	return true;
@@ -329,7 +380,7 @@ export function installTilePointerTracking(): () => void {
 			const active = document.activeElement;
 			if (!(active instanceof HTMLElement) || active === document.body || active.contains(target)) return;
 			if (panel?.contains(active)) leaveTiles();
-			else if (isTextEntryElement(active) && target.closest('section[aria-label="Timeline"], canvas, video')) active.blur();
+			else if (isTextEntryElement(active) && target.closest('[data-timeline-panel], canvas, video')) active.blur();
 			return;
 		}
 		requestAnimationFrame(() => {
@@ -377,22 +428,111 @@ export function tabStaysInList({ index, count, backwards }: { index: number; cou
 	return backwards ? index > 0 : index < count - 1;
 }
 
-const FOCUSABLE = 'input, button, select, textarea, a[href], [tabindex]';
+const FOCUSABLE = 'input, button, select, textarea, a[href], audio[controls], video[controls], [tabindex]';
+const FORM_CONTROL_SELECTOR = "button, input, select, textarea";
+
+function isControlDisabled(control: HTMLElement): boolean {
+	if (control.hasAttribute("disabled")) return true;
+	if ("disabled" in control && Boolean((control as HTMLButtonElement).disabled)) return true;
+	if (control.closest?.("[inert]")) return true;
+	if (control.matches?.(FORM_CONTROL_SELECTOR)) {
+		const fieldset = control.closest?.("fieldset[disabled]");
+		if (fieldset) {
+			const firstLegend = [...(fieldset.children ?? [])].find((child) => child.tagName === "LEGEND");
+			if (!firstLegend || !firstLegend.contains(control)) return true;
+		}
+	}
+	return false;
+}
+
+function isTabbableControl(control: HTMLElement): boolean {
+	if (control.tabIndex < 0 || isControlDisabled(control) || !isVisible(control)) return false;
+	if (typeof getComputedStyle === "function" && getComputedStyle(control).visibility === "hidden") return false;
+	return true;
+}
+
+function focusControl(control: HTMLElement) {
+	control.focus();
+	control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+function nextControlFromUnfocusedAnchor(
+	container: HTMLElement,
+	active: HTMLElement,
+	controls: HTMLElement[],
+	backwards: boolean,
+): HTMLElement {
+	if (active !== container && typeof Node !== "undefined" && typeof active.compareDocumentPosition === "function") {
+		if (backwards) {
+			for (let i = controls.length - 1; i >= 0; i--) {
+				if ((active.compareDocumentPosition(controls[i]) & Node.DOCUMENT_POSITION_PRECEDING) !== 0) {
+					return controls[i];
+				}
+			}
+		} else {
+			for (let i = 0; i < controls.length; i++) {
+				if ((active.compareDocumentPosition(controls[i]) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
+					return controls[i];
+				}
+			}
+		}
+	}
+	return backwards ? controls[controls.length - 1] : controls[0];
+}
+
+/** True when `element` sits inside a floating/fullscreen overlay that must wrap Tab instead of escaping to occluded panels. */
+export function isWrappedTabContainerElement(element: Element | null): boolean {
+	if (!(element instanceof HTMLElement)) return false;
+	if (element.closest("[data-tool-window]")) return true;
+	const monitor = element.closest("[data-source-monitor]");
+	return Boolean(monitor?.closest('[data-preview-fullscreen="true"]'));
+}
 
 /**
- * Tab in the inspector walks its controls (fields, ◆, switches, buttons) the browser's way; only from the last one
- * (⇧Tab: the first) it jumps to the next panel. The global Tab = next panel made the ◆ unreachable.
+ * Tab inside floating tool windows (`[data-tool-window]`), the Source Monitor (`[data-source-monitor]`),
+ * docked AI tool forms (`[data-tool-layout]`), inspector tabs (`[data-inspector-tab]`), and timeline
+ * track selects walks their controls instead of letting the global Tab panel-switcher hijack focus.
+ * Floating tool windows and fullscreen Source Monitor wrap cleanly inside themselves so Tab never
+ * escapes onto occluded background panels; docked panels leave to the next/previous editor panel
+ * from their last/first control.
  */
 export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 	const active = document.activeElement;
 	if (!(active instanceof HTMLElement)) return false;
+
+	const toolWindow = active.closest<HTMLElement>("[data-tool-window]");
+	const sourceMonitor = toolWindow ? null : active.closest<HTMLElement>("[data-source-monitor]");
+	const fullscreenSource = sourceMonitor?.closest?.('[data-preview-fullscreen="true"]') ? sourceMonitor : null;
+	const wrappedContainer = toolWindow ?? fullscreenSource;
+	if (wrappedContainer) {
+		const controls = [...wrappedContainer.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isTabbableControl);
+		if (controls.length === 0) {
+			ev.preventDefault();
+			return true;
+		}
+		const index = controls.indexOf(active);
+		if (index < 0) {
+			ev.preventDefault();
+			focusControl(nextControlFromUnfocusedAnchor(wrappedContainer, active, controls, ev.shiftKey));
+			return true;
+		}
+		if (!tabStaysInList({ index, count: controls.length, backwards: ev.shiftKey })) {
+			ev.preventDefault();
+			focusControl(ev.shiftKey ? controls[controls.length - 1] : controls[0]);
+			return true;
+		}
+		return true;
+	}
+
 	const inspector = active.closest<HTMLElement>("[data-inspector-tab]");
+	const toolLayout = active.closest<HTMLElement>("[data-tool-layout]");
 	const tracks = active.matches("[data-timeline-track-select]") ? active.closest<HTMLElement>("[data-timeline-tracks-scroll]") : null;
-	const panel = inspector ?? tracks;
+	const panel = sourceMonitor ?? inspector ?? toolLayout ?? tracks;
 	if (!panel) return false;
-	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(
-		(control) => control.tabIndex >= 0 && !control.hasAttribute("disabled") && isVisible(control),
-	);
+	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(isTabbableControl);
+	if (sourceMonitor && active === sourceMonitor) {
+		return !ev.shiftKey && controls.length > 0;
+	}
 	const index = controls.indexOf(active);
 	if (!tabStaysInList({ index, count: controls.length, backwards: ev.shiftKey })) return false;
 	if (tracks) {

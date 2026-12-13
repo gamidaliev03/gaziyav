@@ -7,6 +7,7 @@
 //   GET /api/voice-sample/kept            → the voices whose made sample is kept
 //   GET /api/voice-sample/el:<Name>       → ElevenLabs' own preview of that preset voice (fetched once, then kept)
 import { readLimitedBytes, RequestBodyTooLarge } from "@/utils/request-body";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { VOICE_FILTERS } from "@/studio/server/audio-ai";
@@ -46,6 +47,7 @@ function send(file: string, range: string | null, personal: boolean) {
 }
 
 async function effectSample(effect: string): Promise<string | null> {
+	if (!Object.hasOwn(VOICE_FILTERS, effect)) return null;
 	const filter = VOICE_FILTERS[effect];
 	const base = readyVoice("ryan", "neutral");
 	if (!filter || !base) return null;
@@ -53,11 +55,17 @@ async function effectSample(effect: string): Promise<string | null> {
 	const out = path.join(dir, `${effect}.m4a`);
 	if (fs.existsSync(out)) return out;
 	fs.mkdirSync(dir, { recursive: true });
-	const tmp = path.join(dir, `${effect}.${process.pid}.m4a`);
-	const r = await run(findTool("ffmpeg"), ["-y", "-v", "error", "-i", base.ref, "-af", `aresample=48000,${filter}`, "-c:a", "aac", "-b:a", "128k", tmp], { timeout: 60 });
-	if (r.status !== 0 || !fs.existsSync(tmp)) return null;
-	fs.renameSync(tmp, out);
-	return out;
+	const tmp = path.join(dir, `${effect}.${process.pid}-${crypto.randomUUID()}.m4a`);
+	let renamed = false;
+	try {
+		const r = await run(findTool("ffmpeg"), ["-y", "-v", "error", "-i", base.ref, "-af", `aresample=48000,${filter}`, "-c:a", "aac", "-b:a", "128k", tmp], { timeout: 60 });
+		if (r.status !== 0 || !fs.existsSync(tmp)) return null;
+		fs.renameSync(tmp, out);
+		renamed = true;
+		return out;
+	} finally {
+		if (!renamed) fs.rmSync(tmp, { force: true });
+	}
 }
 
 // «made:<model>|<voice>» (a sample per voice model, 28.11): the model id has «/», the key «|» — both allowed, the file
@@ -80,10 +88,16 @@ async function elevenSample(name: string): Promise<string | null> {
 	const blob = await elevenPreview(name);
 	if (!blob) return null;
 	fs.mkdirSync(dir, { recursive: true });
-	const tmp = path.join(dir, `${name}.${process.pid}.mp3`);
-	fs.writeFileSync(tmp, new Uint8Array(await blob.arrayBuffer()));
-	fs.renameSync(tmp, out);
-	return out;
+	const tmp = path.join(dir, `${name}.${process.pid}-${crypto.randomUUID()}.mp3`);
+	let renamed = false;
+	try {
+		fs.writeFileSync(tmp, new Uint8Array(await blob.arrayBuffer()));
+		fs.renameSync(tmp, out);
+		renamed = true;
+		return out;
+	} finally {
+		if (!renamed) fs.rmSync(tmp, { force: true });
+	}
 }
 
 const MAX_SAMPLE_BYTES = 5_000_000;
@@ -94,16 +108,27 @@ export function keepMadeSample(id: string, bytes: Uint8Array, contentType: strin
 	fs.mkdirSync(madeDir(), { recursive: true });
 	const extension = MADE_TYPES[contentType.split(";", 1)[0].toLowerCase()] ?? ".m4a";
 	const out = madeFile(id, extension);
-	const tmp = `${out}.${process.pid}`;
-	fs.writeFileSync(tmp, bytes);
-	fs.renameSync(tmp, out);
+	const tmp = `${out}.${process.pid}-${crypto.randomUUID()}`;
+	let renamed = false;
+	try {
+		fs.writeFileSync(tmp, bytes);
+		fs.renameSync(tmp, out);
+		renamed = true;
+	} finally {
+		if (!renamed) fs.rmSync(tmp, { force: true });
+	}
 	for (const other of MADE_EXTENSIONS) if (other !== extension) fs.rmSync(madeFile(id, other), { force: true });
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
 	const host = (req.headers.get("host") ?? "").toLowerCase();
 	if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return Response.json({ error: "Request refused" }, { status: 403 });
-	const id = decodeURIComponent((await ctx.params).id);
+	let id: string;
+	try {
+		id = decodeURIComponent((await ctx.params).id);
+	} catch {
+		return Response.json({ error: "Invalid voice sample id" }, { status: 400 });
+	}
 	if (id === "designs") return Response.json({ samples: bundledVoiceDesignCatalog() });
 	if (id === "kept") return Response.json({ ids: fs.existsSync(madeDir()) ? fs.readdirSync(madeDir()).filter((f) => /\.(m4a|wav|mp3)$/.test(f)).map(madeId) : [] });
 	let file: string | null = null;
@@ -122,7 +147,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
 	const host = (req.headers.get("host") ?? "").toLowerCase();
 	if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || req.headers.get("x-studio") !== "1") return Response.json({ error: "Request refused" }, { status: 403 });
-	const id = decodeURIComponent((await ctx.params).id);
+	let id: string;
+	try {
+		id = decodeURIComponent((await ctx.params).id);
+	} catch {
+		return Response.json({ error: "Invalid voice sample id" }, { status: 400 });
+	}
 	if (!MADE.test(id)) return Response.json({ error: "Not a made sample" }, { status: 400 });
 	try {
 		const bytes = await readLimitedBytes(req, MAX_SAMPLE_BYTES);

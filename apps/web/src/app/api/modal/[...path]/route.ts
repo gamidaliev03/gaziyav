@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Output } from "@/ai/provider";
+import { readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
 import { ModalProxyError, modalProxy } from "../service";
 
 export const runtime = "nodejs";
@@ -11,26 +12,36 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ path: string[] }> };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+const MAX_JSON_CHARS = 2 * 1024 * 1024;
 
 function forbidden(req: Request): Response | null {
-	const url = new URL(req.url);
-	const protocol = req.headers.get("x-forwarded-proto")?.split(",")[0].trim() || url.protocol.replace(":", "");
-	const host = req.headers.get("x-forwarded-host")?.split(",")[0].trim() || url.host;
+	if (req.headers.has("x-studio-key") || req.headers.has("x-modal-token-id") || req.headers.has("x-modal-token-secret")) {
+		return json({ error: "Modal credentials are server-only" }, 403);
+	}
+	const host = (req.headers.get("host") ?? "").toLowerCase();
+	if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return json({ error: "Cross-origin request refused" }, 403);
 	const origin = req.headers.get("origin");
-	if (origin && origin !== `${protocol}://${host}`) return json({ error: "Cross-origin request refused" }, 403);
-	if (req.headers.has("x-studio-key") || req.headers.has("x-modal-token-id") || req.headers.has("x-modal-token-secret")) return json({ error: "Modal credentials are server-only" }, 403);
+	if (origin && origin !== `http://${host}`) return json({ error: "Cross-origin request refused" }, 403);
 	if (req.method !== "GET" && req.headers.get("x-studio") !== "1") return json({ error: "The editor request marker is missing" }, 403);
 	return null;
 }
 
 function fail(error: unknown): Response {
+	if (error instanceof RequestBodyTooLarge) return json({ error: "Request body is too large." }, 413);
 	const message = String((error as Error)?.message ?? error ?? "Modal proxy failed").slice(0, 500);
 	if (error instanceof ModalProxyError) return json({ error: message, ...(error.errorKey ? { errorKey: error.errorKey } : {}) }, error.status);
 	return json({ error: message }, 400);
 }
 
 async function body(req: Request): Promise<Record<string, unknown>> {
-	const value = await req.json() as unknown;
+	const raw = await readLimitedText(req, MAX_JSON_CHARS);
+	let value: unknown;
+	try {
+		value = JSON.parse(raw);
+	} catch {
+		throw new ModalProxyError("A JSON object is required.");
+	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new ModalProxyError("A JSON object is required.");
 	return value as Record<string, unknown>;
 }
@@ -41,9 +52,29 @@ const outputOf = (value: unknown): Output => {
 };
 
 const fileName = (value: string | null): string => {
-	const base = path.basename(value || "upload.bin").replace(/[^\w .()@-]+/g, "_").slice(-120);
-	return base || "upload.bin";
+	const base = path
+		.basename(String(value || "upload.bin"))
+		.replace(/[^\w .()@-]+/g, "_")
+		.trim()
+		.replace(/^\.+/, "")
+		.slice(-120);
+	if (!base || /^\.+$/.test(base)) return "upload.bin";
+	return base;
 };
+
+function byteLimitStream(maxBytes: number): Transform {
+	let seen = 0;
+	return new Transform({
+		transform(chunk: Buffer, _encoding, callback) {
+			seen += chunk.length;
+			if (seen > maxBytes) {
+				callback(new ModalProxyError("The upload is too large.", 413));
+				return;
+			}
+			callback(null, chunk);
+		},
+	});
+}
 
 export async function GET(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);
@@ -67,10 +98,22 @@ export async function POST(req: Request, ctx: Ctx) {
 		if (head === "check") return json(await modalProxy.check());
 		if (head === "upload") {
 			if (!req.body) throw new ModalProxyError("The upload has no bytes.");
+			const declared = Number(req.headers.get("content-length") ?? 0);
+			if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) throw new ModalProxyError("The upload is too large.", 413);
 			const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "gaziyav-modal-upload-"));
-			const target = path.join(directory, fileName(new URL(req.url).searchParams.get("name")));
+			const resolvedDir = path.resolve(directory);
+			const target = path.resolve(resolvedDir, fileName(new URL(req.url).searchParams.get("name")));
+			if (!target.startsWith(`${resolvedDir}${path.sep}`)) {
+				await fs.promises.rm(directory, { recursive: true, force: true });
+				throw new ModalProxyError("Invalid upload filename.", 400);
+			}
 			try {
-				await pipeline(Readable.fromWeb(req.body as unknown as import("stream/web").ReadableStream<Uint8Array>), fs.createWriteStream(target), { signal: req.signal });
+				await pipeline(
+					Readable.fromWeb(req.body as unknown as import("stream/web").ReadableStream<Uint8Array>),
+					byteLimitStream(MAX_UPLOAD_BYTES),
+					fs.createWriteStream(target),
+					{ signal: req.signal },
+				);
 				return json({ url: await modalProxy.upload(target, req.signal) });
 			} finally {
 				await fs.promises.rm(directory, { recursive: true, force: true });

@@ -75,6 +75,7 @@ export function readSignals(): DeviceSignals {
 
 const listeners = new Set<() => void>();
 let cached: DeviceClass | null = null;
+let pointerQuery: MediaQueryList | undefined;
 function notify() {
 	cached = null;
 	for (const fn of listeners) fn();
@@ -89,13 +90,17 @@ function subscribe(fn: () => void): () => void {
 	listeners.add(fn);
 	if (listeners.size === 1 && typeof window !== "undefined") {
 		window.addEventListener("resize", notify);
-		window.matchMedia?.("(pointer: coarse)").addEventListener?.("change", notify);
+		pointerQuery = window.matchMedia?.("(pointer: coarse)");
+		pointerQuery?.addEventListener?.("change", notify);
+		notify();
 	}
 	return () => {
 		listeners.delete(fn);
 		if (listeners.size === 0 && typeof window !== "undefined") {
 			window.removeEventListener("resize", notify);
-			window.matchMedia?.("(pointer: coarse)").removeEventListener?.("change", notify);
+			pointerQuery?.removeEventListener?.("change", notify);
+			pointerQuery = undefined;
+			cached = null;
 		}
 	};
 }

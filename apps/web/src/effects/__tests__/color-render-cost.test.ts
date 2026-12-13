@@ -62,15 +62,17 @@ test("repeated frames use the same imported LUT descriptor and its full-resoluti
 	const params = { look: "custom", lutData: data };
 	const pass = passes(params)[0];
 	const id = pass.textures?.[0];
+	expect(typeof id).toBe("string");
+	if (typeof id !== "string") throw new Error("Expected LUT texture id");
 	expect(id).toStartWith("lut:custom:");
 	const render = () => {
 		const items: FrameItemDescriptor[] = [{ type: "sceneEffect", effectPassGroups: [passes(params)] }];
 		const uploads = new Map<string, TextureUploadDescriptor>();
 		textures.collectAuxTextures({ items, textures: uploads });
-		return uploads.get(id!);
+		return uploads.get(id);
 	};
 	const first = render();
 	expect(first).toMatchObject({ width: 1089, height: 33, contentHash: id });
 	expect(render()).toBe(first);
-	expect(getLutStrip(id!)?.pixels.length).toBe(33 ** 3 * 4);
+	expect(getLutStrip(id)?.pixels.length).toBe(33 ** 3 * 4);
 });

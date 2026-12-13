@@ -28,6 +28,10 @@ export interface DraggableItemProps {
 	onAddToTimeline?: ({ currentTime }: { currentTime: MediaTime }) => void;
 	/** A click on the tile (not on a button inside it, not a drag). */
 	onTileClick?: () => void;
+	/** Named inspection action separated from applying/adding (e.g. AI effect tiles open inspector settings without running). */
+	onInspect?: () => void;
+	/** Accessible label for the Apply/Add button inside the tile. */
+	addLabel?: string;
 	aspectRatio?: number;
 	className?: string;
 	containerClassName?: string;
@@ -49,6 +53,8 @@ export function DraggableItem({
 	onDragStart,
 	onAddToTimeline,
 	onTileClick,
+	onInspect,
+	addLabel,
 	aspectRatio = 16 / 9,
 	className = "",
 	containerClassName,
@@ -70,6 +76,7 @@ export function DraggableItem({
 	// One click selects the tile, a double-click adds / applies it (never a stray single click).
 	const activation = {
 		...(onAddToTimeline ? tileActivation(handleAddToTimeline) : { "data-asset-tile": "" }),
+		...(onInspect ? { "data-tile-inspectable": "" } : {}),
 		...(onTileClick ? { onClick: onTileClick } : {}),
 	};
 	// the name only: double-click / drag is how every tile works, it is not said on each one (the owner, 12.11)
@@ -136,7 +143,7 @@ export function DraggableItem({
 							style={onAddToTimeline ? { cursor: "pointer" } : undefined}
 						>
 							{preview}
-							{onAddToTimeline && <TileAddButton onAdd={handleAddToTimeline} at="thumb" />}
+							{onAddToTimeline && <TileAddButton onAdd={handleAddToTimeline} label={addLabel} at="thumb" />}
 						</AspectRatio>
 						{shouldShowLabel && (
 							<span
@@ -164,7 +171,7 @@ export function DraggableItem({
 					<button
 						type="button"
 						className={cn(
-							"flex h-8 w-full cursor-default items-center gap-3 px-1 outline-none",
+							"flex h-8 w-full cursor-default items-center gap-3 rounded-md px-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 							isDraggable && "[&::-webkit-drag-ghost]:opacity-0",
 							className,
 						)}

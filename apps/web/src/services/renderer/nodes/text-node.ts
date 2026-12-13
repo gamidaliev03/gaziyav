@@ -6,6 +6,10 @@ import { drawStyledTextLayout, type TextPaintStyle } from "@/text/primitives";
 import type { MeasuredTextElement } from "@/text/measure-element";
 
 export type TextNodeParams = TextElement & {
+	/** Immutable authored start time (ticks), preserved when extended by a layer transition. */
+	authoredStartTime?: number;
+	/** Immutable authored duration (ticks), preserved when extended by a layer transition. */
+	authoredDuration?: number;
 	transform: Transform;
 	opacity: number;
 	blendMode?: BlendMode;

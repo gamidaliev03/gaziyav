@@ -8,6 +8,14 @@ export type EffectLayerNodeParams = {
 	effectParams: ParamValues;
 	timeOffset: number;
 	duration: number;
+	/** Immutable authored start time (ticks), preserved when extended by a layer transition. */
+	authoredTimeOffset?: number;
+	/** Immutable authored duration (ticks), preserved when extended by a layer transition. */
+	authoredDuration?: number;
+	/** Optional timeline element id for diagnostics / strict render errors. */
+	elementId?: string;
+	/** Optional effect instance id (primary layer id or grade-node effect id) for diagnostics. */
+	effectId?: string;
 	animation?: { effectId: string; channels: ElementAnimations };
 };
 

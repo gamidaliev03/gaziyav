@@ -12,9 +12,23 @@ import { budgetLimit, joinBudget, noteUse, type BudgetMember } from "@/platform/
 import { backCapacity, findBackFrame, isReverseStep } from "./back-frames";
 import { forgetThumbnails } from "./thumbnails";
 
+export type VideoDecodeStatus = "ok" | "inactive" | "no-sample" | "pending" | "cancelled" | "failed";
+
+export type VideoFrameResult =
+	| { status: "ok"; frame: WrappedCanvas }
+	| { status: "no-sample" | "pending" | "cancelled" | "failed"; frame: null; reason?: string; error?: unknown };
+
+interface RevisionSnapshot {
+	keyGen: number;
+	allEpoch: number;
+	mediaRevs: ReadonlyArray<readonly [string, number]>;
+}
+
 interface VideoSinkData {
 	/** The decoder key (failures are reported under it). */
 	key: string;
+	/** File identity this sink was opened for (prevents stale reuse across relinks). */
+	file?: File;
 	input: Input;
 	samples: VideoSampleSink;
 	/** Key-frame lookups (sample table only, no data read) to choose between decoding on and seeking. */
@@ -40,6 +54,8 @@ interface VideoSinkData {
 	lastUsed: number;
 	/** Playing backwards (back-frames.ts): the frames of the group just behind, drawn, in time order. */
 	back: WrappedCanvas[] | null;
+	/** Most recent decode error observed during resolveFrame (cleared on each attempt). */
+	lastDecodeError?: unknown;
 }
 
 /** Decoders not used for this long are closed (VideoToolbox sessions are scarce). */
@@ -69,10 +85,17 @@ const backBudgetBytes = () => budgetLimit("video.back");
 export class VideoCache {
 	private sinks = new Map<string, VideoSinkData>();
 	private initPromises = new Map<string, Promise<void>>();
+	private initFiles = new Map<string, File>();
 	private frameChain = new Map<string, Promise<unknown>>();
 	private seekGenerations = new Map<string, number>();
 	/** Bumped when a decoder of a key is closed: the one opening meanwhile is of a file that is gone — it does not come back. */
 	private generations = new Map<string, number>();
+	/** Per-mediaId revision bumped on clearVideo so even queued/unregistered lane waiters are invalidated. */
+	private mediaRevisions = new Map<string, number>();
+	/** Global epoch bumped on clearAll to invalidate every queued waiter across all keys. */
+	private clearAllEpoch = 0;
+	/** Waiters sleeping in decoder admission, aborted immediately on invalidation. */
+	private admissionWaiters = new Map<string, Set<AbortController>>();
 	/**
 	 * Frame requests in flight per decoder (polish3, 11.11). An eviction must never close a decoder a frame is being
 	 * read from: the main clip's request closed the B-roll's decoder (idle > 10 s) between the B-roll's own ensureSink
@@ -81,6 +104,56 @@ export class VideoCache {
 	private inFlight = new Map<string, number>();
 	private lastEvictionCheck = 0;
 	private maxDecodeSize: { width: number; height: number } | null = null;
+
+	private snapshotRevision(key: string): RevisionSnapshot {
+		return {
+			keyGen: this.generations.get(key) ?? 0,
+			allEpoch: this.clearAllEpoch,
+			mediaRevs: mediaIdsForKey(key).map((id) => [id, this.mediaRevisions.get(id) ?? 0] as const),
+		};
+	}
+
+	private isRevisionStale(key: string, snap: RevisionSnapshot): boolean {
+		if (this.clearAllEpoch !== snap.allEpoch) return true;
+		if ((this.generations.get(key) ?? 0) !== snap.keyGen) return true;
+		for (const [id, rev] of snap.mediaRevs) {
+			if ((this.mediaRevisions.get(id) ?? 0) !== rev) return true;
+		}
+		return false;
+	}
+
+	private registerAdmissionWaiter(key: string, externalSignal?: AbortSignal): { controller: AbortController; detach: () => void } {
+		const controller = new AbortController();
+		let set = this.admissionWaiters.get(key);
+		if (!set) {
+			set = new Set();
+			this.admissionWaiters.set(key, set);
+		}
+		set.add(controller);
+		const onExternalAbort = () => controller.abort();
+		if (externalSignal) {
+			if (externalSignal.aborted) controller.abort();
+			else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+		}
+		return {
+			controller,
+			detach: () => {
+				externalSignal?.removeEventListener("abort", onExternalAbort);
+				const current = this.admissionWaiters.get(key);
+				if (current) {
+					current.delete(controller);
+					if (current.size === 0) this.admissionWaiters.delete(key);
+				}
+			},
+		};
+	}
+
+	private abortAdmissionWaiters(key: string): void {
+		const waiters = this.admissionWaiters.get(key);
+		if (!waiters) return;
+		this.admissionWaiters.delete(key);
+		for (const waiter of waiters) waiter.abort();
+	}
 
 	/**
 	 * Frames no larger than needed to cover this size (the preview's picture on screen).
@@ -139,27 +212,38 @@ export class VideoCache {
 		void this.getFrameAt({ mediaId, file, time }).catch(() => {});
 	}
 
-	/** The frame this decoder shows now (its last decoded one), without decoding: null when it has none yet. */
-	shownFrame(mediaId: string): WrappedCanvas | null {
-		return this.sinks.get(mediaId)?.currentFrame ?? null;
+	/** The frame this decoder shows now (its last decoded one), without decoding: null when it has none yet or file mismatches. */
+	shownFrame(mediaId: string, expectedFile?: File): WrappedCanvas | null {
+		const sink = this.sinks.get(mediaId);
+		if (!sink) return null;
+		if (expectedFile !== undefined && sink.file !== undefined && sink.file !== expectedFile) {
+			return null;
+		}
+		return sink.currentFrame ?? null;
 	}
 
-	async getFrameAt({
+	async getFrameResult({
 		mediaId,
 		file,
 		time,
+		signal,
 	}: {
 		mediaId: string;
 		file: File;
 		time: number;
-	}): Promise<WrappedCanvas | null> {
+		signal?: AbortSignal;
+	}): Promise<VideoFrameResult> {
+		if (signal?.aborted) {
+			return { status: "cancelled", frame: null, reason: "aborted" };
+		}
 		// In flight from the first line (before any await): a parallel request's eviction leaves this decoder alone.
 		this.inFlight.set(mediaId, (this.inFlight.get(mediaId) ?? 0) + 1);
-		// The decoder's generation when the request started: one closed since then (its file was replaced, the media is
-		// gone) is not opened again for this request — the old file's decoder would come back.
-		const openedAt = this.generations.get(mediaId) ?? 0;
+		// The decoder's revision when the request started: one closed/relinked since then is not revived for this request.
+		const revision = this.snapshotRevision(mediaId);
 		try {
-			return await this.frameAt({ mediaId, file, time, openedAt });
+			return await this.frameResultAt({ mediaId, file, time, revision, signal });
+		} catch (error) {
+			return { status: "failed", frame: null, reason: "open", error };
 		} finally {
 			const left = (this.inFlight.get(mediaId) ?? 1) - 1;
 			if (left > 0) this.inFlight.set(mediaId, left);
@@ -167,46 +251,114 @@ export class VideoCache {
 		}
 	}
 
-	private async frameAt({
+	async getFrameAt({
 		mediaId,
 		file,
 		time,
-		openedAt,
+		signal,
 	}: {
 		mediaId: string;
 		file: File;
 		time: number;
-		/** The decoder's generation when the request started. */
-		openedAt?: number;
+		signal?: AbortSignal;
 	}): Promise<WrappedCanvas | null> {
-		await this.ensureSink({ mediaId, file });
+		const result = await this.getFrameResult({ mediaId, file, time, signal });
+		if (result.status === "failed" && result.reason === "open" && result.error !== undefined) {
+			throw result.error;
+		}
+		return result.frame;
+	}
+
+	private async frameResultAt({
+		mediaId,
+		file,
+		time,
+		revision,
+		signal,
+	}: {
+		mediaId: string;
+		file: File;
+		time: number;
+		revision: RevisionSnapshot;
+		signal?: AbortSignal;
+	}): Promise<VideoFrameResult> {
+		let activeRevision = revision;
+		const existingBefore = this.sinks.get(mediaId);
+		if (existingBefore && existingBefore.file !== undefined && existingBefore.file !== file) {
+			if (this.isRevisionStale(mediaId, activeRevision)) {
+				return { status: "cancelled", frame: null, reason: "superseded-media" };
+			}
+			// Caller supplied a new File identity for this key without prior clearVideo: close stale sink and refresh own revision.
+			this.closeSink({ key: mediaId });
+			activeRevision = this.snapshotRevision(mediaId);
+		}
+
+		const ensured = await this.ensureSink({ mediaId, file, revision: activeRevision, signal });
+		if (!ensured || signal?.aborted || this.isRevisionStale(mediaId, activeRevision)) {
+			return { status: "cancelled", frame: null, reason: signal?.aborted ? "aborted" : "invalidated" };
+		}
 
 		let sinkData = this.sinks.get(mediaId);
-		// Closed between its opening and this read (memory pressure, a media change): opened again, once — unless it was
-		// closed for good (the file behind it is gone): then nothing is opened for it.
+		// Closed between its opening and this read (memory pressure): opened again, once — unless it was
+		// invalidated (file replaced / media gone): then nothing is opened for it.
 		if (!sinkData) {
-			if ((this.generations.get(mediaId) ?? 0) !== (openedAt ?? this.generations.get(mediaId) ?? 0)) return null;
-			await this.ensureSink({ mediaId, file });
+			if (signal?.aborted || this.isRevisionStale(mediaId, activeRevision)) {
+				return { status: "cancelled", frame: null, reason: "invalidated" };
+			}
+			const reopened = await this.ensureSink({ mediaId, file, revision: activeRevision, signal });
+			if (!reopened || signal?.aborted || this.isRevisionStale(mediaId, activeRevision)) {
+				return { status: "cancelled", frame: null, reason: "invalidated" };
+			}
 			sinkData = this.sinks.get(mediaId);
 		}
-		if (!sinkData) return null;
+		if (!sinkData) {
+			return { status: "cancelled", frame: null, reason: "missing-sink" };
+		}
+		if (sinkData.file !== undefined && sinkData.file !== file) {
+			return { status: "cancelled", frame: null, reason: "file-mismatch" };
+		}
 		sinkData.lastUsed = performance.now();
 		this.evictIdleSinks({ keep: mediaId });
 
 		const generation = (this.seekGenerations.get(mediaId) ?? 0) + 1;
 		this.seekGenerations.set(mediaId, generation);
 
+		const ownedSink = sinkData;
 		const previous = this.frameChain.get(mediaId) ?? Promise.resolve();
-		const current = previous.then(() => {
-			if (this.seekGenerations.get(mediaId) !== generation) {
-				return sinkData.currentFrame ?? null;
+		const current: Promise<VideoFrameResult> = previous.then(async (): Promise<VideoFrameResult> => {
+			if (
+				signal?.aborted ||
+				this.isRevisionStale(mediaId, activeRevision) ||
+				this.sinks.get(mediaId) !== ownedSink ||
+				(ownedSink.file !== undefined && ownedSink.file !== file)
+			) {
+				return { status: "cancelled", frame: null, reason: signal?.aborted ? "aborted" : "invalidated" };
 			}
-			return this.resolveFrame({ sinkData, time });
+			if (this.seekGenerations.get(mediaId) !== generation) {
+				return ownedSink.currentFrame
+					? { status: "ok", frame: ownedSink.currentFrame }
+					: { status: "cancelled", frame: null, reason: "superseded-seek" };
+			}
+			ownedSink.lastDecodeError = undefined;
+			const frame = await this.resolveFrame({ sinkData: ownedSink, time });
+			if (
+				signal?.aborted ||
+				this.isRevisionStale(mediaId, activeRevision) ||
+				this.sinks.get(mediaId) !== ownedSink ||
+				(ownedSink.file !== undefined && ownedSink.file !== file)
+			) {
+				return { status: "cancelled", frame: null, reason: signal?.aborted ? "aborted" : "invalidated" };
+			}
+			if (frame) {
+				return { status: "ok", frame };
+			}
+			if (ownedSink.lastDecodeError !== undefined) {
+				return { status: "failed", frame: null, reason: "decode", error: ownedSink.lastDecodeError };
+			}
+			return { status: "no-sample", frame: null, reason: "empty" };
 		});
-		this.frameChain.set(
-			mediaId,
-			current.catch(() => {}),
-		);
+		const chained = current.catch(() => {});
+		this.frameChain.set(mediaId, chained);
 		return current;
 	}
 
@@ -377,6 +529,7 @@ export class VideoCache {
 			}
 		} catch (error) {
 			// The iterator is restarted (a seek) on the next request.
+			sinkData.lastDecodeError = error;
 			reportDecodeFailure({ mediaId: sinkData.key, time, stage: "decode", error });
 			best?.close();
 			this.dropIterator({ sinkData });
@@ -412,6 +565,7 @@ export class VideoCache {
 				return sinkData.currentFrame;
 			}
 		} catch (error) {
+			sinkData.lastDecodeError = error;
 			reportDecodeFailure({ mediaId: sinkData.key, time, stage: "decode", error });
 		}
 
@@ -509,54 +663,91 @@ export class VideoCache {
 	private async ensureSink({
 		mediaId,
 		file,
+		revision,
+		signal,
 	}: {
 		mediaId: string;
 		file: File;
-	}): Promise<void> {
-		if (this.sinks.has(mediaId)) return;
+		revision: RevisionSnapshot;
+		signal?: AbortSignal;
+	}): Promise<boolean> {
+		if (signal?.aborted || this.isRevisionStale(mediaId, revision)) return false;
 
-		if (this.initPromises.has(mediaId)) {
-			await this.initPromises.get(mediaId);
-			return;
+		const existing = this.sinks.get(mediaId);
+		if (existing && (existing.file === undefined || existing.file === file)) return true;
+
+		const pendingInit = this.initPromises.get(mediaId);
+		if (pendingInit && this.initFiles.get(mediaId) === file) {
+			await pendingInit;
+			return !signal?.aborted && !this.isRevisionStale(mediaId, revision);
 		}
 
-		// The decoder budget (perfb): a fast scrub across sources asked for a new decoder while every open one was still
-		// decoding — 7 open on an 8 GB Mac's 3. A new one now waits for a busy one to finish and close (≤ 400 ms; the
-		// scrub's later positions replace this one meanwhile), then opens anyway: a frame is never refused.
-		for (let waited = 0; this.sinks.size + this.initPromises.size >= maxLiveSinks() && waited < OPEN_WAIT_MS; waited += 20) {
-			this.shrinkDecoders(maxLiveSinks() - 1 - this.initPromises.size);
-			if (this.sinks.size + this.initPromises.size < maxLiveSinks()) break;
-			await new Promise((resolve) => setTimeout(resolve, 20));
-		}
-		if (this.sinks.has(mediaId)) return;
-		if (this.initPromises.has(mediaId)) {
-			await this.initPromises.get(mediaId);
-			return;
+		// Register waiter BEFORE sleeping so clearVideo / clearAll immediately aborts it and
+		// prevents a superseded file from initializing after relink (PERF-01).
+		const { controller: waiter, detach } = this.registerAdmissionWaiter(mediaId, signal);
+		try {
+			// The decoder budget (perfb): a fast scrub across sources asked for a new decoder while every open one was still
+			// decoding — 7 open on an 8 GB Mac's 3. A new one now waits for a busy one to finish and close (≤ 400 ms; the
+			// scrub's later positions replace this one meanwhile), then opens anyway: a frame is never refused.
+			for (
+				let waited = 0;
+				this.sinks.size + this.initPromises.size >= maxLiveSinks() && waited < OPEN_WAIT_MS;
+				waited += 20
+			) {
+				if (waiter.signal.aborted || this.isRevisionStale(mediaId, revision)) return false;
+				this.shrinkDecoders(maxLiveSinks() - 1 - this.initPromises.size);
+				if (this.sinks.size + this.initPromises.size < maxLiveSinks()) break;
+				await sleepAbortable(20, waiter.signal);
+			}
+		} finally {
+			detach();
 		}
 
-		const initPromise = this.initializeSink({ mediaId, file });
+		if (signal?.aborted || this.isRevisionStale(mediaId, revision)) return false;
+
+		const afterWait = this.sinks.get(mediaId);
+		if (afterWait && (afterWait.file === undefined || afterWait.file === file)) return true;
+
+		const pendingAfterWait = this.initPromises.get(mediaId);
+		if (pendingAfterWait && this.initFiles.get(mediaId) === file) {
+			await pendingAfterWait;
+			return !signal?.aborted && !this.isRevisionStale(mediaId, revision);
+		}
+
+		const initPromise = this.initializeSink({ mediaId, file, revision });
 		this.initPromises.set(mediaId, initPromise);
+		this.initFiles.set(mediaId, file);
 
 		try {
 			await initPromise;
+			return !signal?.aborted && !this.isRevisionStale(mediaId, revision);
 		} finally {
-			this.initPromises.delete(mediaId);
+			// Remove pending entry ONLY if this promise still owns the slot.
+			if (this.initPromises.get(mediaId) === initPromise) {
+				this.initPromises.delete(mediaId);
+				this.initFiles.delete(mediaId);
+			}
 		}
 	}
 
 	private async initializeSink({
 		mediaId,
 		file,
+		revision,
 	}: {
 		mediaId: string;
 		file: File;
+		revision?: RevisionSnapshot;
 	}): Promise<void> {
-		const generation = this.generations.get(mediaId) ?? 0;
+		const effectiveRevision = revision ?? this.snapshotRevision(mediaId);
+		if (this.isRevisionStale(mediaId, effectiveRevision)) {
+			return;
+		}
 		try {
 			const { input, track: videoTrack, alpha } = await openVideoForDecoding(file);
-			// The decoder was closed while it opened (the file was replaced or the media is gone): it goes, it does not
-			// come back — the old file's demuxer stays open otherwise.
-			if ((this.generations.get(mediaId) ?? 0) !== generation) {
+			// The decoder was closed or relinked while it opened (the file was replaced or the media is gone):
+			// dispose immediately and never publish it into `sinks`.
+			if (this.isRevisionStale(mediaId, effectiveRevision)) {
 				input.dispose();
 				return;
 			}
@@ -564,6 +755,7 @@ export class VideoCache {
 
 			this.sinks.set(mediaId, {
 				key: mediaId,
+				file,
 				input,
 				samples: new VideoSampleSink(videoTrack),
 				packets: new EncodedPacketSink(videoTrack),
@@ -587,6 +779,9 @@ export class VideoCache {
 			this.evictIdleSinks({ keep: mediaId, force: true });
 			noteUse(this.decodersMember);
 		} catch (error) {
+			if (this.isRevisionStale(mediaId, effectiveRevision)) {
+				return;
+			}
 			reportDecodeFailure({ mediaId, stage: "open", error });
 			throw error;
 		}
@@ -712,7 +907,17 @@ export class VideoCache {
 	 * `id@track`, transitions `id#transition-in`, smooth-motion files `key~id`).
 	 */
 	clearVideo({ mediaId }: { mediaId: string }): void {
-		for (const key of new Set([...this.sinks.keys(), ...this.initPromises.keys(), mediaId])) {
+		// Bump media revision FIRST so any in-flight/queued waiter for this mediaId or any derived lane sees stale immediately.
+		this.mediaRevisions.set(mediaId, (this.mediaRevisions.get(mediaId) ?? 0) + 1);
+		const keys = new Set<string>([
+			...this.sinks.keys(),
+			...this.initPromises.keys(),
+			...this.admissionWaiters.keys(),
+			...this.inFlight.keys(),
+			...this.frameChain.keys(),
+			mediaId,
+		]);
+		for (const key of keys) {
 			if (keyBelongsTo(key, mediaId)) this.closeSink({ key });
 		}
 		// the filmstrips of this media are of its old file too (the worker's decoder of it goes with them)
@@ -728,20 +933,32 @@ export class VideoCache {
 		}
 
 		this.initPromises.delete(key);
+		this.initFiles.delete(key);
 		this.frameChain.delete(key);
 		this.seekGenerations.delete(key);
-		// the decoder opening meanwhile is of the file that is gone
+		// the decoder opening or waiting meanwhile is of the file that is gone
 		this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+		this.abortAdmissionWaiters(key);
 	}
 
 	clearAll(): void {
-		// the ones opening meanwhile too (their file is gone as well)
-		for (const key of new Set([...this.sinks.keys(), ...this.initPromises.keys()])) {
+		this.clearAllEpoch += 1;
+		// the ones opening or waiting in admission too (their file is gone as well)
+		const keys = new Set<string>([
+			...this.sinks.keys(),
+			...this.initPromises.keys(),
+			...this.admissionWaiters.keys(),
+			...this.inFlight.keys(),
+			...this.frameChain.keys(),
+		]);
+		for (const key of keys) {
 			this.closeSink({ key });
 		}
 	}
 
 	getStats() {
+		let queuedWaiters = 0;
+		for (const waiters of this.admissionWaiters.values()) queuedWaiters += waiters.size;
 		return {
 			totalSinks: this.sinks.size,
 			activeSinks: Array.from(this.sinks.values()).filter((s) => s.iterator)
@@ -750,6 +967,9 @@ export class VideoCache {
 				(s) => s.currentFrame,
 			).length,
 			frameBytes: this.frameBytes(),
+			inFlight: this.inFlight.size,
+			pendingInits: this.initPromises.size,
+			queuedWaiters,
 		};
 	}
 }
@@ -800,6 +1020,34 @@ function keyBelongsTo(key: string, mediaId: string): boolean {
 		key.startsWith(`${mediaId}~`) ||
 		key.endsWith(`~${mediaId}`)
 	);
+}
+
+function mediaIdsForKey(key: string): string[] {
+	const ids: string[] = [];
+	const sepMatch = key.search(/[#@~]/);
+	const primary = sepMatch >= 0 ? key.slice(0, sepMatch) : key;
+	if (primary) ids.push(primary);
+	const tilde = key.lastIndexOf("~");
+	if (tilde >= 0 && tilde + 1 < key.length) {
+		const proxyId = key.slice(tilde + 1);
+		if (proxyId && proxyId !== primary) ids.push(proxyId);
+	}
+	return ids;
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.resolve();
+	return new Promise<void>((resolve) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 export const videoCache = new VideoCache();

@@ -506,8 +506,8 @@ export function NumberParamField({
 			icon={icon ?? param.shortLabel ?? SCRUB_ZONE}
 			value={draft.displayValue}
 			suffix={unit && /^[a-z]/i.test(unit) ? `\u2009${unit}` : unit}
-			suffixClassName="text-muted-foreground text-xs"
-			className="h-7 text-xs"
+			suffixClassName="text-muted-foreground text-xs tabular-nums"
+			className="h-7 text-xs tabular-nums"
 			scrubRanges={mixed || perPixel === null ? undefined : [{ from: min, to: max ?? SCRUB_UNBOUNDED, pixelsPerUnit: 1 / perPixel }]}
 			scrubClamp={{ min, max }}
 			onFocus={draft.onFocus}

@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { useT } from "@/i18n";
 import type { ParamValues } from "@/params";
 import type { TransitionDefinition } from "../types";
 import { TransitionColorField } from "./color-field";
@@ -14,6 +15,7 @@ interface TransitionParameterFieldsProps {
 }
 
 export function TransitionParameterFields({ definition, values, onPreview, onCommit }: TransitionParameterFieldsProps) {
+	const t = useT();
 	return definition.numberParams?.map((param) => {
 		if (param.type === "color") {
 			return (
@@ -26,24 +28,25 @@ export function TransitionParameterFields({ definition, values, onPreview, onCom
 				/>
 			);
 		}
+		const baseLabel = t(param.label);
 		const rows =
 			param.type === "vec2"
 				? [
-						{ key: `${param.key}X`, label: `${param.label} X`, index: 0 },
-						{ key: `${param.key}Y`, label: `${param.label} Y`, index: 1 },
+						{ key: `${param.key}X`, label: `${baseLabel} X`, index: 0 },
+						{ key: `${param.key}Y`, label: `${baseLabel} Y`, index: 1 },
 					]
-				: [{ key: param.key, label: param.label, index: 0 }];
+				: [{ key: param.key, label: baseLabel, index: 0 }];
 		return rows.map((row) => {
 			const raw = values[row.key];
 			if (param.type === "bool") {
 				const on = typeof raw === "boolean" ? raw : (param.default[0] ?? 0) > 0.5;
 				return (
-					<div key={row.key} className="flex items-center gap-2">
-						<span className="text-muted-foreground w-16 truncate text-[11px]" title={row.label}>{row.label}</span>
+					<div key={row.key} className="flex flex-wrap items-center justify-between gap-2">
+						<span className="text-muted-foreground min-w-0 truncate text-[11px]" title={row.label}>{row.label}</span>
 						<Button
 							size="sm"
 							variant={on ? "default" : "outline"}
-							className="h-6 px-2 text-[11px]"
+							className="h-6 shrink-0 px-2 text-[11px]"
 							aria-label={row.label}
 							aria-pressed={on}
 							onClick={() => {
@@ -51,7 +54,7 @@ export function TransitionParameterFields({ definition, values, onPreview, onCom
 								onCommit();
 							}}
 						>
-							{on ? "On" : "Off"}
+							{t(on ? "On" : "Off")}
 						</Button>
 					</div>
 				);
@@ -60,11 +63,11 @@ export function TransitionParameterFields({ definition, values, onPreview, onCom
 			const lo = param.type === "vec2" ? Math.min(-1, param.min) : param.min;
 			const hi = param.type === "vec2" ? Math.max(1, param.max) : param.max;
 			return (
-				<div key={row.key} className="flex items-center gap-2">
-					<span className="text-muted-foreground w-16 truncate text-[11px]" title={row.label}>{row.label}</span>
+				<div key={row.key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<span className="text-muted-foreground min-w-0 max-w-full truncate text-[11px]" title={row.label}>{row.label}</span>
 					<Slider
 						aria-label={row.label}
-						className="flex-1"
+						className="min-w-[4.5rem] flex-1"
 						min={lo}
 						max={hi}
 						step={param.type === "int" ? 1 : (hi - lo) / 100}
@@ -74,7 +77,7 @@ export function TransitionParameterFields({ definition, values, onPreview, onCom
 						onValueChange={([next]) => onPreview(row.key, next)}
 						onValueCommit={onCommit}
 					/>
-					<span className="w-10 text-right text-[11px] tabular-nums">
+					<span className="min-w-[2.5rem] shrink-0 text-right text-[11px] whitespace-nowrap tabular-nums">
 						{param.type === "int" ? Math.round(value) : value.toFixed(2)}
 					</span>
 				</div>

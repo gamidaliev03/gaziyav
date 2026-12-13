@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/context-menu";
 import { closeAllGaps, closeGapAt, closeTrackGapAt, closeTrackGaps } from "@/timeline/gaps";
 import { TimelineClipToolWindows } from "@/extend/on-clip";
+import { PasteOverwritePreviewBar, PasteOverwriteTrackOverlay } from "./paste-over-preview";
 import { getLivePixelsPerSecond } from "@/timeline/live-pps";
 import { useTimelineZoom } from "@/timeline/hooks/use-timeline-zoom";
 import { fitZoomFor, useTimelineZoomActions } from "@/actions/use-timeline-zoom-actions";
@@ -72,7 +73,7 @@ import {
 	TIMELINE_SCROLLBAR_SIZE_PX,
 	TIMELINE_CONTENT_TOP_PADDING_PX,
 	TIMELINE_TRACK_GAP_PX,
-	TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX,
+	TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM,
 } from "./layout";
 import { useElementInteraction } from "@/timeline/hooks/element/use-element-interaction";
 import {
@@ -84,16 +85,15 @@ import {
 } from "@/timeline";
 import { timelineTimeToPixels } from "@/timeline/pixel-utils";
 import {
-	getTrackHeight,
-	getCumulativeHeightBefore,
-	getTotalTracksHeight,
+	computeTrackLayout,
+	type TrackLayoutMetrics,
 } from "./track-layout";
 import { SELECTED_TRACK_ROW_CLASS } from "./theme";
 import {
-	computeTrackExpansionHeight,
 	getTrackExpandedRows,
 	type ExpandedRow,
 } from "./expanded-layout";
+import { useKeyframeLanesStore } from "@/timeline/keyframes/lanes-store";
 import { TIMELINE_HORIZONTAL_WHEEL_STEP_PX } from "./interaction";
 import { TimelineToolbar } from "./timeline-toolbar";
 import {
@@ -220,7 +220,7 @@ export function Timeline() {
 		(currentEditor) => currentEditor.scenes.getActiveSceneOrNull(),
 		["scenes", "timeline"],
 	);
-	const { tracks } = useTimelineTrackLayout();
+	const { tracks, mainTrackId } = useTimelineTrackLayout();
 	const seek = (time: MediaTime) => editor.playback.seek({ time });
 
 	const sectionRef = useRef<HTMLElement>(null);
@@ -310,25 +310,32 @@ export function Timeline() {
 	});
 
 	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
+	// The main track's ⋯ → Track height lays every row out again.
+	const trackHeight = useTimelineStore((s) => s.trackHeight);
+	const extraLanes = useKeyframeLanesStore((s) => s.extra);
 
-	const getTrackExpansionHeight = useCallback(
-		(trackIndex: number) => {
-			const track = tracks[trackIndex];
-			if (!track) return 0;
-			return computeTrackExpansionHeight({ track, expandedElementIds });
-		},
-		[tracks, expandedElementIds],
+	// Single prefix table of row heights & cumulative tops in original layout order, shared with
+	// headers, track rows (in separate paint order), drag ghosts, and landing guides.
+	const trackLayout = useMemo(
+		() => computeTrackLayout({ tracks, expandedElementIds, trackHeight, extraLanes }),
+		[tracks, expandedElementIds, trackHeight, extraLanes],
 	);
 
-	// The main track's ⋯ → Track height lays every row out again.
-	useTimelineStore((s) => s.trackHeight);
 	// CapCut: a short stack of tracks sits in the middle of the timeline, not under the ruler.
 	const { height: tracksViewportHeight } = useContainerSize({ containerRef: tracksScrollRef });
 	const tracksTopOffset = centeredTracksOffset({
 		viewportHeight: tracksViewportHeight - TIMELINE_CONTENT_TOP_PADDING_PX,
-		stackHeight: getTotalTracksHeight({ tracks, getExtraHeight: getTrackExpansionHeight }),
+		stackHeight: trackLayout.totalHeight,
 	});
 	setTracksTopOffset(tracksTopOffset);
+
+	const getRowTopPx = useCallback(
+		(trackIndex: number) =>
+			TIMELINE_CONTENT_TOP_PADDING_PX +
+			tracksTopOffset +
+			trackLayout.getRowTop(trackIndex),
+		[tracksTopOffset, trackLayout],
+	);
 
 	// Stable refs so the wheel listener never goes stale
 	const zoomAtRef = useRef(zoomAt);
@@ -839,6 +846,7 @@ export function Timeline() {
 			{...dragProps}
 			ref={sectionRef}
 			aria-label="Timeline"
+			data-timeline-panel=""
 		>
 			<TimelineClipToolWindows />
 			<TimelineToolbar
@@ -846,6 +854,7 @@ export function Timeline() {
 				minZoom={minZoomLevel}
 				setZoomLevel={setToolbarZoom}
 			/>
+			<PasteOverwritePreviewBar />
 
 			<div className="relative flex flex-1 overflow-hidden" ref={timelineRef}>
 				<TrackLabelsPanel
@@ -853,7 +862,9 @@ export function Timeline() {
 					trackLabelsScrollRef={trackLabelsScrollRef}
 					timelineHeaderHeight={timelineHeaderHeight}
 					hasHorizontalScrollbar={hasHorizontalScrollbar}
-					getTrackExpansionHeight={getTrackExpansionHeight}
+					tracks={tracks}
+					mainTrackId={mainTrackId}
+					trackLayout={trackLayout}
 					tracksTopOffset={tracksTopOffset}
 				/>
 
@@ -944,10 +955,7 @@ export function Timeline() {
 											TRACKS_CONTAINER_HEIGHT.min,
 											Math.min(
 												TRACKS_CONTAINER_HEIGHT.max,
-												getTotalTracksHeight({
-													tracks,
-													getExtraHeight: getTrackExpansionHeight,
-												}),
+												trackLayout.totalHeight,
 											),
 										) + TIMELINE_CONTENT_TOP_PADDING_PX + tracksTopOffset
 									}px`,
@@ -968,6 +976,9 @@ export function Timeline() {
 							>
 								{tracks.length > 0 && (
 									<TimelineTrackRows
+										tracks={tracks}
+										mainTrackId={mainTrackId}
+										trackLayout={trackLayout}
 										zoomLevel={zoomLevel}
 										dragController={dragController}
 										onResizeStart={onResizeStart}
@@ -989,11 +1000,7 @@ export function Timeline() {
 										controller={dragController}
 										tracks={tracks}
 										zoomLevel={zoomLevel}
-										rowTop={(trackIndex) =>
-											TIMELINE_CONTENT_TOP_PADDING_PX +
-											tracksTopOffset +
-											getCumulativeHeightBefore({ tracks, trackIndex, getExtraHeight: getTrackExpansionHeight })
-										}
+										rowTop={getRowTopPx}
 									/>
 								)}
 								{isDragOver && (
@@ -1003,13 +1010,14 @@ export function Timeline() {
 										cut={dropCut}
 										tracks={tracks}
 										zoomLevel={zoomLevel}
-										rowTop={(trackIndex) =>
-											TIMELINE_CONTENT_TOP_PADDING_PX +
-											tracksTopOffset +
-											getCumulativeHeightBefore({ tracks, trackIndex, getExtraHeight: getTrackExpansionHeight })
-										}
+										rowTop={getRowTopPx}
 									/>
 								)}
+								<PasteOverwriteTrackOverlay
+									tracks={tracks}
+									zoomLevel={zoomLevel}
+									rowTop={getRowTopPx}
+								/>
 							</div>
 							</ContextMenuTrigger>
 							{contextTarget?.kind === "keyframe" && (
@@ -1072,26 +1080,27 @@ export function Timeline() {
 	);
 }
 
-/** Memoized: it watches the scene and the selection itself; on a zoom step its props don't change. */
+/** Memoized: it watches the selection itself; on a zoom step its props don't change. */
 const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	trackLabelsRef,
 	trackLabelsScrollRef,
 	timelineHeaderHeight,
 	hasHorizontalScrollbar,
-	getTrackExpansionHeight,
+	tracks,
+	mainTrackId,
+	trackLayout,
 	tracksTopOffset,
 }: {
 	trackLabelsRef: React.RefObject<HTMLDivElement | null>;
 	trackLabelsScrollRef: React.RefObject<HTMLDivElement | null>;
 	timelineHeaderHeight: number;
 	hasHorizontalScrollbar: boolean;
-	getTrackExpansionHeight: (trackIndex: number) => number;
+	tracks: TimelineTrack[];
+	mainTrackId: string | undefined;
+	trackLayout: TrackLayoutMetrics;
 	tracksTopOffset: number;
 }) {
-	// The main track's ⋯ → Track height: the rows take their new heights.
-	useTimelineStore((s) => s.trackHeight);
 	const editor = useEditor();
-	const { tracks, mainTrackId } = useTimelineTrackLayout();
 	const { selectedElements } = useElementSelection();
 	const tracksWithSelection = useMemo(
 		() => new Set(selectedElements.map((el) => el.trackId)),
@@ -1116,19 +1125,23 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	const trackLabels = useMemo(() => tracks.map((track, i) => trackLabel(track) ?? defaultLabels[i]), [tracks, defaultLabels]);
 
 	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
+	const extraLanes = useKeyframeLanesStore((s) => s.extra);
 	const trackExpandedRowsMap = useMemo(
 		() =>
 			tracks.map((track) =>
-				getTrackExpandedRows({ track, expandedElementIds }),
+				getTrackExpandedRows({ track, expandedElementIds, extraLanes }),
 			),
-		[tracks, expandedElementIds],
+		[tracks, expandedElementIds, extraLanes],
 	);
 
 	return (
 		<div
 			className="flex shrink-0 flex-col border-r"
 			data-timeline-headers
-			style={{ width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX}px` }}
+			style={{
+				width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM}rem`,
+				minWidth: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM}rem`,
+			}}
 		>
 			<div
 				className="shrink-0"
@@ -1147,7 +1160,9 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 						>
 							{tracks.map((track, index) => {
 								const expandedRows = trackExpandedRowsMap[index];
-								const baseHeight = getTrackHeight({ type: track.type });
+								const row = trackLayout.rows[index];
+								const baseHeight = row?.baseHeight ?? 0;
+								const rowHeight = row?.height ?? baseHeight;
 
 								return (
 									<div
@@ -1159,7 +1174,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 												SELECTED_TRACK_ROW_CLASS,
 										)}
 										style={{
-											height: `${baseHeight + getTrackExpansionHeight(index)}px`,
+											height: `${rowHeight}px`,
 										}}
 									>
 										{/* right-click on a header: the track's menu (complete/track-menu.tsx) */}
@@ -1301,6 +1316,9 @@ function ElementDragLine({
 }
 
 const TimelineTrackRows = memo(function TimelineTrackRows({
+	tracks,
+	mainTrackId,
+	trackLayout,
 	zoomLevel,
 	dragController,
 	onResizeStart,
@@ -1314,6 +1332,9 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 	renderWindow,
 	tracksTopOffset,
 }: {
+	tracks: TimelineTrack[];
+	mainTrackId: string | undefined;
+	trackLayout: TrackLayoutMetrics;
 	zoomLevel: number;
 	dragController: ElementDragController;
 	onResizeStart: React.ComponentProps<
@@ -1333,10 +1354,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 	renderWindow: TimelineRenderWindow | null;
 	tracksTopOffset: number;
 }) {
-	// The main track's ⋯ → Track height: the rows take their new heights.
-	useTimelineStore((s) => s.trackHeight);
 	const dragView = useElementDragView(dragController);
-	const { tracks, mainTrackId } = useTimelineTrackLayout();
 	const selectedElements = useEditor(
 		(e) => e.selection.getSelectedElements(),
 		["selection"],
@@ -1365,17 +1383,6 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 		[mediaAssets],
 	);
 
-	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
-
-	const getTrackExpansionHeight = useCallback(
-		(trackIndex: number) => {
-			const track = tracks[trackIndex];
-			if (!track) return 0;
-			return computeTrackExpansionHeight({ track, expandedElementIds });
-		},
-		[tracks, expandedElementIds],
-	);
-
 	// The same Map for the whole drag (the controller keeps it), so this and the sort below don't redo
 	// their work on every pointer move.
 	const draggingElementIds =
@@ -1384,52 +1391,51 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 			: (null as ReadonlyMap<string, MediaTime> | null);
 	const sortedTracks = useMemo(() => {
 		if (!draggingElementIds)
-			return tracks.map((track, index) => ({ track, index }));
-		return [...tracks]
-			.map((track, index) => ({ track, index }))
+			return tracks.map((track, index) => ({ track, index, hasDragged: false }));
+		return tracks
+			.map((track, index) => ({
+				track,
+				index,
+				hasDragged: track.elements.some((element) =>
+					draggingElementIds.has(element.id),
+				),
+			}))
 			.sort((a, b) => {
-				const aHasDragged = a.track.elements.some((element) =>
-					draggingElementIds.has(element.id),
-				);
-				const bHasDragged = b.track.elements.some((element) =>
-					draggingElementIds.has(element.id),
-				);
-				if (aHasDragged) return 1;
-				if (bHasDragged) return -1;
-				return 0;
+				if (a.hasDragged === b.hasDragged) return 0;
+				return a.hasDragged ? 1 : -1;
 			});
 	}, [tracks, draggingElementIds]);
 
+	const pixelsPerSecond = getTimelinePixelsPerSecond({ zoomLevel });
+	const isTimelineEmpty = tracks.every((track) => track.elements.length === 0);
+
 	return (
 		<>
-			{sortedTracks.map(({ track, index }) => (
+			{sortedTracks.map(({ track, index, hasDragged }) => {
+				const row = trackLayout.rows[index];
+				const rowTop = row ? row.top : trackLayout.getRowTop(index);
+				const rowHeight = row ? row.height : 0;
+				return (
 				<div
 					key={track.id}
 					data-timeline-track-row={track.id}
 					className={cn(
-						"absolute right-0 left-0 transition-colors",
+						"absolute right-0 left-0",
 						tracksWithSelection.has(track.id) && SELECTED_TRACK_ROW_CLASS,
 					)}
 					style={
 						{
-							top: `${TIMELINE_CONTENT_TOP_PADDING_PX + tracksTopOffset + getCumulativeHeightBefore({ tracks, trackIndex: index, getExtraHeight: getTrackExpansionHeight })}px`,
-							height: `${getTrackHeight({ type: track.type }) + getTrackExpansionHeight(index)}px`,
+							top: `${TIMELINE_CONTENT_TOP_PADDING_PX + tracksTopOffset + rowTop}px`,
+							height: `${rowHeight}px`,
 							// Clips position themselves from this (zoom without re-rendering them).
-							"--timeline-pps": getTimelinePixelsPerSecond({ zoomLevel }),
+							"--timeline-pps": pixelsPerSecond,
 						} as React.CSSProperties
 					}
 				>
 					<TimelineTrackContent
 						track={track}
 						zoomLevel={zoomLevel}
-						dragView={
-							draggingElementIds &&
-							track.elements.some((element) =>
-								draggingElementIds.has(element.id),
-							)
-								? dragView
-								: IDLE_DRAG_VIEW
-						}
+						dragView={hasDragged ? dragView : IDLE_DRAG_VIEW}
 						onResizeStart={onResizeStart}
 						onElementMouseDown={onElementMouseDown}
 						onElementClick={onElementClick}
@@ -1448,9 +1454,11 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 						duplicateMarks={duplicateMarks}
 						renderWindow={renderWindow}
 						isMain={track.id === mainTrackId}
+						showEmptyPrompt={track.id === mainTrackId && isTimelineEmpty}
 					/>
 				</div>
-			))}
+				);
+			})}
 		</>
 	);
 });
@@ -1509,6 +1517,27 @@ function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number })
 				}}
 			>
 				Paste
+			</ContextMenuItem>
+			<ContextMenuItem
+				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				textRight={getDisplayShortcut({ action: "paste-over" })}
+				data-track-menu="paste-over"
+				onClick={(event: React.MouseEvent) => {
+					event.stopPropagation();
+					editor.clipboard.previewOverwrite({ replaceRange: false, notifyLocked: true });
+				}}
+			>
+				Paste Over…
+			</ContextMenuItem>
+			<ContextMenuItem
+				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				data-track-menu="paste-replace-range"
+				onClick={(event: React.MouseEvent) => {
+					event.stopPropagation();
+					editor.clipboard.previewOverwrite({ replaceRange: true, notifyLocked: true });
+				}}
+			>
+				Replace Range…
 			</ContextMenuItem>
 		</>
 	);

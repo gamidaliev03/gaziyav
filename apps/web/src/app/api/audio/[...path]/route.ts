@@ -11,6 +11,7 @@ import { findTool, run } from "@/studio/server/tools";
 import { fxSteps, parseFxChain, parseFxSettings } from "@/sounds/mix/fx";
 import { reverbIr } from "@/sounds/mix/reverb-ir";
 import { IS_WINDOWS } from "@/platform/os";
+import { readLimitedBytes, RequestBodyTooLarge } from "@/utils/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,8 +69,13 @@ function wavFormat(buf: Buffer): { rate: number; channels: number } {
 	while (pos + 8 <= buf.length) {
 		const id = buf.toString("ascii", pos, pos + 4);
 		const size = buf.readUInt32LE(pos + 4);
-		if (id === "fmt ") return { channels: buf.readUInt16LE(pos + 10), rate: buf.readUInt32LE(pos + 12) };
-		pos += 8 + size + (size % 2);
+		if (id === "fmt ") {
+			if (pos + 22 > buf.length || size < 14) break;
+			return { channels: buf.readUInt16LE(pos + 10), rate: buf.readUInt32LE(pos + 12) };
+		}
+		const step = 8 + size + (size % 2);
+		if (!Number.isFinite(step) || step < 8) break;
+		pos += step;
 	}
 	return { channels: 2, rate: 48000 };
 }
@@ -84,12 +90,17 @@ function wavFrames(buf: Buffer): number {
 	while (pos + 8 <= buf.length) {
 		const id = buf.toString("ascii", pos, pos + 4);
 		const size = buf.readUInt32LE(pos + 4);
-		if (id === "fmt ") blockAlign = buf.readUInt16LE(pos + 20);
+		if (id === "fmt ") {
+			if (pos + 22 > buf.length || size < 14) break;
+			blockAlign = buf.readUInt16LE(pos + 20);
+		}
 		if (id === "data") {
 			if (!blockAlign) break;
 			return Math.floor(Math.min(size, buf.length - pos - 8) / blockAlign);
 		}
-		pos += 8 + size + (size % 2);
+		const step = 8 + size + (size % 2);
+		if (!Number.isFinite(step) || step < 8) break;
+		pos += step;
 	}
 	throw new StudioError("The audio could not be read (broken WAV). Reload the window and try again.");
 }
@@ -112,8 +123,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
 	const work = workDir();
 	try {
-		const body = Buffer.from(await req.arrayBuffer());
-		if (body.length > MAX_BYTES) throw new StudioError("This clip is too long for audio effects (over 1 GB of audio).");
+		const body = Buffer.from(await readLimitedBytes(req, MAX_BYTES));
 		const frames = wavFrames(body);
 		let current = path.join(work.dir, "in.wav");
 		fs.writeFileSync(current, body);
@@ -175,6 +185,9 @@ export async function POST(req: Request, ctx: Ctx) {
 			headers: { "Content-Type": "audio/wav", "Content-Length": String(result.length), "X-Frames": String(frames) },
 		});
 	} catch (error) {
+		if (error instanceof RequestBodyTooLarge) {
+			return json({ error: "This clip is too long for audio effects (over 1 GB of audio)." }, 413);
+		}
 		console.error("audio fx:", error);
 		return json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
 	} finally {

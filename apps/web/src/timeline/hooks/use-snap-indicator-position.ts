@@ -30,8 +30,10 @@ export function useSnapIndicatorPosition({
 		time: snapPoint?.time ?? 0,
 		zoomLevel,
 	});
-	const leftPosition =
-		TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX + timelinePosition - scrollLeft;
+	const headerWidth =
+		timelineRef.current?.querySelector<HTMLElement>("[data-timeline-headers]")?.getBoundingClientRect().width ||
+		TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX;
+	const leftPosition = headerWidth + timelinePosition - scrollLeft;
 
 	return {
 		leftPosition,

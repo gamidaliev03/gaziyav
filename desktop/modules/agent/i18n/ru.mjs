@@ -38,3 +38,18 @@ export const RU_UPDATE_DIALOG = {
 export const RU_INSTALL = { title: 'Устанавливается {name} {version}…', detail: '{name} откроется снова, когда установка закончится.' };
 
 export const RU_TURN_NOTICE = { agent: 'Агент', done: '{agent} закончил.', failed: '{agent} остановился: {error}', asking: '{agent} ждёт вашего ответа.' };
+
+export const RU_EFFORT = {
+  auto: 'Авто',
+  off: 'Выкл',
+  minimal: 'Минимум',
+  low: 'Быстрый',
+  medium: 'Средний',
+  high: 'Глубокий',
+  xhigh: 'Макс.',
+  max: 'Макс.',
+};
+
+export const RU_CHAT = {
+  closeChat: 'Закрыть чат',
+};

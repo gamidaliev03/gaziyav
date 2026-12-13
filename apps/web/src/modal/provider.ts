@@ -1,4 +1,4 @@
-import type { ModalModelReadiness } from "@/settings/modal-shared";
+import { parseStrictModalDailyLimit, type ModalDailyLimitChoice, type ModalModelReadiness } from "@/settings/modal-shared";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { openAsBlob } from "node:fs";
@@ -98,6 +98,15 @@ const SUBMISSION_TTL = 3 * 3600 * 1000;
 const contentKey = (endpoint: string, input: Record<string, unknown>) =>
 	crypto.createHash("sha256").update(`${endpoint}\n${JSON.stringify(input)}`).digest("hex");
 
+/** Keep valid keys <= 200 chars intact; hash overlength or control-char keys without truncation. */
+export function canonicalModalIdempotencyKey(key: string | undefined): string | undefined {
+	if (key === undefined) return undefined;
+	const trimmed = key.trim();
+	if (!trimmed) return undefined;
+	if (trimmed.length <= 200 && !/[\x00-\x1f\x7f]/.test(trimmed)) return trimmed;
+	return `rk2:${crypto.createHash("sha256").update(trimmed).digest("hex")}`;
+}
+
 /** Look up a paid receipt before requesting a fresh reservation. runModal still verifies the receipt's owner. */
 export function acceptedModalVoice(endpoint: string, input: Record<string, unknown>, resumeKey?: string) {
 	const connection = modalConnection();
@@ -170,6 +179,9 @@ async function requestOnce<T>(c: ModalConnection, route: string, init: RequestIn
 				throw new StudioError("Modal pricing has changed. Review the new price and try again.", {
 					key: "modal.approval_exceeded", vars: { usd: refusal.cost_limit_usd },
 				});
+			}
+			if (response.status === 409 && refusal?.code === "idempotency_key_conflict") {
+				throw new ModalTerminalError("This idempotency key was already used for a different Modal request.");
 			}
 			throw new ModalHttpError(`Modal: ${detail(body, `HTTP ${response.status}`)}`, response.status);
 		}
@@ -435,8 +447,8 @@ function makeRequest(endpoint: string, input: Record<string, unknown>, output: O
 		}
 	}
 	// The idempotency key always goes with the request: it is what lets the backend answer a lost answer with the
-	// same job instead of buying a second one.
-	return { model_id: model.id, params, inputs, meta: { gaziyavEndpoint: endpoint, output, idempotencyKey: resumeKey } };
+	// same job instead of buying a second one. Overlength keys are hashed without truncation.
+	return { model_id: model.id, params, inputs, meta: { gaziyavEndpoint: endpoint, output, idempotencyKey: canonicalModalIdempotencyKey(resumeKey) } };
 }
 
 /** A read-only planning request. Old or temporarily unavailable workspaces can still show their local estimate. */
@@ -995,10 +1007,15 @@ export async function readModalJobSpend(id: string, connection = modalConnection
 	try { return await read; } finally { spendReceiptReads.delete(key); }
 }
 
-export async function setModalDailyLimit(value: number, connection?: ModalConnection) {
+export async function setModalDailyLimit(value: number | ModalDailyLimitChoice | { unlimited: true }, connection?: ModalConnection) {
+	const parsed = parseStrictModalDailyLimit(value);
+	if (!parsed) throw new StudioError("Enter a valid daily spend limit in whole cents.");
 	const c = connection ?? await ensureModalConnection();
-	const stats = await request<Record<string, unknown>>(c, "/api/daily-cap", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ daily_cap_usd: value }) }, 15);
-	if (stats.daily_cap_usd !== value) throw new StudioError("Modal did not confirm the daily spend limit. Try again.");
+	const body = typeof value === "object" && value !== null && "unlimited" in value && value.unlimited === true
+		? { unlimited: true }
+		: { daily_cap_usd: parsed.usd };
+	const stats = await request<Record<string, unknown>>(c, "/api/daily-cap", { method: "POST", headers: jsonHeaders, body: JSON.stringify(body) }, 15);
+	if (stats.daily_cap_usd !== parsed.usd) throw new StudioError("Modal did not confirm the daily spend limit. Try again.");
 	return stats;
 }
 

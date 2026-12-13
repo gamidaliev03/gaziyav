@@ -94,6 +94,17 @@ cd apps/web && bun run dev       # the editor in a browser at http://localhost:3
 
 The desktop-only parts (export to disk, on-device AI, the Apple helpers, the Claude connector) need the Mac app.
 
+## Build the browser edition
+
+Install the repository dependencies first. Run the following at the root on macOS with Node, Bun, Python 3 and zsh.
+
+```sh
+zsh apps/web/scripts/web-demo.sh all
+python3 -m http.server 4173 --bind 127.0.0.1 --directory site-out
+```
+
+Open `http://127.0.0.1:4173/editor/?start` for a new browser session or `/editor/?sample` for the example. Serve the site over HTTPS outside localhost. The static export includes its own editor entry point, mobile shell, renderer, local media storage and offline worker. It has no hosted generation backend. Test with a fresh browser profile before updating Pages.
+
 ## Other systems
 
 There is no Windows or Linux build. On those systems, use the browser edition of Gaziyav.

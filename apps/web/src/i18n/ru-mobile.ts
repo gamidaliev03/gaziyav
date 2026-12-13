@@ -1,13 +1,22 @@
-// Russian text of the phone / tablet layout (src/mobile), keyed by the English source text like ru.ts. Only the words
-// new to the editor: «Add», «Edit», «Undo», «Export»… already have their Russian elsewhere, and are not repeated here
-// (a repeat at the end of ru.ts would override the desktop's wording).
+// Additional strings for the phone and tablet editor.
 export const RU_MOBILE: Record<string, string> = {
-	"From Photos": "Из Фото",
-	"Tap a clip to edit it": "Нажмите на клип, чтобы его править",
-	"Export makes the video on this phone, then Share → Save Video puts it in Photos.":
-		"Экспорт собирает видео на этом телефоне, затем «Поделиться» → «Сохранить видео» кладёт его в Фото.",
-	"9:16 · Reels": "9:16 · Reels",
-	"4:5 · Feed": "4:5 · Лента",
-	"1:1": "1:1",
-	"16:9 · YouTube": "16:9 · YouTube",
+	"Tap a clip to edit it": "Выберите клип на таймлайне для монтажа",
+	"Auto edit": "Автомонтаж",
+	"Opening auto edit…": "Открываем автомонтаж…",
+	"Add photos or videos": "Добавить фото или видео",
+	"Your originals stay on this device.": "Исходники останутся на устройстве.",
+	"Adding media…": "Добавляем файлы…",
+	"Choose a frame": "Формат кадра",
+	"Put something on the timeline first.": "Сначала добавьте клип на таймлайн.",
+	"Try a smaller size or another format.": "Уменьшите разрешение или смените формат.",
+	"Seek through video": "Перемотать видео",
+	"Saved in Media. The timeline was left unchanged.": "Файлы в медиапуле. Таймлайн остался без изменений.",
+	"Video ready": "Видео готово",
+	"The video is rendered on this device. Keep this tab open.": "Видео собирается на этом устройстве. Оставьте вкладку открытой до конца экспорта.",
+	"Stopping…": "Останавливаем…",
+	"Project size": "Как в проекте",
+	"About {n} s left": "Осталось около {n} с",
+	"Rendering video…": "Собираем видео…",
+	"Share video": "Поделиться видео",
+	"Sharing failed. You can still download the video.": "Не удалось поделиться. Видео можно скачать.",
 };

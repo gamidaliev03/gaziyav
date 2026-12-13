@@ -209,17 +209,20 @@ function WheelPad({ wheel, params, edit }: { wheel: (typeof WHEELS)[number]; par
 	const yKey = wheelKey(wheel.id, "y");
 	const x = n(params, xKey, 0);
 	const y = n(params, yKey, 0);
-	const at = (clientX: number, clientY: number) => {
-		const r = pad.current?.getBoundingClientRect();
-		if (!r) return { [xKey]: 0, [yKey]: 0 };
-		let dx = ((clientX - r.left) / r.width) * 2 - 1;
-		let dy = 1 - ((clientY - r.top) / r.height) * 2;
+	// Pointer and keyboard edits share the disk boundary; clamping the axes separately
+	// lets repeated arrow keys reach a square corner outside the visible wheel.
+	const patchAt = ({ dx, dy }: { dx: number; dy: number }) => {
 		const len = Math.hypot(dx, dy);
 		if (len > 1) {
 			dx /= len;
 			dy /= len;
 		}
 		return { [xKey]: Math.round(dx * 100) / 100, [yKey]: Math.round(dy * 100) / 100 };
+	};
+	const at = ({ clientX, clientY }: { clientX: number; clientY: number }) => {
+		const r = pad.current?.getBoundingClientRect();
+		if (!r) return patchAt({ dx: 0, dy: 0 });
+		return patchAt({ dx: ((clientX - r.left) / r.width) * 2 - 1, dy: 1 - ((clientY - r.top) / r.height) * 2 });
 	};
 	return (
 		<div className="flex min-w-0 flex-1 flex-col items-center gap-1.5" data-color-wheel={wheel.id}>
@@ -242,10 +245,10 @@ function WheelPad({ wheel, params, edit }: { wheel: (typeof WHEELS)[number]; par
 					event.currentTarget.setPointerCapture(event.pointerId);
 					dragging.current = true;
 					edit.start();
-					edit.preview(at(event.clientX, event.clientY));
+					edit.preview(at({ clientX: event.clientX, clientY: event.clientY }));
 				}}
 				onPointerMove={(event) => {
-					if (dragging.current) edit.preview(at(event.clientX, event.clientY));
+					if (dragging.current) edit.preview(at({ clientX: event.clientX, clientY: event.clientY }));
 				}}
 				onPointerUp={() => {
 					if (!dragging.current) return;
@@ -263,7 +266,7 @@ function WheelPad({ wheel, params, edit }: { wheel: (typeof WHEELS)[number]; par
 					const step = d[event.key];
 					if (!step) return;
 					event.preventDefault();
-					edit.apply({ [xKey]: Math.max(-1, Math.min(1, Math.round((x + step[0]) * 100) / 100)), [yKey]: Math.max(-1, Math.min(1, Math.round((y + step[1]) * 100) / 100)) });
+					edit.apply(patchAt({ dx: x + step[0], dy: y + step[1] }));
 				}}
 			>
 				<span

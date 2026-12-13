@@ -38,6 +38,7 @@ import type {
 	TimelineTrack,
 	CreateTimelineElement,
 } from "@/timeline";
+import { mediaIndex, mediaInOrder, primaryMediaType } from "@/timeline/drag-media";
 import type { TimelineDragData } from "@/timeline/drag";
 import type { MediaAsset } from "@/media/types";
 import type { ProcessedMediaAsset } from "@/media/processing";
@@ -46,6 +47,12 @@ import { snapGroupEdges } from "@/timeline/group-move/snap";
 import type { GroupMember } from "@/timeline/group-move/types";
 import type { SnapPoint } from "@/timeline/snapping";
 import { buildLibraryClip, rememberRecent } from "@/library/client";
+import {
+	COLOR_EFFECT_TYPE,
+	isLookPatch,
+	replaceLookParams,
+	resolveLookSelection,
+} from "@/effects/definitions/studio/color";
 
 // --- Config ---
 
@@ -157,8 +164,10 @@ interface TimelineCoords {
 
 function elementTypeFromDrag({
 	dragData,
+	mediaAssets,
 }: {
 	dragData: TimelineDragData;
+	mediaAssets: readonly MediaAsset[];
 }): ElementType {
 	switch (dragData.type) {
 		case "text":
@@ -170,7 +179,7 @@ function elementTypeFromDrag({
 		case "effect":
 			return "effect";
 		case "media":
-			return dragData.mediaType;
+			return primaryMediaType(mediaAssets, dragData);
 		case "library-audio":
 			return "audio";
 		case "source-file":
@@ -206,8 +215,7 @@ export function getDurationForDrag({
 		return dragData.dur > 0 ? toElementDurationTicks({ seconds: dragData.dur }) : DEFAULT_NEW_ELEMENT_DURATION;
 	}
 	if (dragData.type !== "media") return DEFAULT_NEW_ELEMENT_DURATION;
-	const byId = new Map(mediaAssets.map((asset) => [asset.id, asset]));
-	const assets = (dragData.ids ?? [dragData.id]).flatMap((id) => byId.get(id) ?? []);
+	const assets = mediaInOrder(mediaAssets, dragData.ids ?? [dragData.id]);
 	if (assets.length === 0) return DEFAULT_NEW_ELEMENT_DURATION;
 	// Several files land one after another on the row under the cursor (placeInRow): the pictures and videos, or only the
 	// sounds when only sounds are dragged. A sound dragged with pictures starts at the same point on its own track, so it
@@ -355,11 +363,9 @@ export class DragDropController {
 			return;
 		}
 
-		const elementType = elementTypeFromDrag({ dragData });
-		const duration = getDurationForDrag({
-			dragData,
-			mediaAssets: this.config.getMediaAssets(),
-		});
+		const mediaAssets = this.config.getMediaAssets();
+		const elementType = elementTypeFromDrag({ dragData, mediaAssets });
+		const duration = getDurationForDrag({ dragData, mediaAssets });
 		const target = this.resolveDropTarget({
 			elementType,
 			coords,
@@ -371,7 +377,7 @@ export class DragDropController {
 		const count = dragData.type === "media" ? (dragData.ids?.length ?? 1) : 1;
 		// Music is cut to the end of the video where it lands: the ghost shows that length, not the whole song (a 2:48 song
 		// drew 12 000 px and landed as 10 s — targeted test 05.11).
-		const song = dragData.type === "media" && !(dragData.ids && dragData.ids.length > 1) ? this.config.getMediaAssets().find((asset) => asset.id === dragData.id) : undefined;
+		const song = dragData.type === "media" && !(dragData.ids && dragData.ids.length > 1) ? mediaIndex(mediaAssets).get(dragData.id) : undefined;
 		const shown =
 			dragData.type === "library-audio" && target
 				? buildLibraryClip({ entry: dragData, startTime: target.xPosition, tracks: this.config.getSceneTracks() }).duration
@@ -436,7 +442,7 @@ export class DragDropController {
 		// it do (CapCut's magnetic main track): no gap, no clip thrown onto a new track.
 		const mainIndex = tracks.overlay.length;
 		const hit = getTrackAtY({ mouseY: coords.mouseY, tracks: orderedTracks({ sceneTracks: tracks }) });
-		if (hit?.trackIndex === mainIndex && (elementType === "video" || elementType === "image") && tracks.main.elements.length > 0) {
+		if (!tracks.main.locked && hit?.trackIndex === mainIndex && (elementType === "video" || elementType === "image") && tracks.main.elements.length > 0) {
 			const height = getTrackHeight({ type: tracks.main.type });
 			const edge = Math.min(NEW_TRACK_EDGE_PX, height / 5);
 			// Only the top band means «a new track above»: the bottom band is still the main track (a drop there past the last
@@ -767,29 +773,18 @@ export class DragDropController {
 		dragData: Extract<TimelineDragData, { type: "media" }>;
 	}): void {
 		if ((dragData.ids && dragData.ids.length > 1) || !target.targetElement) {
-			const byId = new Map(this.config.getMediaAssets().map((asset) => [asset.id, asset]));
-			const assets = (dragData.ids ?? [dragData.id]).flatMap((id) => byId.get(id) ?? []);
+			const assets = mediaInOrder(this.config.getMediaAssets(), dragData.ids ?? [dragData.id]);
 			this.placeInRow({ assets, target: { ...target, targetElement: null } });
 			return;
 		}
-		const mediaAsset = this.config
-			.getMediaAssets()
-			.find((asset) => asset.id === dragData.id);
+		const mediaAsset = mediaIndex(this.config.getMediaAssets()).get(dragData.id);
 		if (!mediaAsset) return;
 
-		if (target.targetElement) {
-			// Dropped onto a clip: never a silent no-op — the clip goes in at that time, on a free
-			// track (a new one above when needed), like a drop next to it.
-			this.config.insertElement({
-				placement: { mode: "auto" },
-				element: this.landing(mediaAsset, target.xPosition),
-			});
-			return;
-		}
-
-		const trackType: TrackType =
-			dragData.mediaType === "audio" ? "audio" : "video";
-		this.insertAtTarget({ element: this.landing(mediaAsset, target.xPosition), target, trackType });
+		// A single tile dropped onto a clip goes at that time on a free track.
+		this.config.insertElement({
+			placement: { mode: "auto" },
+			element: this.landing(mediaAsset, target.xPosition),
+		});
 	}
 
 	private landing(asset: MediaAsset, startTime: MediaTime): CreateTimelineElement {
@@ -858,6 +853,18 @@ export class DragDropController {
 			if (target.targetElement) dragData.applyTo(target.targetElement);
 			return;
 		}
+		const isColorLookDrop = dragData.effectType === COLOR_EFFECT_TYPE && isLookPatch(dragData.params);
+		let resolvedLookParams: ParamValues | undefined;
+		let resolvedLookName: string | undefined;
+		if (isColorLookDrop) {
+			const selection = resolveLookSelection(dragData.params);
+			if (!selection) {
+				toast.error("This imported LUT is unavailable.");
+				return;
+			}
+			resolvedLookParams = replaceLookParams({ existingParams: {}, enclosingEnabled: true, selection }).params;
+			if (selection.kind === "custom") resolvedLookName = selection.lutName;
+		}
 		if (target.targetElement) {
 			this.config.addClipEffect({
 				trackId: target.targetElement.trackId,
@@ -877,9 +884,14 @@ export class DragDropController {
 			effectType: dragData.effectType,
 			startTime: target.xPosition,
 		});
+		const layerParams = isColorLookDrop ? resolvedLookParams : dragData.params;
 		// The layer is named after its tile (a filter also carries its look); without params the tile's name was lost and
 		// a dropped Custom adjustment read «Studio.color» while a double-click gave «Adjustment» (st45, 03.11).
-		const element = { ...built, name: dragData.name ?? built.name, ...(dragData.params ? { params: { ...built.params, ...dragData.params } } : {}) };
+		const element = {
+			...built,
+			name: dragData.name ?? resolvedLookName ?? built.name,
+			...(layerParams ? { params: { ...built.params, ...layerParams } } : {}),
+		};
 
 		// Where the ghost and the drop line showed: a free spot of an effect track, or a new track there. Sent to the first
 		// effect track it went over whatever was there, or to the top (targeted test 05.11).

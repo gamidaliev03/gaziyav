@@ -7,6 +7,7 @@ import { useT } from "@/i18n";
 import { Segmented } from "@/components/ui/segmented";
 import { Hint } from "@/components/ui/tooltip";
 import { cn } from "@/utils/ui";
+import { scrollBehavior } from "@/utils/scroll";
 import {
 	groupOf,
 	type Tab,
@@ -103,13 +104,13 @@ export function TabBar() {
 	return (
 		// The ‹ › arrows have their own place (CapCut): the row ends where an arrow begins, so no tab is ever under one
 		// and a click on a tab's visible part always opens it.
-		<div ref={stripRef} className="relative flex shrink-0 items-stretch border-b" data-tab-strip data-tab-strip-compact={compact ? "" : undefined}>
+		<div ref={stripRef} className="relative flex shrink-0 items-stretch border-b border-[var(--gz-divider)]" data-tab-strip data-tab-strip-compact={compact ? "" : undefined}>
 			{less && (
 				<button
 					type="button"
 					aria-label={t("Previous tabs")}
-					onClick={() => scrollRef.current?.scrollBy({ left: -180, behavior: "smooth" })}
-					className="text-muted-foreground hover:text-foreground flex w-6 shrink-0 items-center justify-center"
+					onClick={() => scrollRef.current?.scrollBy({ left: -180, behavior: scrollBehavior() })}
+					className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex w-6 shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset"
 				>
 					<HugeiconsIcon icon={ArrowLeft01Icon} className="size-4" />
 				</button>
@@ -135,9 +136,9 @@ export function TabBar() {
 								data-tab-group={tabKey}
 								onClick={() => openGroup(tabKey)}
 								className={cn(
-									"flex shrink-0 items-center justify-center rounded-md transition-colors",
+									"focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 									compact ? "h-10 min-w-9 px-1.5" : "h-12 min-w-[3.25rem] flex-col gap-1 px-1.5",
-									isActive ? "text-primary" : "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04]",
+									isActive ? "text-primary" : "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
 								)}
 							>
 								<span className="relative">
@@ -154,8 +155,8 @@ export function TabBar() {
 				<button
 					type="button"
 					aria-label={t("More tabs")}
-					onClick={() => scrollRef.current?.scrollBy({ left: 180, behavior: "smooth" })}
-					className="text-muted-foreground hover:text-foreground flex w-6 shrink-0 items-center justify-center"
+					onClick={() => scrollRef.current?.scrollBy({ left: 180, behavior: scrollBehavior() })}
+					className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex w-6 shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset"
 				>
 					<HugeiconsIcon icon={ArrowRight01Icon} className="size-4" />
 				</button>

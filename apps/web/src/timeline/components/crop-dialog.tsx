@@ -190,12 +190,6 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 		<DialogContent
 			className="max-w-3xl"
 			data-crop-dialog=""
-			onKeyDown={(event) => {
-				if (event.key === "Enter") {
-					event.preventDefault();
-					confirm();
-				}
-			}}
 		>
 			<DialogHeader>
 				<DialogTitle>Crop</DialogTitle>
@@ -308,7 +302,7 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 				<Button variant="outline" onClick={onClose} data-crop-cancel="">
 					Cancel
 				</Button>
-				<Button onClick={confirm} data-crop-confirm="">
+				<Button onClick={confirm} data-crop-confirm="" data-dialog-confirm="">
 					Confirm
 				</Button>
 			</DialogFooter>

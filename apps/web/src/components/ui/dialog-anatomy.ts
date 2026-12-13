@@ -18,7 +18,7 @@ export const DIALOG_INSET_PX: Record<DialogInset, number> = { regular: 24, compa
 
 /** The one close button of a dialog / sheet / confirmation: 28 px, quiet until hovered, on the title's line. */
 export const CLOSE_BUTTON_CLASS =
-	"text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] focus-visible:ring-ring absolute top-[calc(var(--dialog-inset,24px)-2px)] right-[calc(var(--dialog-inset,24px)-2px)] grid size-7 cursor-pointer place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-hidden disabled:pointer-events-none";
+	"text-muted-foreground hover:text-foreground hover:bg-foreground/[0.08] active:bg-foreground/[0.12] focus-visible:ring-ring absolute top-[calc(var(--dialog-inset,24px)-2px)] right-[calc(var(--dialog-inset,24px)-2px)] grid size-7 cursor-pointer place-items-center rounded-md transition-[background-color,color] duration-100 ease-out focus-visible:ring-2 focus-visible:outline-hidden disabled:pointer-events-none";
 
 /** Padding utilities (with any variant prefix: `sm:px-4`, `!p-0`) — a part's padding is the dialog's, never the caller's. */
 const PADDING = /^(?:[a-z0-9-]+:)*!?-?(?:p|px|py|pt|pb|pl|pr|ps|pe)-/;

@@ -16,18 +16,30 @@ const TABS: { id: CompactSide; label: string }[] = [
 	{ id: "details", label: "Inspector" },
 ];
 
-/** A tool of another panel asks for its place: Media's tab chosen (⌘K, a menu) or an inspector section revealed. */
+/** Keep the last side the user worked in when a wide layout narrows to one column. */
 export function useCompactSideFollows(active: boolean) {
 	const setSide = usePanelStore((state) => state.setCompactSide);
 	useEffect(() => {
-		if (!active) return;
+		const remember = (event: Event) => {
+			if (!(event.target instanceof Element)) return;
+			const side = event.target.closest("[data-panel-host]")?.getAttribute("data-panel-host");
+			if ((side === "media" || side === "details") && side !== usePanelStore.getState().compactSide) {
+				// Wide interactions choose the next compact panel, without undoing an explicit fold.
+				setSide(side);
+			}
+		};
+		document.addEventListener("pointerdown", remember, true);
+		document.addEventListener("focusin", remember, true);
 		const unsub = useAssetsPanelStore.subscribe((state, before) => {
-			if (state.activeTab !== before.activeTab) setSide("media", true);
+			if (state.activeTab !== before.activeTab) setSide("media", active);
 		});
-		const reveal = () => setSide("details", true);
+		// A tool or shortcut explicitly reveals a panel; unfold only when it is sharing the column.
+		const reveal = () => setSide("details", active);
 		window.addEventListener("gz-reveal-inspector", reveal);
 		return () => {
 			unsub();
+			document.removeEventListener("pointerdown", remember, true);
+			document.removeEventListener("focusin", remember, true);
 			window.removeEventListener("gz-reveal-inspector", reveal);
 		};
 	}, [active, setSide]);

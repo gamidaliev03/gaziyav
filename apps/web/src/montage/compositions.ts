@@ -3,9 +3,12 @@
 // on the parent timeline that points (params.sceneId) to its own scene: the inner timeline with the nested clips and
 // the AI layers (`ai.<Kind>` elements). For playback and export the parent's tracks are "flattened": every
 // composition is replaced by its inner clips shifted into place; AI layers are drawn by the Remotion layer.
+import { cloneAnimations } from "@/animation";
 import { coveredGroups, prefetchRenderer, scheduleProxies, useLayerProxies, withProxies } from "./layer-proxies";
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
+import { dropOrphanTransitions, remapTrackTransitions } from "@/timeline/orphan-transitions";
+import type { TimelineTransition } from "@/transitions/types";
 import type {
 	ElementRef,
 	GraphicElement,
@@ -189,23 +192,224 @@ function sharers(scenes: TScene[], sceneId: string): GraphicElement[] {
 	return out;
 }
 
-/** A copy of a scene under a new id: fresh track and element ids, nested compositions repointed through `sceneIds`. */
-function cloneScene(source: TScene, id: string, sceneIds: Map<string, string>, idMap?: Map<string, string>): TScene {
-	const fresh = <T extends TimelineTrack>(t: T): T =>
-		({
+type TrackWithTransitions = TimelineTrack & { transitions?: TimelineTransition[] };
+
+function cloneElementWithMappedReferences({
+	element,
+	nextId,
+	sceneIds,
+	elementIds,
+	groupIds,
+}: {
+	element: TimelineElement;
+	nextId: string;
+	sceneIds: ReadonlyMap<string, string>;
+	elementIds: ReadonlyMap<string, string>;
+	groupIds: ReadonlyMap<string, string>;
+}): TimelineElement {
+	const clonedParams = structuredClone(element.params ?? {});
+	if (isComposition(element)) {
+		const mappedSceneId = sceneIds.get(String(element.params.sceneId));
+		if (mappedSceneId) {
+			clonedParams.sceneId = mappedSceneId;
+		}
+	}
+	if (
+		typeof clonedParams["caption.source"] === "string" &&
+		elementIds.has(clonedParams["caption.source"])
+	) {
+		clonedParams["caption.source"] = elementIds.get(clonedParams["caption.source"])!;
+	}
+
+	const nextGroupId = element.groupId ? (groupIds.get(element.groupId) ?? element.groupId) : undefined;
+	const nextFollow =
+		element.follow && elementIds.has(element.follow.clipId)
+			? { ...element.follow, clipId: elementIds.get(element.follow.clipId)! }
+			: element.follow
+				? { ...element.follow }
+				: undefined;
+
+	const baseClone: TimelineElement = {
+		...element,
+		id: nextId,
+		params: clonedParams,
+		...(element.animations
+			? {
+					animations: cloneAnimations({
+						animations: element.animations,
+						shouldRegenerateKeyframeIds: true,
+					}),
+				}
+			: {}),
+		...(element.beats ? { beats: [...element.beats] } : {}),
+		...(nextGroupId !== undefined ? { groupId: nextGroupId } : {}),
+		...(nextFollow !== undefined ? { follow: nextFollow } : {}),
+		...("effects" in element && element.effects
+			? {
+					effects: element.effects.map((fx) => ({
+						...fx,
+						params: structuredClone(fx.params ?? {}),
+					})),
+				}
+			: {}),
+		...("masks" in element && element.masks ? { masks: structuredClone(element.masks) } : {}),
+		...("retime" in element && element.retime ? { retime: structuredClone(element.retime) } : {}),
+		...("trackers" in element && element.trackers
+			? { trackers: structuredClone(element.trackers) }
+			: {}),
+	};
+
+	if (baseClone.type === "audio" && baseClone.sourceType === "upload") {
+		const remappedDetached =
+			baseClone.detachedFrom && elementIds.has(baseClone.detachedFrom)
+				? elementIds.get(baseClone.detachedFrom)
+				: baseClone.detachedFrom;
+		const remappedMusic =
+			baseClone.separatedMusic && elementIds.has(baseClone.separatedMusic.clipId)
+				? {
+						...baseClone.separatedMusic,
+						clipId: elementIds.get(baseClone.separatedMusic.clipId)!,
+					}
+				: baseClone.separatedMusic
+					? { ...baseClone.separatedMusic }
+					: undefined;
+		return {
+			...baseClone,
+			...(remappedDetached !== undefined ? { detachedFrom: remappedDetached } : {}),
+			...(remappedMusic !== undefined ? { separatedMusic: remappedMusic } : {}),
+		};
+	}
+
+	return baseClone;
+}
+
+/**
+ * Two-phase scene cloner under a new id (EDIT-04):
+ * 1. Allocates all track, element, and group IDs up front across the scene.
+ * 2. Rebuilds elements with deep-cloned parameters/animations, rewrites cross-element and nested
+ *    composition references, remaps and validates track transitions with fresh transition IDs and
+ *    independent parameters, and cleans any orphaned transitions.
+ */
+export function cloneScene(
+	source: TScene,
+	id: string,
+	sceneIds: ReadonlyMap<string, string>,
+	idMap?: Map<string, string>,
+	newId: () => string = generateUUID,
+): TScene {
+	const trackIds = new Map<string, string>();
+	const elementIds = new Map<string, string>();
+	const groupIds = new Map<string, string>();
+
+	// Phase 1: allocate all track, element, and group IDs before rewriting references
+	for (const track of allTracks(source.tracks)) {
+		trackIds.set(track.id, newId());
+		for (const el of track.elements as TimelineElement[]) {
+			const nextElementId = newId();
+			elementIds.set(el.id, nextElementId);
+			idMap?.set(el.id, nextElementId);
+			if (el.groupId && !groupIds.has(el.groupId)) {
+				groupIds.set(el.groupId, newId());
+			}
+		}
+	}
+
+	// Phase 2: rewrite references, clone mutable structures, and remap track transitions
+	const rebuildTrack = <T extends TimelineTrack>(t: T): T => {
+		const trackElementIds = new Map<string, string>();
+		const elements = (t.elements as TimelineElement[]).map((e) => {
+			const nextElementId = elementIds.get(e.id) ?? newId();
+			trackElementIds.set(e.id, nextElementId);
+			return cloneElementWithMappedReferences({
+				element: e,
+				nextId: nextElementId,
+				sceneIds,
+				elementIds,
+				groupIds,
+			});
+		});
+
+		const rawTransitions = (t as TrackWithTransitions).transitions;
+		const remappedTransitions = remapTrackTransitions({
+			transitions: rawTransitions,
+			elements,
+			idMap: trackElementIds,
+			newId,
+		});
+
+		return {
 			...t,
-			id: generateUUID(),
-			elements: (t.elements as TimelineElement[]).map((e) => {
-				const next = generateUUID();
-				idMap?.set(e.id, next);
-				const nested = isComposition(e) ? sceneIds.get(String(e.params.sceneId)) : undefined;
-				return { ...e, id: next, ...(nested ? { params: { ...e.params, sceneId: nested } } : {}) };
-			}),
-		}) as T;
+			id: trackIds.get(t.id) ?? newId(),
+			elements,
+			...(rawTransitions !== undefined ? { transitions: remappedTransitions ?? [] } : {}),
+			...("mix" in t && t.mix ? { mix: structuredClone(t.mix) } : {}),
+			...("master" in t && t.master ? { master: structuredClone(t.master) } : {}),
+		} as T;
+	};
+
+	const clonedTracks = dropOrphanTransitions({
+		overlay: source.tracks.overlay.map(rebuildTrack),
+		main: rebuildTrack(source.tracks.main),
+		audio: source.tracks.audio.map(rebuildTrack),
+	});
+
 	// a copy is its clip's inner timeline only: never a second Media compound, never a former timeline (tla3 B, F2); the
 	// copy of a Media compound (stored not nested, F9) is marked nested as every inner timeline
 	const { inMedia, formerTimeline: _former, ...rest } = source;
-	return { ...rest, ...(inMedia && { nested: true }), id, tracks: { overlay: source.tracks.overlay.map(fresh), main: fresh(source.tracks.main), audio: source.tracks.audio.map(fresh) }, updatedAt: new Date() };
+	return {
+		...rest,
+		...(inMedia && { nested: true }),
+		id,
+		tracks: clonedTracks,
+		bookmarks: (source.bookmarks ?? []).map((b) => ({ ...b })),
+		updatedAt: new Date(),
+	};
+}
+
+function collectReachableScenes(allScenes: readonly TScene[], rootSceneIds: readonly string[]): TScene[] {
+	const needed = new Map<string, TScene>();
+	const visit = (sceneId: string) => {
+		if (!sceneId || needed.has(sceneId)) return;
+		const sc = allScenes.find((candidate) => candidate.id === sceneId);
+		if (!sc) return;
+		needed.set(sceneId, sc);
+		for (const t of allTracks(sc.tracks)) {
+			for (const e of t.elements as TimelineElement[]) {
+				if (isComposition(e)) visit(String(e.params.sceneId ?? ""));
+			}
+		}
+	};
+	for (const id of rootSceneIds) visit(id);
+	return [...needed.values()];
+}
+
+/**
+ * Shared scene-subgraph cloner used by both copy/paste (`prepareCompositionPaste`) and
+ * option-drag / duplicate copy-on-first-edit (`withOwnScene`).
+ */
+export function cloneCompositionSubgraph({
+	scenesToClone,
+	existingScenes,
+	idMap,
+	newId = generateUUID,
+}: {
+	scenesToClone: readonly TScene[];
+	existingScenes: readonly TScene[];
+	idMap?: Map<string, string>;
+	newId?: () => string;
+}): { clonedScenes: TScene[]; sceneIdMap: Map<string, string>; numbersByOldSceneId: Map<string, number> } {
+	const sceneIdMap = new Map(scenesToClone.map((sc) => [sc.id, newId()]));
+	let n = nextCompositionNumber([...existingScenes]);
+	const numbersByOldSceneId = new Map(scenesToClone.map((sc) => [sc.id, n++]));
+	const clonedScenes = scenesToClone.map((sc) => {
+		const nextSceneId = sceneIdMap.get(sc.id)!;
+		const cloned = cloneScene(sc, nextSceneId, sceneIdMap, idMap, newId);
+		const name = /^Composition \d+$/.test(sc.name)
+			? `Composition ${numbersByOldSceneId.get(sc.id)}`
+			: sc.name;
+		return { ...cloned, name };
+	});
+	return { clonedScenes, sceneIdMap, numbersByOldSceneId };
 }
 
 /**
@@ -213,21 +417,53 @@ function cloneScene(source: TScene, id: string, sceneIds: Map<string, string>, i
  * them is opened or edited, THAT one gets its own copy of the scene (new ids); the others keep the old content.
  * Pure: returns the new scene list (or null when the clip already owns its scene) and the old → new element ids.
  */
-function withOwnScene(scenes: TScene[], elementId: string): { scenes: TScene[]; sceneId: string; idMap: Map<string, string> } | null {
+export function withOwnScene(
+	scenes: TScene[],
+	elementId: string,
+): { scenes: TScene[]; sceneId: string; idMap: Map<string, string> } | null {
 	let element: GraphicElement | null = null;
-	for (const sc of scenes) for (const t of allTracks(sc.tracks)) for (const e of t.elements as TimelineElement[]) if (e.id === elementId && isComposition(e)) element = e;
+	for (const sc of scenes) {
+		for (const t of allTracks(sc.tracks)) {
+			for (const e of t.elements as TimelineElement[]) {
+				if (e.id === elementId && isComposition(e)) element = e;
+			}
+		}
+	}
 	if (!element) return null;
 	const sceneId = String(element.params.sceneId ?? "");
 	if (sharers(scenes, sceneId).length < 2) return null;
-	const source = scenes.find((sc) => sc.id === sceneId);
-	if (!source) return null;
+	const subgraph = collectReachableScenes(scenes, [sceneId]);
+	if (subgraph.length === 0) return null;
+
 	const idMap = new Map<string, string>();
-	const copy = cloneScene(source, generateUUID(), new Map(), idMap);
+	const { clonedScenes, sceneIdMap } = cloneCompositionSubgraph({
+		scenesToClone: subgraph,
+		existingScenes: scenes,
+		idMap,
+	});
+	const newRootSceneId = sceneIdMap.get(sceneId);
+	if (!newRootSceneId) return null;
+
 	const repoint = <T extends TimelineTrack>(t: T): T =>
-		({ ...t, elements: (t.elements as TimelineElement[]).map((e) => (e.id === elementId ? { ...e, params: { ...e.params, sceneId: copy.id } } : e)) }) as T;
+		({
+			...t,
+			elements: (t.elements as TimelineElement[]).map((e) =>
+				e.id === elementId ? { ...e, params: { ...e.params, sceneId: newRootSceneId } } : e,
+			),
+		}) as T;
 	return {
-		scenes: [...scenes.map((sc) => ({ ...sc, tracks: { overlay: sc.tracks.overlay.map(repoint), main: repoint(sc.tracks.main), audio: sc.tracks.audio.map(repoint) } })), copy],
-		sceneId: copy.id,
+		scenes: [
+			...scenes.map((sc) => ({
+				...sc,
+				tracks: {
+					overlay: sc.tracks.overlay.map(repoint),
+					main: repoint(sc.tracks.main),
+					audio: sc.tracks.audio.map(repoint),
+				},
+			})),
+			...clonedScenes,
+		],
+		sceneId: newRootSceneId,
 		idMap,
 	};
 }
@@ -316,23 +552,47 @@ export function rememberCompositionScenes(value: unknown, editor = EditorCore.ge
 	if (needed.size) copiedScenes.set(entry, [...needed.values()]);
 }
 
+export function hasCopiedCompositionScenes(value: unknown): boolean {
+	if (!value || typeof value !== "object") return false;
+	return (copiedScenes.get(value) ?? []).length > 0;
+}
+
+/** Filters `scenes` down to only those reachable from the given root composition `sceneIds`. */
+export function filterReachableCompositionScenes(
+	scenes: readonly TScene[],
+	rootSceneIds: Iterable<string>,
+): TScene[] {
+	return collectReachableScenes(scenes, [...rootSceneIds]);
+}
+
 /** A pasted composition clip gets its own copy of the inner scene (and of nested ones): an independent template copy. */
 export function prepareCompositionPaste<T>(value: T): { entry: T; scenes: TScene[] } {
 	const entry = value as unknown as ClipEntry;
-	const snap = copiedScenes.get(entry);
+	const snap = entry && typeof entry === "object" ? copiedScenes.get(entry) : undefined;
 	if (!snap?.length || !entry.items) return { entry: value, scenes: [] };
-	const ids = new Map(snap.map((sc) => [sc.id, generateUUID()]));
-	// Each copy gets its own name (Composition N / AI Composition N), so copies are told apart everywhere.
-	let n = nextCompositionNumber(EditorCore.getInstance().scenes.getScenes());
-	const numbers = new Map(snap.map((sc) => [sc.id, n++]));
-	const scenes = snap.map((sc) => ({ ...cloneScene(sc, ids.get(sc.id)!, ids), name: /^Composition \d+$/.test(sc.name) ? `Composition ${numbers.get(sc.id)}` : sc.name }));
+
+	const existingScenes = EditorCore.getInstance().scenes.getScenes();
+	const { clonedScenes, sceneIdMap, numbersByOldSceneId } = cloneCompositionSubgraph({
+		scenesToClone: snap,
+		existingScenes,
+	});
 	const items = entry.items.map((it) => {
 		const old = String(it.element.params?.sceneId);
-		if (!isComposition(it.element as unknown as TimelineElement) || !ids.has(old)) return it;
-		const name = typeof it.element.name === "string" && /^AI Composition \d+$/.test(it.element.name) ? `AI Composition ${numbers.get(old)}` : it.element.name;
-		return { ...it, element: { ...it.element, name, params: { ...it.element.params, sceneId: ids.get(old) } } };
+		if (!isComposition(it.element as unknown as TimelineElement) || !sceneIdMap.has(old)) return it;
+		const name =
+			typeof it.element.name === "string" && /^AI Composition \d+$/.test(it.element.name)
+				? `AI Composition ${numbersByOldSceneId.get(old)}`
+				: it.element.name;
+		return {
+			...it,
+			element: {
+				...it.element,
+				name,
+				params: { ...it.element.params, sceneId: sceneIdMap.get(old) },
+			},
+		};
 	});
-	return { entry: { ...entry, items } as unknown as T, scenes };
+	return { entry: { ...entry, items } as unknown as T, scenes: clonedScenes };
 }
 
 /** Adds scenes (the inner timelines of pasted compositions); undo removes them again. */

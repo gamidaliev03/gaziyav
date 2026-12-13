@@ -14,7 +14,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { clearToolPlayer, setToolPlayer } from "../space";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { t, useLang, useT } from "@/i18n";
 import { trendSampleUrl, trendVoicesFor } from "@/trending/voices";
@@ -25,6 +25,8 @@ import { usd } from "@/fal/models";
 import { loadKeptSamples, makeSample, samplePrice, sampleKey, sampleUrlFor, useKeptSamples } from "../voice-samples";
 import { EditorCore } from "@/core";
 import { registerAudioPreview } from "@/preview/audio-focus";
+import { cn } from "@/utils/ui";
+import { useChangePulse } from "./value-pulse";
 
 /** A card's groups; `platform:<id>` = the voices of one voice platform (its group in the list). */
 export type VoiceGroup = "trending" | "narration" | "character" | "female" | "male" | "mine" | "filters" | `platform:${string}`;
@@ -90,6 +92,10 @@ let player: HTMLAudioElement | null = null;
 let playRequest = 0;
 let replaySample: (() => void) | null = null;
 
+export function getPlayingVoiceId(): string | null {
+	return usePlaying.getState().id;
+}
+
 export function stopSample() {
 	playRequest++;
 	if (replaySample) clearToolPlayer(replaySample);
@@ -110,68 +116,144 @@ function stopAudio() {
 	usePlaying.setState({ id: null });
 }
 
-/** ▶'s words for a card: «Listen», or what the first press does (makes the sample, at its price). */
-function useListenLabel(card: VoiceCard | undefined): { label: string; making: boolean } {
-	const t = useT();
+/** True when this voice has no local/kept recording yet and requires an explicit sample-creation step first. */
+export function needsSampleCreation(card: VoiceCard | undefined): boolean {
+	if (!card?.make) return false;
+	return !useKeptSamples.getState().ids.has(sampleKey(card.id, card.make.model));
+}
+
+export function formatVoiceAuditionLabel({
+	card,
+	playing,
+	making,
+	kept,
+	lang,
+	translate = t,
+}: {
+	card: VoiceCard | undefined;
+	playing: boolean;
+	making: boolean;
+	kept: boolean;
+	lang: "en" | "ru";
+	translate?: typeof t;
+}): string {
+	if (!card) return translate("Choose a voice");
+	if (playing) return translate("Stop {name}", { name: card.name });
+	if (!card.make || kept) return translate("Listen to {name}", { name: card.name });
+	if (making) return translate("Creating sample for {name}", { name: card.name });
+	const price = samplePrice(card.make.model, lang);
+	return price == null
+		? translate("Create and listen to {name}", { name: card.name })
+		: translate("Create and listen to {name} ({price})", { name: card.name, price: usd(price) });
+}
+
+/** ▶'s words for a card: «Listen to <name>», «Stop <name>», or an explicit create-sample label. */
+function useListenLabel(card: VoiceCard | undefined, playing: boolean): { label: string; making: boolean; needsCreate: boolean } {
+	const translate = useT();
 	const lang = useLang((s) => s.lang);
 	const sk = card ? sampleKey(card.id, card.make?.model ?? "") : "";
 	const kept = useKeptSamples((s) => !!card && s.ids.has(sk));
 	const making = useKeptSamples((s) => !!card && s.making.has(sk));
 	useEffect(() => loadKeptSamples(), []);
-	if (!card?.make || kept) return { label: t("Listen to this voice"), making: false };
-	if (making) return { label: t("Making the sample"), making: true };
-	const price = samplePrice(card.make.model, lang);
-	return { label: price == null ? t("Review the price before creating this voice sample") : t("Listen: the first press makes a sample for {price}, then it's kept", { price: usd(price) }), making: false };
+	const needsCreate = !!card?.make && !kept;
+	const label = formatVoiceAuditionLabel({ card, playing, making, kept, lang, translate });
+	return { label, making, needsCreate };
 }
 
-function playSample(card: VoiceCard | undefined, made?: string) {
-	// a voice with no sample yet: the first press makes it (paid once, kept), then it plays
-	const sk = card ? sampleKey(card.id, card.make?.model ?? "") : "";
-	if (!made && card?.make && !useKeptSamples.getState().ids.has(sk)) {
-		if (useKeptSamples.getState().making.has(sk)) return;
-		stopSample();
-		const request = playRequest;
-		const lang = useLang.getState().lang;
-		void makeSample(card.id, card.make.model, lang)
-			// the URL it gives plays (the kept file, or the made one itself when keeping it failed): never a silent ▶
-			.then((url) => {
-				if (request === playRequest) playSample(card, url);
-				else if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-			})
-			.catch((e: Error) => { if (request === playRequest && e.name !== "AbortError") toast.error(t("The voice sample couldn't be played. Press Play to try again."), { description: e.message }); });
-		return;
-	}
-	// Space now plays / stops this voice while the press stays in the tool (generate/space.ts)
+export interface VoiceAudioDeps {
+	createAudio?: (src: string) => HTMLAudioElement;
+	makeSample?: typeof makeSample;
+	pauseTimeline?: () => void;
+}
 
-	const was = usePlaying.getState().id;
-	// One sound at a time: the timeline stops for a voice sample, and the sample stops when the timeline starts.
+function defaultPauseTimeline() {
 	try {
 		const playback = EditorCore.getInstance().playback;
 		if (playback.getIsPlaying()) playback.pause();
 	} catch {}
+}
+
+/** Plays an existing voice recording immediately without ever invoking sample creation. */
+export function playExistingSample(
+	card: VoiceCard | undefined,
+	srcOverride?: string,
+	deps?: VoiceAudioDeps,
+): boolean {
+	if (!card) return false;
+	const src = srcOverride ?? sampleUrlFor(card) ?? undefined;
+	if (!src) return false;
+	(deps?.pauseTimeline ?? defaultPauseTimeline)();
 	stopSample();
-	if (card?.make || card?.sample) {
-		replaySample = () => playSample(card);
+	const request = playRequest;
+	if (card.make || card.sample) {
+		replaySample = () => {
+			void auditionVoice(card, { allowCreate: true });
+		};
 		setToolPlayer(replaySample);
 	}
-	const src = made ?? (card ? sampleUrlFor(card) : null) ?? undefined;
-	if (!card || (!made && was === card.id) || !src) return;
-	const audio = new Audio(src);
+	const audio = (deps?.createAudio ?? ((u: string) => new Audio(u)))(src);
 	player = audio;
-	// The tests listen to it (currentTime grows while it plays).
-	(window as unknown as { __voiceSample?: HTMLAudioElement }).__voiceSample = audio;
+	if (typeof window !== "undefined") {
+		(window as unknown as { __voiceSample?: HTMLAudioElement }).__voiceSample = audio;
+	}
 	const end = () => {
-		if (player === audio) stopAudio();
+		if (player === audio && request === playRequest) stopAudio();
 	};
 	const failed = () => {
-		if (player !== audio) return;
+		if (player !== audio || request !== playRequest) return;
 		end();
 		toast.error(t("The voice sample couldn't be played. Press Play to try again."));
 	};
 	audio.onended = end;
 	audio.onerror = failed;
 	usePlaying.setState({ id: card.id });
-	void audio.play().catch(failed);
+	void Promise.resolve(audio.play()).catch(failed);
+	return true;
+}
+
+/** Explicitly creates a missing voice sample and plays it only if no newer audition or stop superseded it. */
+export async function createAndPlaySample(
+	card: VoiceCard | undefined,
+	deps?: VoiceAudioDeps,
+): Promise<boolean> {
+	if (!card?.make) return playExistingSample(card, undefined, deps);
+	stopSample();
+	const request = playRequest;
+	const lang = useLang.getState().lang;
+	try {
+		const url = await (deps?.makeSample ?? makeSample)(card.id, card.make.model, lang);
+		if (request !== playRequest) {
+			if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+			return false;
+		}
+		return playExistingSample(card, url, deps);
+	} catch (error) {
+		const e = error as Error;
+		if (request === playRequest && e?.name !== "AbortError") {
+			toast.error(t("The voice sample couldn't be played. Press Play to try again."), { description: e.message });
+		}
+		return false;
+	}
+}
+
+/**
+ * Auditions a voice without changing the committed picker selection.
+ * Toggles Stop if already playing that voice; requires `allowCreate: true` before creating a missing sample.
+ */
+export function auditionVoice(
+	card: VoiceCard | undefined,
+	options?: { allowCreate?: boolean; deps?: VoiceAudioDeps },
+): Promise<boolean> {
+	if (!card) return Promise.resolve(false);
+	if (usePlaying.getState().id === card.id) {
+		stopSample();
+		return Promise.resolve(false);
+	}
+	if (needsSampleCreation(card)) {
+		if (!options?.allowCreate) return Promise.resolve(false);
+		return createAndPlaySample(card, options.deps);
+	}
+	return Promise.resolve(playExistingSample(card, undefined, options?.deps));
 }
 
 /** The list's groups, in the order a person means them: the voices he added, the looks, the model's ready voices, the effects. */
@@ -199,39 +281,47 @@ export function useVoiceGroups(cards: VoiceCard[]) {
 	}, [cards]);
 }
 
-/** A row's own ▶ inside the open list: plays the sample (the first press makes one where none is kept), never picks the row. */
+/** A row's own ▶ inside the open list: plays the sample (or explicitly creates one where none is kept), never picks the row. */
 function RowPlay({ card }: { card: VoiceCard }) {
-	const t = useT();
 	const playing = usePlaying((s) => s.id === card.id);
-	const listen = useListenLabel(card);
+	const listen = useListenLabel(card, playing);
 	const stop = (e: React.SyntheticEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
 	};
 	return (
-		<span
-			role="button"
+		<button
+			type="button"
 			tabIndex={-1}
-			aria-label={playing ? t("Stop") : listen.label}
-			title={playing ? t("Stop") : listen.label}
+			aria-pressed={playing}
+			aria-label={listen.label}
+			title={listen.label}
 			data-voice-row-play={card.id}
-			data-voice-row-make={card.make ? "" : undefined}
+			data-voice-row-make={listen.needsCreate ? "" : undefined}
 			className="hover:bg-accent text-muted-foreground hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md"
 			onPointerDown={stop}
 			onPointerUp={stop}
 			onMouseDown={stop}
 			onClick={(e) => {
 				stop(e);
-				playSample(card);
+				void auditionVoice(card, { allowCreate: true });
 			}}
 		>
 			{listen.making ? <Spinner className="size-3" /> : <HugeiconsIcon icon={playing ? StopIcon : PlayIcon} className="size-3.5" />}
-		</span>
+		</button>
 	);
 }
 
 /** The groups as the items of a list (the shared picker's, the Lipsync window's own «Sound» list). */
-export function VoiceGroupItems({ groups, add }: { groups: ReturnType<typeof useVoiceGroups>; add?: string }) {
+export function VoiceGroupItems({
+	groups,
+	add,
+	onHighlight,
+}: {
+	groups: ReturnType<typeof useVoiceGroups>;
+	add?: string;
+	onHighlight?: (card: VoiceCard) => void;
+}) {
 	const t = useT();
 	// «My voices (clones)» stands first, with «＋ Clone a voice» in it, even before the first clone (where clones are)
 	const shown = add && !groups.some((g) => g.key === "mine") ? [{ key: "mine", label: "My voices (clones)", items: [] as VoiceCard[], raw: false, note: "" }, ...groups] : groups;
@@ -251,9 +341,24 @@ export function VoiceGroupItems({ groups, add }: { groups: ReturnType<typeof use
 						</SelectItem>
 					) : null}
 					{g.items.map((c) => (
-						// ▶ on the row: hear the voice without picking it (the owner, 28.11: «откуда я знаю, кого выбрать, если не
-						// слышу»), in ONE column at the row's right edge («кнопки плей вразнобой»)
-						<SelectItem key={c.id} value={c.id} className="text-xs" note={c.hint ? t(c.hint) : undefined} data-voice-card={c.id} trailing={<RowPlay card={c} />}>
+						// ▶ on the row (or Space while highlighted): hear the voice without committing it as the selected value
+						<SelectItem
+							key={c.id}
+							value={c.id}
+							className="text-xs"
+							note={c.hint ? t(c.hint) : undefined}
+							data-voice-card={c.id}
+							trailing={<RowPlay card={c} />}
+							onFocus={() => onHighlight?.(c)}
+							onPointerMove={() => onHighlight?.(c)}
+							onKeyDown={(e) => {
+								if (e.key === " " || e.code === "Space") {
+									e.preventDefault();
+									e.stopPropagation();
+									void auditionVoice(c, { allowCreate: true });
+								}
+							}}
+						>
 							<span className="block truncate" data-no-translate>
 								{c.name}
 							</span>
@@ -262,6 +367,45 @@ export function VoiceGroupItems({ groups, add }: { groups: ReturnType<typeof use
 				</SelectGroup>
 			))}
 		</>
+	);
+}
+
+/** Explicit preview bar inside the open list for the currently highlighted voice (leaves committed selection intact). */
+function HighlightedAuditionBar({ card }: { card: VoiceCard }) {
+	const translate = useT();
+	const playing = usePlaying((s) => s.id === card.id);
+	const listen = useListenLabel(card, playing);
+	const stop = (e: React.SyntheticEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+	};
+	return (
+		<div
+			className="bg-popover border-border/60 sticky bottom-0 z-10 mt-1 flex items-center justify-between gap-2 border-t px-2 py-1.5"
+			data-voice-audition-bar={card.id}
+			onPointerDown={stop}
+			onMouseDown={stop}
+		>
+			<button
+				type="button"
+				tabIndex={-1}
+				data-voice-highlighted-play={card.id}
+				aria-pressed={playing}
+				aria-label={listen.label}
+				title={listen.label}
+				className="hover:bg-accent text-foreground flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left text-[11px]"
+				onClick={(e) => {
+					stop(e);
+					void auditionVoice(card, { allowCreate: true });
+				}}
+			>
+				{listen.making ? <Spinner className="size-3 shrink-0" /> : <HugeiconsIcon icon={playing ? StopIcon : PlayIcon} className="size-3 shrink-0" />}
+				<span className="truncate">{listen.label}</span>
+			</button>
+			<span className="text-muted-foreground shrink-0 text-[10px]" aria-hidden="true">
+				{translate("Space to listen")}
+			</span>
+		</div>
 	);
 }
 
@@ -291,15 +435,62 @@ export function VoicePicker({
 	const t = useT();
 	const playing = usePlaying((s) => s.id);
 	const picked = cards.find((c) => c.id === value);
+	const voicePulse = useChangePulse(picked?.id ?? "");
 	const cardModel = cards.find((c) => c.model)?.model;
 	useEffect(() => () => stopSample(), [cardModel, value]);
 	const canPlay = !!picked && (!!picked.sample || !!picked.make);
-	const listen = useListenLabel(picked);
+	const listen = useListenLabel(picked, playing === picked?.id);
 	// the search field on top of the list: by name, its line, its platform
 	const [query, setQuery] = useState("");
+	const [open, setOpen] = useState(false);
+	const searchRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLDivElement>(null);
+	const searchOwnsFocus = useRef(false);
+	const [highlightedId, setHighlightedId] = useState<string | null>(null);
+	const highlighted = useMemo(
+		() => cards.find((c) => c.id === highlightedId) ?? picked ?? null,
+		[cards, highlightedId, picked],
+	);
 	const q = query.trim().toLowerCase();
 	const shown = useMemo(() => (q ? cards.filter((c) => `${c.name} ${c.hint ?? ""} ${c.hint ? t(c.hint) : ""} ${c.groups.map((g) => (g.startsWith("platform:") ? platformById(g.slice(9))?.title ?? "" : "")).join(" ")}`.toLowerCase().includes(q)) : cards), [cards, q, t]);
 	const groups = useVoiceGroups(shown);
+	const handleOpenChange = (next: boolean) => {
+		setOpen(next);
+		searchOwnsFocus.current = false;
+		setHighlightedId(next ? value || null : null);
+		if (!next) setQuery("");
+	};
+	const pickValue = (id: string) => {
+		if (id === ADD) return onAdd?.();
+		setQuery("");
+		if (cards.some((card) => card.id === id)) onPick(id);
+	};
+	const focusSearchOption = (last: boolean, includeActions: boolean) => {
+		const selector = includeActions ? '[role="option"]:not([data-disabled])' : '[data-voice-card][role="option"]:not([data-disabled])';
+		const options = listRef.current?.querySelectorAll<HTMLElement>(selector);
+		const option = last ? options?.[options.length - 1] : options?.[0];
+		if (!option) return;
+		searchOwnsFocus.current = false;
+		option.focus({ preventScroll: true });
+		option.scrollIntoView({ block: "nearest" });
+	};
+	const handleSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+		// Radix typeahead must not consume letters, spaces or text-editing keys from the search field.
+		event.stopPropagation();
+		if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Tab") {
+			event.preventDefault();
+			focusSearchOption(event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey), event.key === "Tab");
+		} else if (event.key === "Enter") {
+			event.preventDefault();
+			if (event.repeat) return;
+			const visible = groups.flatMap((group) => group.items);
+			const next = visible.find((card) => card.id === highlightedId) ?? visible[0];
+			if (!next) return;
+			if (next.id !== value) pickValue(next.id);
+			handleOpenChange(false);
+		}
+	};
 	const removable = !!onRemove && !!picked?.groups.includes("mine");
 	const mine = !!picked?.groups.includes("mine") && picked.id.startsWith("local:");
 	const [renaming, setRenaming] = useState<string | null>(null);
@@ -335,20 +526,16 @@ export function VoicePicker({
 					/>
 				) : (
 				<Select
+					open={open}
 					value={picked ? value : undefined}
-					onValueChange={(v) => {
-						if (v === ADD) return onAdd?.();
-						setQuery("");
-						if (!cards.some((card) => card.id === v)) return;
-						onPick(v);
-					}}
-					onOpenChange={(o) => !o && setQuery("")}
+					onValueChange={pickValue}
+					onOpenChange={handleOpenChange}
 				>
 					<SelectTrigger className="h-8 min-w-0 flex-1 text-xs" data-voice-trigger aria-label={t(title || "Voice")}>
 						<SelectValue placeholder={t("Choose a voice")}>
 							{picked && (
-								<span className="flex min-w-0 items-center gap-1.5">
-									<HugeiconsIcon icon={VoiceIcon} className="text-primary size-3.5 shrink-0" />
+								<span key={voicePulse} className={cn("flex min-w-0 items-center gap-1.5", voicePulse > 0 && "gz-value-pulse")}>
+									<HugeiconsIcon icon={VoiceIcon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 									<span className="truncate font-medium" data-no-translate>
 										{picked.name}
 									</span>
@@ -356,13 +543,33 @@ export function VoicePicker({
 							)}
 						</SelectValue>
 					</SelectTrigger>
-					<SelectContent data-voice-list>
+					<SelectContent
+						ref={listRef}
+						data-voice-list
+						onFocusCapture={(event) => {
+							// Filtering out the selected item makes Radix focus the listbox. Keep an active search intact.
+							if (event.target === event.currentTarget && searchOwnsFocus.current) {
+								searchRef.current?.focus({ preventScroll: true });
+							}
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Tab" && searchRef.current) {
+								event.preventDefault();
+								searchRef.current.focus({ preventScroll: true });
+							}
+						}}
+					>
 						{cards.length > 8 && (
 							<div className="bg-popover sticky top-0 z-10 p-1">
 								<input
+									ref={searchRef}
 									value={query}
 									onChange={(e) => setQuery(e.target.value)}
-									onKeyDown={(e) => e.stopPropagation()}
+									onFocus={() => { searchOwnsFocus.current = true; }}
+									onBlur={(e) => {
+										if (e.relatedTarget !== listRef.current) searchOwnsFocus.current = false;
+									}}
+									onKeyDown={handleSearchKey}
 									onPointerDown={(e) => e.stopPropagation()}
 									placeholder={t("Find a voice")}
 									aria-label={t("Find a voice")}
@@ -371,11 +578,16 @@ export function VoicePicker({
 								/>
 							</div>
 						)}
-						<VoiceGroupItems groups={groups} {...(onAdd ? { add: ADD } : {})} />
+						<VoiceGroupItems
+							groups={groups}
+							{...(onAdd ? { add: ADD } : {})}
+							onHighlight={(card) => setHighlightedId(card.id)}
+						/>
+						{highlighted && <HighlightedAuditionBar card={highlighted} />}
 					</SelectContent>
 				</Select>
 				)}
-								{/* ▶ the chosen voice's own recording (one sample at a time, shared by every picker) */}
+				{/* ▶ the chosen voice's own recording (one sample at a time, shared by every picker) */}
 				<Button
 					type="button"
 					size="icon"
@@ -383,9 +595,10 @@ export function VoicePicker({
 					className="size-8 shrink-0 aria-disabled:opacity-40"
 					data-voice-play={picked?.id}
 					aria-disabled={!canPlay}
-					aria-label={!canPlay ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
-					title={!canPlay ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
-					onClick={() => playSample(picked)}
+					aria-pressed={playing === picked?.id}
+					aria-label={!canPlay ? t("Choose a voice") : listen.label}
+					title={!canPlay ? t("Choose a voice") : listen.label}
+					onClick={() => void auditionVoice(picked, { allowCreate: true })}
 				>
 					{listen.making ? <Spinner className="size-3" /> : <HugeiconsIcon icon={playing === picked?.id ? StopIcon : PlayIcon} className="size-3.5" />}
 				</Button>

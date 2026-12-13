@@ -30,6 +30,7 @@ export const RU_SOURCES: Record<string, string> = {
 	"No free voice on this computer: top up the voice service, or pick another voice in Settings → Services.": "Бесплатного голоса на этом компьютере нет: пополните сервис озвучки или выберите другой голос в Настройки → Сервисы.",
 	"The Mac's own voice didn't speak: top up the voice service, or pick another voice in Settings → Services.": "Голос Mac не заговорил: пополните сервис озвучки или выберите другой голос в Настройки → Сервисы.",
 	"The video search is set to My library: the project's own Media (switch in the Media panel).": "Поиск видео настроен на «Мои медиа»: только медиа проекта (переключатель в панели «Медиа»).",
+	"{names}: no music or sounds in their API": "{names}: музыки и звуков в их API нет",
 };
 
 export const RU_SOURCES_PATTERNS: Array<[RegExp, (m: string, ...g: string[]) => string]> = [

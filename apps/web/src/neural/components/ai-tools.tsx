@@ -1,5 +1,4 @@
 "use client";
-import { isMediaPoolAsset } from "@/media/visibility";
 
 // The AI tools in CapCut's places of the inspector: Video → Retouch → Face (GFPGAN), and in Audio (an audio clip's own
 // tab, a video's Audio tab) Enhance voice (DeepFilterNet 3), Separate voice and music (Demucs v4, or Apple's built-in
@@ -9,19 +8,25 @@ import { isMediaPoolAsset } from "@/media/visibility";
 // progress (no question; the catalog names each tool's model, apply.ts waits for it).
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { AttachmentComposer } from "@/cloud/components/attachment-composer";
+import {
+	type AttachedItem,
+	type AttachmentRoleSpec,
+	fileMediaType,
+} from "@/cloud/components/attachment-roles";
+import type { Source } from "@/cloud/components/source-pick";
 import { InspectorRow, InspectorSlider, Segmented, Split } from "@/components/editor/panels/properties/components/inspector-ui";
 import { NumberParamField } from "@/components/editor/panels/properties/components/property-param-field";
-import type { NumberParamDefinition } from "@/params";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEditor } from "@/editor/use-editor";
-import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
 import { AddVoiceDialog, useAllSavedVoices } from "@/generate/components/my-voices";
+import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
 import { useCanAddVoice } from "@/generate/service-voices";
 import { useT } from "@/i18n";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
+import type { MediaAsset } from "@/media/types";
+import type { NumberParamDefinition } from "@/params";
 import type { TimelineElement } from "@/timeline";
-import { TICKS_PER_SECOND } from "@/wasm";
 import { applyToClip, jobIdsOfClip } from "../apply";
 import { type NeuralFamilyId, neuralEffect, TOOL_FAMILIES, VOICE_EFFECTS } from "../catalog";
 import { AiStepSwitch } from "./ai-step-switch";
@@ -200,108 +205,105 @@ export async function histogramOf(file: File, type: string, at?: number): Promis
 	return h.map((c) => c.join(",")).join(";");
 }
 
-/**
- * Adjust → Color match: the clip's colours brought to THE FRAME UNDER THE PLAYHEAD — park the playhead on the shot you want
- * the look of and press Match (the owner, 17.11: «референс нужно брать не из клипов в списке, а выбрать плейхедом нужный
- * фрейм и с него метчить»). A picture from Media stays as the second way, for a still reference.
- */
-/** The playhead's time in short form: 1:05. */
-const clockOf = (ticks: number): string => {
-	const seconds = Math.max(0, ticks) / TICKS_PER_SECOND;
-	const m = Math.floor(seconds / 60);
-	const s = Math.floor(seconds % 60);
-	return `${m}:${String(s).padStart(2, "0")}`;
-};
+const COLOR_MATCH_ROLES: AttachmentRoleSpec[] = [
+	{
+		id: "color_ref",
+		label: "Color reference",
+		accept: ["image", "video"],
+		max: 1,
+		required: true,
+		allowPlayheadFrame: true,
+	},
+];
 
+/** Resolves any unified `Source` (Playhead frame, Timeline clip, Media pool asset, or Computer file) for Color Match. */
+export function resolveColorMatchSource(
+	source: Source,
+	assets: readonly MediaAsset[],
+): { file: File; type: "image" | "video"; at?: number } | null {
+	if (source.from === "file") {
+		if (!(source.file instanceof File)) return null;
+		const kind = fileMediaType(source.file);
+		if (kind !== "image" && kind !== "video") return null;
+		return { file: source.file, type: kind };
+	}
+	if (source.from === "frame") {
+		const asset = assets.find((a) => a.id === source.mediaId && a.file);
+		if (!asset?.file) return null;
+		return { file: asset.file, type: asset.type === "image" ? "image" : "video", at: source.at };
+	}
+	if (source.from === "media") {
+		const asset = assets.find((a) => a.id === source.id && a.file);
+		if (!asset?.file || (asset.type !== "image" && asset.type !== "video")) return null;
+		return {
+			file: asset.file,
+			type: asset.type,
+			...(source.trim ? { at: source.trim.from + source.trim.length * 0.5 } : {}),
+		};
+	}
+	const asset = assets.find((a) => a.id === source.mediaId && a.file);
+	if (!asset?.file || (asset.type !== "image" && asset.type !== "video")) return null;
+	return {
+		file: asset.file,
+		type: asset.type,
+		...(source.trim ? { at: source.trim.from + source.trim.length * 0.5 } : {}),
+	};
+}
+
+/**
+ * Adjust → Color match: unified `+` reference chip (Playhead frame / Timeline / Media pool / Computer) + strength.
+ * Replacing the previous playhead bar + `<details>` Media `<Select>` keeps the inspector calm and compact.
+ */
 export function ColorMatch({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const t = useT();
-	const own = "mediaId" in element ? element.mediaId : null;
-	const scene = useEditor((e) => e.scenes.getActiveSceneOrNull(), ["scenes"]);
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
-	const at = useEditor((e) => e.playback.getCurrentTime(), ["playback"]);
-	const candidates = useMemo(() => {
-		if (!scene) return [] as Array<{ id: string; mediaId: string; start: number; duration: number; trimStart: number }>;
-		const tracks = [scene.tracks.main, ...scene.tracks.overlay.filter((x) => x.type === "video")] as Array<{ elements: TimelineElement[] }>;
-		return tracks.flatMap((track) =>
-			track.elements
-				.filter((el) => (el.type === "video" || el.type === "image") && "mediaId" in el)
-				.map((el) => ({ id: el.id, mediaId: (el as TimelineElement & { mediaId: string }).mediaId, start: el.startTime, duration: el.duration, trimStart: el.trimStart })),
-		);
-	}, [scene]);
-	// The reference is TAKEN once and kept: moving the playhead (or the selection) afterwards must not change or clear it.
-	const [taken, setTaken] = useState<{ assetId: string; name: string; seconds: number } | null>(null);
-	const [refId, setRefId] = useState("");
+	const [items, setItems] = useState<AttachedItem[]>([]);
 	const [strength, setStrength] = useState(0.8);
 	const [measuring, setMeasuring] = useState(false);
-	const under = candidates.find((c) => at >= c.start && at < c.start + c.duration) ?? null;
-	const underAsset = under ? assets.find((a) => a.id === under.mediaId && a.file) : undefined;
-	const take = () => {
-		if (!under || !underAsset) {
-			toast.error(t("Put the playhead over the shot you want to match to first"));
-			return;
-		}
-		setTaken({ assetId: underAsset.id, name: underAsset.name, seconds: (under.trimStart + (at - under.start)) / TICKS_PER_SECOND });
-	};
-	const reference = assets.find((a) => a.id === refId);
-	const ready = !!taken || !!reference?.file;
+
+	const activeSource = items[0]?.source ?? null;
+	const resolved = useMemo(
+		() => (activeSource ? resolveColorMatchSource(activeSource, assets) : null),
+		[activeSource, assets],
+	);
+	const ready = !!resolved;
+
 	const go = async () => {
+		if (!resolved) return;
 		setMeasuring(true);
 		try {
-			if (taken) {
-				const asset = assets.find((a) => a.id === taken.assetId);
-				if (!asset?.file) throw new Error(t("The reference frame is gone. Take it again."));
-				run(trackId, element, "colorMatch", { strength, ref: await histogramOf(asset.file, asset.type, taken.seconds) });
-			} else if (reference?.file) {
-				run(trackId, element, "colorMatch", { strength, ref: await histogramOf(reference.file, reference.type) });
-			}
+			run(trackId, element, "colorMatch", {
+				strength,
+				ref: await histogramOf(resolved.file, resolved.type, resolved.at),
+			});
 		} catch (error) {
 			toast.error((error as Error).message);
 		} finally {
 			setMeasuring(false);
 		}
 	};
+
 	return (
-		<div className="flex flex-col gap-2 px-4 pb-3" data-ai-tool="colorMatch">
-			{/* One picture is the reference: take the frame under the playhead, then match to it whenever you like. */}
-			<div className="border-border/70 flex items-center gap-1.5 rounded-md border px-2 py-1.5" data-color-match-playhead>
-				<span className="bg-foreground/10 text-muted-foreground grid size-4 shrink-0 place-items-center rounded-full text-[9px]">⏱</span>
-				<span className="min-w-0 flex-1 truncate text-[11px]" data-no-translate>
-					{taken ? `${taken.name} · ${clockOf(taken.seconds * TICKS_PER_SECOND)}` : t("Take the frame under the playhead as the reference")}
-				</span>
-				<Button size="sm" variant="secondary" className="h-6 shrink-0 px-2 text-[11px]" title={t("Remembers the frame the playhead is on")} onClick={take} data-color-match-take>
-					{taken ? t("Take again") : t("Take frame")}
-				</Button>
+		<div className="flex flex-col gap-2.5 px-4 pb-3" data-ai-tool="colorMatch">
+			<div className="flex min-w-0 flex-col gap-1" data-color-match-ref="">
+				<span className="text-muted-foreground text-[11px] font-medium">{t("Color reference")}</span>
+				<AttachmentComposer
+					roles={COLOR_MATCH_ROLES}
+					items={items}
+					onChange={(next) => setItems(next.slice(0, 1))}
+					disabled={measuring}
+					compact
+				/>
 			</div>
-			{taken && (
-				<button type="button" className="text-muted-foreground self-start text-[11px] underline-offset-2 hover:underline" onClick={() => setTaken(null)}>
-					{t("Clear the reference")}
-				</button>
-			)}
-			<details className="text-[11px]">
-				<summary className="text-muted-foreground cursor-pointer select-none">{t("or a picture from Media")}</summary>
-				<div className="pt-1.5">
-					<Select value={refId || "none"} onValueChange={(v) => setRefId(v === "none" ? "" : v)}>
-						<SelectTrigger className="h-7 text-xs" data-color-match-ref title={t("The picture or clip whose colours this clip takes")}>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="none" className="text-xs">
-								{assets.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && isMediaPoolAsset(a)).length ? t("Pick a reference") : t("Add a picture or clip to Media first")}
-							</SelectItem>
-							{assets
-								.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && isMediaPoolAsset(a))
-								.map((a) => (
-									<SelectItem key={a.id} value={a.id} className="text-xs">
-										{a.name}
-									</SelectItem>
-								))}
-						</SelectContent>
-					</Select>
-				</div>
-			</details>
 			<StrengthRow id="colorMatch" value={strength} onChange={setStrength} />
 			<ToolStatus element={element} trackId={trackId} tools={["colorMatch"]} />
-			<Button size="sm" title={t("The clip's colours brought to the frame under the playhead.")} disabled={!ready || measuring} onClick={() => void go()} data-ai-tool-run="colorMatch">
+			<Button
+				size="sm"
+				title={t("The clip's colours brought to the chosen reference frame or picture.")}
+				disabled={!ready || measuring}
+				onClick={() => void go()}
+				data-ai-tool-run="colorMatch"
+			>
 				{t("Match colors")}
 			</Button>
 		</div>

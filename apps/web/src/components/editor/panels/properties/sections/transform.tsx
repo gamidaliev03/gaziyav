@@ -286,7 +286,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 										true,
 									);
 								}}
-								className="border-border bg-accent text-muted-foreground hover:text-foreground focus-visible:ring-ring flex h-7 min-w-0 cursor-pointer items-center justify-center rounded-md border outline-none focus-visible:ring-1"
+								className="border-border bg-accent text-muted-foreground hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 min-w-0 cursor-pointer items-center justify-center rounded-md border outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 							>
 								<HugeiconsIcon icon={align.icon} className="size-3.5" />
 							</button>
@@ -319,7 +319,7 @@ export function TransformResetButton({ element, trackId }: { element: TimelineEl
 			aria-label="Reset Transform"
 			title="Reset Transform: position, scale, rotation and their keyframes"
 			onClick={() => resetParams({ editor, trackId, element, entries })}
-			className="text-muted-foreground hover:text-foreground hover:bg-accent flex size-6 cursor-pointer items-center justify-center rounded-sm"
+			className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-6 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-2"
 		>
 			<HugeiconsIcon icon={ArrowTurnBackwardIcon} className="size-3.5" />
 		</button>

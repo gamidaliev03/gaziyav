@@ -17,6 +17,8 @@ export interface LibraryItem {
 	src: LibrarySource;
 	/** The file isn't on this Mac yet: it downloads when first played or added (then it is cached). */
 	remote?: boolean;
+	/** Backed by the content cloud cache (may be cleared or evicted even if currently cached on disk). */
+	cloud?: boolean;
 	/** The preview wave: 48 heights 0–255, base64. */
 	peaks?: string;
 	/** 1–20 for the most used items (downloaded in the background when the Audio tab opens). */

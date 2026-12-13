@@ -27,11 +27,11 @@ describe("studio.grade passes", () => {
 		expect((p.uniforms.u_params as number[]).length).toBeLessThanOrEqual(32);
 		expect(p.uniforms.u_frame).toBe(7);
 		expect((p.textures ?? []).length).toBeLessThanOrEqual(2);
-		expect(p.textures?.[0].startsWith("grade:curves:")).toBe(true);
+		expect(p.textures?.[0]?.startsWith("grade:curves:")).toBe(true);
 	});
 	test("a LUT without curves keeps the LUT on aux1", () => {
 		const [p] = passes({ lut: "clean" });
-		expect(p.textures?.[0]).toBe("grade:none");
+		expect(p.textures?.[0]).toBeNull();
 		expect(p.textures?.[1]).toBe("lut:look:clean");
 	});
 	test("reset gives back a neutral node and keeps its label", () => {

@@ -1,11 +1,56 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { resolveGlyphState, resolveTextAnimFrame } from "@/animation/presets";
 import { glyphMotion, glyphsActive, glyphUnit, shimmerAt } from "@/text/glyph-anim";
 import { TICKS_PER_SECOND } from "@/wasm";
 
 type Slot = "in" | "out" | "loop";
+
+function readReducedMotion(): boolean {
+	if (typeof document !== "undefined" && document.documentElement.getAttribute("data-gz-motion") === "reduced") return true;
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+		return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	}
+	return false;
+}
+
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionTeardown: (() => void) | null = null;
+
+function subscribeReducedMotion(listener: () => void): () => void {
+	reducedMotionListeners.add(listener);
+	if (!reducedMotionTeardown) {
+		const notify = () => {
+			for (const fn of reducedMotionListeners) fn();
+		};
+		const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(prefers-reduced-motion: reduce)")
+			: null;
+		mq?.addEventListener?.("change", notify);
+		const obs = typeof MutationObserver !== "undefined" && typeof document !== "undefined"
+			? new MutationObserver(notify)
+			: null;
+		if (obs && typeof document !== "undefined") {
+			obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-gz-motion"] });
+		}
+		reducedMotionTeardown = () => {
+			mq?.removeEventListener?.("change", notify);
+			obs?.disconnect();
+		};
+	}
+	return () => {
+		reducedMotionListeners.delete(listener);
+		if (reducedMotionListeners.size === 0 && reducedMotionTeardown) {
+			reducedMotionTeardown();
+			reducedMotionTeardown = null;
+		}
+	};
+}
+
+function useReducedMotion(): boolean {
+	return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
+}
 
 /**
  * The preset label animates with its own preset while hovered (CapCut-style
@@ -26,9 +71,10 @@ export function AnimatedPresetLabel({
 	const [visible, setVisible] = useState(label.length);
 	// per-letter kinds (Letters pop, Scatter, Mask reveal…): one transform per letter
 	const [letters, setLetters] = useState<CSSProperties[] | null>(null);
+	const motionReduced = useReducedMotion();
 
 	useEffect(() => {
-		if (!hovered || kind === "none") {
+		if (!hovered || kind === "none" || motionReduced) {
 			setStyle({});
 			setVisible(label.length);
 			setLetters(null);
@@ -97,7 +143,7 @@ export function AnimatedPresetLabel({
 		};
 		raf = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(raf);
-	}, [hovered, kind, slot, label]);
+	}, [hovered, kind, slot, label, motionReduced]);
 
 	if (letters) {
 		return (

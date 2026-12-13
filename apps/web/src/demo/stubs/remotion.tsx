@@ -50,3 +50,10 @@ export const Ellipse = Shape;
 export const Pie = Shape;
 export const Heart = Shape;
 export default {};
+// The custom compositor imports these even when motion editing is unavailable.
+export const Loop = Sequence;
+export const Freeze = Sequence;
+export const Series = Object.assign(Sequence, { Sequence });
+export const cancelRender = (error: Error): never => { throw error; };
+export const measureSpring = () => 1;
+export const interpolateColors = (_value: number, _input: number[], output: string[]) => output[0];

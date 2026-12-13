@@ -336,7 +336,7 @@ export function RunProgress({
 	return (
 		<div className="bg-card/75 border-border/70 flex flex-col gap-2 rounded-lg border p-3" data-testid="run-progress">
 			<div className="flex items-baseline gap-2 text-sm">
-				<Spinner className="size-3.5 self-center" />
+				<Spinner className="size-3.5 self-center" role="presentation" aria-hidden="true" />
 				<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
 				<span className="text-muted-foreground shrink-0 text-xs tabular-nums" data-testid="run-eta">
 					<Elapsed since={run.startedAt} />

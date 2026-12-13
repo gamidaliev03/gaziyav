@@ -123,49 +123,117 @@ export function sideExtension({
 	return none;
 }
 
-/** A video clip's timing on a side: its new start/length/trim start and the source range it may read (ticks). */
+/**
+ * Computes a video clip's extended timing for a transition handle (both clip transitions and
+ * adjustment-layer pair transitions).
+ *
+ * Separates the extended availability span (`timeOffset`, `duration`) from the immutable
+ * authored mapping (`authoredTimeOffset`, `authoredDuration`, `authoredTrimStart`) so speed
+ * ramps and keyframes evaluate against the original clip duration and extrapolate handles
+ * smoothly using the curve's endpoint speeds (FX-07 / FX-08).
+ */
 export function sideVideoTiming({
 	clip,
 	extension,
-	oneFrame = TICKS_PER_SECOND / 60,
+	oneFrame,
 }: {
-	clip: { timeOffset: number; duration: number; trimStart: number; trimEnd: number; retime?: RetimeConfig };
+	clip: {
+		timeOffset: number;
+		duration: number;
+		trimStart: number;
+		trimEnd: number;
+		authoredTimeOffset?: number;
+		authoredDuration?: number;
+		authoredTrimStart?: number;
+		retime?: RetimeConfig;
+		sourceFps?: number;
+	};
 	extension: { before: number; after: number };
 	oneFrame?: number;
-}): { timeOffset: number; duration: number; trimStart: number; sourceClamp: { min: number; max: number } } {
-	const span = getSourceTimeAtClipTime({ clipTime: clip.duration, retime: clip.retime, duration: clip.duration });
-	const mediaEnd = clip.trimStart + span + Math.max(0, clip.trimEnd);
-	const lead = extension.before > 0 ? getSourceTimeAtClipTime({ clipTime: extension.before, retime: clip.retime }) : 0;
+}): {
+	timeOffset: number;
+	duration: number;
+	trimStart: number;
+	authoredTimeOffset: number;
+	authoredDuration: number;
+	authoredTrimStart: number;
+	sourceClamp: { min: number; max: number };
+} {
+	const authoredTimeOffset = clip.authoredTimeOffset ?? clip.timeOffset;
+	const authoredDuration = clip.authoredDuration ?? clip.duration;
+	const authoredTrimStart = clip.authoredTrimStart ?? clip.trimStart;
+	const frameTicks =
+		oneFrame ??
+		(clip.sourceFps && Number.isFinite(clip.sourceFps) && clip.sourceFps > 0
+			? Math.max(1, Math.round(TICKS_PER_SECOND / clip.sourceFps))
+			: TICKS_PER_SECOND / 60);
+
+	const span = getSourceTimeAtClipTime({
+		clipTime: authoredDuration,
+		retime: clip.retime,
+		duration: authoredDuration,
+	});
+	const mediaEnd = authoredTrimStart + span + Math.max(0, clip.trimEnd);
+	// Compute pre-roll lead using endpoint extrapolation of the authored curve (for legacy trimStart consumers).
+	const preRollSourceDelta =
+		extension.before > 0
+			? getSourceTimeAtClipTime({
+					clipTime: -extension.before,
+					retime: clip.retime,
+					duration: authoredDuration,
+				})
+			: 0;
 	return {
 		timeOffset: clip.timeOffset - extension.before,
 		duration: clip.duration + extension.before + extension.after,
-		trimStart: clip.trimStart - lead,
-		// Before the media's first frame / after its last one the edge frame is held.
-		sourceClamp: { min: 0, max: Math.max(clip.trimStart, mediaEnd - oneFrame) },
+		trimStart: authoredTrimStart + preRollSourceDelta,
+		authoredTimeOffset,
+		authoredDuration,
+		authoredTrimStart,
+		// Before the media's first frame / after its last one the edge frame is held (no negative seeks).
+		sourceClamp: { min: 0, max: Math.max(authoredTrimStart, mediaEnd - frameTicks) },
 	};
 }
 
-/** Source time (ticks) a video clip shows on a side at timeline time `time` (null: not shown then). Retime ignored. */
+/** Source time (ticks) a video clip shows on a side at timeline time `time` (null: not shown then). */
 export function sideSourceTime({
 	clip,
 	window,
 	side,
 	time,
+	oneFrame,
 }: {
-	clip: { startTime: number; duration: number; trimStart: number; trimEnd: number };
+	clip: { startTime: number; duration: number; trimStart: number; trimEnd: number; retime?: RetimeConfig; sourceFps?: number };
 	window: LayerTransitionWindow;
 	side: LayerSide;
 	time: number;
+	oneFrame?: number;
 }): number | null {
 	const extension = sideExtension({ element: clip, window, side });
 	if (!extension) return null;
 	const timing = sideVideoTiming({
-		clip: { timeOffset: clip.startTime, duration: clip.duration, trimStart: clip.trimStart, trimEnd: clip.trimEnd },
+		clip: {
+			timeOffset: clip.startTime,
+			duration: clip.duration,
+			trimStart: clip.trimStart,
+			trimEnd: clip.trimEnd,
+			retime: clip.retime,
+			sourceFps: clip.sourceFps,
+		},
 		extension,
+		oneFrame,
 	});
 	const local = time - timing.timeOffset;
 	if (local < 0 || local >= timing.duration) return null;
-	return Math.min(timing.sourceClamp.max, Math.max(timing.sourceClamp.min, timing.trimStart + local));
+	const authoredClipTime = time - timing.authoredTimeOffset;
+	const sourceTicks =
+		timing.authoredTrimStart +
+		getSourceTimeAtClipTime({
+			clipTime: authoredClipTime,
+			retime: clip.retime,
+			duration: timing.authoredDuration,
+		});
+	return Math.min(timing.sourceClamp.max, Math.max(timing.sourceClamp.min, sourceTicks));
 }
 
 /**

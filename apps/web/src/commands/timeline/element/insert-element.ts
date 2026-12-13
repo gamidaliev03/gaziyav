@@ -23,6 +23,9 @@ import { roundMediaTime } from "@/wasm";
 import { endOnFrame } from "@/timeline/frame-grid";
 import { generatorOf } from "@/generators/document";
 import { canvasIsChosen } from "@/canvas/first-clip";
+import { frameRatesEqual } from "@/fps/utils";
+import { UpdateProjectSettingsCommand } from "@/commands/project/update-project-settings";
+import type { TProjectSettings } from "@/project/types";
 
 type InsertElementPlacement =
 	| { mode: "explicit"; trackId: string }
@@ -55,6 +58,10 @@ export class InsertElementCommand extends Command {
 	private elementId: string;
 	private savedState: SceneTracks | null = null;
 	private targetTrackId: string | null = null;
+	private projectId: string | null = null;
+	private resolvedFormatPatch: Partial<TProjectSettings> | null | undefined = undefined;
+	private resolvedFrameRate: ReturnType<typeof floatToFrameRate> | null = null;
+	private formatSettingsCommand: UpdateProjectSettingsCommand | null = null;
 
 	constructor({ element, placement }: InsertElementParams) {
 		super();
@@ -68,6 +75,10 @@ export class InsertElementCommand extends Command {
 
 	execute(): CommandResult | undefined {
 		const editor = EditorCore.getInstance();
+		const activeProject = editor.project.getActiveOrNull();
+		if (this.projectId === null && activeProject) {
+			this.projectId = activeProject.metadata.id;
+		}
 		this.savedState = editor.scenes.getActiveScene().tracks;
 
 		if (!this.validateElementBasics({ element: this.element })) {
@@ -108,35 +119,66 @@ export class InsertElementCommand extends Command {
 
 		// A format picked on the start page (originalCanvasSize set at creation), or a size picked by hand since, is kept
 		// as chosen. The shape the first clip gave is not a choice: on an emptied timeline the next first clip gives its own.
-		const formatChosen = canvasIsChosen(editor.project.getActiveOrNull()?.settings);
-		if (isFirstElement && isVisualMedia && !formatChosen) {
-			const mediaAssets = editor.media.getAssets();
-			const asset = mediaAssets.find(
-				(item: MediaAsset) => item.id === newElement.mediaId,
-			);
+		const currentSettings = activeProject?.settings;
+		const formatChosen = canvasIsChosen(currentSettings);
+		if (this.resolvedFormatPatch === undefined) {
+			if (isFirstElement && isVisualMedia && !formatChosen && currentSettings) {
+				const mediaAssets = editor.media.getAssets();
+				const asset = mediaAssets.find(
+					(item: MediaAsset) => item.id === newElement.mediaId,
+				);
 
-			const assetSize =
-				asset?.width && asset?.height
-					? { width: asset.width, height: asset.height }
-					: null;
-			// CapCut's «Original»: the first clip gives the canvas its shape, wide or vertical — its shape, not a smaller
-			// resolution: a 1280×720 picture (an AI image) made the project 720p and the export defaulted to 720P (exam 03.11).
-			// The long side stays at least 1920, as CapCut exports 1080P from any source.
-			if (assetSize) {
-				const scale = Math.max(1, 1920 / Math.max(assetSize.width, assetSize.height));
-				const nextCanvasSize = { width: 2 * Math.round((assetSize.width * scale) / 2), height: 2 * Math.round((assetSize.height * scale) / 2) };
-				editor.project.updateSettings({
-					settings: { canvasSize: nextCanvasSize, originalCanvasSize: nextCanvasSize, canvasFromClip: true },
-					pushHistory: false,
-				});
-			}
+				const assetSize =
+					asset?.width && asset?.height
+						? { width: asset.width, height: asset.height }
+						: null;
+				const patch: Partial<TProjectSettings> = {};
+				// CapCut's «Original»: the first clip gives the canvas its shape, wide or vertical — its shape, not a smaller
+				// resolution: a 1280×720 picture (an AI image) made the project 720p and the export defaulted to 720P (exam 03.11).
+				// The long side stays at least 1920, as CapCut exports 1080P from any source.
+				if (assetSize) {
+					const scale = Math.max(1, 1920 / Math.max(assetSize.width, assetSize.height));
+					const nextCanvasSize = {
+						width: 2 * Math.round((assetSize.width * scale) / 2),
+						height: 2 * Math.round((assetSize.height * scale) / 2),
+					};
+					patch.canvasSize = nextCanvasSize;
+					patch.originalCanvasSize = nextCanvasSize;
+					patch.canvasFromClip = true;
+				}
 
-			if (asset?.type === "video" && asset?.fps) {
-				editor.project.updateSettings({
-					settings: { fps: floatToFrameRate(asset.fps) },
-					pushHistory: false,
-				});
+				if (asset?.type === "video" && asset?.fps) {
+					const nextFps = floatToFrameRate(asset.fps);
+					this.resolvedFrameRate = nextFps;
+					if (!frameRatesEqual({ a: currentSettings.fps, b: nextFps })) {
+						patch.fps = nextFps;
+					}
+				}
+
+				this.resolvedFormatPatch = Object.keys(patch).length > 0 ? patch : null;
+			} else {
+				this.resolvedFormatPatch = null;
 			}
+		}
+
+		if (this.resolvedFormatPatch && currentSettings && !formatChosen) {
+			const effectivePatch: Partial<TProjectSettings> = { ...this.resolvedFormatPatch };
+			if (
+				effectivePatch.fps &&
+				frameRatesEqual({ a: currentSettings.fps, b: effectivePatch.fps })
+			) {
+				delete effectivePatch.fps;
+			}
+			if (Object.keys(effectivePatch).length > 0) {
+				this.formatSettingsCommand = new UpdateProjectSettingsCommand(effectivePatch, {
+					projectId: this.projectId,
+				});
+				this.formatSettingsCommand.execute();
+			} else {
+				this.formatSettingsCommand = null;
+			}
+		} else {
+			this.formatSettingsCommand = null;
 		}
 
 		editor.timeline.updateTracks(updatedTracks);
@@ -157,6 +199,9 @@ export class InsertElementCommand extends Command {
 		if (this.savedState) {
 			const editor = EditorCore.getInstance();
 			editor.timeline.updateTracks(this.savedState);
+		}
+		if (this.formatSettingsCommand) {
+			this.formatSettingsCommand.undo();
 		}
 	}
 
@@ -196,6 +241,9 @@ export class InsertElementCommand extends Command {
 		element: TimelineElement;
 		isFirstElement: boolean;
 	}): TimelineElement {
+		if (this.resolvedFrameRate) {
+			return endOnFrame(element, this.resolvedFrameRate);
+		}
 		const settings = editor.project.getActiveOrNull()?.settings;
 		const firstVideo =
 			isFirstElement && !canvasIsChosen(settings) && element.type === "video"

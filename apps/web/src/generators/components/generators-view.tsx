@@ -19,7 +19,7 @@ import { useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
 import { MographTile } from "@/montage/components/mograph-browser";
 import { MOGRAPH_BY_KIND, type MographKind } from "@/montage/mograph";
-import { whenShadersReady } from "@/services/renderer/compositor/pipeline-warmup";
+import { engineGpuDevice, whenShadersReady } from "@/services/renderer/compositor/pipeline-warmup";
 import { gpuRenderer, isGpuAvailable } from "@/services/renderer/gpu-renderer";
 import { GENERATOR_PRESETS, generatorSpec, presetParams } from "../catalog";
 import { generatorDefinitionId } from "../document";
@@ -93,7 +93,7 @@ function effectStill(preset: GeneratorPreset): Promise<string | null> {
 		const time = timeAt(1.2, GENERATOR_DURATION);
 		const passes = presetEffects(preset).flatMap((effect) => resolveEffectPasses({ definition: effectsRegistry.get(effect.type), effectParams: effect.params, width: TILE_PX, height: TILE_PX, time }));
 		if (passes.length === 0) return null;
-		await whenShadersReady(passes.map((pass) => pass.shader));
+		await whenShadersReady(passes.map((pass) => pass.shader), engineGpuDevice());
 		const bitmap = await createImageBitmap(gpuRenderer.applyEffect({ source, width: TILE_PX, height: TILE_PX, passes }));
 		const flat = document.createElement("canvas");
 		flat.width = TILE_PX;

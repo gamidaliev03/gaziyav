@@ -30,7 +30,6 @@ import { TrimToolIcon } from "@/timeline/trim/components/trim-icon";
 import { RateStretchIcon } from "@/timeline/retime/icon";
 import { useRateStretchTool } from "@/timeline/retime/tool";
 import { setRateStretchTool } from "@/timeline/retime/use-rate-stretch-tool";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
 	ArrowDown01Icon,
 	BackwardIcon,
@@ -100,18 +99,16 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 		setZoomLevel({ zoom: newZoomLevel });
 	};
 
-	// A narrow timeline (a 1024–1260 px window, a clip selected) has no room for every button: the zoom slider and
-	// Delete left / right step aside there (@container below; their keys still work),
-	// so the zoom buttons at the right end are never cut off.
+	// Keep the edit and zoom groups in reach in a narrow panel. A second compact row costs less than hiding the
+	// rightmost controls behind an invisible horizontal scrollbar; the slider keeps its focus when the panel resizes.
 	return (
 		<div className="@container">
-		<ScrollArea className="scrollbar-hidden">
 			<MemoNestedBar />
-			{/* CapCut's sizes: a 32 px row, buttons every 36 px, 14 px line icons. */}
+			{/* A row is 32 px including its divider, with the same 28 px targets and 14 px icons. */}
 			<div
 				data-timeline-toolbar=""
 				// the two sides never touch (8 px at the least)
-				className="flex h-8 items-center justify-between gap-2 border-b px-2 [&_button_svg]:size-3.5"
+				className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-px border-b border-[var(--gz-divider)] px-2 [&_button_svg]:size-3.5"
 			>
 				<ToolbarLeftSection />
 
@@ -122,13 +119,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 					onZoom={handleZoom}
 				/>
 			</div>
-		</ScrollArea>
 		</div>
 	);
 });
-
-/** Steps aside on a narrow timeline toolbar (see TimelineToolbar). */
-export const NARROW_HIDE = "@max-[1260px]:hidden";
 
 function handleToolbarAction({
 	action,
@@ -153,9 +146,11 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	const canUndo = useSyncExternalStore(
 		(listener) => editor.command.subscribeHistory(listener),
 		() => editor.command.canUndo(),
+		() => editor.command.canUndo(),
 	);
 	const canRedo = useSyncExternalStore(
 		(listener) => editor.command.subscribeHistory(listener),
+		() => editor.command.canRedo(),
 		() => editor.command.canRedo(),
 	);
 	// CapCut shows a clip's own tools (Freeze, Reverse, Crop…) only while a clip is selected.
@@ -169,7 +164,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	const splitWhy = useEditor(() => whyNot("split"), ["playback", "scenes", "timeline", "selection"]);
 
 	return (
-		<div className="flex items-center gap-1">
+		<div className="flex min-h-[calc(2rem-1px)] max-w-full flex-wrap items-center gap-1">
 			{/* One project, one timeline (the owner, 12.11): no Text / Scenes switch and no «+ Add timeline» here — a
 			    part of the film goes into a compound clip (⌥G). An older project's extra timelines keep their tabs. */}
 			<TooltipProvider delayDuration={200} skipDelayDuration={400} disableHoverableContent>
@@ -227,7 +222,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
  * with Rate stretch, a clip's edge changes its speed instead of trimming it (timeline/retime).
  */
 function ToolSelector() {
-	useT();
+	const t = useT();
 	const storeTool = useTimelineStore((s) => s.tool);
 	const tool = useRateStretchTool((s) => s.on) ? "rate" : storeTool;
 	useKeybindingsStore((state) => state.keybindings);
@@ -238,17 +233,17 @@ function ToolSelector() {
 				<Button
 					variant="text"
 					size="sm"
-					className="h-7 gap-0.5 rounded-sm px-1.5"
-					aria-label={tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool"}
-					title={
+					className="h-7 shrink-0 gap-0.5 rounded-sm px-1.5"
+					aria-label={t(tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool")}
+					title={t(
 						tool === "rate"
 							? "Rate stretch tool: drag a clip's edge to change its speed"
 							: tool === "trim"
 								? "Trim tool: drag a cut to roll it, an edge to ripple it, a clip to slip it (⌥: slide)"
 								: tool === "split"
 									? "Split tool: click a clip to cut it"
-									: "Select tool"
-					}
+									: "Select tool",
+					)}
 					data-timeline-tool={tool}
 				>
 					{tool === "rate" ? <RateStretchIcon /> : tool === "trim" ? <TrimToolIcon /> : <HugeiconsIcon icon={tool === "split" ? ScissorIcon : Cursor01Icon} />}
@@ -343,7 +338,7 @@ function ToolbarRightSection({
 	onZoom: (options: { direction: "in" | "out" }) => void;
 }) {
 	return (
-		<div className="flex items-center gap-1">
+		<div className="ml-auto flex min-h-[calc(2rem-1px)] max-w-full flex-wrap items-center justify-end gap-1">
 			<ToolbarModes />
 
 			<div className="bg-border mx-1 h-6 w-px" />
@@ -423,7 +418,7 @@ function ZoomControls({
 	onZoom: (options: { direction: "in" | "out" }) => void;
 }) {
 	return (
-		<div className="flex items-center gap-1">
+		<div className="flex h-[calc(2rem-1px)] shrink-0 items-center gap-1">
 			<Button
 				variant="text"
 				size="icon"
@@ -445,7 +440,7 @@ function ZoomControls({
 			</Button>
 			<Slider
 				aria-label="Zoom"
-				className={cn("w-28", NARROW_HIDE)}
+				className="w-28 @max-[420px]:w-16"
 				value={[zoomToSlider({ zoomLevel, minZoom })]}
 				onValueChange={(values) =>
 					onZoomChange(sliderToZoom({ sliderPosition: values[0], minZoom }))
@@ -507,7 +502,7 @@ function ToolbarButton({
 		: "";
 	const button = (
 		<Button
-			variant={isActive ? "secondary" : "text"}
+			variant="text"
 			size="icon"
 			aria-label={label ?? tooltip}
 			aria-pressed={isActive}
@@ -516,7 +511,8 @@ function ToolbarButton({
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
 				// one box for every toolbar button (the header button rule: 28 × 28)
-				"size-7 rounded-sm",
+				"size-7 shrink-0 rounded-sm",
+				isActive && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
 				disabled ? "cursor-not-allowed opacity-40" : "",
 				!disabled && className,
 			)}

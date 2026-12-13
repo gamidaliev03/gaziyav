@@ -3,6 +3,7 @@
 import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import * as React from "react";
+import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 
 /** The one look of a filter chip (categories of Audio, Effects, Transitions, Graphics). */
@@ -82,7 +83,7 @@ export function ChipRow({
 
 	const scrollBy = (direction: 1 | -1) => {
 		const el = ref.current;
-		if (el) el.scrollBy({ left: direction * el.clientWidth * 0.7, behavior: "smooth" });
+		if (el) el.scrollBy({ left: direction * el.clientWidth * 0.7, behavior: scrollBehavior() });
 	};
 
 	const mask = `linear-gradient(to right, ${edges.left ? "transparent, black 28px" : "black"}, ${edges.right ? "black calc(100% - 28px), transparent" : "black"})`;

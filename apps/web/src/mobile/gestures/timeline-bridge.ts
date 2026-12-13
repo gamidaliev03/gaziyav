@@ -13,9 +13,9 @@
 // Pointer-native parts (fade handles, the volume line, the crop box) already speak pointer events and work
 // with a finger as they are: a press on them is let through untouched (POINTER_NATIVE).
 import { invokeAction } from "@/actions";
-import { type Gesture, GestureRecognizer, inertiaSteps, pinchToWheelDelta, type RecognizerConfig } from "./recognizer";
+import { DEFAULT_CONFIG, type Gesture, GestureRecognizer, inertiaSteps, pinchToWheelDelta, type RecognizerConfig } from "./recognizer";
 
-export const POINTER_NATIVE = "[data-fade-handle], .touch-none, [data-pointer-native]";
+export const POINTER_NATIVE = "[data-fade-handle], .touch-none, [data-pointer-native], [data-timeline-toolbar], [data-timeline-headers], input, textarea, [contenteditable]";
 const ELEMENT = "[data-timeline-element-id]";
 /** Parts whose drag is always theirs (never a scroll): the trim edges and the keyframe diamonds (mouse-driven). */
 const GRAB = "[data-trim-handle], [data-keyframe-refs]";
@@ -23,6 +23,7 @@ const GRAB = "[data-trim-handle], [data-keyframe-refs]";
 export interface TimelineBridgeOptions {
 	/** Is this clip selected (the editor's selection, not the DOM's): a one-finger drag moves only a selected clip. */
 	isSelected: (elementId: string) => boolean;
+	isLocked?: (trackId: string) => boolean;
 	/** The haptic tick where the platform has one (navigator.vibrate on Android; iOS Safari has none — a no-op). */
 	tick?: () => void;
 	config?: Partial<RecognizerConfig>;
@@ -30,8 +31,9 @@ export interface TimelineBridgeOptions {
 
 /** What a one-finger drag that starts here does. Pure (tested): the press target's role and the selection decide. */
 export type DragRole = "trim" | "move" | "pan" | "native";
-export function dragRoleFor(target: { native: boolean; trimHandle: boolean; elementId: string | null }, selected: boolean, afterLongPress: boolean): DragRole {
+export function dragRoleFor(target: { locked?: boolean; native: boolean; trimHandle: boolean; elementId: string | null }, selected: boolean, afterLongPress: boolean): DragRole {
 	if (target.native) return "native";
+	if (target.locked) return "pan";
 	// a clip is edited by a finger only when it is selected, or picked up by holding it (long-press, then drag): a
 	// plain swipe over clips — their edges included — scrolls the timeline, so scrolling never edits by accident
 	const mine = selected || afterLongPress;
@@ -40,7 +42,7 @@ export function dragRoleFor(target: { native: boolean; trimHandle: boolean; elem
 	return "pan";
 }
 
-type Pressed = { el: Element; native: boolean; trimHandle: boolean; elementId: string | null };
+type Pressed = { el: Element; locked: boolean; native: boolean; trimHandle: boolean; elementId: string | null };
 
 function mouse(type: string, x: number, y: number, button = 0): MouseEvent {
 	return new MouseEvent(type, {
@@ -72,9 +74,9 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 	let pressed: Pressed | null = null;
 	let role: DragRole | null = null;
 	let last = { x: 0, y: 0 };
-	let timer: ReturnType<typeof setInterval> | null = null;
+	let timer: ReturnType<typeof setTimeout> | null = null;
 	let glide: number | null = null;
-	let native = false;
+	const owned = new Set<number>();
 
 	const stopGlide = () => {
 		if (glide !== null) cancelAnimationFrame(glide);
@@ -103,7 +105,7 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 					break;
 				}
 				case "long-press": {
-					if (!pressed?.elementId) break;
+					if (!pressed?.elementId || pressed.locked) break;
 					opts.tick?.();
 					// the right button's press selects the clip (element controller), contextmenu opens the one menu
 					pressed.el.dispatchEvent(mouse("mousedown", g.x, g.y, 2));
@@ -134,7 +136,7 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 				}
 				case "drag-end": {
 					if (role === "move" || role === "trim") document.dispatchEvent(mouse("mouseup", g.x, g.y));
-					else if (role === "pan") play(inertiaSteps({ vx: g.vx, vy: g.vy }), g.x, g.y);
+					else if (role === "pan" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) play(inertiaSteps({ vx: g.vx, vy: g.vy }), g.x, g.y);
 					role = null;
 					break;
 				}
@@ -149,13 +151,14 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 					last = { x: g.cx, y: g.cy };
 					break;
 				case "two": {
+					last = { x: g.cx, y: g.cy };
 					const zoom = pinchToWheelDelta(g.scale);
 					if (Math.abs(zoom) > 0.01) wheel(root, g.cx, g.cy, 0, zoom, true);
 					if (g.dx || g.dy) wheel(root, g.cx, g.cy, -g.dx, -g.dy, false);
 					break;
 				}
 				case "two-end":
-					if (g.vx || g.vy) play(inertiaSteps({ vx: g.vx, vy: g.vy }), last.x, last.y);
+					if ((g.vx || g.vy) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) play(inertiaSteps({ vx: g.vx, vy: g.vy }), last.x, last.y);
 					break;
 				case "multi-tap":
 					invokeAction(g.fingers === 2 ? "undo" : "redo");
@@ -173,16 +176,18 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 		const target = e.target instanceof Element ? e.target : null;
 		if (!target) return;
 		if (rec.phase() === "idle") {
-			native = !!target.closest(POINTER_NATIVE);
-			if (native) return; // the part handles the finger itself
 			stopGlide();
+			if (target.closest(POINTER_NATIVE)) return;
+			const trackId = target.closest<HTMLElement>("[data-timeline-track-row]")?.dataset.timelineTrackRow;
 			pressed = {
 				el: target,
+				locked: !!trackId && !!opts.isLocked?.(trackId),
 				native: false,
 				trimHandle: !!target.closest(GRAB),
 				elementId: target.closest<HTMLElement>(ELEMENT)?.dataset.timelineElementId ?? null,
 			};
-		} else if (native) return;
+		}
+		owned.add(e.pointerId);
 		// ours from here: no compatibility mouse events, no React pointer handlers below, no page scroll / zoom
 		e.preventDefault();
 		e.stopPropagation();
@@ -190,23 +195,19 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 			root.setPointerCapture(e.pointerId);
 		} catch {}
 		apply(rec.down(sample(e)));
-		if (!timer) timer = setInterval(() => apply(rec.tick(performance.now())), 50);
+		if (!timer) timer = setTimeout(() => apply(rec.tick(performance.now())), (opts.config?.longPressMs ?? DEFAULT_CONFIG.longPressMs) + 2);
 	};
 	const onMove = (e: PointerEvent) => {
-		if (e.pointerType === "mouse" || native) return;
+		if (!owned.has(e.pointerId)) return;
 		e.preventDefault();
 		apply(rec.move(sample(e)));
 	};
 	const end = (e: PointerEvent, cancelled: boolean) => {
-		if (e.pointerType === "mouse") return;
-		if (native) {
-			if (e.isPrimary) native = false;
-			return;
-		}
+		if (!owned.delete(e.pointerId)) return;
 		apply(cancelled ? rec.cancel(sample(e)) : rec.up(sample(e)));
 		if (rec.phase() === "idle") {
 			pressed = null;
-			if (timer) clearInterval(timer);
+			if (timer) clearTimeout(timer);
 			timer = null;
 		}
 	};
@@ -224,15 +225,17 @@ export function attachTimelineTouch(root: HTMLElement, opts: TimelineBridgeOptio
 	root.addEventListener("pointermove", onMove, { capture: true, passive: false });
 	root.addEventListener("pointerup", onUp, { capture: true });
 	root.addEventListener("pointercancel", onCancel, { capture: true });
+	root.addEventListener("lostpointercapture", onCancel, { capture: true });
 	root.addEventListener("gesturestart", blockNative); // WebKit's own pinch events
 	return () => {
 		stopGlide();
-		if (timer) clearInterval(timer);
+		if (timer) clearTimeout(timer);
 		root.style.touchAction = prevTouchAction;
 		root.removeEventListener("pointerdown", onDown, { capture: true });
 		root.removeEventListener("pointermove", onMove, { capture: true });
 		root.removeEventListener("pointerup", onUp, { capture: true });
 		root.removeEventListener("pointercancel", onCancel, { capture: true });
+		root.removeEventListener("lostpointercapture", onCancel, { capture: true });
 		root.removeEventListener("gesturestart", blockNative);
 	};
 }

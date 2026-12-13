@@ -68,6 +68,9 @@ import { RU_1127_OWNGPU, RU_1127_OWNGPU_PATTERNS } from "./ru-1127-owngpu";
 import { RU_1127_ENGINE, RU_1127_ENGINE_PATTERNS } from "./ru-1127-engine";
 import { RU_1128_COMPLETE, RU_1128_COMPLETE_PATTERNS } from "./ru-1128-complete";
 import { RU_1127_SMM, RU_1127_SMM_PATTERNS } from "./ru-1127-smm";
+import { RU_AI_COMPOSER, RU_AI_COMPOSER_PATTERNS } from "./ru-ai-composer";
+import { RU_AI_COMPOSER_IV } from "./ru-ai-composer-iv";
+import { RU_AI_COMPOSER_TOOLS } from "./ru-ai-composer-tools";
 
 /** Strings with a number or a name in them: English pattern → Russian ($1, $2 … are the parts in brackets). */
 type Replace = string | ((match: string, ...groups: string[]) => string);
@@ -99,6 +102,8 @@ export const RU_PATTERNS: Array<[RegExp, Replace]> = [
 	...(RU_1127_ENGINE_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_1128_COMPLETE_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_1127_SMM_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_AI_COMPOSER_PATTERNS as Array<[RegExp, Replace]>),
+	[/^Add required: (.+)$/, (_m, a) => `Добавьте обязательный материал: ${ru(a)}`],
 	...(RU_SERVICES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_SOURCES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_GAZIYAV_PATTERNS as Array<[RegExp, Replace]>),
@@ -154,6 +159,9 @@ export const RU: Record<string, string> = {
 	// The family sections' words come FIRST, so they never change a word of the editor (integrator, 11.11): a key the
 	// editor already has keeps the editor's Russian; a family section that needs another word uses a key of its own.
 	...RU_AI,
+	...RU_AI_COMPOSER,
+	...RU_AI_COMPOSER_IV,
+	...RU_AI_COMPOSER_TOOLS,
 	...RU_HOME,
 	...RU_EXPORT,
 	...RU_TEXT,
@@ -244,7 +252,6 @@ export const RU: Record<string, string> = {
 
 	// Color section
 	Color: "Цвет",
-	Basic: "Основное",
 	Balance: "Баланс",
 	"Saturation and vibrance": "Насыщенность",
 	Curves: "Кривые",
@@ -1519,7 +1526,8 @@ export const RU: Record<string, string> = {
 	"Breaking news": "Срочные новости",
 	"Story screen": "Экран сторис",
 	"Chat": "Чат",
-	"Notification": "Уведомление",
+	"Notification": "Уведомления",
+	"Notifications": "Уведомления",
 	"HUD target": "Прицел HUD",
 	"Comic boom": "Комикс-бум",
 	"Speed lines": "Линии скорости",
@@ -1742,4 +1750,29 @@ export const RU: Record<string, string> = {
 	...RU_SOURCES,
 	...RU_GEN,
 	...RU_MOBILE,
+	// Wave 4B interface polish, toolbar hints, AI tile inspection, and voice audition labels.
+	"zoom in": "увеличить",
+	"Exit full screen": "Выйти из полного экрана",
+	"More controls": "Ещё элементы",
+	"Inspect {name}": "Настроить {name}",
+	"Select a video clip on the timeline first.": "Сначала выберите видеоклип на таймлайне.",
+	"{effect} works on video clips.": "{effect} работает с видеоклипами.",
+	"Select one video clip to inspect {effect}.": "Выберите один видеоклип, чтобы настроить {effect}.",
+	"Listen to {name}": "Прослушать {name}",
+	"Stop {name}": "Остановить {name}",
+	"Creating sample for {name}": "Создаём пример для {name}",
+	"Create and listen to {name}": "Создать и прослушать {name}",
+	"Create and listen to {name} ({price})": "Создать и прослушать {name} ({price})",
+	"Space to listen": "Пробел — прослушать",
+	"Pasted attributes onto 1 clip": "Свойства вставлены на 1 клип",
+	"Pasted attributes onto {n} clips": "Свойства вставлены на {n} клипов",
+	// 1.0.111 global Russian consistency & brand normalization overrides
+	"Basic": "Базовые",
+	"Custom ratio": "Своё",
+	"Searches: the Gaziyav library": "Ищет: библиотека Gaziyav",
+	"With a free Pexels or Pixabay key (Gaziyav → Settings → Services) the search finds much better footage.": "С бесплатным ключом Pexels или Pixabay (Gaziyav → Настройки → Сервисы) поиск находит куда лучшие кадры.",
+	"Copied: paste it into the Vast.ai row of the other Gaziyav.": "Скопировано: вставьте в строку Vast.ai другого Gaziyav.",
+	"Samples are in Gaziyav: ▶ plays at once": "Примеры лежат в Gaziyav: ▶ играет сразу",
+	"Stays on with its models until you turn it off or close Gaziyav": "Работает с моделями, пока не выключишь или не закроешь Gaziyav",
+	"Turned off or with Gaziyav closed, the card and its disk are deleted: nothing is charged. The next ON takes a new card.": "При выключении или закрытии Gaziyav карта и её диск удаляются: ничего не списывается. Следующее «Вкл.» берёт новую карту.",
 };

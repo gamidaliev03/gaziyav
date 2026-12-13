@@ -14,7 +14,7 @@ import { create } from "zustand";
 import { restartDomTranslation } from "./dom";
 import { LOADERS } from "./lang-loaders";
 import { isKnownLang, langInfo } from "./languages";
-import { type LangPack, setLookup, word } from "./lookup";
+import { dynamicWord, type LangPack, setLookup, word } from "./lookup";
 
 export type Lang = "en" | "ru";
 /** What Settings → General → Language stores: a language code of ./languages.ts, or "system" (the Mac's language). */
@@ -224,7 +224,7 @@ function plurals(text: string, vars: Record<string, string | number>): string {
 }
 
 export function t(en: string, vars?: Record<string, string | number>): string {
-	const text = word(en) ?? en;
+	const text = word(en) ?? dynamicWord(en) ?? en;
 	if (!vars) return text;
 	return plurals(text, vars).replace(/\{(\w+)\}/g, (all, key: string) => (key in vars ? String(vars[key]) : all));
 }

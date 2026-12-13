@@ -350,6 +350,15 @@ export interface CompactEncode {
 	encoder: "x265" | "videotoolbox";
 }
 
+export const COMPACT_RATE_RE = /^\d{1,6}(?:\/\d{1,6})?$|^\d{1,3}(?:\.\d{1,4})?$/;
+const COMPACT_STATS_RE = /^[A-Za-z0-9._-]{1,120}$/;
+
+export function isValidCompactRate(rate: unknown): rate is string {
+	if (typeof rate !== "string" || !COMPACT_RATE_RE.test(rate)) return false;
+	const value = rateNumber(rate);
+	return Number.isFinite(value) && value > 0 && value <= 240;
+}
+
 /**
  * The picture filter of the compact encode: the plan's rate first (a halved rate drops every other frame before the
  * count), exactly the timeline's frames, the plan's size, Rec.709 tags, 10-bit.
@@ -381,6 +390,44 @@ const COLOUR_TAGS = [
  * most 10 s apart inside a shot.
  */
 export function compactEncodeArgs(job: CompactEncode, pass: 1 | 2): string[] {
+	if (
+		!Number.isInteger(job.width) ||
+		job.width < 2 ||
+		job.width > 16384 ||
+		!Number.isInteger(job.height) ||
+		job.height < 2 ||
+		job.height > 16384
+	) {
+		throw new RangeError("Invalid compact dimensions.");
+	}
+	if (!isValidCompactRate(job.rate)) throw new RangeError("Invalid compact frame rate.");
+	if (typeof job.videoBps !== "number" || !Number.isFinite(job.videoBps) || job.videoBps <= 0 || job.videoBps > 2_000_000_000) {
+		throw new RangeError("Invalid compact bitrate.");
+	}
+	if (typeof job.frames !== "number" || !Number.isInteger(job.frames) || job.frames < 0 || job.frames > 100_000_000) {
+		throw new RangeError("Invalid compact frame count.");
+	}
+	if (typeof job.stats !== "string" || !COMPACT_STATS_RE.test(job.stats)) {
+		throw new RangeError("Invalid compact stats file.");
+	}
+	if (job.encoder !== "x265" && job.encoder !== "videotoolbox") {
+		throw new RangeError("Invalid compact encoder.");
+	}
+	if (!Array.isArray(job.cuts) || job.cuts.some((t) => typeof t !== "number" || !Number.isFinite(t) || t < 0)) {
+		throw new RangeError("Invalid compact cuts.");
+	}
+	if (job.audio !== null) {
+		if (
+			typeof job.audio.bps !== "number" ||
+			!Number.isFinite(job.audio.bps) ||
+			job.audio.bps <= 0 ||
+			job.audio.bps > 2_000_000 ||
+			(job.audio.channels !== 1 && job.audio.channels !== 2) ||
+			(job.audio.profile !== 4 && job.audio.profile !== 28)
+		) {
+			throw new RangeError("Invalid compact audio settings.");
+		}
+	}
 	const x265 = job.encoder === "x265";
 	const pixelFormat = x265 ? "yuv420p10le" : "p010le";
 	const fps = rateNumber(job.rate);
@@ -475,8 +522,15 @@ export function withPlainAac(args: string[]): string[] {
 
 /** «30000/1001» → 29.97… */
 export function rateNumber(rate: string): number {
-	const [n, d] = rate.split("/").map(Number);
-	return d ? n / d : n;
+	if (typeof rate !== "string" || !COMPACT_RATE_RE.test(rate)) return Number.NaN;
+	const parts = rate.split("/");
+	if (parts.length === 2) {
+		const n = Number(parts[0]);
+		const d = Number(parts[1]);
+		return Number.isFinite(n) && Number.isFinite(d) && n > 0 && d > 0 ? n / d : Number.NaN;
+	}
+	const n = Number(parts[0]);
+	return Number.isFinite(n) && n > 0 ? n : Number.NaN;
 }
 
 /**
@@ -520,6 +574,12 @@ export function checkArgs({
 	height: number;
 	fps?: number;
 }): string[] {
+	if (!Number.isInteger(width) || width < 2 || width > 16384 || !Number.isInteger(height) || height < 2 || height > 16384) {
+		throw new RangeError("Invalid check dimensions.");
+	}
+	if (!Number.isFinite(start) || start < 0 || !Number.isFinite(length) || length <= 0 || !Number.isFinite(fps) || fps < 0 || fps > 240) {
+		throw new RangeError("Invalid check window.");
+	}
 	const fit = `scale=${width}:${height}:flags=bicubic,format=yuv420p,setpts=PTS-STARTPTS`;
 	if (fps > 0) {
 		const first = Math.round(start * fps);

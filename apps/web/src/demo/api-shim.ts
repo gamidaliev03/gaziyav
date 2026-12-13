@@ -100,6 +100,10 @@ async function librarySounds(realFetch: typeof fetch): Promise<Response> {
 
 let installed = false;
 const calls: ShimCall[] = [];
+function record(call: ShimCall) {
+	if (calls.length >= 128) calls.splice(0, 32);
+	calls.push(call);
+}
 
 /** What the app asked its absent server in this tab (tests read it: window.__demoApi). */
 export const shimCalls = (): readonly ShimCall[] => calls;
@@ -119,7 +123,7 @@ export function installDemoApi(): void {
 		}
 		if (url.protocol === "blob:" || url.protocol === "data:") return realFetch(input, init);
 		if (url.origin !== location.origin && !allowedHost(url.origin)) {
-			calls.push({ method: "GET", path: url.origin, status: 0 });
+			record({ method: "GET", path: url.origin, status: 0 });
 			return Promise.reject(new TypeError("The demo sends nothing outside this page"));
 		}
 		const path = apiPath(url, location.origin);
@@ -128,15 +132,15 @@ export function installDemoApi(): void {
 		// AI: the one adapter (src/demo/ai-adapter.ts); without one, the generic «in the desktop app»
 		const ai = isAiPath(path) ? browserAi() : null;
 		if (ai?.handles(path, method)) {
-			calls.push({ method, path, status: -1 });
+			record({ method, path, status: -1 });
 			return ai.answer(path, init, url);
 		}
 		if (path === "/api/library/index" && method === "GET") {
-			calls.push({ method, path, status: 200 });
+			record({ method, path, status: 200 });
 			return librarySounds(realFetch);
 		}
 		const response = answer(path, method, url.search);
-		calls.push({ method, path, status: response.status });
+		record({ method, path, status: response.status });
 		return Promise.resolve(response);
 	};
 	window.fetch = wrapped as typeof fetch;

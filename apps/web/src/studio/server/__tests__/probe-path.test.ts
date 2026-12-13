@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,10 +6,21 @@ import path from "node:path";
 
 // The page's probe of a file on this Mac (POST /api/studio/probe-path → probeByPlace, engine plan E5): read where the
 // file is, only when its path, size and date are the editor's file; a MOV and an MXF made here by ffmpeg.
+const prevDataDir = process.env.STUDIO_DATA_DIR;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "probe-path-"));
-process.env.STUDIO_DATA_DIR = work;
+const dataDir = path.join(work, "studio-data");
+const cameraDir = path.join(work, "camera");
+fs.mkdirSync(dataDir, { recursive: true });
+fs.mkdirSync(cameraDir, { recursive: true });
+process.env.STUDIO_DATA_DIR = dataDir;
 const { probeByPlace } = await import("../media");
 const { findTool } = await import("../tools");
+
+afterAll(() => {
+	if (prevDataDir === undefined) delete process.env.STUDIO_DATA_DIR;
+	else process.env.STUDIO_DATA_DIR = prevDataDir;
+	fs.rmSync(work, { recursive: true, force: true });
+});
 
 let ffmpeg: string | null = null;
 try {
@@ -17,7 +28,7 @@ try {
 } catch {}
 
 const make = (name: string, args: string[]) => {
-	const file = path.join(work, name);
+	const file = path.join(cameraDir, name);
 	execFileSync(ffmpeg as string, ["-y", "-v", "error", ...args, file]);
 	return file;
 };
@@ -48,7 +59,7 @@ describe.skipIf(!ffmpeg)("probe by place", () => {
 	}, 60_000);
 
 	test("not the editor's file (another size or date): refused, nothing read", async () => {
-		const mov = path.join(work, "cam.mov");
+		const mov = path.join(cameraDir, "cam.mov");
 		const where = place(mov);
 		await expect(probeByPlace({ ...where, size: where.size + 1 })).rejects.toThrow("Not the file the editor has");
 		await expect(probeByPlace({ ...where, lastModified: where.lastModified - 60_000 })).rejects.toThrow("Not the file the editor has");

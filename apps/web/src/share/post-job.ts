@@ -7,8 +7,10 @@ import { uiLocale } from "@/i18n/locale";
 export type PostJob =
 	/** Going up / being published now: progress, and Cancel while nothing is posted yet. */
 	| { status: "running"; stage: string; progress: number; cancellable: boolean; manual: boolean }
-	/** Late holds it for its time: the job is over. */
+	/** Late holds it for its time (only after remote schedule ID + UTC instant confirmation): the job is over. */
 	| { status: "scheduled"; at: number }
+	/** Paused awaiting explicit user decision (reschedule / publish now / cover fallback). */
+	| { status: "paused"; stage: string }
 	| { status: "done" }
 	| { status: "failed" }
 	/** Cancelled: off the list. */
@@ -17,12 +19,19 @@ export type PostJob =
 
 /** What the job center shows for this row. `known`: the page saw it run (one finished in an earlier launch is no news). */
 export function postJob(p: Post, known: boolean): PostJob {
-	if (p.state === "uploading" || p.state === "queued" || p.state === "manual") {
-		const stage = p.state === "queued" ? "Opening the site" : p.stage || "Uploading";
+	if (p.state === "uploading" || p.state === "queued" || p.state === "manual" || p.state === "cancelling") {
+		const stage = p.state === "queued" ? "Opening the site" : p.state === "cancelling" ? p.stage || "Cancelling" : p.stage || "Uploading";
 		return { status: "running", stage, progress: p.progress, cancellable: p.state === "uploading" && !!p.cancellable, manual: p.state === "manual" };
 	}
+	if (p.state === "paused") {
+		return { status: "paused", stage: p.stage || p.error || "Action required" };
+	}
 	if (!known) return null;
-	if (p.state === "scheduled") return p.at ? { status: "scheduled", at: p.at } : null;
+	if (p.state === "scheduled") {
+		const confirmedAt = p.confirmedScheduledFor ?? p.at;
+		if (p.via === "late" && (!p.remoteId || !confirmedAt)) return null;
+		return confirmedAt ? { status: "scheduled", at: confirmedAt } : null;
+	}
 	if (p.state === "done") return { status: "done" };
 	if (p.state === "failed") return { status: "failed" };
 	if (p.state === "cancelled") return { status: "gone" };

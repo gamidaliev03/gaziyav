@@ -71,8 +71,10 @@ shared.__gaziyavCloud ??= {
 	waiting: [],
 	prefetched: new Set(),
 	offlineSince: { at: 0 },
+	cacheGeneration: 0,
 };
 const state: CloudState = shared.__gaziyavCloud;
+if (typeof state.cacheGeneration !== "number") state.cacheGeneration = 0;
 interface CloudState {
 	downloadStats: { count: number };
 	inflight: Map<string, Promise<string>>;
@@ -82,7 +84,10 @@ interface CloudState {
 	waiting: Array<{ key: string; go: (held: boolean) => void }>;
 	prefetched: Set<string>;
 	offlineSince: { at: number };
+	cacheGeneration: number;
 }
+/** Monotonic generation incremented whenever cached files are manually cleared or automatically evicted (DATA-12). */
+export const cacheGeneration = (): number => state.cacheGeneration;
 /** Downloads made by this process (tests: a cached file is never fetched twice). */
 export const downloadStats = state.downloadStats;
 const { inflight, progress, paused, waiting } = state;
@@ -259,30 +264,95 @@ function trim(keep: string) {
 	let total = files.reduce((a, f) => a + f.size, 0);
 	if (total <= limit) return;
 	const busy = new Set([...inflight.keys()].map((k) => path.join(cacheRoot(), k)));
+	let evicted = 0;
 	for (const f of files.sort((a, b) => a.used - b.used)) {
 		if (total <= limit * 0.9) break;
 		if (f.file === keep || busy.has(f.file)) continue;
-		fs.rmSync(f.file, { force: true });
-		total -= f.size;
+		try {
+			fs.rmSync(f.file, { force: true });
+			total -= f.size;
+			evicted++;
+		} catch {}
 	}
+	if (evicted > 0) state.cacheGeneration++;
 }
 
 /** Settings: how big the cache is. */
-export function cacheInfo(): { bytes: number; files: number; limit: number } {
+export function cacheInfo(): { bytes: number; files: number; limit: number; generation: number } {
 	const files = cacheFiles();
-	return { bytes: files.reduce((a, f) => a + f.size, 0), files: files.length, limit: cacheLimit() };
+	return {
+		bytes: files.reduce((a, f) => a + f.size, 0),
+		files: files.length,
+		limit: cacheLimit(),
+		generation: state.cacheGeneration,
+	};
+}
+
+export interface ClearCloudCacheReport {
+	ok: boolean;
+	cleared: number;
+	failed: number;
+	remaining: number;
+	freed: number;
+	freedBytes: number;
+	protectedFiles: number;
+	protectedBytes: number;
+	remainingBytes: number;
+	limit: number;
+	generation: number;
+	error?: string;
+}
+
+/**
+ * Settings → Clear: removes idle cached files (preserving active downloads) and returns exact
+ * cleared/failed/protected/remaining counts and bytes (DATA-11, DATA-12).
+ */
+export function clearCacheDetailed(): ClearCloudCacheReport {
+	const busy = new Set([...inflight.keys()].map((k) => path.join(cacheRoot(), k)));
+	let cleared = 0;
+	let failed = 0;
+	let freedBytes = 0;
+	let protectedFiles = 0;
+	let protectedBytes = 0;
+	let firstError: string | undefined;
+
+	for (const f of cacheFiles()) {
+		if (busy.has(f.file)) {
+			protectedFiles++;
+			protectedBytes += f.size;
+			continue;
+		}
+		try {
+			fs.rmSync(f.file, { force: true });
+			cleared++;
+			freedBytes += f.size;
+		} catch (error) {
+			failed++;
+			firstError ??= error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	if (cleared > 0) state.cacheGeneration++;
+	const after = cacheInfo();
+	return {
+		ok: failed === 0,
+		cleared,
+		failed,
+		remaining: after.files,
+		freed: freedBytes,
+		freedBytes,
+		protectedFiles,
+		protectedBytes,
+		remainingBytes: after.bytes,
+		limit: after.limit,
+		generation: after.generation,
+		...(firstError ? { error: firstError } : {}),
+	};
 }
 
 /** Settings → Clear: every cached file goes (not the ones downloading now); what was freed. */
 export function clearCache(): number {
-	const busy = new Set([...inflight.keys()].map((k) => path.join(cacheRoot(), k)));
-	let freed = 0;
-	for (const f of cacheFiles()) {
-		if (busy.has(f.file)) continue;
-		fs.rmSync(f.file, { force: true });
-		freed += f.size;
-	}
-	return freed;
+	return clearCacheDetailed().freedBytes;
 }
 
 const prefetched = state.prefetched;

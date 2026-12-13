@@ -1,5 +1,12 @@
 import { useEffect } from "react";
 import { useEditor } from "@/editor/use-editor";
+import { useKeybindingsStore } from "@/actions/keybindings-store";
+import { INTERNAL_CLIPBOARD_MIME } from "@/core/managers/clipboard-manager";
+import {
+	isKeyboardOverlayOpen,
+	isModalOverlayOpen,
+	isTextEntryElement,
+} from "@/keyboard/navigation";
 import { processMediaAssets } from "@/media/processing";
 import { splitKnownFiles } from "@/components/editor/panels/assets/views/known-files";
 import { showMediaUploadToast } from "@/media/upload-toast";
@@ -19,7 +26,7 @@ function isMediaMimeType({ type }: { type: string }): boolean {
 	return MEDIA_MIME_PREFIXES.some((prefix) => type.startsWith(`${prefix}/`));
 }
 
-function extractMediaFilesFromClipboard({
+export function extractMediaFilesFromClipboard({
 	clipboardData,
 }: {
 	clipboardData: DataTransfer | null;
@@ -37,37 +44,184 @@ function extractMediaFilesFromClipboard({
 	return files;
 }
 
+export type ClipboardPasteRoute =
+	| {
+			kind: "ignore";
+			reason:
+				| "default-prevented"
+				| "editor-busy"
+				| "modal-open"
+				| "typable-focus"
+				| "tool-window";
+	  }
+	| { kind: "internal-timeline"; reason: "marker-match" | "internal-fallback" }
+	| { kind: "external-media"; files: File[] }
+	| { kind: "external-youtube"; url: string }
+	| { kind: "native-passthrough"; reason: "external-text" | "empty" };
+
+function readInternalClipboardMarker(clipboardData: DataTransfer | null): string {
+	if (!clipboardData || typeof clipboardData.getData !== "function") return "";
+	return (
+		clipboardData.getData(INTERNAL_CLIPBOARD_MIME) ||
+		clipboardData.getData(`web ${INTERNAL_CLIPBOARD_MIME}`) ||
+		""
+	);
+}
+
+function isActiveHtmlElement(element: Element | null): element is HTMLElement {
+	return (
+		element !== null &&
+		typeof HTMLElement !== "undefined" &&
+		element instanceof HTMLElement
+	);
+}
+
+function isFocusedTextEntry(element: HTMLElement): boolean {
+	if (isTypableDOMElement({ element })) return true;
+	if (typeof HTMLTextAreaElement !== "undefined" && isTextEntryElement(element)) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Single routed paste decision for native `paste` ClipboardEvents (EDIT-19).
+ * Applies consistent focus, modal, and tool-window guards, detects our current internal clipboard
+ * marker, and prioritizes genuine newer external media files, YouTube links, and plain text over
+ * stale internal timeline entries without ever reading the OS clipboard outside a paste gesture.
+ */
+export function resolveClipboardPasteRoute({
+	clipboardData,
+	defaultPrevented,
+	activeElement,
+	isOverlayOpen,
+	isBusy = false,
+	hasInternalEntry,
+	matchesInternalMarker,
+}: {
+	clipboardData: DataTransfer | null;
+	defaultPrevented: boolean;
+	activeElement: Element | null;
+	isOverlayOpen: boolean;
+	isBusy?: boolean;
+	hasInternalEntry: boolean;
+	matchesInternalMarker: (marker: string) => boolean;
+}): ClipboardPasteRoute {
+	if (defaultPrevented) {
+		return { kind: "ignore", reason: "default-prevented" };
+	}
+	if (isBusy) {
+		return { kind: "ignore", reason: "editor-busy" };
+	}
+	if (isOverlayOpen) {
+		return { kind: "ignore", reason: "modal-open" };
+	}
+	if (isActiveHtmlElement(activeElement)) {
+		if (isFocusedTextEntry(activeElement)) {
+			return { kind: "ignore", reason: "typable-focus" };
+		}
+		if (activeElement.closest("[data-tool-window]")) {
+			return { kind: "ignore", reason: "tool-window" };
+		}
+	}
+
+	const internalMarker = readInternalClipboardMarker(clipboardData);
+	if (hasInternalEntry && internalMarker && matchesInternalMarker(internalMarker)) {
+		return { kind: "internal-timeline", reason: "marker-match" };
+	}
+
+	const files = extractMediaFilesFromClipboard({ clipboardData });
+	if (files.length > 0) {
+		return { kind: "external-media", files };
+	}
+
+	const pastedText = clipboardData?.getData("text/plain")?.trim() ?? "";
+	if (looksLikeYouTubeVideo(pastedText)) {
+		return { kind: "external-youtube", url: pastedText };
+	}
+
+	// Non-empty external plain text that does not carry our internal marker belongs to a newer
+	// external copy (not a timeline clip); leave native paste untouched instead of pasting stale clips.
+	if (pastedText.length > 0) {
+		return { kind: "native-passthrough", reason: "external-text" };
+	}
+
+	if (hasInternalEntry) {
+		return { kind: "internal-timeline", reason: "internal-fallback" };
+	}
+
+	return { kind: "native-passthrough", reason: "empty" };
+}
+
 export function usePasteMedia() {
 	const editor = useEditor();
 
 	useEffect(() => {
-		const handlePaste = async (event: ClipboardEvent) => {
-			const activeElement = document.activeElement as HTMLElement;
-
-			if (activeElement && isTypableDOMElement({ element: activeElement })) {
+		const stampInternalClipboardEvent = (event: ClipboardEvent) => {
+			if (event.defaultPrevented) return;
+			const keyState = useKeybindingsStore.getState();
+			if (keyState.isLoadingProject || keyState.isRecording) return;
+			if (isKeyboardOverlayOpen() || isModalOverlayOpen()) return;
+			const activeElement = document.activeElement;
+			if (
+				isActiveHtmlElement(activeElement) &&
+				(isFocusedTextEntry(activeElement) ||
+					Boolean(activeElement.closest("[data-tool-window]")))
+			) {
 				return;
 			}
-
-			const files = extractMediaFilesFromClipboard({
-				clipboardData: event.clipboardData,
-			});
-			if (files.length === 0) {
+			const selectedText =
+				typeof window !== "undefined" && typeof window.getSelection === "function"
+					? (window.getSelection()?.toString() ?? "")
+					: "";
+			if (selectedText.length > 0) return;
+			if (!editor.clipboard.hasEntry() || !editor.clipboard.isRecentCopy()) return;
+			if (editor.clipboard.writeMarkerToDataTransfer(event.clipboardData)) {
 				event.preventDefault();
-				// ⌘V of a YouTube link opens the clip picker with it.
-				const pastedText = event.clipboardData?.getData("text/plain")?.trim() ?? "";
-				if (looksLikeYouTubeVideo(pastedText)) {
-					useStudioStore.getState().setYoutubeOpen(true, pastedText);
-					return;
-				}
-				editor.clipboard.paste();
+			}
+		};
+
+		const handlePaste = async (event: ClipboardEvent) => {
+			const keyState = useKeybindingsStore.getState();
+			const route = resolveClipboardPasteRoute({
+				clipboardData: event.clipboardData,
+				defaultPrevented: event.defaultPrevented,
+				activeElement: document.activeElement,
+				isOverlayOpen: isKeyboardOverlayOpen() || isModalOverlayOpen(),
+				isBusy: keyState.isLoadingProject || keyState.isRecording,
+				hasInternalEntry: editor.clipboard.hasEntry(),
+				matchesInternalMarker: (marker) => editor.clipboard.matchesMarker(marker),
+			});
+
+			if (route.kind === "ignore" || route.kind === "native-passthrough") {
 				return;
 			}
 
 			event.preventDefault();
 
+			if (route.kind === "internal-timeline") {
+				editor.clipboard.paste({ mode: "insert" });
+				return;
+			}
+
+			if (route.kind === "external-youtube") {
+				useStudioStore.getState().setYoutubeOpen(true, route.url);
+				return;
+			}
+
+			const { files } = route;
+
 			const activeProject = editor.project.getActiveOrNull();
+			const projectId = activeProject?.metadata.id;
 			const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
-			if (!activeProject || !sceneId) return;
+			if (!activeProject || !projectId || !sceneId) return;
+			const sessionToken = editor.media.getSessionToken();
+			const initialAssets = [...editor.media.getAssets()];
+			const initialOriginals = new Map<string, File>();
+			for (const item of initialAssets) {
+				const orig = editor.media.getEditingOriginal(item.id)?.file;
+				if (orig) initialOriginals.set(item.id, orig);
+			}
 
 			try {
 				await showMediaUploadToast({
@@ -76,25 +230,30 @@ export function usePasteMedia() {
 						// A file already in Media goes on the timeline from its asset, not imported again.
 						const { fresh, known } = await splitKnownFiles({
 							files,
-							assets: editor.media.getAssets(),
-							originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
+							assets: initialAssets,
+							originalOf: (id) => initialOriginals.get(id),
 						});
 						const processedAssets = await processMediaAssets({ files: fresh });
-						if (editor.project.getActiveOrNull()?.metadata.id !== activeProject.metadata.id || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) {
+						const stillSameContext =
+							editor.media.getSessionToken() === sessionToken &&
+							editor.project.getActiveOrNull()?.metadata.id === projectId &&
+							editor.scenes.getActiveSceneOrNull()?.id === sceneId;
+						if (!stillSameContext) {
 							const saved = [];
 							for (const asset of processedAssets) {
-								const added = await editor.media.addMediaAsset({ projectId: activeProject.metadata.id, asset });
+								const added = await editor.media.addMediaAsset({ projectId, asset });
 								if (added) saved.push(added);
 							}
 							return { uploadedCount: saved.length, assetNames: saved.map((asset) => asset.name) };
 						}
 						const startTime = editor.playback.getCurrentTime();
+						const batchCommands: Array<AddMediaAssetCommand | InsertElementCommand> = [];
 
 						for (const { assetId } of known) {
 							const existing = editor.media.getAssets().find((asset) => asset.id === assetId);
 							if (!existing) continue;
-							editor.command.execute({
-								command: new InsertElementCommand({
+							batchCommands.push(
+								new InsertElementCommand({
 									element: buildElementFromMedia({
 										mediaId: existing.id,
 										mediaType: existing.type,
@@ -107,12 +266,13 @@ export function usePasteMedia() {
 									}),
 									placement: { mode: "auto", trackType: existing.type === "audio" ? "audio" : "video" },
 								}),
-							});
+							);
 						}
 
 						for (const asset of processedAssets) {
 							const addMediaCmd = new AddMediaAssetCommand({
-								projectId: activeProject.metadata.id,
+								projectId,
+								sceneId,
 								asset,
 							});
 							const assetId = addMediaCmd.getAssetId();
@@ -129,7 +289,7 @@ export function usePasteMedia() {
 								duration,
 								startTime,
 								buffer:
-									asset.type === "audio"
+									asset.type === "audio" && typeof AudioBuffer !== "undefined"
 										? new AudioBuffer({ length: 1, sampleRate: 44100 })
 										: undefined,
 							});
@@ -138,8 +298,13 @@ export function usePasteMedia() {
 								element,
 								placement: { mode: "auto", trackType },
 							});
-							const batchCmd = new BatchCommand([addMediaCmd, insertCmd]);
-							editor.command.execute({ command: batchCmd });
+							batchCommands.push(addMediaCmd, insertCmd);
+						}
+
+						if (batchCommands.length === 1) {
+							editor.command.execute({ command: batchCommands[0] });
+						} else if (batchCommands.length > 1) {
+							editor.command.execute({ command: new BatchCommand(batchCommands) });
 						}
 
 						return {
@@ -153,7 +318,13 @@ export function usePasteMedia() {
 			}
 		};
 
+		window.addEventListener("copy", stampInternalClipboardEvent);
+		window.addEventListener("cut", stampInternalClipboardEvent);
 		window.addEventListener("paste", handlePaste);
-		return () => window.removeEventListener("paste", handlePaste);
+		return () => {
+			window.removeEventListener("copy", stampInternalClipboardEvent);
+			window.removeEventListener("cut", stampInternalClipboardEvent);
+			window.removeEventListener("paste", handlePaste);
+		};
 	}, [editor]);
 }

@@ -5,7 +5,7 @@ description: Make, cut, caption, re-edit, price and post videos in Gaziyav (the 
 
 # Gaziyav: finished videos with few calls
 
-Written for Claude Sonnet (and Opus): follow the steps in order; the defaults decide for you.
+Use the active project and verify the result in the editor with either Codex or Claude.
 
 **Top rule.** Everything goes through Gaziyav's tools. Never read, search or change Gaziyav's code, its app
 bundle or its data folders, and never use shell or file tools on a project. Never `sleep`, `ls` or `ps` to see whether
@@ -15,6 +15,26 @@ something finished: `status` says what runs, how far, and what is done.
 public post and when the balances can't cover the plan. Pictures pasted into the chat don't reach Gaziyav: ask once to
 save them to the Desktop, then import. **Talk while you work:** one line before each slow step, one line in answer to
 every message; after an interruption say where things stand and go on.
+
+## Quick visual montage in Gaziyav 1.1
+
+Codex and Claude share the same editor tools. Read `get_project` again whenever the project or selection changes.
+Use the active scene and the **Media selection in order** first. The selected timeline clips are a separate list.
+Inspect `look {what:"media", ids:[…]}` before choosing the opening and closing shots. For a photo sequence, a reel
+or a quick visual draft, assemble it with one undoable call.
+
+```json
+{"ops":[{"op":"rough_cut","sources":["picture-id","video-id","audio-id"],"brief":"Fast 15s 9:16 reel with music, title «Our trip»"}]}
+```
+
+Replace the example ids with the selected Media ids and pass the object to `edit`. The first supplied audio id
+feeds the beat detector when the brief asks for music. Omit it for natural sound. Use "mute source with music" to
+keep just the track. Duration 1–180 seconds, fast/steady/slow, 9:16, 16:9, 4:5 or 1:1, optional title in quotes.
+Only on an empty timeline can mode be omitted. Use `mode:"append"` to preserve existing work and frame size.
+Use `mode:"replace"` **only when explicitly asked to recut the whole timeline**. A stale plan means the project changed.
+Read the project again and verify what already landed before retrying. Check `look` at the opening, two joins and ending.
+Report the actual length and any missing music. For a spoken story use `analyze {what:"words"}` and complete phrases.
+For a finished delivery follow the review and export checks below. Never upload material for a local-only request.
 
 ## First: which job is it
 | The user asks | Do | Don't |

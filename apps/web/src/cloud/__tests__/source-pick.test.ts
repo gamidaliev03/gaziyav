@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey } from "../components/source-pick";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick } from "../components/source-pick";
 
 test("references to different pieces of the same Media file upload separately", () => {
 	const asset: Source = { from: "media", id: "clip" };
@@ -40,4 +42,52 @@ test("old drafts with a serialized File ask for a replacement before upload", as
 	expect(describe(editor, restored, "image")).toBeNull();
 	expect(sourceKey(restored)).toBe("");
 	await expect(resolveSourceUpload(editor, restored, MISSING_REFERENCE)).rejects.toThrow(MISSING_REFERENCE);
+});
+
+test("SourcePick preserves data-source-* hooks on classic and renders single-+ compact variant cleanly", () => {
+	const classicHtml = renderToStaticMarkup(
+		createElement(SourcePick, {
+			type: "image",
+			value: null,
+			onChange: () => {},
+			placeholder: "Start frame",
+			field: "start",
+		}),
+	);
+	expect(classicHtml).toContain('data-source-pick="start"');
+	expect(classicHtml).toContain('data-source-media="start"');
+	expect(classicHtml).toContain('data-source-timeline="start"');
+	expect(classicHtml).toContain('data-source-file="start"');
+
+	const compactEmpty = renderToStaticMarkup(
+		createElement(SourcePick, {
+			type: "image",
+			value: null,
+			onChange: () => {},
+			placeholder: "Start frame",
+			field: "start",
+			variant: "compact",
+		}),
+	);
+	expect(compactEmpty).toContain('data-source-pick="start"');
+	expect(compactEmpty).toContain("data-attachment-add");
+	expect(compactEmpty).not.toContain("data-reference-dropzone");
+	expect(compactEmpty).not.toContain('data-source-media="start"');
+
+	const file = new File(["img"], "frame.png", { type: "image/png" });
+	const compactFilled = renderToStaticMarkup(
+		createElement(SourcePick, {
+			type: "image",
+			value: { from: "file", file },
+			onChange: () => {},
+			placeholder: "Start frame",
+			field: "start",
+			variant: "compact",
+		}),
+	);
+	expect(compactFilled).toContain('data-reference-preview=""');
+	expect(compactFilled).toContain("frame.png");
+	expect(compactFilled).toContain('data-source-replace="start"');
+	expect(compactFilled).toContain("data-remove-reference");
+	expect(compactFilled).not.toContain("<video");
 });

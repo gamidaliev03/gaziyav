@@ -8,7 +8,7 @@ import { touchingEdges } from "@/timeline/trim/touching";
 import { useLinkedItemIds } from "@/timeline/hooks/use-linked-items";
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
-import { t } from "@/i18n";
+import { t, useT } from "@/i18n";
 import { LiteClip, TimelineElement, isLiteClipWidth, moveShiftedClips } from "./timeline-element";
 import type { TimelineTrack } from "@/timeline";
 import type { TimelineElement as TimelineElementType } from "@/timeline";
@@ -25,6 +25,7 @@ import { speedOff } from "@/timeline/speed-flags";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { getTimelineElementClassName } from "./theme";
 import { DENSE_CLIP_PX, DENSE_MIN_CLIPS, type DenseRun, mergeDenseRuns } from "@/timeline/dense-runs";
+import { queryElementsInWindow } from "@/timeline/windowing";
 
 type ElementHandler = (params: {
 	event: React.MouseEvent;
@@ -63,25 +64,8 @@ interface TimelineTrackContentProps {
 	renderWindow: TimelineRenderWindow | null;
 	/** The main track: its lane is a shade lighter, as in CapCut. */
 	isMain?: boolean;
-}
-
-function isElementInWindow({
-	element,
-	startTime = element.startTime,
-	zoomLevel,
-	renderWindow,
-}: {
-	element: TimelineElementType;
-	/** Where the clip is drawn when that is not its own start (while it is dragged). */
-	startTime?: number;
-	zoomLevel: number;
-	renderWindow: TimelineRenderWindow | null;
-}): boolean {
-	if (!renderWindow) return true;
-	const left = timelineTimeToPixels({ time: startTime, zoomLevel });
-	if (left > renderWindow.endPx) return false;
-	const width = timelineTimeToPixels({ time: element.duration, zoomLevel });
-	return left + width >= renderWindow.startPx;
+	/** True on the main track when the entire timeline has zero clips. */
+	showEmptyPrompt?: boolean;
 }
 
 function TimelineTrackContentImpl({
@@ -100,7 +84,9 @@ function TimelineTrackContentImpl({
 	duplicateMarks,
 	renderWindow,
 	isMain = false,
+	showEmptyPrompt = false,
 }: TimelineTrackContentProps) {
+	const tr = useT();
 	const dragging = dragView.kind === "dragging" ? dragView : null;
 	// Clips a few pixels wide are drawn light (LiteClip, isLiteClipWidth); one that shrinks under that width becomes
 	// light at once. While the zoom moves no clip becomes whole: one that is not whole yet — it was narrow, or it has
@@ -127,21 +113,40 @@ function TimelineTrackContentImpl({
 		moveShiftedClips(track.elements);
 	}, [track.elements]);
 
-	// What this row draws: the clips in the render window (a dragged one where the drag has it now), and the clips
-	// too narrow to have a box together as runs of the track's colour (dense-runs.ts). A run takes no pointer events:
-	// a press on it reaches the track (box select, deselect, seek), as a press on a clip that narrow always did; box
-	// select works from the data, not the DOM.
+	// What this row draws: the clips in the render window queried via O(log N + K) binary search on the
+	// sorted interval index (a dragged one where the drag has it now), and the clips too narrow to have a
+	// box together as runs of the track's colour (dense-runs.ts). A run takes no pointer events: a press
+	// on it reaches the track (box select, deselect, seek), as a press on a clip that narrow always did;
+	// box select works from the data, not the DOM.
 	type Shown = { element: TimelineElementType; isSelected: boolean; dragTimeOffset: MediaTime | undefined; dragStartTime: MediaTime | undefined };
-	let shown: Shown[] = [];
-	for (const element of track.elements) {
+	let draggedStartTimes: Map<string, MediaTime> | undefined;
+	if (dragging && dragging.memberTimeOffsets.size > 0) {
+		draggedStartTimes = new Map();
+		for (const [id, offset] of dragging.memberTimeOffsets) {
+			draggedStartTimes.set(id, addMediaTime({ a: dragging.currentTime, b: offset }));
+		}
+	}
+	let pinnedIds: Set<string> | undefined;
+	if (keepOffscreen && (selectedElementIds.size > 0 || (draggedStartTimes && draggedStartTimes.size > 0))) {
+		pinnedIds = new Set(selectedElementIds);
+		if (draggedStartTimes) {
+			for (const id of draggedStartTimes.keys()) pinnedIds.add(id);
+		}
+	}
+	const visibleElements = queryElementsInWindow({
+		elements: track.elements,
+		zoomLevel,
+		renderWindow,
+		draggedStartTimes,
+		pinnedIds,
+	});
+	let shown: Shown[] = new Array(visibleElements.length);
+	for (let i = 0; i < visibleElements.length; i++) {
+		const element = visibleElements[i];
 		const isSelected = selectedElementIds.has(element.id);
 		const dragTimeOffset = dragging?.memberTimeOffsets.get(element.id);
-		const dragStartTime = dragging && dragTimeOffset !== undefined ? addMediaTime({ a: dragging.currentTime, b: dragTimeOffset }) : undefined;
-		// Virtualization: off-screen elements are not mounted at all.
-		if (!(keepOffscreen && (isSelected || dragTimeOffset !== undefined)) && !isElementInWindow({ element, startTime: dragStartTime, zoomLevel, renderWindow })) {
-			continue;
-		}
-		shown.push({ element, isSelected, dragTimeOffset, dragStartTime });
+		const dragStartTime = draggedStartTimes?.get(element.id);
+		shown[i] = { element, isSelected, dragTimeOffset, dragStartTime };
 	}
 	// Clips too narrow to have a box (under DENSE_CLIP_PX) are drawn as runs of the track's colour, on any track: they
 	// showed nothing at all (a two-hour film zoomed to fit was an empty main track with its transitions' chips on it).
@@ -209,27 +214,14 @@ function TimelineTrackContentImpl({
 		reportWaitingClips(track.id, stillWaiting);
 	});
 
+	const localizedTrackName = tr(track.name);
+
 	return (
 		// Each row is a lane (design review 05.11: clips floated on one flat black): a faint band, the main one lighter, and
 		// a hairline under it drawn as its own layer under the clips, so no clip loses a pixel of height to a border.
 		<div className={cn("relative size-full", isMain ? "bg-foreground/[0.035]" : "bg-foreground/[0.015]")}>
 			<div aria-hidden className="bg-foreground/5 pointer-events-none absolute inset-x-0 bottom-0 h-px" />
-			{/* For the keyboard only (Tab reaches the track): the clips' layer above takes every pointer event, so the
-			    pointer goes through this one instead of finding a button it can't press. */}
-			<button
-				type="button"
-				className="pointer-events-none absolute inset-0 m-0 size-full appearance-none border-0 bg-transparent p-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-				aria-label={t("Select clips on {track}", { track: track.name })}
-				data-timeline-track-select
-				disabled={track.locked || track.elements.length === 0}
-				onKeyDown={(event) => {
-					if (event.key !== "Enter" && event.key !== " ") return;
-					event.preventDefault();
-					if (!event.repeat) selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey);
-				}}
-				onClick={(event) => selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey)}
-			/>
-			{/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- spatial gesture surface; the wrapping <button> handles keyboard track selection, this <div> only forwards background clicks for box-select / deselect. */}
+			{/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- spatial gesture surface; the sticky track-select button handles keyboard & direct track selection, this <div> forwards background clicks for box-select / deselect. */}
 			<div
 				className="relative h-full min-w-full"
 				style={{ zIndex: TIMELINE_LAYERS.trackContent }}
@@ -245,15 +237,20 @@ function TimelineTrackContentImpl({
 				}}
 			>
 				{track.elements.length === 0 ? (
-					// CapCut's empty main track: a dashed box, a film icon and its words, on the left.
+					// CapCut's empty main track: a dashed box, a film icon and a calm empty-timeline prompt when zero clips exist.
 					<div className="text-muted-foreground border-muted/40 pointer-events-none flex size-full items-center gap-2.5 rounded-sm border border-dashed px-7 text-xs">
-						{/* the dashed box and its film icon say it (the owner, 12.11: nothing said twice — Media says «Drop files») */}
-						<HugeiconsIcon icon={Film01Icon} className="size-4 shrink-0" aria-hidden />
+						<HugeiconsIcon icon={Film01Icon} className="size-4 shrink-0 opacity-75" aria-hidden />
+						{showEmptyPrompt && (
+							<span data-timeline-empty-prompt="" className="text-muted-foreground/80 truncate">
+								{tr("Drop video, photos, or audio here — or open AI Studio")}
+							</span>
+						)}
 					</div>
 				) : (
 					shown.map(({ element, isSelected, dragTimeOffset, dragStartTime }) => {
 						const isBeingDragged = dragTimeOffset !== undefined;
 						const dragOffsetY = dragging && isBeingDragged ? dragging.currentMouseY - dragging.startMouseY : undefined;
+						const hasBeats = Boolean(element.beats && element.beats.length > 0);
 						if (lightIds.has(element.id)) {
 							return (
 								<LiteClip
@@ -271,6 +268,8 @@ function TimelineTrackContentImpl({
 									dragOffsetY={dragOffsetY}
 									isDropTarget={element.id === targetElementId}
 									duplicate={duplicateMarks.get(element.id)}
+									zoomLevel={hasBeats ? zoomLevel : undefined}
+									renderWindow={hasBeats ? renderWindow : undefined}
 								/>
 							);
 						}
@@ -295,6 +294,7 @@ function TimelineTrackContentImpl({
 								dragStartTime={dragStartTime}
 								dragOffsetY={dragOffsetY}
 								isDropTarget={element.id === targetElementId}
+								renderWindow={hasBeats ? renderWindow : undefined}
 							/>
 						);
 					})
@@ -321,7 +321,11 @@ function TimelineTrackContentImpl({
 					/>
 				))}
 				{track.type === "video" && !dragging && (
-					<TransitionCutMarkers track={track} zoomLevel={zoomLevel} />
+					<TransitionCutMarkers
+						track={track}
+						zoomLevel={zoomLevel}
+						renderWindow={renderWindow}
+					/>
 				)}
 				{/* 🔒 locked track (CapCut): hatched, and its clips take no clicks, drags or trims. */}
 				{track.locked && (
@@ -342,6 +346,26 @@ function TimelineTrackContentImpl({
 						onDoubleClick={(event) => event.stopPropagation()}
 					/>
 				)}
+			</div>
+			{/* Sticky left-edge track-select control inside [data-timeline-tracks-scroll]: always on-screen, never covered by clips, and cleanly clickable/keyboard-focusable. */}
+			<div className="pointer-events-none absolute inset-0" style={{ zIndex: TIMELINE_LAYERS.trackContent + 1 }}>
+				<button
+					type="button"
+					className="hover:bg-primary/35 focus-visible:bg-primary/50 focus-visible:outline-ring pointer-events-auto sticky top-0 left-0 block h-full w-1 cursor-pointer appearance-none border-0 bg-transparent p-0 outline-none focus-visible:w-2 focus-visible:outline-2 focus-visible:outline-dashed focus-visible:-outline-offset-2 disabled:pointer-events-none"
+					aria-label={tr("Select clips on {track}", { track: localizedTrackName })}
+					data-timeline-track-select
+					data-allow-small=""
+					disabled={track.locked || track.elements.length === 0}
+					onKeyDown={(event) => {
+						if (event.key !== "Enter" && event.key !== " ") return;
+						event.preventDefault();
+						if (!event.repeat) selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey);
+					}}
+					onClick={(event) => {
+						event.stopPropagation();
+						selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey);
+					}}
+				/>
 			</div>
 		</div>
 	);

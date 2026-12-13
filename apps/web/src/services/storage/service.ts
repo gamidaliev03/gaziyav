@@ -1,6 +1,7 @@
 import type { TProject, TProjectMetadata } from "@/project/types";
-import { isOpenableProject, projectBackups } from "./recovery";
+import { clearRecoveryJournalAsync, isOpenableProject, projectBackups } from "./recovery";
 import { copyToDiskSoon, listDiskCopies, readDiskCopy, removeDiskCopy, writeDiskCopyNow } from "./disk-copies";
+import { loadDeletionTombstones, markTombstoneMirrorRemoved, recordDeletionTombstone } from "./tombstones";
 import { isProjectDiskCopy, isProjectSnapshot, projectEditTime, reconcileDiskProject, referencedMedia, type ProjectDiskCopy } from "./project-copy";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
 import type { MediaAsset } from "@/media/types";
@@ -32,6 +33,7 @@ import {
 	upgradeProjectSnapshot,
 } from "@/services/storage/migrations";
 import type { Bookmark, SceneTracks, TScene } from "@/timeline";
+import { GAP_DISCRIMINATOR_VERSION, isValidIntentionalGapClip } from "@/timeline/gaps";
 import { roundMediaTime } from "@/wasm";
 
 /** A media file's type by its name's extension ("" when the name doesn't say). */
@@ -81,6 +83,7 @@ class StorageService {
 	private savedSoundsAdapter: IndexedDBAdapter<SavedSoundsData>;
 	private config: StorageConfig;
 	private migrationsPromise: Promise<void> | null = null;
+	private mediaWrites = new Map<string, Promise<void>>();
 
 	constructor() {
 		this.config = {
@@ -115,6 +118,19 @@ class StorageService {
 		}
 	}
 
+	/** Serialize a file/metadata operation, in invocation order, for one project/asset. */
+	private writeMedia<T>(projectId: string, id: string, write: () => Promise<T>): Promise<T> {
+		const key = JSON.stringify([projectId, id]);
+		const previous = this.mediaWrites.get(key);
+		const task = previous ? previous.then(write, write) : write();
+		const settled = task.then(() => {}, () => {});
+		this.mediaWrites.set(key, settled);
+		void settled.then(() => {
+			if (this.mediaWrites.get(key) === settled) this.mediaWrites.delete(key);
+		});
+		return task;
+	}
+
 	private getProjectMediaAdapters({ projectId }: { projectId: string }) {
 		const mediaMetadataAdapter = new IndexedDBAdapter<MediaAssetData>({
 			dbName: `${this.config.mediaDb}-${projectId}`,
@@ -146,6 +162,17 @@ class StorageService {
 	private stripAudioBuffers({ tracks }: { tracks: SceneTracks }): SceneTracks {
 		return {
 			...tracks,
+			main: {
+				...tracks.main,
+				elements: tracks.main.elements.map((element) =>
+					isValidIntentionalGapClip(element, "main")
+						? {
+								...element,
+								params: { ...element.params, gap: true, gapVersion: GAP_DISCRIMINATOR_VERSION },
+							}
+						: element,
+				),
+			},
 			audio: tracks.audio.map((track) => ({
 				...track,
 				elements: track.elements.map((element) => {
@@ -247,6 +274,38 @@ class StorageService {
 		return serialized !== null;
 	}
 
+	/**
+	 * Revision-checked replacement in one strict IndexedDB transaction (DATA-02).
+	 * Replaces the stored project only when the current record is valid for `id` and still has
+	 * `expectedUpdatedAt` (so a competing edit during checkpointing causes a conflict instead of being overwritten).
+	 */
+	async replaceProjectIf({
+		id,
+		expectedUpdatedAt,
+		serialized,
+	}: {
+		id: string;
+		expectedUpdatedAt: string;
+		serialized: SerializedProject;
+	}): Promise<{ replaced: boolean; conflict: boolean; missing: boolean }> {
+		await this.ensureMigrations();
+		let conflict = false;
+		let missing = false;
+		const { replaced } = await this.projectsAdapter.replaceIf(id, (current) => {
+			if (!current) {
+				missing = true;
+				return null;
+			}
+			if (!isProjectSnapshot(current, id) || current.metadata.updatedAt !== expectedUpdatedAt) {
+				conflict = true;
+				return null;
+			}
+			return serialized;
+		});
+		if (replaced) this.copyToDisk(id);
+		return { replaced, conflict, missing };
+	}
+
 	/** Writes an already serialized project; throws StorageQuotaExceededError when the disk quota is full. */
 	async saveSerializedProject({
 		serialized,
@@ -299,6 +358,17 @@ class StorageService {
 	 * disk the next start had none) come back from their copies on disk. Returns their names.
 	 */
 	async restoreLostProjects(): Promise<string[]> {
+		const tombstones = await loadDeletionTombstones();
+		// Retry any pending disk mirror removals from prior failed/interrupted permanent deletions (DATA-03).
+		for (const tombstone of tombstones.values()) {
+			if (!tombstone.mirrorRemoved) {
+				void removeDiskCopy(tombstone.id)
+					.then((removed) => {
+						if (removed) return markTombstoneMirrorRemoved(tombstone.id);
+					})
+					.catch(() => {});
+			}
+		}
 		const copied = await listDiskCopies();
 		if (!copied) return [];
 		const have = new Set(await this.projectsAdapter.list());
@@ -306,7 +376,7 @@ class StorageService {
 		const deadline = AbortSignal.timeout(10_000);
 		for (const id of copied) {
 			if (deadline.aborted) break;
-			if (have.has(id)) continue;
+			if (have.has(id) || tombstones.has(id)) continue;
 			const copy = await readDiskCopy(id, deadline);
 			if (!isProjectDiskCopy(copy, id)) continue;
 			try {
@@ -324,7 +394,7 @@ class StorageService {
 			}
 		}
 		// projects saved by an older version have no copy yet: one each, in the background, one after another
-		const uncopied = [...have].filter((id) => !copied.has(id));
+		const uncopied = [...have].filter((id) => !copied.has(id) && !tombstones.has(id));
 		void (async () => {
 			for (const id of uncopied) await writeDiskCopyNow(id, () => this.diskCopyOf(id)).catch(() => {});
 		})();
@@ -435,6 +505,10 @@ class StorageService {
 		};
 		const local = isProjectSnapshot(raw, id) ? raw : null;
 		const localProject = open(local);
+		if (!localProject) {
+			const tombstones = await loadDeletionTombstones();
+			if (tombstones.has(id)) return null;
+		}
 		// Give a project with an available local copy a short, bounded wait for disk reconciliation.
 		const disk = await readDiskCopy(id, AbortSignal.timeout(localProject ? 2_500 : 10_000));
 		const diskProject = isProjectDiskCopy(disk, id) ? await upgradeProjectSnapshot(disk.project).catch(() => null) : null;
@@ -545,8 +619,23 @@ class StorageService {
 	}
 
 	async deleteProject({ id }: { id: string }): Promise<void> {
+		await this.deleteProjectWithResult({ id });
+	}
+
+	async deleteProjectWithResult({ id }: { id: string }): Promise<{ mirrorRemoved: boolean }> {
+		// Record durable deletion intent before destructive cleanup so a failed DELETE, delayed POST,
+		// or crash mid-deletion cannot resurrect the project on restart (DATA-03).
+		await recordDeletionTombstone({ id, mirrorRemoved: false });
 		await this.projectsAdapter.remove(id);
-		removeDiskCopy(id);
+		const [mirrorRemoved] = await Promise.all([
+			removeDiskCopy(id),
+			clearRecoveryJournalAsync({ projectId: id, through: Number.MAX_SAFE_INTEGER, force: true }).catch(() => false),
+			projectBackups.removeAll({ projectId: id }).catch(() => {}),
+		]);
+		if (mirrorRemoved) {
+			await markTombstoneMirrorRemoved(id);
+		}
+		return { mirrorRemoved };
 	}
 
 	/**
@@ -562,6 +651,13 @@ class StorageService {
 		projectId: string;
 		mediaAsset: MediaAsset;
 	}): Promise<{ inPlace: boolean; source?: ImportSource }> {
+		return this.writeMedia(projectId, mediaAsset.id, () => this.saveMediaAssetNow({ projectId, mediaAsset }));
+	}
+
+	private async saveMediaAssetNow({
+		projectId,
+		mediaAsset,
+	}: { projectId: string; mediaAsset: MediaAsset }): Promise<{ inPlace: boolean; source?: ImportSource }> {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
 		// a file loaded from a project (duplicating it, a version opened as a copy) keeps how it was held there
@@ -662,6 +758,10 @@ class StorageService {
 
 	/** Media → Rename: the name in the project's media list; the file itself stays as it is. */
 	async renameMediaAsset({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<void> {
+		return this.writeMedia(projectId, id, () => this.renameMediaAssetNow({ projectId, id, name }));
+	}
+
+	private async renameMediaAssetNow({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<void> {
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
 		const current = await mediaMetadataAdapter.get(id);
 		if (!current || current.name === name) return;
@@ -892,6 +992,10 @@ class StorageService {
 		projectId: string;
 		id: string;
 	}): Promise<void> {
+		return this.writeMedia(projectId, id, () => this.deleteMediaAssetNow({ projectId, id }));
+	}
+
+	private async deleteMediaAssetNow({ projectId, id }: { projectId: string; id: string }): Promise<void> {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
 

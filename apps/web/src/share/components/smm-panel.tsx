@@ -4,11 +4,13 @@
 // cover, language, the AI label, the file it gets), the best hour from the account's own numbers, and the Export
 // window's own SMM window (one file per platform file, its texts and cover beside it). The Post sheet shows the same
 // editor in place of its one shared text.
+import { Alert02Icon, SparklesIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -65,7 +67,16 @@ export function SmmButton({ platforms, disabled, onDone, className }: { platform
 	};
 	return (
 		<span className={cn("flex min-w-0 items-center gap-2", className)}>
-			<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={disabled || !platforms.length || !!stage} onClick={() => void go()} data-smm-optimize title={t("The editing assistant uses frames and speech to write the titles, descriptions and hashtags for each platform")}>
+			<Button
+				size="sm"
+				variant="secondary"
+				className="h-7 gap-1 border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-2.5 text-xs text-[var(--gz-ai)] hover:opacity-90"
+				disabled={disabled || !platforms.length || !!stage}
+				onClick={() => void go()}
+				data-smm-optimize
+				title={t("The editing assistant uses frames and speech to write the titles, descriptions and hashtags for each platform")}
+			>
+				<HugeiconsIcon icon={SparklesIcon} className="size-3.5" aria-hidden="true" />
 				{stage ? t("Optimizing…") : t("Optimize with AI")}
 			</Button>
 			{stage && (
@@ -174,11 +185,34 @@ function EntryForm({ plan, entry }: { plan: SmmPlan; entry: SmmEntry }) {
 				{preview && <img src={preview} alt="" className="h-12 rounded-sm border object-cover" data-smm-cover-preview />}
 				<div className="flex flex-wrap gap-1">
 					{plan.frameTimes.map((at) => (
-						<button key={at} type="button" onClick={() => edit({ cover: at })} aria-pressed={entry.cover === at} className={cn("h-6 rounded-md px-1.5 text-[11px] tabular-nums", entry.cover === at ? "bg-primary text-primary-foreground" : "bg-foreground/[0.06] text-muted-foreground")} data-smm-cover={at}>
+						<button
+							key={at}
+							type="button"
+							onClick={() => edit({ cover: at })}
+							aria-pressed={entry.cover === at}
+							className={cn(
+								"focus-visible:ring-ring h-6 rounded-md border px-1.5 text-[11px] tabular-nums transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+								entry.cover === at
+									? "border-primary bg-primary text-primary-foreground"
+									: "border-[var(--gz-line-in)] bg-[var(--gz-well)] text-muted-foreground hover:text-foreground",
+							)}
+							data-smm-cover={at}
+						>
 							{clock(at)}
 						</button>
 					))}
-					<button type="button" onClick={() => edit({ cover: null })} aria-pressed={entry.cover === null} className={cn("h-6 rounded-md px-1.5 text-[11px]", entry.cover === null ? "bg-primary text-primary-foreground" : "bg-foreground/[0.06] text-muted-foreground")} data-smm-cover="none">
+					<button
+						type="button"
+						onClick={() => edit({ cover: null })}
+						aria-pressed={entry.cover === null}
+						className={cn(
+							"focus-visible:ring-ring h-6 rounded-md border px-1.5 text-[11px] transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+							entry.cover === null
+								? "border-primary bg-primary text-primary-foreground"
+								: "border-[var(--gz-line-in)] bg-[var(--gz-well)] text-muted-foreground hover:text-foreground",
+						)}
+						data-smm-cover="none"
+					>
 						{t("The platform's own")}
 					</button>
 				</div>
@@ -222,8 +256,9 @@ function EntryForm({ plan, entry }: { plan: SmmPlan; entry: SmmEntry }) {
 				</p>
 			))}
 			{spec.blocked && (
-				<p className="text-destructive text-xs" data-smm-blocked>
-					{t(spec.blocked.text, spec.blocked.vars)}
+				<p className="text-destructive flex items-start gap-1.5 rounded-lg border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] px-2.5 py-1.5 text-xs" role="alert" data-smm-blocked>
+					<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span className="min-w-0 break-words">{t(spec.blocked.text, spec.blocked.vars)}</span>
 				</p>
 			)}
 		</div>
@@ -240,11 +275,21 @@ export function SmmEditor({ plan, only, onDrop }: { plan: SmmPlan; only?: Platfo
 	const stale = Math.abs(projectFactsSeconds(seconds) - plan.seconds) > 0.05;
 	if (!current) return null;
 	return (
-		<section className="flex flex-col gap-2.5" data-smm-editor>
-			<div className="flex items-center gap-2">
-				<div className="bg-foreground/[0.05] flex min-w-0 flex-wrap gap-0.5 rounded-lg p-0.5">
+		<section className="flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-3" data-smm-editor>
+			<div className="flex flex-wrap items-center gap-2">
+				<div className="flex min-w-0 flex-wrap gap-0.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5">
 					{entries.map((e) => (
-						<button key={e.platform} type="button" onClick={() => setTab(e.platform)} aria-pressed={current.platform === e.platform} className={cn("h-7 rounded-md px-3 text-xs", current.platform === e.platform ? "bg-background font-medium shadow-sm" : "text-muted-foreground")} data-smm-tab={e.platform}>
+						<button
+							key={e.platform}
+							type="button"
+							onClick={() => setTab(e.platform)}
+							aria-pressed={current.platform === e.platform}
+							className={cn(
+								"focus-visible:ring-ring h-7 rounded-md px-3 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+								current.platform === e.platform ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+							)}
+							data-smm-tab={e.platform}
+						>
 							{label(e.platform)}
 						</button>
 					))}
@@ -387,9 +432,21 @@ function SmmExportSheet({ first, close }: { first?: string; close: () => void })
 			<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
 				<section className="flex flex-col gap-1.5">
 					<span className="text-muted-foreground text-xs">{t("Where it goes")}</span>
-					<div className="flex flex-wrap gap-1" data-smm-platforms>
+					<div className="flex flex-wrap gap-1.5" data-smm-platforms>
 						{offered.map((id) => (
-							<button key={id} type="button" onClick={() => toggle(id)} aria-pressed={picked.includes(id)} className={cn("h-7 rounded-md px-2.5 text-xs", picked.includes(id) ? "bg-primary text-primary-foreground" : "bg-foreground/[0.06] text-muted-foreground")} data-smm-platform={id}>
+							<button
+								key={id}
+								type="button"
+								onClick={() => toggle(id)}
+								aria-pressed={picked.includes(id)}
+								className={cn(
+									"focus-visible:ring-ring h-7 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+									picked.includes(id)
+										? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary"
+										: "border-[var(--gz-line-in)] bg-[var(--gz-well)] text-muted-foreground hover:text-foreground",
+								)}
+								data-smm-platform={id}
+							>
 								{label(id)}
 							</button>
 						))}
@@ -399,17 +456,17 @@ function SmmExportSheet({ first, close }: { first?: string; close: () => void })
 				{plan && ready.length > 0 && <SmmEditor plan={plan} only={ready} />}
 				{plan && hasAi(plan.ai) && ready.some((id) => !DELIVERY[id].aiField) && <p className="text-muted-foreground text-[11px]">{t("VK, Telegram, Dzen and RuTube: set the AI label on the site when uploading.")}</p>}
 			</DialogBody>
-			<DialogFooter className="shrink-0 gap-3">
+			<DialogFooter className="shrink-0 flex-wrap gap-3 border-t border-[var(--gz-divider)]">
 				{progress && (
-					<div className="flex basis-full flex-col gap-1" data-smm-progress>
+					<div className="flex basis-full flex-col gap-1.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-2.5" data-smm-progress>
 						<div className="text-muted-foreground flex items-center gap-2 text-xs">
-							<span className="min-w-0 flex-1 truncate">{progress.stage}</span>
-							<span className="tabular-nums">{Math.round(progress.value * 100)}%</span>
+							<span className="text-foreground min-w-0 flex-1 truncate font-medium">{progress.stage}</span>
+							<span className="text-foreground shrink-0 font-medium tabular-nums">{Math.min(99, Math.round(progress.value * 100))}%</span>
 							<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => run.current?.abort()}>
 								{t("Cancel")}
 							</Button>
 						</div>
-						<Progress value={progress.value * 100} className="h-1" />
+						<Progress value={Math.min(99, progress.value * 100)} className="h-1.5" />
 					</div>
 				)}
 				<p className="text-muted-foreground min-w-0 flex-1 truncate text-xs" data-smm-files={files}>

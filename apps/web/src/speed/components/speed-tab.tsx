@@ -91,7 +91,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 		<>
 			<InspectorRow rowId="speed.rate" label="Speed" isDefault={rate === DEFAULT_RETIME_RATE} onReset={() => commitRetime({ rate: DEFAULT_RETIME_RATE, maintainPitch })}>
 				<Split slider>
-					<div data-speed-slider data-speed-percent={speedPercent(shown)} className="min-w-0">
+					<div data-speed-slider data-speed-percent={speedPercent(shown)} className="min-w-0 @max-[17.5rem]/insp:hidden">
 						<InspectorSlider
 							label="Speed"
 							min={0}

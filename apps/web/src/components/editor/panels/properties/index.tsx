@@ -11,6 +11,7 @@ import {
 	memo,
 	startTransition,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -25,6 +26,8 @@ import { useElementSelection } from "@/timeline/hooks/element/use-element-select
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import type { ElementRef } from "@/timeline/types";
 import { EditorCore } from "@/core";
+import { mediaIndex } from "@/timeline/drag-media";
+import { findElementOnTrack } from "@/timeline/element-index";
 import { findTrackInSceneTracks } from "@/timeline/track-element-update";
 import { isEffectTarget } from "@/effects/targets";
 import { onlyPlacementChanged, onlyTypedTextChanged, typingInInspector } from "./hooks/placement";
@@ -40,7 +43,8 @@ import {
 } from "./slots";
 import { registerBuiltInSections } from "./sections/builtin";
 import { GroupDefaultsContext, InspectorGroup } from "./components/inspector-ui";
-import { type BlockId, GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
+import { InspectorTabs } from "./components/inspector-tabs";
+import { GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
 import { EffectsHeaderButtons, PasteEffectButton } from "@/effects/components/effects-tab";
 import { AudioEffectsAdd } from "@/sounds/components/audio-effects";
 import { DetailsView } from "./details-view";
@@ -144,12 +148,19 @@ function Body({
  */
 function livePairs(editor: EditorCore, selected: { trackId: string; elementId: string }[]): Array<{ track: TimelineTrack; element: TimelineElement }> {
 	const pairs = editor.timeline.getElementsWithTracks({ elements: selected });
+	// getPreviewTracks also returns committed tracks between previews. Those
+	// pairs have already been resolved by the manager's index, even for ⌘A.
+	if (!pairs.length || !editor.timeline.isPreviewActive()) return pairs;
 	const preview = editor.timeline.getPreviewTracks();
 	if (!preview) return pairs;
 	return pairs.map((pair) => {
 		const track = findTrackInSceneTracks({ tracks: preview, trackId: pair.track.id }) ?? pair.track;
-		const element = (track.elements as TimelineElement[]).find((e) => e.id === pair.element.id) ?? pair.element;
-		return { track, element };
+		if (track === pair.track) return pair;
+		// Do not build a whole-scene index just for a single slider preview.
+		const element = pairs.length === 1
+			? (track.elements as TimelineElement[]).find((e) => e.id === pair.element.id)
+			: findElementOnTrack({ tracks: preview, trackId: track.id, elementId: pair.element.id })?.element;
+		return { track, element: element ?? pair.element };
 	});
 }
 
@@ -214,7 +225,7 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 				pair?.element ?? null,
 				pair?.track.id ?? null,
 				mediaId
-					? (e.media.getAssets().find((asset) => asset.id === mediaId) ?? null)
+					? (mediaIndex(e.media.getAssets()).get(mediaId) ?? null)
 					: null,
 			];
 			shownRef.current = pair ? { element: pair.element, snapshot } : null;
@@ -291,6 +302,7 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 });
 
 const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
+	const panelId = useId();
 	const blocks = inspectorBlocks(element);
 	// the open tab, or the clip's own first tab when it has no such one (a text has no «Audio»)
 	const wanted = useInspectorTab((state) => state.tab);
@@ -303,58 +315,23 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 	const bodyKey = element.type === "video" || element.type === "image" ? element.type : element.id;
 	if (!active) return null;
 	return (
-		<Body scrollKey={`${bodyKey}:${active.id}`} scrollResetKey={`${element.id}:${active.id}`}>
-			{/* data-inspector-tab: Tab walks the panel's controls before it leaves the panel (keyboard/navigation.ts) */}
-			<div data-inspector-tab="list" data-inspector-list={elementKind(element)}>
-				<TabStrip blocks={blocks} active={active.id} />
-				<BlockView key={active.id} block={active} element={element} trackId={track.id} />
-			</div>
-		</Body>
-	);
-});
-
-/**
- * The tabs (./layout-places.ts): five names, the same order for every kind of element. One alone is drawn too — an
- * adjustment layer shows «Color» exactly where a clip shows it, so the panel reads the same for both.
- * Every tab is always in sight: the Russian names («Видео Аудио Скорость Цвет Эффекты») can be wider than a narrow
- * panel, and a strip that scrolled sideways with no scrollbar hid the last ones (the gate's fit-any-window, 15.11) —
- * so the strip takes a second row when it must, never a sideways scroll.
- */
-function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: BlockId }) {
-	const t = useT();
-	if (blocks.length === 0) return null;
-	return (
-		<div role="tablist" data-inspector-tabs className="bg-background sticky top-0 z-10 flex flex-wrap gap-0.5 border-b border-white/[.07] px-2 py-1.5">
-			{blocks.map((block) => {
-				const on = block.id === active;
-				return (
-					<button
-						key={block.id}
-						type="button"
-						role="tab"
-						aria-selected={on}
-						data-inspector-tab-button={block.id}
-						onClick={() => useInspectorTab.getState().setTab(block.id)}
-						className={
-							on
-								? "bg-foreground/[0.1] text-foreground flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
-								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
-						}
-					>
-						{t(block.title)}
-					</button>
-				);
-			})}
+		// Keep the tab rail outside the keyed body: selecting a tab resets content scroll, but preserves tab focus.
+		// This shared wrapper also keeps Tab navigation inside the Inspector's controls (keyboard/navigation.ts).
+		<div data-inspector-tab="list" data-inspector-list={elementKind(element)} className="flex min-h-0 flex-1 flex-col">
+			<InspectorTabs blocks={blocks} active={active.id} panelId={panelId} onTabChange={useInspectorTab.getState().setTab} />
+			<Body scrollKey={`${bodyKey}:${active.id}`} scrollResetKey={`${element.id}:${active.id}`}>
+				<BlockView key={active.id} block={active} element={element} trackId={track.id} panelId={panelId} />
+			</Body>
 		</div>
 	);
-}
+});
 
 /**
  * One tab: its sections in order, each named group under its caption (./layout-places.ts GROUP_TITLE). The thing a
  * group holds is added on the caption's own row — an effect on «Applied effects», a sound effect on «Audio effects» —
  * so there is one place to look for «+», right over the list it adds to.
  */
-function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string }) {
+function BlockView({ block, element, trackId, panelId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string; panelId: string }) {
 	const rows: ReactNode[] = [];
 	let group: GroupId | undefined;
 	for (const { section, folded, fresh, group: own } of block.sections) {
@@ -362,15 +339,15 @@ function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; ele
 		group = own;
 		rows.push(
 			<SectionBoundary key={fresh ? `${section.id}:${element.id}` : section.id} title={section.title} resetKey={element.id}>
-				{/* scroll-mt: a section brought into view (reveal.ts) stops below the sticky tabs — two rows of them at most —, not behind them */}
-				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-[4.75rem] transition-colors duration-500 data-[revealed]:bg-primary/10">
+				{/* A revealed section keeps a little breathing room within the content scroll. The tab rail sits outside it. */}
+				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-2 transition-colors duration-[var(--gz-dur-base)] ease-[var(--gz-ease-out)] data-[revealed]:bg-[var(--gz-accent-soft)] motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none">
 					<SectionView section={section} element={element} trackId={trackId} folded={folded} />
 				</div>
 			</SectionBoundary>,
 		);
 	}
 	return (
-		<div data-inspector-block={block.id}>
+		<div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${block.id}`} data-inspector-block={block.id} data-gz-tab-panel="">
 			<GroupDefaultsContext.Provider value={foldedIds(block)}>{rows}</GroupDefaultsContext.Provider>
 		</div>
 	);
@@ -415,6 +392,7 @@ function foldedIds(block: InspectorBlockSpec): Record<string, boolean> {
  * adjustment layer (its chip clicked) — its options, a swap and Remove. One panel for both.
  */
 function TransitionPanel() {
+	const t = useT();
 	// the cut or the layer's transition is gone (a clip deleted, an undo): let go of it, the project's details come back
 	const tracks = useEditor((e) => e.timeline.getPreviewTracks());
 	const selected = useSelectedCut((state) => state.cut);
@@ -430,7 +408,7 @@ function TransitionPanel() {
 	if (!cutExists && !(layer && layerExists)) return null;
 	return (
 		<>
-			<PanelHeader data-inspector-header title={<span data-transition-panel={cutExists ? "cut" : "layer"}>Transition</span>} />
+			<PanelHeader data-inspector-header title={<span data-transition-panel={cutExists ? "cut" : "layer"}>{t("Transition")}</span>} />
 			<div data-inspector-body data-transition-inspector className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
 				{cutExists ? <SelectedCutSection /> : layer && <LayerTransitionSettings layer={layer} />}
 			</div>
@@ -439,10 +417,11 @@ function TransitionPanel() {
 }
 
 function MultiPanel({ pairs }: { pairs: Pair[] }) {
+	const t = useT();
 	const counts = new Map<string, number>();
 	for (const { element } of pairs) {
-		const kind = kindLabel(element);
-		const label = kind.startsWith("AI") ? kind : kind.toLowerCase();
+		const translated = t(kindLabel(element));
+		const label = translated.startsWith("AI") || translated.startsWith("ИИ") ? translated : translated.toLowerCase();
 		counts.set(label, (counts.get(label) ?? 0) + 1);
 	}
 	const summary = [...counts.entries()].map(([label, n]) => `${n} ${label}`).join(", ");
@@ -454,7 +433,7 @@ function MultiPanel({ pairs }: { pairs: Pair[] }) {
 				actions={pairs.some(({ element }) => isEffectTarget(element)) ? <PasteEffectButton /> : undefined}
 				title={
 					<span data-testid="multi-properties" title={summary}>
-						{pairs.length} clips selected
+						{t("{n} clips selected", { n: pairs.length })}
 					</span>
 				}
 			/>
@@ -521,9 +500,19 @@ class SectionBoundary extends Component<
 	render() {
 		if (this.state.failed) {
 			return (
-				<p className="text-muted-foreground border-border/70 border-b px-4 py-3 text-xs">
-					{translate("{title} couldn't be shown. Select the clip again to retry.", { title: translate(this.props.title) })}
-				</p>
+				<div className="border-border/70 flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
+					<div role="status" className="min-w-0">
+						<p className="text-foreground truncate font-medium">{translate(this.props.title)}</p>
+						<p className="text-muted-foreground">{translate("Something went wrong")}</p>
+					</div>
+					<button
+						type="button"
+						onClick={() => this.setState({ failed: false })}
+						className="bg-muted hover:bg-accent focus-visible:ring-ring h-7 shrink-0 rounded-md px-2 font-medium focus-visible:ring-2"
+					>
+						{translate("Retry")}
+					</button>
+				</div>
 			);
 		}
 		return this.props.children;

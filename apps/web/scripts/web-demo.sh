@@ -10,10 +10,8 @@
 #   step site          → only the site from an existing export (landing, editor/, worker, manifest, checks)
 #   step sample        → makes the sample media again (ffmpeg + the Mac's `say`, nothing downloaded)
 #   step test          → the proof (web-demo/test.mjs) on the built site; GZ_ELECTRON=<a Chromium shell>
-#   step test-lipsync  → the lipsync walk against the stand-in provider (web-demo/test-lipsync.mjs) on a TEST site
 # GZ_LEAK_SCAN=<leak-scan.mjs> runs the leak scan on the site at the end of `site`. GZ_DOCS_ASSETS = the docs' pictures
-# (default <tree>/assets: brand/banner-*, brand/social-preview-*). GZ_TEST_PROVIDER=http://127.0.0.1:<port> makes a
-# TEST site whose lipsync talks to a local stand-in (CSP and the page let that one origin through) — never publish it.
+# (default <tree>/assets: brand/banner-*, brand/social-preview-*).
 # The export is a `next build` with NEXT_PUBLIC_GAZIYAV_DEMO=1 (next.config.ts after the layer's patch). On a machine
 # shared by several builds, GZ_BUILD_LOCK=<folder prefix> makes it take turns (GZ_BUILD_SLOTS of them).
 set -e
@@ -70,9 +68,10 @@ build() {
 	take_lock
 	cd "$WEB"
 	rm -rf out
-	loop=""; [[ -f "$DOCS/loops/lipsync-en.mp4" ]] && loop=1
-	env NEXT_PUBLIC_GAZIYAV_DEMO=1 NEXT_PUBLIC_GAZIYAV_DEMO_LOOP="$loop" NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production \
-		nice -n 10 ./node_modules/.bin/next build
+	local next_bin="./node_modules/.bin/next"
+	[[ -x "$next_bin" ]] || next_bin="../../node_modules/.bin/next"
+	env NEXT_PUBLIC_GAZIYAV_DEMO=1 NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production \
+		nice -n 10 "$next_bin" build
 	[[ -f out/index.html ]] || { echo "FAILED: no out/index.html"; exit 1; }
 	echo "BUILT $WEB/out"
 }
@@ -89,6 +88,5 @@ case "$step" in
 	site) site ;;
 	sample) cd "$HERE/sample" && zsh "$HERE/sample.sh" . ;;
 	test) node "$HERE/test.mjs" "$OUT" "${GZ_PORT:-4011}" "${GZ_DEBUG_PORT:-10011}" ;;
-	test-lipsync) node "$HERE/test-lipsync.mjs" "$OUT" "${GZ_PORT:-4013}" "${GZ_DEBUG_PORT:-10013}" "$TREE" ;;
-	*) echo "usage: $0 [all|layer|build|site|sample|test|test-lipsync] [tree]" >&2; exit 2 ;;
+	*) echo "usage: $0 [all|layer|build|site|sample|test] [tree]" >&2; exit 2 ;;
 esac

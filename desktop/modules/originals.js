@@ -11,20 +11,53 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
+const MEDIA_EXT =
+	/\.(mp4|m4v|mov|qt|webm|mkv|avi|mxf|mts|m2ts|m2t|ts|dv|vob|3gp|3g2|mpg|mpeg|wmv|flv|ogv|mp3|wav|m4a|aac|flac|ogg|oga|opus|aif|aiff|caf|wma|amr|png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|dng)$/i;
+
 const real = (p) => {
+	const abs = path.resolve(p);
 	try {
-		return fs.realpathSync.native(p);
+		return fs.realpathSync.native(abs);
 	} catch {
-		return p;
+		const parent = path.dirname(abs);
+		if (parent === abs) return abs;
+		return path.join(real(parent), path.basename(abs));
 	}
 };
+const normPath = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
 const inside = (p, root) => {
-	const r = real(root);
-	return p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+	const r = normPath(real(root));
+	const t = normPath(p);
+	return t === r || t.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
 };
 // the app's own folders (its profile: results, uploads, caches) count as temporary: what it keeps there may be cleared
 let ownRoots = [];
-const tempRoots = () => [os.tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders", path.join(os.homedir(), ".Trash"), path.join(os.homedir(), "Library", "Caches"), ...ownRoots];
+const allOwnRoots = () => [...ownRoots, process.env.STUDIO_DATA_DIR, process.env.STUDIO_SUPPORT_DIR].filter((r) => typeof r === "string" && r.length > 0);
+const sensitiveRoots = () => {
+	const home = os.homedir();
+	return [path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg")];
+};
+const tempRoots = () => [os.tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders", path.join(os.homedir(), ".Trash"), path.join(os.homedir(), "Library", "Caches"), ...allOwnRoots()];
+
+/** Resolves `filePath` via realpath and ensures it is a legitimate media file outside app data, temp, and sensitive dirs. */
+function allowedOriginalPath(filePath) {
+	if (typeof filePath !== "string" || !path.isAbsolute(filePath)) return null;
+	let resolved;
+	try {
+		resolved = fs.realpathSync.native(filePath);
+		if (!fs.statSync(resolved).isFile()) return null;
+	} catch {
+		return null;
+	}
+	if (!MEDIA_EXT.test(resolved)) return null;
+	if (allOwnRoots().some((r) => inside(resolved, r))) return null;
+	if (sensitiveRoots().some((r) => inside(resolved, r))) return null;
+	const testPlace = process.env.STUDIO_TEST === "1" ? process.env.STUDIO_TEST_PLACE_ROOT : "";
+	if (!(testPlace && inside(resolved, testPlace))) {
+		if (tempRoots().some((r) => inside(resolved, r))) return null;
+	}
+	return resolved;
+}
 
 /** «fixed» or «removable», by the volume's mount point (asked once per volume — until the disk there changes). */
 const volumes = new Map();
@@ -87,42 +120,72 @@ const sameFile = (st, want) => st.isFile() && st.size === want.size && Math.abs(
 function locate(want) {
 	if (!want || typeof want.path !== "string" || !path.isAbsolute(want.path)) return { status: "missing" };
 	let atPath = null;
+	let safeAtPath = null;
 	try {
 		atPath = fs.statSync(want.path);
-		if (sameFile(atPath, want)) return { status: "ok", path: want.path };
+		safeAtPath = allowedOriginalPath(want.path);
+		if (safeAtPath && sameFile(atPath, want)) return { status: "ok", path: safeAtPath };
 	} catch {}
-	if (process.platform === "darwin" && Number.isFinite(want.dev) && Number.isFinite(want.ino)) {
+	if (
+		process.platform === "darwin" &&
+		Number.isSafeInteger(want.dev) &&
+		want.dev > 0 &&
+		Number.isSafeInteger(want.ino) &&
+		want.ino > 0
+	) {
 		const byNumber = `/.vol/${want.dev}/${want.ino}`;
 		try {
 			const st = fs.statSync(byNumber);
 			if (sameFile(st, want)) {
-				const now = real(byNumber);
-				return { status: "moved", path: now.startsWith("/.vol/") ? byNumber : now };
+				const now = allowedOriginalPath(byNumber);
+				if (now && !now.startsWith("/.vol/")) return { status: "moved", path: now };
 			}
 		} catch {}
 	}
-	if (atPath?.isFile()) return { status: "changed", path: want.path, size: atPath.size, lastModified: Math.floor(atPath.mtimeMs) };
+	if (atPath?.isFile() && safeAtPath) return { status: "changed", path: safeAtPath, size: atPath.size, lastModified: Math.floor(atPath.mtimeMs) };
 	return { status: "missing" };
 }
 
-/** Puts `paths` into the page's file input `selector` as disk-backed files (DevTools protocol, then detached). */
+const inputQueues = new Map(); // webContents.id → Promise tail
+
+/** Puts `paths` into the page's file input `selector` as disk-backed files (DevTools protocol, serialized per webContents). */
 async function setInputFiles(wc, selector, paths) {
-	const dbg = wc.debugger;
-	const mine = !dbg.isAttached();
-	if (mine) dbg.attach("1.3");
-	try {
-		const found = await dbg.sendCommand("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(selector)})`, returnByValue: false });
-		const objectId = found?.result?.objectId;
-		if (!objectId) throw new Error("the page has no such file input");
-		await dbg.sendCommand("DOM.setFileInputFiles", { files: paths, objectId });
-		await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
-	} finally {
-		if (mine) {
-			try {
-				dbg.detach();
-			} catch {}
-		}
+	const safePaths = [];
+	for (const p of paths) {
+		const ok = allowedOriginalPath(p);
+		if (!ok) throw new Error("Disallowed original path");
+		safePaths.push(ok);
 	}
+	const id = wc.id;
+	const prev = inputQueues.get(id) ?? Promise.resolve();
+	let tail;
+	const run = prev
+		.catch(() => {})
+		.then(async () => {
+			const dbg = wc.debugger;
+			const mine = !dbg.isAttached();
+			if (mine) dbg.attach("1.3");
+			try {
+				const found = await dbg.sendCommand("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(selector)})`, returnByValue: false });
+				const objectId = found?.result?.objectId;
+				if (!objectId) throw new Error("the page has no such file input");
+				await dbg.sendCommand("DOM.setFileInputFiles", { files: safePaths, objectId });
+				await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
+			} finally {
+				if (mine) {
+					try {
+						dbg.detach();
+					} catch {}
+				}
+			}
+		});
+	tail = run
+		.catch(() => {})
+		.finally(() => {
+			if (inputQueues.get(id) === tail) inputQueues.delete(id);
+		});
+	inputQueues.set(id, tail);
+	return run;
 }
 
 function register({ log, own = [], fromApp } = {}) {
@@ -155,4 +218,8 @@ function register({ log, own = [], fromApp } = {}) {
 	});
 }
 
-module.exports = { register, placeOf, locate, identity };
+function setOwnRoots(roots) {
+	ownRoots = Array.isArray(roots) ? roots.filter(Boolean) : [];
+}
+
+module.exports = { register, placeOf, locate, identity, setInputFiles, allowedOriginalPath, setOwnRoots };

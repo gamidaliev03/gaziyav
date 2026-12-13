@@ -61,7 +61,7 @@ const DEMO_STUB = "./src/demo/stubs/remotion.tsx";
 const demoConfig: NextConfig = DEMO
 	? {
 			...nextConfig,
-			env: { ...nextConfig.env, NEXT_PUBLIC_GAZIYAV_DEMO: "1", NEXT_PUBLIC_GAZIYAV_DEMO_LOOP: process.env.NEXT_PUBLIC_GAZIYAV_DEMO_LOOP ?? "" },
+			env: { ...nextConfig.env, NEXT_PUBLIC_GAZIYAV_DEMO: "1" },
 			pageExtensions: ["demo.tsx"],
 			output: "export",
 			assetPrefix: "/__GZDEMO__",
@@ -111,14 +111,14 @@ edit(
 edit(
     "src/app/editor/[project_id]/page.tsx",
     r'(\t+)(<PanelErrorBoundary name="Header" className=\{COMPACT_ERROR\}>.*?<main data-editor-root="".*?<EditorLayout />\n\t+</main>)',
-    lambda match: f"{match[1]}<DeviceSwitch desktop={{<>\n{match[1]}{match[2]}\n{match[1]}</>}} />",
+    lambda match: f"{match[1]}<DeviceSwitch projectMenu={{<DemoBar compact />}} desktop={{<>\n{match[1]}{match[2]}\n{match[1]}</>}} />",
     "<DeviceSwitch",
     regex=True,
 )
 edit(
     "src/app/editor/[project_id]/page.tsx",
     'const COMPACT_ERROR = ',
-    'import { DeviceSwitch } from "@/mobile/shell/device-switch";\n\nconst COMPACT_ERROR = ',
+    'import { DeviceSwitch } from "@/mobile/shell/device-switch";\nimport { DemoBar } from "@/demo/ui";\n\nconst COMPACT_ERROR = ',
     'from "@/mobile/shell/device-switch"',
 )
 
@@ -167,38 +167,16 @@ edit(
     regex=True,
 )
 
-# 4. the materials panel: «AI» = the one card (or the browser AI module's panel)
-P = "src/components/editor/panels/assets/assets-panel-store.tsx"
-edit(P, 'import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";', 'import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";\nimport { DEMO } from "@/demo/flag";', '@/demo/flag')
-edit(
-    P,
-    r"export const TAB_GROUPS = \[(.*?)\] as const satisfies ReadonlyArray<\{ key: Tab; tabs: readonly Tab\[\] \}>;",
-    r"""const ALL_TAB_GROUPS = [\1] as const satisfies ReadonlyArray<{ key: Tab; tabs: readonly Tab[] }>;
-// The browser edition: «AI» is one card. Captions are here (the speech model runs in the page:
-// services/transcription), so are Generators and Sounds (the site's own sound pack).
-export const TAB_GROUPS = (
-	DEMO
-		? [
-				{ key: "media", tabs: ["media"] },
-				{ key: "sounds", tabs: ["sounds"] },
-				{ key: "text", tabs: ["text", "captions"] },
-				{ key: "effects", tabs: ["effects", "transitions", "filters", "generators"] },
-				{ key: "avatar", tabs: ["avatar"] },
-			]
-		: ALL_TAB_GROUPS
-) as typeof ALL_TAB_GROUPS;""",
-    "ALL_TAB_GROUPS",
-    regex=True,
-)
+# 4. the materials panel: the local director replaces server-only actions on static hosts
 I = "src/components/editor/panels/assets/index.tsx"
-edit(I, 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";', 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";\nimport { DEMO } from "@/demo/flag";\nimport { DemoLipsyncCard } from "@/demo/ui";\nimport { TryCard } from "@/demo/try-card";', "@/demo/try-card")
-edit(I, "avatar: <AvatarTab />,", "avatar: DEMO ? <DemoLipsyncCard /> : <AvatarTab />,", "DemoLipsyncCard />")
+edit(I, 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";', 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";\nimport { DEMO } from "@/demo/flag";\nimport { BrowserDirector } from "@/demo/ui";', "@/demo/ui")
+edit(I, "avatar: <AvatarTab />,", "avatar: DEMO ? <BrowserDirector /> : <AvatarTab />,", "BrowserDirector />")
 edit(I, r"(\t+)<LibraryMediaSync />\n\t+<CloudPauseWatcher />\n\t+<SpendDialog />", r"\1{!DEMO && <LibraryMediaSync />}" + "\n" + r"\1{!DEMO && <CloudPauseWatcher />}" + "\n" + r"\1{!DEMO && <SpendDialog />}", "{!DEMO && <LibraryMediaSync />}", regex=True)
 edit(
     I,
     r"(\t+)(<PanelErrorBoundary\n\t+name=\"Add from a link\".*?<YouTubeDialog />\n\t+</PanelErrorBoundary>)",
-    r"\1{DEMO && <TryCard />}" + "\n" + r"\1{!DEMO && (\2)}",
-    "{DEMO && <TryCard />}",
+    r"\1{!DEMO && (\2)}",
+    "{!DEMO && (<PanelErrorBoundary",
     regex=True,
 )
 T = "src/text/components/assets-view.tsx"
@@ -217,20 +195,21 @@ S = "src/settings/settings-dialog.tsx"
 edit(S, 'import { AppearanceSection } from "@/themes/appearance-section";', 'import { AppearanceSection } from "@/themes/appearance-section";\nimport { DEMO } from "@/demo/flag";', "@/demo/flag")
 edit(
     S,
-    r"const SECTIONS: Array<\{ id: SettingsSection; label: string \}> = \[(.*?)\n\];",
-    r"""const SECTIONS: Array<{ id: SettingsSection; label: string }> = ([\1
-] as Array<{ id: SettingsSection; label: string }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance");""",
+    r"const SECTIONS: Array<\{ id: SettingsSection; label: string; icon: IconSvgElement \}> = \[(.*?)\n\];",
+    r"""const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconSvgElement }> = ([\1
+] as Array<{ id: SettingsSection; label: string; icon: IconSvgElement }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance");""",
     's.id === "appearance");',
     regex=True,
 )
 
 # 6. storage: the browser edition's own database / folder names
 V = "src/services/storage/service.ts"
+edit(V, 'import { OPFSAdapter } from "./opfs-adapter";', 'import { OPFSAdapter } from "./opfs-adapter";\nimport { browserFiles } from "@/demo/browser-files";', '@/demo/browser-files')
 edit(V, 'import { roundMediaTime } from "@/wasm";', 'import { roundMediaTime } from "@/wasm";\nimport { demoName } from "@/demo/flag";', "@/demo/flag")
 edit(V, 'projectsDb: "video-editor-projects",', 'projectsDb: demoName("video-editor-projects"),', 'demoName("video-editor-projects")')
 edit(V, 'mediaDb: "video-editor-media",', 'mediaDb: demoName("video-editor-media"),', 'demoName("video-editor-media")')
 edit(V, 'savedSoundsDb: "video-editor-saved-sounds",', 'savedSoundsDb: demoName("video-editor-saved-sounds"),', 'demoName("video-editor-saved-sounds")')
-edit(V, "new OPFSAdapter(`media-files-${projectId}`)", "new OPFSAdapter(demoName(`media-files-${projectId}`))", "demoName(`media-files-")
+edit(V, "new OPFSAdapter(`media-files-${projectId}`)", "browserFiles(demoName(`media-files-${projectId}`))", "demoName(`media-files-")
 for rel, old in (("src/services/storage/migrations/runner.ts", 'dbName: "video-editor-projects",'), ("src/services/storage/recovery.ts", 'dbName: "opencut-project-backups",')):
     name = old.split('"')[1]
     edit(rel, old, f'dbName: demoName("{name}"),', f'demoName("{name}")')

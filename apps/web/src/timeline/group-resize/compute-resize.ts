@@ -1,7 +1,12 @@
 import {
+	getClipTimeAtSourceTime,
+	getRetimeCurveTable,
 	getSourceSpanAtClipTime,
+	getSourceTimeAtClipTime,
 	getTimelineDurationForSourceSpan,
+	trimRetimeForResize,
 } from "@/retime";
+import type { RetimeConfig } from "@/timeline/types";
 import { resizeBeats } from "@/timeline/beats";
 import {
 	addMediaTime,
@@ -27,15 +32,21 @@ import type {
 /** «No floor» for a head that is pulled out with the magnet on (a day of ticks): the source limit stops it. */
 const UNBOUNDED_LEFT = mediaTime({ ticks: -24 * 3600 * TICKS_PER_SECOND });
 
-export function computeGroupResize({
+/**
+ * Computes the multi-member feasible delta interval `[minDeltaTime, maxDeltaTime]`
+ * honouring every member's minimum 1-frame duration, source handle bounds, and neighbor bounds (EDIT-16).
+ */
+export function getFeasibleGroupResizeDeltaRange({
 	members,
 	side,
-	deltaTime,
 	fps,
-	exact = false,
-}: ComputeGroupResizeArgs): GroupResizeResult {
+}: {
+	members: readonly GroupResizeMember[];
+	side: ResizeSide;
+	fps: ComputeGroupResizeArgs["fps"];
+}): { minDeltaTime: MediaTime; maxDeltaTime: MediaTime | null } {
 	if (members.length === 0) {
-		return { deltaTime: ZERO_MEDIA_TIME, updates: [] };
+		return { minDeltaTime: ZERO_MEDIA_TIME, maxDeltaTime: ZERO_MEDIA_TIME };
 	}
 
 	const minDuration = mediaTime({
@@ -75,7 +86,33 @@ export function computeGroupResize({
 	}
 
 	// A clip already shorter than its floor (a frame) next to a clip: the neighbour wins — the edge may not grow into it.
-	if (maximumDeltaTime !== null && minimumDeltaTime > maximumDeltaTime) minimumDeltaTime = maximumDeltaTime;
+	if (maximumDeltaTime !== null && minimumDeltaTime > maximumDeltaTime) {
+		minimumDeltaTime = maximumDeltaTime;
+	}
+
+	return {
+		minDeltaTime: minimumDeltaTime,
+		maxDeltaTime: maximumDeltaTime,
+	};
+}
+
+export function computeGroupResize({
+	members,
+	side,
+	deltaTime,
+	fps,
+	exact = false,
+}: ComputeGroupResizeArgs): GroupResizeResult {
+	if (members.length === 0) {
+		return { deltaTime: ZERO_MEDIA_TIME, updates: [] };
+	}
+
+	const { minDeltaTime: minimumDeltaTime, maxDeltaTime: maximumDeltaTime } =
+		getFeasibleGroupResizeDeltaRange({
+			members,
+			side,
+			fps,
+		});
 
 	const clampedDeltaTime =
 		maximumDeltaTime === null
@@ -135,6 +172,11 @@ export function computeGroupResize({
 	};
 }
 
+/** Resize patch extended with the retained speed-ramp curve when trimming a curved clip (EDIT-05). */
+export type SpeedRampResizePatch = GroupResizeUpdate["patch"] & {
+	retime?: RetimeConfig;
+};
+
 function buildResizeUpdate({
 	member,
 	side,
@@ -144,10 +186,6 @@ function buildResizeUpdate({
 	side: ResizeSide;
 	deltaTime: MediaTime;
 }): GroupResizeUpdate {
-	const sourceDelta = getSourceDeltaForClipDelta({
-		member,
-		clipDelta: deltaTime,
-	});
 	const newDuration =
 		side === "left"
 			? subMediaTime({ a: member.duration, b: deltaTime })
@@ -164,6 +202,137 @@ function buildResizeUpdate({
 					}) ?? [],
 			}
 		: {};
+
+	const curveTable = getRetimeCurveTable(member.retime);
+	if (curveTable && member.retime && member.duration > 0) {
+		if (deltaTime === 0) {
+			return {
+				trackId: member.trackId,
+				elementId: member.elementId,
+				patch: {
+					trimStart: member.trimStart,
+					trimEnd: member.trimEnd,
+					startTime: member.startTime,
+					duration: member.duration,
+					...beatPatch,
+				},
+			};
+		}
+
+		// Trimming a speed-ramped clip retains an exact source interval resolved against the
+		// original full curve and slices/extends the curve once so frames stay locked to cuts (EDIT-05).
+		const nextRetime = trimRetimeForResize({
+			retime: member.retime,
+			duration: member.duration,
+			side,
+			deltaTime,
+		});
+		const retimePatch = nextRetime ? { retime: nextRetime } : {};
+
+		if (side === "left") {
+			let nextTrimStart: MediaTime;
+			if (deltaTime > 0) {
+				const cutSourceSpan = roundMediaTime({
+					time: getSourceSpanAtClipTime({
+						clipTime: deltaTime,
+						retime: member.retime,
+						duration: member.duration,
+					}),
+				});
+				nextTrimStart = maxMediaTime({
+					a: ZERO_MEDIA_TIME,
+					b: addMediaTime({ a: member.trimStart, b: cutSourceSpan }),
+				});
+			} else {
+				const addedSourceSpan = roundMediaTime({
+					time: -getSourceTimeAtClipTime({
+						clipTime: deltaTime,
+						retime: member.retime,
+						duration: member.duration,
+					}),
+				});
+				nextTrimStart = maxMediaTime({
+					a: ZERO_MEDIA_TIME,
+					b: subMediaTime({ a: member.trimStart, b: addedSourceSpan }),
+				});
+			}
+
+			const patch: SpeedRampResizePatch = {
+				trimStart: nextTrimStart,
+				trimEnd: member.trimEnd,
+				startTime: addMediaTime({ a: member.startTime, b: deltaTime }),
+				duration: newDuration,
+				...retimePatch,
+				...beatPatch,
+			};
+			return {
+				trackId: member.trackId,
+				elementId: member.elementId,
+				patch,
+			};
+		}
+
+		const totalSourceSpan = roundMediaTime({
+			time: getSourceSpanAtClipTime({
+				clipTime: member.duration,
+				retime: member.retime,
+				duration: member.duration,
+			}),
+		});
+		let nextTrimEnd: MediaTime;
+		if (deltaTime < 0) {
+			const keptSourceSpan = roundMediaTime({
+				time: getSourceSpanAtClipTime({
+					clipTime: newDuration,
+					retime: member.retime,
+					duration: member.duration,
+				}),
+			});
+			const trimmedTailSource = maxMediaTime({
+				a: ZERO_MEDIA_TIME,
+				b: subMediaTime({ a: totalSourceSpan, b: keptSourceSpan }),
+			});
+			nextTrimEnd = maxMediaTime({
+				a: ZERO_MEDIA_TIME,
+				b: addMediaTime({ a: member.trimEnd, b: trimmedTailSource }),
+			});
+		} else {
+			const extendedTotalSource = roundMediaTime({
+				time: getSourceSpanAtClipTime({
+					clipTime: newDuration,
+					retime: member.retime,
+					duration: member.duration,
+				}),
+			});
+			const addedTailSource = maxMediaTime({
+				a: ZERO_MEDIA_TIME,
+				b: subMediaTime({ a: extendedTotalSource, b: totalSourceSpan }),
+			});
+			nextTrimEnd = maxMediaTime({
+				a: ZERO_MEDIA_TIME,
+				b: subMediaTime({ a: member.trimEnd, b: addedTailSource }),
+			});
+		}
+
+		const patch: SpeedRampResizePatch = {
+			trimStart: member.trimStart,
+			trimEnd: nextTrimEnd,
+			startTime: member.startTime,
+			duration: newDuration,
+			...retimePatch,
+			...beatPatch,
+		};
+		return {
+			trackId: member.trackId,
+			elementId: member.elementId,
+			patch,
+		};
+	}
+
+	const sourceDelta = getSourceDeltaForClipDelta({
+		member,
+		clipDelta: deltaTime,
+	});
 
 	if (side === "left") {
 		return {
@@ -220,6 +389,16 @@ function getMinimumAllowedDeltaTime({
 		return leftNeighborFloor;
 	}
 
+	const curveTable = getRetimeCurveTable(member.retime);
+	if (curveTable && member.duration > 0) {
+		const maxExtTicks = Math.floor(member.trimStart / curveTable.speedStart);
+		const sourceFloor = mediaTime({ ticks: -Math.max(0, maxExtTicks) });
+		return maxMediaTime({
+			a: leftNeighborFloor,
+			b: sourceFloor,
+		});
+	}
+
 	const maximumSourceExtension = subMediaTime({
 		a: getDurationForVisibleSourceSpan({
 			member,
@@ -263,18 +442,51 @@ function getMaximumAllowedDeltaTime({
 		return rightNeighborCeiling;
 	}
 
-	const maximumVisibleSourceSpan = subMediaTime({
-		a: getSourceDuration({ member }),
-		b: member.trimStart,
+	const maximumVisibleSourceSpan = maxMediaTime({
+		a: ZERO_MEDIA_TIME,
+		b: subMediaTime({
+			a: getSourceDuration({ member }),
+			b: member.trimStart,
+		}),
 	});
-	const maximumDuration = getDurationForVisibleSourceSpan({
-		member,
-		sourceSpan: maximumVisibleSourceSpan,
-	});
-	const sourceDurationCeiling = subMediaTime({
-		a: maximumDuration,
-		b: member.duration,
-	});
+	const curveTable = getRetimeCurveTable(member.retime);
+	let sourceDurationCeiling: MediaTime;
+	if (curveTable && member.duration > 0) {
+		const visibleSourceSpan = getVisibleSourceSpanForDuration({
+			member,
+			duration: member.duration,
+		});
+		const remainingTailSource = subMediaTime({
+			a: maximumVisibleSourceSpan,
+			b: visibleSourceSpan,
+		});
+		if (remainingTailSource >= 0) {
+			sourceDurationCeiling = mediaTime({
+				ticks: Math.floor(remainingTailSource / curveTable.speedEnd),
+			});
+		} else {
+			const allowedDuration = roundMediaTime({
+				time: getClipTimeAtSourceTime({
+					sourceTime: maximumVisibleSourceSpan,
+					retime: member.retime,
+					duration: member.duration,
+				}),
+			});
+			sourceDurationCeiling = subMediaTime({
+				a: allowedDuration,
+				b: member.duration,
+			});
+		}
+	} else {
+		const maximumDuration = getDurationForVisibleSourceSpan({
+			member,
+			sourceSpan: maximumVisibleSourceSpan,
+		});
+		sourceDurationCeiling = subMediaTime({
+			a: maximumDuration,
+			b: member.duration,
+		});
+	}
 	return rightNeighborCeiling === null
 		? sourceDurationCeiling
 		: minMediaTime({ a: rightNeighborCeiling, b: sourceDurationCeiling });
@@ -319,6 +531,7 @@ function getVisibleSourceSpanForDuration({
 		time: getSourceSpanAtClipTime({
 			clipTime: duration,
 			retime: member.retime,
+			duration,
 		}),
 	});
 }

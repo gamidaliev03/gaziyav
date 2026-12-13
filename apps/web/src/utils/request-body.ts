@@ -40,13 +40,64 @@ export async function readLimitedBytes(req: Request, max: number): Promise<Uint8
 	return bytes.subarray(0, size);
 }
 
+const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
+
 export async function readLimitedText(req: Request, maxCodeUnits: number): Promise<string> {
 	// UTF-8 uses at most three bytes per UTF-16 code unit plus an optional initial BOM.
-	checkSize(Number(req.headers.get("content-length")), 3 * maxCodeUnits + 3);
+	const maxBytes = 3 * maxCodeUnits + 3;
+	const declared = req.headers.get("content-length");
+	if (declared !== null) checkSize(Number(declared), maxBytes);
+
+	const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
 	let text = "";
-	await consume(req.body?.pipeThrough(new TextDecoderStream()) ?? null, (chunk) => {
-		checkSize(text.length + chunk.length, maxCodeUnits);
-		text += chunk;
+	let totalBytes = 0;
+	let bomChecked = false;
+	const bomPrefix: number[] = [];
+
+	const appendDecoded = (piece: string) => {
+		if (!piece) return;
+		checkSize(text.length + piece.length, maxCodeUnits);
+		text += piece;
+	};
+
+	await consume(req.body, (chunk) => {
+		if (chunk.byteLength === 0) return;
+		totalBytes += chunk.byteLength;
+		checkSize(totalBytes, maxBytes);
+
+		let slice = chunk;
+		if (!bomChecked) {
+			let i = 0;
+			while (i < slice.byteLength && bomPrefix.length < UTF8_BOM.length) {
+				const byte = slice[i];
+				if (byte === UTF8_BOM[bomPrefix.length]) {
+					bomPrefix.push(byte);
+					i++;
+				} else {
+					bomChecked = true;
+					if (bomPrefix.length > 0) {
+						appendDecoded(decoder.decode(Uint8Array.from(bomPrefix), { stream: true }));
+						bomPrefix.length = 0;
+					}
+					break;
+				}
+			}
+			if (!bomChecked && bomPrefix.length === UTF8_BOM.length) {
+				// Complete UTF-8 BOM stripped deterministically across chunk boundaries.
+				bomChecked = true;
+				bomPrefix.length = 0;
+			}
+			if (i > 0) slice = slice.subarray(i);
+			if (!bomChecked || slice.byteLength === 0) return;
+		}
+
+		appendDecoded(decoder.decode(slice, { stream: true }));
 	});
+
+	if (!bomChecked && bomPrefix.length > 0) {
+		appendDecoded(decoder.decode(Uint8Array.from(bomPrefix), { stream: true }));
+		bomPrefix.length = 0;
+	}
+	appendDecoded(decoder.decode());
 	return text;
 }

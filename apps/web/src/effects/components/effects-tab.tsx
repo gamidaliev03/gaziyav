@@ -5,13 +5,19 @@
 // onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder.
 import { Fragment, useState, useSyncExternalStore } from "react";
 import { useT } from "@/i18n";
-import { buildEffectParamPath } from "@/animation/effect-param-channel";
+import {
+	buildEffectParamPath,
+	filterSelectedKeyframesForRemovedPaths,
+	hasChannelKeyframes,
+} from "@/animation/effect-param-channel";
 import { resolveAnimationPathValueAtTime } from "@/animation";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
 import { keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
 import { removeAnimationPaths } from "@/components/editor/panels/properties/hooks/reset-params";
 import { EditorCore } from "@/core";
+import { TracksSnapshotCommand } from "@/commands/timeline";
+import { updateElementInSceneTracks } from "@/timeline";
 import type { ParamDefinition } from "@/params";
 import { toast } from "sonner";
 import { applyEffect } from "@/actions/apply-to-all";
@@ -88,7 +94,7 @@ function ItemButton({
 				disabled={disabled}
 				{...data}
 				className={cn(
-					"hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1 disabled:opacity-40",
+					"hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 shrink-0 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 disabled:opacity-40",
 					on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
 				)}
 			>
@@ -228,24 +234,50 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		const definition = effectsRegistry.get(effect.type);
 		const defaults = Object.fromEntries(definition.params.map((param) => [param.key, param.default]));
 		const paths = definition.params.map((param) => buildEffectParamPath({ effectId: effect.id, paramKey: param.key }));
-		editor.timeline.updateElements({
-			updates: [
-				{
-					trackId,
-					elementId: element.id,
-					patch: {
-						effects: effects.map((existing) => (existing.id === effect.id ? { ...existing, params: { ...existing.params, ...defaults } } : existing)),
-						animations: removeAnimationPaths({ animations: element.animations, paths }),
-					},
-				},
-			],
+		const before = editor.scenes.getActiveSceneOrNull()?.tracks;
+		if (!before) return;
+		const after = updateElementInSceneTracks({
+			tracks: before,
+			trackId,
+			elementId: element.id,
+			update: (current) => ({
+				...current,
+				effects: effects.map((existing) => (existing.id === effect.id ? { ...existing, params: { ...existing.params, ...defaults } } : existing)),
+				animations: removeAnimationPaths({ animations: current.animations, paths }),
+			}),
 		});
+		if (after === before) return;
+		const pruned = filterSelectedKeyframesForRemovedPaths({
+			selectedKeyframes: editor.selection.getSelectedKeyframes(),
+			anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
+			trackId,
+			elementId: element.id,
+			removedPaths: paths,
+		});
+		editor.command.execute({
+			command: new TracksSnapshotCommand({
+				before,
+				after,
+				selectionPatch: pruned.changed
+					? {
+							selectedKeyframes: pruned.selectedKeyframes,
+							keyframeSelectionAnchor: pruned.anchorKeyframe,
+						}
+					: undefined,
+			}),
+		});
+	};
+	const isEffectAnimated = (effect: Effect) => {
+		const definition = effectsRegistry.get(effect.type);
+		return definition.params.some((param) =>
+			hasChannelKeyframes(element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key })]),
+		);
 	};
 	const isDefaultEffect = (effect: Effect) => {
 		const definition = effectsRegistry.get(effect.type);
 		return definition.params.every((param) => {
 			const value = effect.params[param.key] ?? param.default;
-			const animated = !!element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key }) as keyof NonNullable<typeof element.animations>];
+			const animated = hasChannelKeyframes(element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key })]);
 			return !animated && (param.type === "number" ? Math.abs(Number(value) - param.default) < 1e-9 : value === param.default);
 		});
 	};
@@ -261,7 +293,11 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 
 	if (!rows.length && !aiSteps.length && !trackers.length && !settings.length) {
 		if (element.type === "effect" && element.effectType) return null;
-		return <p className="text-muted-foreground px-4 pb-2 text-xs">{t("No effects applied to this clip.")}</p>;
+		return (
+			<p className="text-muted-foreground mx-4 mb-2 rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-2.5 text-xs leading-snug" data-effects-empty>
+				{t("No effects applied to this clip.")}
+			</p>
+		);
 	}
 	return (
 		<div className="flex flex-col" data-effect-list="">
@@ -366,7 +402,13 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 							trailing={
 								<>
 									{row.kind === "effect" && !settingsSection && !opensGrading && definition && !isDefaultEffect(effect) && (
-										<ItemButton icon={ArrowTurnBackwardIcon} label={`Reset ${name}`} title="Reset" data-reset-effect="" onClick={() => resetEffect(effect)} />
+										<ItemButton
+											icon={ArrowTurnBackwardIcon}
+											label={isEffectAnimated(effect) ? t("Reset {effect} and clear keyframes", { effect: name }) : t("Reset {effect}", { effect: name })}
+											title={isEffectAnimated(effect) ? t("Reset & clear keys") : t("Reset")}
+											data-reset-effect=""
+											onClick={() => resetEffect(effect)}
+										/>
 									)}
 									{(settingsSection || opensGrading) && (
 										<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {

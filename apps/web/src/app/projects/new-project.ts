@@ -12,6 +12,29 @@ export const PROJECT_FORMATS: Array<{ id: ProjectFormat; label: string; hint: st
 	{ id: "1:1", label: "Square", hint: "Feed posts", size: { width: 1080, height: 1080 } },
 ];
 
+const KNOWN_ASPECTS: ReadonlyArray<[number, string]> = [
+	[16 / 9, "16:9"],
+	[9 / 16, "9:16"],
+	[1, "1:1"],
+	[4 / 3, "4:3"],
+	[3 / 4, "3:4"],
+	[4 / 5, "4:5"],
+	[5 / 4, "5:4"],
+	[21 / 9, "21:9"],
+	[3 / 2, "3:2"],
+	[2 / 3, "2:3"],
+];
+
+/** Clean aspect ratio pill label derived from a project thumbnail's natural dimensions. */
+export function formatThumbnailAspect(width: number, height: number): string | null {
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+	const ratio = width / height;
+	for (const [target, label] of KNOWN_ASPECTS) {
+		if (Math.abs(ratio - target) / target <= 0.04) return label;
+	}
+	return ratio >= 1 ? `${ratio.toFixed(1)}:1` : `1:${(1 / ratio).toFixed(1)}`;
+}
+
 /** "Video Oct 21, 03:10" — unique enough to tell drafts apart without typing a name. */
 export function defaultProjectName(date = new Date(), lang: "en" | "ru" = currentLang()): string {
 	const day = lang === "ru" ? date.toLocaleDateString("ru-RU", { month: "short", day: "numeric" }) : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });

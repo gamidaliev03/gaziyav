@@ -44,6 +44,7 @@ const reaper = require("./modules/reaper");
 const exportIpc = require("./modules/export-ipc");
 const jobsJournal = require("./modules/jobs-journal");
 const { interruptedJobs, reportInterrupted } = require("./modules/recovery-jobs");
+const { createCloseGuard } = require("./modules/close-guard");
 // The Claude chat column beside the editor (OpenFilm's chat and agent host, MIT): its own page and view, loaded lazily.
 const agentHost = require("./modules/agent-host");
 // A second display: what it is, its mode («Монтаж», «Монитор», «Цвет»…), the windows on it (modules/displays.js).
@@ -238,10 +239,11 @@ function themeBackground() {
 function savedBounds() {
 	const b = prefs.bounds;
 	if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0) return null;
-	const area = screen.getDisplayMatching(b).workArea;
+	const clamped = { ...b, width: Math.max(720, b.width), height: Math.max(600, b.height) };
+	const area = screen.getDisplayMatching(clamped).workArea;
 	const visible =
-		b.x + 100 < area.x + area.width && b.y + 50 < area.y + area.height && b.x + b.width > area.x + 100 && b.y >= area.y - 10;
-	return visible ? b : { width: b.width, height: b.height };
+		clamped.x + 100 < area.x + area.width && clamped.y + 50 < area.y + area.height && clamped.x + clamped.width > area.x + 100 && clamped.y >= area.y - 10;
+	return visible ? clamped : { width: clamped.width, height: clamped.height };
 }
 
 // ---------- Editor server ----------
@@ -625,6 +627,13 @@ function createWindow() {
 	if (prefs.maximized) mainWindow.maximize();
 	const win = mainWindow;
 	const wc = win.webContents;
+	// Only the initial splash is known to have no editor state. The server may
+	// become unavailable again after editing, so serverReady is not a close gate.
+	let editorNavigationStarted = false;
+	wc.on("did-start-navigation", (details, url, _inPlace, isMainFrame) => {
+		const target = details.url ?? url;
+		if ((details.isMainFrame ?? isMainFrame) && typeof target === "string" && isInternal(target)) editorNavigationStarted = true;
+	});
 	watchFreezes(win);
 	agentHost.attach(win); // the chat column follows this window (its project, its size)
 	displays.attach(win); // which display is the main one follows this window (modules/displays.js)
@@ -753,31 +762,39 @@ function createWindow() {
 	win.on("enter-full-screen", markFullscreen);
 	win.on("leave-full-screen", markFullscreen);
 
-	// Closing saves the open project first (and refreshes its thumbnail), then closes for real.
-	let closeState = "open";
+	// Closing requires an explicit durable-save acknowledgement. A failed or
+	// unavailable journal is not a substitute for that acknowledgement.
+	const closeGuard = createCloseGuard({
+		save: () => wc.executeJavaScript("typeof window.__studioBeforeClose === 'function' ? window.__studioBeforeClose() : false"),
+		choose: async (reason) => {
+			studioLog(`[studio] close paused: ${reason}`);
+			const { response } = await dialog.showMessageBox(win, {
+				type: "warning",
+				title: "Gaziyav",
+				message: L(reason === "timeout" ? "Saving is taking longer than expected" : "Could not confirm that your latest changes were saved"),
+				detail: L("Keep this window open to protect your work. Try saving again, or close without saving and lose any changes that have not been saved."),
+				buttons: [L("Keep Open"), L("Try Saving Again"), L("Close Without Saving")],
+				defaultId: 0,
+				cancelId: 0,
+				noLink: true,
+			});
+			return ["keep-open", "retry", "discard"][response] ?? "keep-open";
+		},
+		cancelJobs: () => fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" }, signal: AbortSignal.timeout(2000) }),
+		close: () => { if (quitting) app.quit(); else win.close(); },
+		keepOpen: () => { quitting = false; },
+		isDestroyed: () => win.isDestroyed(),
+	});
 	win.on("close", (event) => {
 		clearTimeout(boundsTimer);
 		rememberBounds();
-		if (closeState === "ready" || !serverReady || wc.isCrashed()) return;
+		if (closeGuard.isAllowed() || !editorNavigationStarted) return;
 		event.preventDefault();
-		if (closeState === "saving") return;
-		closeState = "saving";
-		// The page writes a recovery journal first, so a short wait is safe even if the save is slow.
-		let timer;
-		const timeout = new Promise((r) => { timer = setTimeout(r, 2500); });
-		Promise.race([Promise.allSettled([
-			wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"),
-			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" }, signal: AbortSignal.timeout(2000) }),
-		]), timeout])
-			.catch(() => {})
-			.finally(() => {
-				clearTimeout(timer);
-				closeState = "ready";
-				if (!win.isDestroyed()) win.close();
-			});
+		void closeGuard.request();
 	});
-	// The page has already saved by then: never get stuck on "unsaved changes" when closing or quitting.
-	wc.on("will-prevent-unload", (event) => event.preventDefault());
+	win.on("closed", () => closeGuard.dispose());
+	// The DOM guard may be bypassed only after a save or an explicit discard.
+	wc.on("will-prevent-unload", (event) => { if (closeGuard.isAllowed()) event.preventDefault(); });
 
 	// in Safari/Chrome, which would carry a work link past the VPN into the Mac's own history. The owner's own edition
 	wc.setWindowOpenHandler((details) => {
@@ -976,6 +993,10 @@ const WATCH_MENU_KEYS = `(() => {
 // ---------- Menu language (Settings → General → Language; the page tells us, else the Mac's language) ----------
 
 const MENU_RU = {
+	"Saving is taking longer than expected": "Сохранение занимает больше времени, чем ожидалось",
+	"Could not confirm that your latest changes were saved": "Не удалось подтвердить сохранение последних изменений",
+	"Keep this window open to protect your work. Try saving again, or close without saving and lose any changes that have not been saved.": "Оставьте окно открытым, чтобы не потерять работу. Попробуйте сохранить ещё раз или закройте без сохранения — тогда несохранённые изменения будут потеряны.",
+	"Keep Open": "Оставить открытым", "Try Saving Again": "Повторить сохранение", "Close Without Saving": "Закрыть без сохранения",
 	"About Gaziyav": "О программе Gaziyav", "Settings…": "Настройки…", "Hide Gaziyav": "Скрыть Gaziyav", "Hide Others": "Скрыть остальные",
 	"Show All": "Показать все", "Quit Gaziyav": "Завершить Gaziyav", File: "Файл", "New Project": "Новый проект", "Import Media…": "Импортировать медиа…",
 	"Open project file…": "Открыть файл проекта…", "Save project file…": "Сохранить файл проекта…",
@@ -1238,6 +1259,122 @@ ipcMain.handle("gaziyav:late-key-clear", (event) => {
 // Connect (Settings → Share): Late's connect URL — the platform's own sign-in and permission screen — in a Gaziyav
 // window; Late sends it back to ${ORIGIN}/api/share/late/done?connected=…|error=…, and the window closes by itself.
 // Self-tests: the platform's page comes from the stand-in (STUDIO_FAKE_NET serves /<host>/<path>).
+function isLoopbackHost(hostname) {
+	const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "").split("%")[0];
+	if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h === "0") {
+		return true;
+	}
+	const isBlockedIpv4 = (a, b, c, d) => {
+		if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+		if (a === 0 || a === 10 || a === 127) return true;
+		if (a === 100 && b >= 64 && b <= 127) return true;
+		if (a === 169 && b === 254) return true;
+		if (a === 172 && b >= 16 && b <= 31) return true;
+		if (a === 192 && b === 168) return true;
+		if (a >= 224) return true;
+		return false;
+	};
+	const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+	if (v4) return isBlockedIpv4(Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4]));
+	if (h.includes(":")) {
+		const expandIpv6 = (raw) => {
+			let s = raw;
+			const v4Tail = /:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+			if (v4Tail) {
+				const octs = v4Tail.slice(1).map(Number);
+				if (octs.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+				const hi = ((octs[0] << 8) | octs[1]).toString(16);
+				const lo = ((octs[2] << 8) | octs[3]).toString(16);
+				s = s.slice(0, v4Tail.index) + `:${hi}:${lo}`;
+			}
+			const halves = s.split("::");
+			if (halves.length > 2) return null;
+			const left = halves[0] ? halves[0].split(":") : [];
+			const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+			const missing = 8 - (left.length + right.length);
+			if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+			const parts = [...left, ...Array(Math.max(0, missing)).fill("0"), ...right];
+			if (parts.length !== 8) return null;
+			const groups = [];
+			for (const p of parts) {
+				if (!/^[0-9a-f]{1,4}$/.test(p)) return null;
+				groups.push(Number.parseInt(p, 16));
+			}
+			return groups;
+		};
+		const g = expandIpv6(h);
+		if (!g) return true;
+		const allZero = g.every((x) => x === 0);
+		if (allZero) return true;
+		const firstSevenZero = g.slice(0, 7).every((x) => x === 0);
+		if (firstSevenZero && g[7] === 1) return true;
+		// IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96)
+		const firstFiveZero = g.slice(0, 5).every((x) => x === 0);
+		if (firstFiveZero && (g[5] === 0xffff || g[5] === 0)) {
+			return isBlockedIpv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+		}
+		// NAT64 (64:ff9b::/96)
+		if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+			return isBlockedIpv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+		}
+		// 6to4 (2002::/16)
+		if (g[0] === 0x2002) {
+			return isBlockedIpv4(g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff);
+		}
+		// ULA (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8)
+		if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00) {
+			return true;
+		}
+	}
+	return false;
+}
+function isSafeExternalWindowUrl(rawUrl, { allowLateDone = false, testOrigin = "", allowAboutBlank = false } = {}) {
+	if (typeof rawUrl !== "string" || !rawUrl) return false;
+	if (allowAboutBlank && rawUrl === "about:blank") return true;
+	let parsed;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		return false;
+	}
+	if (allowLateDone && parsed.origin === ORIGIN && parsed.pathname === "/api/share/late/done") return true;
+	if (TEST && testOrigin) {
+		try {
+			if (parsed.origin === new URL(testOrigin).origin) return true;
+		} catch {}
+	}
+	if (parsed.protocol !== "https:") return false;
+	if (isLoopbackHost(parsed.hostname)) return false;
+	return true;
+}
+function guardExternalWindow(wc, { partition, allowLateDone = false, testOrigin = "", onUrl } = {}) {
+	const allowNav = (u) => isSafeExternalWindowUrl(u, { allowLateDone, testOrigin, allowAboutBlank: false });
+	const allowPopup = (u) => isSafeExternalWindowUrl(u, { allowLateDone, testOrigin, allowAboutBlank: true });
+	wc.setWindowOpenHandler(({ url: targetUrl }) => {
+		if (!allowPopup(targetUrl)) return { action: "deny" };
+		return {
+			action: "allow",
+			overrideBrowserWindowOptions: {
+				show: !TEST,
+				webPreferences: { partition, contextIsolation: true, sandbox: true, nodeIntegration: false },
+			},
+		};
+	});
+	wc.on("will-navigate", (e, targetUrl) => {
+		const next = e?.url || targetUrl;
+		onUrl?.(next);
+		if (!allowNav(next)) e.preventDefault();
+	});
+	wc.on("will-redirect", (e, targetUrl) => {
+		const next = e?.url || targetUrl;
+		onUrl?.(next);
+		if (!allowNav(next)) e.preventDefault();
+	});
+	wc.on("did-create-window", (child) => {
+		if (child && !child.isDestroyed()) guardExternalWindow(child.webContents, { partition, allowLateDone, testOrigin, onUrl });
+	});
+}
+
 const LATE_PARTITION = "persist:late-connect";
 let lateConnectWindow = null;
 ipcMain.handle("gaziyav:late-connect", async (event, value) => {
@@ -1246,8 +1383,15 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 	if (!/^https:\/\//.test(start)) return { ok: false, error: "Late didn't give a sign-in page. Try again." };
 	const fakeNet = TEST ? (process.env.STUDIO_FAKE_NET || "").replace(/\/$/, "") : "";
 	if (fakeNet) {
-		const u = new URL(start);
+		let u;
+		try {
+			u = new URL(start);
+		} catch {
+			return { ok: false, error: "Late didn't give a sign-in page. Try again." };
+		}
 		start = `${fakeNet}/${u.host}${u.pathname}${u.search}`;
+	} else if (!isSafeExternalWindowUrl(start, { allowLateDone: false })) {
+		return { ok: false, error: "Late didn't give a sign-in page. Try again." };
 	}
 	if (lateConnectWindow && !lateConnectWindow.isDestroyed()) lateConnectWindow.close();
 	const ses = session.fromPartition(LATE_PARTITION);
@@ -1263,8 +1407,6 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 		webPreferences: { partition: LATE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
 	});
 	lateConnectWindow = win;
-	win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { show: !TEST, webPreferences: { partition: LATE_PARTITION, contextIsolation: true, sandbox: true } } }));
-	const done = `${ORIGIN}/api/share/late/done`;
 	return new Promise((resolve) => {
 		let settled = false;
 		const finish = (result) => {
@@ -1276,15 +1418,21 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 				if (!win.isDestroyed()) win.close();
 			}, 50);
 		};
-		const check = (url) => {
-			if (typeof url !== "string" || !url.startsWith(done)) return;
-			const q = new URL(url).searchParams;
+		const check = (targetUrl) => {
+			if (typeof targetUrl !== "string") return;
+			let parsed;
+			try {
+				parsed = new URL(targetUrl);
+			} catch {
+				return;
+			}
+			if (parsed.origin !== ORIGIN || parsed.pathname !== "/api/share/late/done") return;
+			const q = parsed.searchParams;
 			const error = q.get("error");
 			finish(error ? { ok: false, error, message: (q.get("error_message") || "").slice(0, 300) } : { ok: true, platform: q.get("connected") || "", username: (q.get("username") || "").slice(0, 120) });
 		};
-		win.webContents.on("will-redirect", (e, url) => check(e?.url || url));
-		win.webContents.on("will-navigate", (e, url) => check(e?.url || url));
-		win.webContents.on("did-navigate", (_e, url) => check(url));
+		guardExternalWindow(win.webContents, { partition: LATE_PARTITION, allowLateDone: true, testOrigin: fakeNet, onUrl: check });
+		win.webContents.on("did-navigate", (_e, targetUrl) => check(targetUrl));
 		win.on("closed", () => {
 			if (lateConnectWindow === win) lateConnectWindow = null;
 			if (!settled) {
@@ -1453,8 +1601,8 @@ function openShareWindow(key, title) {
 		parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
 		webPreferences: { partition: SHARE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
 	});
-	// Sign-in pop-ups (Google, «Continue with…») open as windows of the same session.
-	win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { show: !TEST, webPreferences: { partition: SHARE_PARTITION, contextIsolation: true, sandbox: true } } }));
+	// Sign-in pop-ups (Google, «Continue with…») open as windows of the same session, restricted to safe https: / test origins.
+	guardExternalWindow(win.webContents, { partition: SHARE_PARTITION, allowLateDone: false, testOrigin: SHARE_SITES });
 	shareWindows.set(key, win);
 	win.on("closed", () => {
 		if (shareWindows.get(key) === win) shareWindows.delete(key);
@@ -1827,9 +1975,25 @@ ipcMain.handle("studio:capture", async (event, rect) => {
 // A finished AI generation dragged out of Media → Generate like a file from Finder: dropped on the timeline or into
 // Media it is imported the usual way. Only files the app saved itself (…/ai-results/) can be dragged.
 ipcMain.on("studio:start-drag", (event, file) => {
-	if (!fromApp(event) || typeof file !== "string") return;
-	const real = path.resolve(file);
-	if (!real.includes(`${path.sep}ai-results${path.sep}`) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real) || !fs.existsSync(real)) return;
+	if (!fromApp(event) || typeof file !== "string" || !path.isAbsolute(file)) return;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
+	let root;
+	let real;
+	try {
+		root = realpath(path.join(process.env.LIPSYNC_HOME || app.getPath("userData"), "ai-results"));
+		real = realpath(file);
+	} catch {
+		return;
+	}
+	const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+	const rootCmp = norm(root);
+	const prefix = rootCmp.endsWith(path.sep) ? rootCmp : rootCmp + path.sep;
+	if (!norm(real).startsWith(prefix) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real)) return;
+	try {
+		if (!fs.statSync(real).isFile()) return;
+	} catch {
+		return;
+	}
 	let icon = /\.(png|jpe?g|webp|gif)$/i.test(real) ? nativeImage.createFromPath(real) : nativeImage.createEmpty();
 	if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(process.resourcesPath, "electron.icns"));
 	if (icon.isEmpty()) icon = nativeImage.createFromNamedImage("NSImageNameMultipleDocuments");
@@ -1940,8 +2104,19 @@ function handleDownloads() {
 }
 function insideSpace(file) {
 	if (!workspace.isUnlocked()) return false;
-	const root = `${path.resolve(workspace.dataRoot())}${path.sep}`;
-	return path.resolve(String(file || "")).startsWith(root);
+	const realpath = fs.realpathSync.native || fs.realpathSync;
+	const resolveReal = (p) => {
+		try {
+			return realpath(p);
+		} catch {
+			return path.resolve(p);
+		}
+	};
+	const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+	const rootDir = norm(resolveReal(workspace.dataRoot()));
+	const root = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
+	const target = norm(resolveReal(String(file || "")));
+	return target === rootDir || target.startsWith(root);
 }
 
 /**
@@ -1970,18 +2145,63 @@ function offerMoveToApplications() {
 }
 
 /**
- * A copy downloaded from the internet has the quarantine flag on every file inside, and macOS kills a flagged tool
- * the app starts (ffmpeg, whisper, uv, Python…) — SIGKILL, no message. The user has opened Gaziyav by now, so its
- * own files are cleared once, before anything runs. Not possible from the disk image (read-only): it moves first.
+ * Provenance-preserving helper validation (QA-06): never strip macOS trust or quarantine attributes on launch.
+ * If macOS refuses to execute a bundled helper (for example SIGKILL or EACCES/ENOEXEC on an unsigned or
+ * improperly sealed build), fail closed on that helper, keep existing projects/profile and safe work available,
+ * and report clear localized reinstall guidance.
  */
-function clearOwnQuarantine() {
-	if (!app.isPackaged) return;
-	const bundle = path.resolve(process.execPath, "..", "..", "..");
-	if (bundle.startsWith("/Volumes/") || bundle.includes("/AppTranslocation/")) return;
-	const flagged = (p) => spawnSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", p], { stdio: "ignore" }).status === 0;
-	if (!flagged(bundle) && !flagged(path.join(process.resourcesPath, "bin", "ffmpeg"))) return;
-	const r = spawnSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", bundle], { stdio: "ignore", timeout: 120000 });
-	studioLog(`[studio] cleared the download flag from ${bundle} (${r.status === 0 ? "ok" : `status ${r.status}`})`);
+const helperValidationFailures = new Map();
+let helperValidationNoticeShown = false;
+
+function classifyHelperFailure(result) {
+	if (!result) return "unknown";
+	const code = result.error?.code;
+	if (code === "EACCES" || code === "EPERM" || code === "ENOEXEC") return `os-denied:${code}`;
+	if (code === "ENOENT") return "missing";
+	if (result.error) return `spawn-error:${code || result.error.message || "error"}`;
+	if (result.signal === "SIGKILL") return "os-killed:SIGKILL";
+	if (result.signal) return `signal:${result.signal}`;
+	if (typeof result.status === "number" && result.status !== 0) return `exit:${result.status}`;
+	return null;
+}
+
+function formatHelperValidationNotice(failures, lang) {
+	const ru = lang === "ru";
+	const names = failures.map((item) => item.name).join(", ");
+	const message = ru
+		? "Не удалось запустить встроенный компонент"
+		: "A bundled helper could not run";
+	const detail = ru
+		? `macOS заблокировала или отклонила встроенный компонент (${names}). Ваши проекты, профиль и файлы не затронуты — безопасные функции редактирования остаются доступны. Скачайте и переустановите официальную подписанную сборку Газияв, чтобы восстановить все инструменты.`
+		: `macOS blocked or rejected a bundled helper (${names}). Your projects, profile, and files are untouched, and other safe editing work remains available. Download and reinstall an official signed copy of Gaziyav to restore full functionality.`;
+	return { message, detail };
+}
+
+function notifyHelperValidationFailures() {
+	if (TEST || helperValidationNoticeShown || helperValidationFailures.size === 0) return;
+	const win = mainWindow;
+	if (!win || win.isDestroyed()) return;
+	helperValidationNoticeShown = true;
+	const failures = Array.from(helperValidationFailures, ([name, reason]) => ({ name, reason }));
+	const { message, detail } = formatHelperValidationNotice(failures, menuLang());
+	dialog.showMessageBox(win, { type: "warning", message, detail, buttons: ["OK"] }).catch(() => {});
+}
+
+function reportHelperValidationFailure(name, reason) {
+	if (!name || !reason || helperValidationFailures.has(name)) return;
+	helperValidationFailures.set(name, reason);
+	studioLog(`[studio] helper validation failed (${name}): ${reason}`);
+	if (TEST) (testState.helperFailures ??= []).push({ name, reason });
+	notifyHelperValidationFailures();
+}
+
+function validateBundledHelpers() {
+	if (!IS_MAC || !app.isPackaged) return;
+	const ffmpeg = path.join(process.resourcesPath, "bin", "ffmpeg");
+	if (!fs.existsSync(ffmpeg)) return;
+	const probe = spawnSync(ffmpeg, ["-version"], { stdio: "ignore", timeout: 5000 });
+	const reason = classifyHelperFailure(probe);
+	if (reason) reportHelperValidationFailure("ffmpeg", reason);
 }
 
 /**
@@ -2026,7 +2246,13 @@ function watchMemoryPressure() {
 	if (!app.isPackaged || !fs.existsSync(bin)) return;
 	try {
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "pipe", "ignore"] });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("mempressure", reason);
+		});
+		child.on("exit", (_code, signal) => {
+			if (signal === "SIGKILL") reportHelperValidationFailure("mempressure", "os-killed:SIGKILL");
+		});
 		let pending = "";
 		child.stdout.on("data", (chunk) => {
 			pending += chunk;
@@ -2067,7 +2293,13 @@ function watchThermal() {
 	if (!app.isPackaged || !fs.existsSync(bin)) return;
 	try {
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "pipe", "ignore"] });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("thermal", reason);
+		});
+		child.on("exit", (_code, signal) => {
+			if (signal === "SIGKILL") reportHelperValidationFailure("thermal", "os-killed:SIGKILL");
+		});
 		let pending = "";
 		child.stdout.on("data", (chunk) => {
 			pending += chunk;
@@ -2098,19 +2330,23 @@ function startHaptic() {
 		if (TEST) env.HAPTIC_LOG = process.env.STUDIO_HAPTIC_LOG || (process.env.STUDIO_TEST_OUT ? path.join(process.env.STUDIO_TEST_OUT, "haptic.log") : "");
 		else delete env.HAPTIC_LOG;
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "ignore", "ignore"], env });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("haptic", reason);
+		});
 		child.stdin.on("error", () => {});
-		child.on("exit", () => {
+		child.on("exit", (_code, signal) => {
 			if (hapticChild === child) hapticChild = null;
 			hapticFailures += 1;
+			if (signal === "SIGKILL") reportHelperValidationFailure("haptic", "os-killed:SIGKILL");
 		});
 		hapticChild = child;
 	} catch {}
 	return hapticChild;
 }
-ipcMain.on("studio:haptic", (_event, kind) => {
+ipcMain.on("studio:haptic", (event, kind) => {
+	if (!fromApp(event) || typeof kind !== "string" || !Object.hasOwn(HAPTIC_PATTERN, kind)) return;
 	const pattern = HAPTIC_PATTERN[kind];
-	if (!pattern) return;
 	if (TEST) (testState.haptics ??= []).push({ kind, at: Date.now() });
 	startHaptic()?.stdin.write(`${pattern} ${kind}\n`);
 });
@@ -2150,7 +2386,6 @@ function warmYtdlp() {
 app.whenReady().then(async () => {
 	studioLog(`[studio] start ${app.getVersion()} electron ${process.versions.electron}${TEST ? " (test)" : ""}`);
 	if (offerMoveToApplications()) return;
-	clearOwnQuarantine();
 	// Nothing of this bundle left behind: leftovers of the last run go now, a job's orphans every 15 s, and a guard
 	// sweeps after a kill -9 of the app (modules/reaper.js).
 	if (IS_MAC && app.isPackaged) reaper.start({ bundle: path.resolve(process.execPath, "..", "..", ".."), profile: app.getPath("userData"), log: studioLog });
@@ -2170,7 +2405,7 @@ app.whenReady().then(async () => {
 	createWindow();
 	// the Claude chat column (modules/agent-host.js): nothing of it starts before the column is first shown
 	try {
-		agentHost.register({ getWindow: () => mainWindow, origin: ORIGIN, test: TEST, log: studioLog, language: menuCode });
+		agentHost.register({ getWindow: () => mainWindow, origin: ORIGIN, test: TEST, log: studioLog, language: menuCode, fromApp, insideSpace });
 		agentHost.onOpen((open) => {
 			const it = Menu.getApplicationMenu()?.getMenuItemById("chat");
 			if (it) it.checked = open;
@@ -2185,7 +2420,7 @@ app.whenReady().then(async () => {
 		studioLog(`[displays] not started: ${error?.message ?? error}`);
 	}
 	// the user's media used where they are, handed to the window as files when a project opens (modules/originals.js)
-	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData")], fromApp });
+	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData"), SUPPORT_DIR, path.join(app.getPath("userData"), "Studio")], fromApp });
 	// «ТВ и кино»: a channel's official page in Safari when it can't play inside Gaziyav (modules/tv.js)
 	// edition never loads it (its files stay on disk untouched: modules/edition.js WORKSPACE)
 	try {
@@ -2204,11 +2439,13 @@ app.whenReady().then(async () => {
 	serverReady = true;
 	// (after a restart inside the space: back on the project that was open)
 	ensureWindow().webContents.loadURL(`${ORIGIN}${workspace.resumePath() ?? "/projects"}`);
+	validateBundledHelpers();
 	tellLockNotice();
 	warmYtdlp();
 	watchMemoryPressure();
 	watchThermal();
 	startHaptic();
+	ensureWindow().webContents.once("did-finish-load", notifyHelperValidationFailures);
 	// The «with models» build: its AI sets itself up in the background (asking for the status starts it).
 	if (fs.existsSync(path.join(process.resourcesPath, "seed", "seed.json"))) {
 		fetch(`${ORIGIN}/api/ondevice/status`, { headers: { "X-Studio": "1" } }).catch(() => {});

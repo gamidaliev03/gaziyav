@@ -79,15 +79,23 @@ export function orderKeysForMove<T extends { keyframe: { time: number } }>({
 
 // --- Public state ---
 
+/** Element- and property-scoped key for a dragged keyframe ref (EDIT-08). */
+export function getKeyframeDragRefKey(ref: SelectedKeyframeRef): string {
+	return `${ref.trackId}\u0000${ref.elementId}\u0000${ref.propertyPath}\u0000${ref.keyframeId}`;
+}
+
 export interface KeyframeDragState {
 	isDragging: boolean;
 	draggingKeyframeIds: Set<string>;
+	/** Scoped keyframe keys (`trackId + elementId + propertyPath + keyframeId`) so drag highlights stay confined to one target clip (EDIT-08). */
+	draggingKeyframeKeys: Set<string>;
 	deltaTicks: number;
 }
 
 const IDLE_DRAG_STATE: KeyframeDragState = {
 	isDragging: false,
 	draggingKeyframeIds: new Set(),
+	draggingKeyframeKeys: new Set(),
 	deltaTicks: 0,
 };
 
@@ -148,11 +156,15 @@ export class KeyframeDragController {
 
 	get keyframeDragState(): KeyframeDragState {
 		if (this.session.kind !== "active") return IDLE_DRAG_STATE;
+		const elementId = this.config.element.id;
+		const ownRefs = this.session.keyframeRefs.filter(
+			(kf) => kf.elementId === elementId,
+		);
+		if (ownRefs.length === 0) return IDLE_DRAG_STATE;
 		return {
 			isDragging: true,
-			draggingKeyframeIds: new Set(
-				this.session.keyframeRefs.map((kf) => kf.keyframeId),
-			),
+			draggingKeyframeIds: new Set(ownRefs.map((kf) => kf.keyframeId)),
+			draggingKeyframeKeys: new Set(ownRefs.map(getKeyframeDragRefKey)),
 			deltaTicks: this.session.deltaTicks,
 		};
 	}

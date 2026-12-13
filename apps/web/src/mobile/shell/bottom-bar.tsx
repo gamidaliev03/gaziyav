@@ -1,6 +1,4 @@
 "use client";
-// The phone's bottom bar (mobile, 14.11): the tools of tools.ts in the creator's order, 56 px tall + the home
-// indicator's safe area, each target ≥ 48 × 48. Export opens the editor's own Export window (one export path).
 import {
 	Add01Icon,
 	ArrowReloadHorizontalIcon,
@@ -15,7 +13,7 @@ import {
 	PauseIcon,
 	PlayIcon,
 	ScissorIcon,
-	Share01Icon,
+	SparklesIcon,
 	TextFontIcon,
 	VolumeOffIcon,
 } from "@hugeicons/core-free-icons";
@@ -37,7 +35,7 @@ export const ICONS: Record<string, typeof Add01Icon> = {
 	PauseIcon,
 	PlayIcon,
 	ScissorIcon,
-	Share01Icon,
+	SparklesIcon,
 	TextFontIcon,
 	VolumeOffIcon,
 };
@@ -45,18 +43,19 @@ export const ICONS: Record<string, typeof Add01Icon> = {
 export function BottomBar({ active, onPick }: { active: SheetId | null; onPick: (sheet: SheetId) => void }) {
 	const t = useT();
 	return (
-		<nav className="gz-safe-bottom border-border bg-background flex shrink-0 items-stretch justify-around border-t" aria-label={t("Tools")}>
+		<nav className="gz-dock gz-safe-bottom" aria-label={t("Tools")}>
 			{PHONE_TOOLS.map((tool) => (
 				<button
 					key={tool.id}
 					type="button"
 					className="gz-tool"
+					data-tool={tool.id}
+					aria-label={tool.id === "director" ? t("Auto edit") : t(tool.label)}
+					aria-expanded={active === tool.sheet}
 					data-active={active === tool.sheet ? "" : undefined}
-					onClick={() => {
-						if (tool.sheet) onPick(tool.sheet);
-					}}
+					onClick={() => onPick(tool.sheet)}
 				>
-					<HugeiconsIcon icon={ICONS[tool.icon]} className="size-6" />
+					<HugeiconsIcon icon={ICONS[tool.icon]} className="size-5" aria-hidden="true" />
 					<span>{t(tool.label)}</span>
 				</button>
 			))}

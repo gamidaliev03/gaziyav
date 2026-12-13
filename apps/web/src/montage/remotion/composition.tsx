@@ -7,6 +7,7 @@ import { styleOf } from "../styles";
 import { JSON_PREFIX, type MontageInput, type MontageItem } from "../types";
 import type { LayerAsset } from "./assets";
 import { LayerBoundary, loadComponent } from "./custom";
+import { findForbiddenSandboxPattern } from "./sandbox";
 import { KIT } from "./kit";
 import { MOGRAPH } from "./mograph";
 import { transformAt } from "./transform";
@@ -67,7 +68,10 @@ function Layer({ item, input }: { item: MontageItem; input: MontageInput }) {
 	let Comp: React.FC<any> | null = null;
 	if (item.kind === "Custom") {
 		const js = typeof item.props.js === "string" ? item.props.js : "";
-		Comp = js ? loadComponent(js, String(item.props.component ?? "")) : null;
+		const code = typeof item.props.code === "string" ? item.props.code : "";
+		const codeRejected = Boolean(code && findForbiddenSandboxPattern(code, "tsx"));
+		const jsRejected = Boolean(js && findForbiddenSandboxPattern(js, "js"));
+		Comp = js && !codeRejected && !jsRejected ? loadComponent(js, String(item.props.component ?? "")) : null;
 	} else {
 		Comp = KIT[item.kind] ?? MOGRAPH[item.kind] ?? null;
 	}

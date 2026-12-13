@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import { PRODUCT } from 'openfilm/product';
 import { RECORDED_AGENTS, agentRecordCalls, compactCalls } from './agent-records.mjs';
-import { chatDir, describePaths, loadChat, logFile, logPrompt, readLog, saveAttachment, saveRefImage, saveSessions, saveTurn, unsavedTurns, withoutPictures } from './chat-store.mjs';
+import { describePaths, loadChat, logFile, logPrompt, logsDir, readLog, saveAttachment, saveRefImage, saveSessions, saveTurn, unsavedTurns, withoutPictures } from './chat-store.mjs';
 import { loginShellVariables } from './environment.mjs';
 import { changes, dropHold, holdDir, snapshot, undoTurn } from './file-changes.mjs';
 
@@ -160,10 +160,18 @@ export function registerChatIpc(ipcMain, { trusted, projects, dataDir, reveal, t
   handle('desktop:chat:reveal', async ({ project: path, turnId }) => {
     const dir = await project(path);
     const file = logFile(dir, turnId);
-    const logs = join(chatDir(dir), 'logs');
-    mkdirSync(logs, { recursive: true });
-    reveal(file && existsSync(file) ? file : logs);
-    return { ok: true };
+    if (file && existsSync(file)) {
+      reveal(file);
+      return { ok: true, revealed: 'file', path: file };
+    }
+    const logs = logsDir(dir);
+    if (!existsSync(logs)) {
+      return { ok: false, code: 'no-logs', empty: true, missingTurn: Boolean(turnId), path: logs };
+    }
+    let empty = true;
+    try { empty = readdirSync(logs).length === 0; } catch { empty = true; }
+    reveal(logs);
+    return { ok: true, revealed: 'dir', path: logs, empty, missingTurn: Boolean(turnId) };
   });
 
   /* the app's own preferences: kept by the app, not by the page (whose storage is its address's) */

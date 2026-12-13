@@ -59,18 +59,18 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 			? t("Its middle is on the cut at {s} s", { s: (window.cut / TICKS_PER_SECOND).toFixed(2) })
 			: t("No cut under the layer: it runs across the layer");
 	return (
-		<div data-layer-transition-section={transition.type} className="bg-accent/40 flex flex-col gap-2 rounded-md p-2.5">
-			<div className="flex items-center justify-between gap-2">
-				<span className="truncate text-xs font-medium" data-layer-transition-name="">
+		<div data-layer-transition-section={transition.type} className="border-[var(--gz-line)] bg-[var(--gz-s2)] flex min-w-0 flex-col gap-2 rounded-md border p-2.5">
+			<div className="flex min-w-0 items-center justify-between gap-2">
+				<span className="min-w-0 truncate text-xs font-medium" data-layer-transition-name="">
 					{t(definition.name)}
 				</span>
 				<span className="text-muted-foreground shrink-0 text-[11px]" title={t(single ? "One picture: the composite under the layer is warped" : "Two pictures: the composite under the layer before the cut and after it")}>
 					{t(single ? "One picture" : "Before → after")}
 				</span>
 			</div>
-			<div className="flex items-center gap-2" title={t("Trim the layer to change its length.")}>
-				<span className="text-muted-foreground w-16 text-[11px]">{t("Duration")}</span>
-				<span className="text-[11px] tabular-nums" data-layer-transition-duration={seconds.toFixed(2)}>
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5" title={t("Trim the layer to change its length.")}>
+				<span className="text-muted-foreground shrink-0 text-[11px]">{t("Duration")}</span>
+				<span className="min-w-0 text-[11px] tabular-nums" data-layer-transition-duration={seconds.toFixed(2)}>
 					{t("{s} s — the layer's length", { s: seconds.toFixed(2) })}
 				</span>
 			</div>
@@ -78,15 +78,15 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 				{where}
 			</div>
 			{definition.params?.map((param) => (
-				<div key={param.key} className="flex items-center gap-2">
-					<span className="text-muted-foreground w-16 text-[11px]">{t(param.label)}</span>
-					<div className="flex flex-1 gap-1">
+				<div key={param.key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<span className="text-muted-foreground shrink-0 text-[11px]">{t(param.label)}</span>
+					<div className="flex min-w-0 flex-1 flex-wrap gap-1">
 						{param.options.map((option) => (
 							<Button
 								key={option.value}
 								size="sm"
 								variant={(transition.params?.[param.key] ?? param.default) === option.value ? "default" : "outline"}
-								className="h-6 flex-1 px-1 text-[11px]"
+								className="h-6 min-w-[2.75rem] flex-1 px-1.5 text-[11px]"
 								onClick={() => applyLayerTransition({ layer, type: transition.type, params: { ...transition.params, [param.key]: option.value } })}
 							>
 								{t(option.label)}
@@ -110,12 +110,12 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 					beforeEdit.current = null;
 				})}
 			/>
-			<div className="flex items-center gap-2">
-				<span className="text-muted-foreground w-16 text-[11px]">{t("Swap for")}</span>
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+				<span className="text-muted-foreground shrink-0 text-[11px]">{t("Swap for")}</span>
 				<select
 					data-layer-transition-swap=""
 					aria-label={t("Swap for")}
-					className="bg-background border-input h-7 min-w-0 flex-1 rounded-md border px-1.5 text-[11px]"
+					className="border-[var(--gz-input-border)] bg-[var(--gz-well)] focus-visible:ring-[var(--ring)] h-7 min-w-[8rem] flex-1 rounded-md border px-1.5 text-[11px] outline-none focus-visible:ring-2"
 					value={transition.type}
 					onChange={(event) => {
 						if (event.target.value) applyLayerTransition({ layer, type: event.target.value });
@@ -136,7 +136,7 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 			<Button
 				size="sm"
 				variant="outline"
-				className="h-7"
+				className="h-auto min-h-7 py-1 text-center whitespace-normal"
 				data-layer-transition-remove=""
 				onClick={() => {
 					// as ⌫ does: the transition comes off and the pick lets go (the project's details come back)

@@ -411,7 +411,20 @@ xattr -cr "$APP"
 # Certificate… → name «Gaziyav Dev», Identity Type «Self-Signed Root», Certificate Type «Code Signing»); without it the
 # build is signed ad hoc as before. GAZIYAV_SIGN_ID names another identity.
 SIGN_ID="${GAZIYAV_SIGN_ID:-$(security find-identity -p codesigning 2>/dev/null | grep -q '"Gaziyav Dev"' && echo "Gaziyav Dev" || printf '%s' -)}"
-sign() { codesign --force --sign "$SIGN_ID" --timestamp=none "$@"; }
+SIGN_TS="--timestamp=none"
+SIGN_HELPER_OPTS=()
+if [[ "$SIGN_ID" != "-" && "$SIGN_ID" != "Gaziyav Dev" ]]; then
+	SIGN_TS="--timestamp"
+	SIGN_HELPER_OPTS=(--options runtime)
+fi
+sign() { codesign --force --sign "$SIGN_ID" "$SIGN_TS" "$@"; }
+sign_helper() {
+	if file -b "$1" | grep -q "Mach-O.*executable"; then
+		sign "${SIGN_HELPER_OPTS[@]}" "$1"
+	else
+		sign "$1"
+	fi
+}
 # Every loose binary in Resources (tools, renderer, headless browser, native modules of the web server).
 binDirs=("$RES/remotion" "$RES/web")
 [[ -d "$RES/yt-dlp" ]] && binDirs+=("$RES/yt-dlp")
@@ -419,7 +432,7 @@ binDirs=("$RES/remotion" "$RES/web")
 {
 	find "$RES/bin" -type f -perm +111
 	find "${binDirs[@]}" -type f \( -name "*.node" -o -name "*.dylib" -o -perm +111 \) -print0 | xargs -0 file | grep "Mach-O" | cut -d: -f1
-} | sort -u | while read -r f; do sign "$f"; done
+} | sort -u | while read -r f; do sign_helper "$f"; done
 # Frameworks: their libraries and helpers first, then the frameworks.
 for f in "$FW"/*.framework/Versions/A/{Libraries,Helpers}/*(N); do
 	[[ -f "$f" && "$f" != *.json ]] && sign "$f"

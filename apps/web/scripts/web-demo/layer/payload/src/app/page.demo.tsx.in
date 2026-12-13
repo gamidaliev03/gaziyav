@@ -1,101 +1,397 @@
 "use client";
 
-// The browser demo: one page, the editor with the sample project (src/demo/sample.ts). The page answers the app's /api/
-// requests itself (src/demo/api-shim.ts), installed before anything asks. A browser without what the editor needs gets
-// one calm sentence instead of the editor (src/demo/support.ts), never a white page.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { installDemoApi } from "@/demo/api-shim";
-import { registerBrowserAi } from "@/demo/ai-adapter";
-import { mountBrowserLipsync } from "@/web/lipsync/mount";
-import { mountWebLipsync } from "@/web/lipsync/adapter";
-import { KeyPanel } from "@/web/lipsync/key-panel";
-import { openSample } from "@/demo/sample";
 import { demoLanguage, missingFeatures } from "@/demo/support";
-import { EditorBody } from "./editor/[project_id]/page";
-import { importProjectFile, projectFileBlob } from "@/demo/project-file";
-import { storageService } from "@/services/storage/service";
-
-// TEST-ONLY switch: the site step (post.mjs) fills this placeholder with a local stand-in provider's origin when
-// GZ_TEST_PROVIDER is set; the published site keeps the placeholder, the test below fails, nothing is ever routed.
-const TEST_PROVIDER: string = "__GZ_TEST_PROVIDER_ORIGIN_UNSET__";
-const testProvider = /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(TEST_PROVIDER) ? TEST_PROVIDER : "";
-const nativeFetch = typeof window !== "undefined" ? window.fetch.bind(window) : undefined;
+import { installDemoApi } from "@/demo/api-shim";
+import { prepareBrowserFiles } from "@/demo/browser-files";
+import { selectInTab, tabProject, withoutAction } from "@/demo/project-session";
+import { setLanguage } from "@/i18n";
+import type { TProjectMetadata } from "@/project/types";
+import type { Request } from "@/demo/start-project";
+import type { EditorBody } from "./editor/[project_id]/page";
 
 installDemoApi();
-// lipsync with the visitor's own key (beta): the one browser AI module, mounted on the seam (src/demo/ai-adapter.ts)
-if (!testProvider) mountBrowserLipsync(registerBrowserAi);
-else {
-	// the test site: provider URLs go to the stand-in (https://<host>/<path> → <stand-in>/<host>/<path>), by the native
-	// fetch (the page's guard only knows the provider's https hosts)
-	const lang = () => (/^en/i.test(document.documentElement.lang) ? "en" : "ru");
-	mountWebLipsync(registerBrowserAi, { fetch: nativeFetch, route: (u: string) => u.replace(/^https:\/\//, `${testProvider}/`), pollMs: 200, lang, panel: () => <KeyPanel lang={lang()} /> });
-	Object.assign(window, { __gzTestProvider: testProvider });
-}
-// the test of the site saves and opens a project file through the same functions as the File menu
-if (typeof window !== "undefined") Object.assign(window, { __demoProjectFile: { projectFileBlob, importProjectFile }, __demoStorage: { storageService } });
+type Progress = { done: number; count: number; name?: string };
+type Ready = { id: string; Editor: typeof EditorBody };
+const boot = (step: string, percent?: number) =>
+	(
+		window as unknown as { __demoBoot?: (s: string, p?: number) => void }
+	).__demoBoot?.(step, percent);
 
-type Boot = { phase: "start" | "sample" | "ready" | "blocked" | "failed"; done: number; total: number; text?: string; id?: string };
+export default function Studio() {
+	const [lang, language] = useState<"ru" | "en">("en");
+	const ru = lang === "ru";
+	const [projects, library] = useState<TProjectMetadata[]>([]);
+	const [brief, setBrief] = useState("");
+	const [dragging, drag] = useState(false);
+	const [busy, progress] = useState<Progress | null>(null);
+	const [state, phase] = useState<"boot" | "home" | "blocked">("boot");
+	const [ready, show] = useState<Ready | null>(null);
+	const [error, fail] = useState("");
+	const [notice, note] = useState("");
+	const [light, setLight] = useState(false);
+	const [query, filter] = useState("");
+	const input = useRef<HTMLInputElement>(null);
+	const archive = useRef<HTMLInputElement>(null);
+	const locked = useRef(false);
+	const started = useRef(false);
 
-export default function DemoPage() {
-	const [boot, setBoot] = useState<Boot>({ phase: "start", done: 0, total: 1 });
+	async function refresh() {
+		const { storageService } = await import("@/services/storage/service");
+		const all = await storageService.loadAllProjectsMetadata();
+		library(
+			all
+				.filter((p) => !p.trashedAt)
+				.sort((a, b) => +b.updatedAt - +a.updatedAt),
+		);
+	}
+	async function run(request: Request, russian = ru) {
+		if (locked.current) return;
+		locked.current = true;
+		fail("");
+		progress({ done: 0, count: 0 });
+		try {
+			const [core, { EditorBody: Editor }] = await Promise.all([
+				import("@/demo/start-project"),
+				import("./editor/[project_id]/page"),
+			]);
+			const { id, warning } = await core.startProject(
+				request,
+				russian,
+				(done, count, name) => progress({ done, count, name }),
+			);
+			if (warning) toast.warning(warning, { duration: 8500 });
+			document.documentElement.dataset.demoReady = "1";
+			boot("ready");
+			show({ id, Editor });
+		} catch (err) {
+			selectInTab(null);
+			fail(
+				err instanceof Error
+					? err.message
+					: russian
+						? "Не удалось открыть проект"
+						: "Unable to open project",
+			);
+			phase("home");
+			progress(null);
+			void refresh().catch(() => {});
+			locked.current = false;
+		}
+	}
 	useEffect(() => {
-		const lang = demoLanguage();
-		const ru = lang === "ru";
-		document.documentElement.lang = lang;
-		const missing = missingFeatures();
-		if (missing.fatal) {
-			setBoot({ phase: "blocked", done: 0, total: 1, text: ru ? missing.ru : missing.en });
+		if (started.current) return;
+		started.current = true;
+		const locale = demoLanguage();
+		language(locale);
+		document.documentElement.lang = locale;
+		const compat = missingFeatures();
+		const message = locale === "ru" ? compat.ru : compat.en;
+		boot("message");
+		if (compat.fatal) {
+			phase("blocked");
+			fail(message);
 			return;
 		}
-		setBoot({ phase: "sample", done: 0, total: 1 });
-		openSample({ ru, onStep: (done, total) => setBoot((b) => ({ ...b, done, total })) })
-			.then((id) => {
-				setBoot({ phase: "ready", done: 1, total: 1, id });
-				document.documentElement.dataset.demoReady = "1";
-				const note = ru ? missing.ru : missing.en;
-				if (note) toast(note, { duration: 12_000 });
-				(window as unknown as { __demoBoot?: (s: string) => void }).__demoBoot?.("ready");
-			})
-			.catch((error: unknown) => {
-				setBoot({
-					phase: "failed",
-					done: 0,
-					total: 1,
-					text: (ru ? "Пример не открылся в этом браузере. Откройте демо в Chrome или Edge — или скачайте приложение. " : "The sample didn't open in this browser. Open the demo in Chrome or Edge — or get the app. ") + (error instanceof Error ? `(${error.message})` : ""),
-				});
-			});
+		note(message);
+		const args = new URLSearchParams(location.search);
+		const saved = tabProject();
+		history.replaceState(history.state, "", withoutAction(location.href));
+		void prepareBrowserFiles().then((limited) => {
+			setLight(limited);
+			if (limited && (saved || args.has("new") || args.has("sample")))
+				toast(
+					locale === "ru"
+						? "Временное хранилище. Сохраните проект в файл до закрытия окна."
+						: "Temporary storage. Save a project file before closing this window.",
+					{ duration: 10000 },
+				);
+			if (args.has("sample")) return run({ kind: "sample" }, locale === "ru");
+			if (args.has("new")) return run({ kind: "blank" }, locale === "ru");
+			if (saved && !args.has("start"))
+				return run({ kind: "open", id: saved }, locale === "ru");
+			selectInTab(null);
+			phase("home");
+			void refresh().catch(() =>
+				fail(
+					locale === "ru"
+						? "Не удалось прочитать библиотеку браузера."
+						: "Could not read this browser’s library.",
+				),
+			);
+		});
 	}, []);
-	useEffect(() => {
-		const step = (window as unknown as { __demoBoot?: (s: string, p?: number) => void }).__demoBoot;
-		if (boot.phase === "sample") step?.("sample", boot.total ? boot.done / boot.total : 0);
-		if (boot.phase === "blocked" || boot.phase === "failed") step?.("message", 0);
-	}, [boot]);
-	if (boot.phase === "ready" && boot.id) return <EditorBody projectId={boot.id} />;
-	if (boot.phase === "blocked" || boot.phase === "failed")
+	function choose(files: File[]) {
+		if (!files.length || locked.current) return;
+		const project = files.find((f) =>
+			f.name.toLowerCase().endsWith(".gaziyav"),
+		);
+		if (project && files.length > 1) {
+			fail(
+				ru
+					? "Откройте файл проекта отдельно."
+					: "Open one project file at a time.",
+			);
+			return;
+		}
+		const oversized =
+			light && files.some((file) => file.size > 128 * 1024 * 1024);
+		if (oversized) {
+			fail(
+				ru
+					? "Для файлов больше 128 МБ откройте обычное окно браузера."
+					: "Use a regular window for files over 128 MB.",
+			);
+			return;
+		}
+		void run(
+			project
+				? { kind: "archive", file: project }
+				: { kind: "files", files, brief: brief.trim() },
+		);
+	}
+	if (ready) return <ready.Editor projectId={ready.id} />;
+	if (busy || state === "boot")
 		return (
-			<main className="bg-background text-foreground flex h-screen items-center justify-center p-6" data-demo-message>
-				<div className="max-w-md space-y-4 text-center">
-					<p className="text-[15px] leading-relaxed">{boot.text}</p>
-					<p className="text-[13px]">
-						<a className="text-primary underline" href="../">
-							Gaziyav
-						</a>
-					</p>
-				</div>
+			<main className="gz-wait" data-demo-booting>
+				<section role="status">
+					<div className="gz-film" aria-hidden="true">
+						<i />
+						<i />
+						<i />
+						<i />
+						<i />
+					</div>
+					<b>Gaziyav</b>
+					<div className="gz-track">
+						<div
+							id="demo-boot-bar"
+							suppressHydrationWarning
+							style={{
+								width: busy?.count
+									? `${(100 * busy.done) / busy.count}%`
+									: "3%",
+							}}
+						/>
+					</div>
+					<div id="demo-boot-text" suppressHydrationWarning>
+						{busy &&
+							(busy.count
+								? `${busy.done} / ${busy.count}   ${busy.name ?? ""}`
+								: ru
+									? "Открываем студию…"
+									: "Opening the studio…")}
+					</div>
+					<small id="demo-boot-privacy" suppressHydrationWarning />
+				</section>
 			</main>
 		);
-	// the boot screen of demo-boot.js stays over this until the editor is ready
+	const presets = ru
+		? [
+				["Рилс · 15 с", "Динамичный рилс 9:16 на 15 секунд под музыку"],
+				[
+					"История · 30 с",
+					"Спокойное видео 16:9 на 30 секунд с титром «Мой день»",
+				],
+				["Квадрат · 10 с", "Квадратное видео 1:1 на 10 секунд без звука"],
+			]
+		: [
+				["Reel · 15s", "Fast 9:16 reel, 15 seconds with music"],
+				["Story · 30s", "Slow 16:9 video, 30 seconds, title “My day”"],
+				["Square · 10s", "Square 1:1 video, 10 seconds, silent"],
+			];
 	return (
-		<main className="flex h-screen items-center justify-center bg-[#0b0a09] p-6 text-[#f2efe9]" data-demo-booting>
-			<div className="w-full max-w-sm space-y-3">
-				<div className="text-[15px] font-semibold">Gaziyav</div>
-				<div className="h-1 overflow-hidden rounded bg-white/10">
-					<div id="demo-boot-bar" className="h-full w-[3%] rounded bg-[#e8a33d] transition-[width] duration-200" suppressHydrationWarning />
-				</div>
-				{/* the words come from demo-boot.js as attributes (drawn by CSS), so hydration never meets changed text */}
-				<p id="demo-boot-text" className="text-[13px] text-white/60 after:content-[attr(data-text)]" suppressHydrationWarning />
-				<p id="demo-boot-privacy" className="text-[12px] text-white/40 after:content-[attr(data-text)]" suppressHydrationWarning />
+		<main
+			data-gz-start=""
+			data-no-translate=""
+			className="gz-start"
+			onDragOver={(e) => {
+				e.preventDefault();
+				drag(true);
+			}}
+			onDragLeave={(e) => {
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+					drag(false);
+			}}
+			onDrop={(e) => {
+				e.preventDefault();
+				drag(false);
+				if (state === "home") choose(Array.from(e.dataTransfer.files));
+			}}
+		>
+			<header>
+				<a href={ru ? "../ru/" : "../"}>
+					<img src="../icons/icon-32.png" width={28} height={28} alt="" />
+					Gaziyav
+				</a>
+				<button
+					type="button"
+					onClick={() => {
+						const next = ru ? "en" : "ru";
+						setLanguage(next);
+						language(next);
+						document.documentElement.lang = next;
+					}}
+				>
+					{ru ? "English" : "Русский"}
+				</button>
+			</header>
+			<div className="gz-stage">
+				{(error || notice) && (
+					<p role="alert" data-demo-message>
+						{error || notice}
+					</p>
+				)}
+				{state === "home" && (
+					<>
+						<div className="gz-sky" data-hover={dragging}>
+							<div className="gz-onair">
+								<i /> {ru ? "НА ЭТОМ УСТРОЙСТВЕ" : "ON THIS DEVICE"}
+							</div>
+							<h1>
+								{ru ? "Что " : "What will you "}
+								<em>{ru ? "смонтируем?" : "make?"}</em>
+							</h1>
+							<p>
+								{ru
+									? "Опишите ролик для автомонтажа или просто выберите файлы."
+									: "Describe a cut or choose your files to start editing by hand."}
+							</p>
+							<div className="gz-command">
+								<textarea
+									data-start-brief
+									value={brief}
+									rows={2}
+									maxLength={640}
+									onChange={(e) => setBrief(e.target.value)}
+									aria-label={ru ? "Задание для автомонтажа" : "Editing brief"}
+									placeholder={
+										ru
+											? "Например, сделай рилс на 15 секунд под музыку…"
+											: "Try a fast 15-second reel with music…"
+									}
+								/>
+								<div className="gz-actions">
+									<div className="gz-presets">
+										{presets.map(([name, text]) => (
+											<button
+												key={name}
+												onClick={() => setBrief(brief === text ? "" : text)}
+												aria-pressed={text === brief}
+											>
+												{name}
+											</button>
+										))}
+									</div>
+									<button
+										data-start-import
+										className="gz-go"
+										onClick={() => input.current?.click()}
+									>
+										<span>＋</span>
+										{brief.trim()
+											? ru
+												? "Файлы для монтажа"
+												: "Choose footage"
+											: ru
+												? "Выбрать файлы"
+												: "Add media"}
+									</button>
+								</div>
+							</div>
+							<input
+								ref={input}
+								hidden
+								type="file"
+								multiple
+								accept="video/*,image/*,audio/*"
+								onChange={(e) => {
+									choose(Array.from(e.currentTarget.files ?? []));
+									e.currentTarget.value = "";
+								}}
+							/>
+							<input
+								ref={archive}
+								hidden
+								type="file"
+								accept=".gaziyav"
+								onChange={(e) => {
+									choose(Array.from(e.currentTarget.files ?? []));
+									e.currentTarget.value = "";
+								}}
+							/>
+							<div className="gz-links">
+								<button
+									data-start-sample
+									onClick={() => run({ kind: "sample" })}
+								>
+									<span>▶</span>
+									{ru ? "Открыть пример" : "Try a sample"}
+								</button>
+								<button data-start-blank onClick={() => run({ kind: "blank" })}>
+									{ru ? "Чистый проект" : "Blank project"}
+								</button>
+								<button
+									data-start-archive
+									onClick={() => archive.current?.click()}
+								>
+									{ru ? "Открыть .gaziyav" : "Open .gaziyav"}
+								</button>
+							</div>
+						</div>
+						<div className="gz-recent">
+							<h2>{ru ? "Ваши проекты" : "Your projects"}</h2>
+							{projects.length > 5 && (
+								<input
+									type="search"
+									value={query}
+									onChange={(e) => filter(e.target.value)}
+									aria-label={ru ? "Поиск" : "Search"}
+									placeholder={ru ? "Поиск" : "Search"}
+								/>
+							)}
+						</div>
+						<p className="gz-privacy">
+							{light
+								? ru
+									? "Временное хранилище · до 128 МБ на файл. Сохраните копию .gaziyav до закрытия окна."
+									: "Temporary storage · 128 MB per source. Save a .gaziyav file before closing."
+								: ru
+									? "Работы хранятся в этом браузере. Для переноса или резервной копии сохраните файл .gaziyav."
+									: "Projects stay in this browser. Save a .gaziyav file to back up or move your work."}
+						</p>
+						<div className="gz-projects">
+							{projects
+								.filter((p) =>
+									p.name.toLowerCase().includes(query.trim().toLowerCase()),
+								)
+								.map((p) => (
+									<button
+										data-start-project
+										key={p.id}
+										onClick={() => run({ kind: "open", id: p.id })}
+									>
+										{p.thumbnail?.startsWith("data:image/") ? (
+											<img loading="lazy" alt="" src={p.thumbnail} />
+										) : (
+											<span className="gz-frame">▶</span>
+										)}
+										<span>
+											<strong>{p.name}</strong>
+											<small>
+												{p.updatedAt.toLocaleString(lang, {
+													dateStyle: "medium",
+													timeStyle: "short",
+												})}
+											</small>
+										</span>
+									</button>
+								))}
+						</div>
+					</>
+				)}
+				{state === "blocked" && <a href="../">Gaziyav</a>}
 			</div>
 		</main>
 	);

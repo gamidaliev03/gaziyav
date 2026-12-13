@@ -71,6 +71,7 @@ import {
 	type MediaViewMode,
 	useAssetsPanelStore,
 } from "@/components/editor/panels/assets/assets-panel-store";
+import { mediaInOrder } from "@/timeline/drag-media";
 import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
 import { cn } from "@/utils/ui";
@@ -104,9 +105,11 @@ import {
 	Add01Icon,
 	PauseIcon,
 	PlayIcon,
+	Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
+import { getCutDirectorLabel, openCutDirector, registerCutSelection } from "@/agent/director/open";
 import { isTileEnter } from "@/keyboard/navigation";
 
 type DisplaySort = MediaSortKey | "relevance";
@@ -464,7 +467,10 @@ export function MediaView() {
 								)}
 								<MediaCompounds grid={mediaViewMode === "grid"} items={compounds} />
 								{!webMode && searching && items.length + pending.length + compounds.length === 0 && (
-									<div className="flex flex-col items-start gap-2">
+									<div
+										data-gz-empty=""
+										className="flex flex-col items-start gap-2 rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3"
+									>
 										<p className="text-muted-foreground text-xs">{t("No media matches “{q}”", { q: query.trim() })}</p>
 										{!DEMO && <Button type="button" variant="outline" size="sm" onClick={() => openWebSearch(query)}>{t("Search the web")}</Button>}
 									</div>
@@ -505,6 +511,8 @@ export function MediaView() {
 
 function MediaScopeRegistrar() {
 	useSelectionScope();
+	const { getOrderedSelection } = useSelection();
+	useEffect(() => registerCutSelection(getOrderedSelection), [getOrderedSelection]);
 	return null;
 }
 
@@ -539,11 +547,13 @@ function MediaAssetDraggable({
 	variant: "card" | "compact";
 	isRounded?: boolean;
 }) {
+	const t = useT();
 	const editor = useEditor();
 	// A selected tile dragged with others selected takes them all along, in the order Media shows them.
-	const { isSelected, selectedIds, orderedIds } = useSelection();
+	const { isSelected, selectedIds, getOrderedSelection } = useSelection();
+	const selected = isSelected(item.id);
 	const stackIds =
-		isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : null;
+		selected && selectedIds.length > 1 ? getOrderedSelection() : null;
 	// CapCut: one click on a media item shows it in the player — play it, mark In / Out (I, O) and add that part with
 	// «+» or by dragging. A click on the timeline (or Play) brings the player back to the timeline.
 	const onlySelected = selectedIds.length === 1 ? selectedIds[0] : null;
@@ -580,12 +590,21 @@ function MediaAssetDraggable({
 				// insert it at the playhead.
 				<div className="relative size-full">
 					{preview}
+					{selected && variant === "card" && (
+						<span
+							aria-hidden="true"
+							data-media-selected-indicator=""
+							className="bg-primary text-primary-foreground pointer-events-none absolute top-1 right-1 z-10 grid size-4 place-items-center rounded-full"
+						>
+							<HugeiconsIcon icon={Tick02Icon} className="size-2.5" />
+						</span>
+					)}
 					<button
 						type="button"
 						data-source-open
-						aria-label={playingHere ? `Pause ${item.name} in the player` : `Play ${item.name} in the player`}
-						title={playingHere ? "Pause" : "Play in the player — mark In / Out while it plays"}
-						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden"
+						aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
+						title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
+						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
 						onPointerDown={(event) => event.stopPropagation()}
 						onClick={(event) => {
@@ -615,7 +634,7 @@ function MediaAssetDraggable({
 			dragOut={item.file ? { id: item.id, name: item.name, file: item.file } : undefined}
 			// «+» and a double-click add THIS tile only, whatever is selected (after an import all the files are selected:
 			// one «+» must give one clip — the lead, place-B2); ↵ in Media adds the whole selection, in Media's order (rule B)
-			onAddToTimeline={() => insertMediaIntoRow({ editor, assets: stackIds && isTileEnter() ? stackIds.flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []) : [item] })}
+			onAddToTimeline={() => insertMediaIntoRow({ editor, assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item] })}
 			variant={variant}
 			aspectRatio={1}
 			isRounded={isRounded}
@@ -639,22 +658,46 @@ function MediaItemWithContextMenu({
 		ids: string[];
 	}) => void;
 }) {
+	const [cloning, setCloning] = useState(false);
+	const [mediaTool, setMediaTool] = useState<"lipsync" | "translate" | null>(null);
+	return (
+		<>
+			<ContextMenu>
+				<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+				<ContextMenuContent>
+					<MediaItemMenuActions item={item} onRemove={onRemove} onCloneVoice={() => setCloning(true)} onMediaTool={setMediaTool} />
+				</ContextMenuContent>
+			</ContextMenu>
+			{mediaTool && <MediaClipToolDialog asset={item} kind={mediaTool} onClose={() => setMediaTool(null)} />}
+			{cloning && <AddVoiceDialog open={cloning} onOpenChange={setCloning} onAdded={() => setCloning(false)} file={item.file} />}
+		</>
+	);
+}
+
+// Radix mounts this child only while the menu is present, including its exit animation.
+// Closed tiles do not resolve the selection or build model/canvas choices.
+function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
+	item: MediaAsset;
+	onRemove: ({ event, ids }: { event: React.MouseEvent; ids: string[] }) => void;
+	onCloneVoice: () => void;
+	onMediaTool: (kind: "lipsync" | "translate") => void;
+}) {
 	const editor = useEditor();
 	const tr = useT();
+	const lang = useLang((s) => s.lang);
 	const t = tr;
-	const { isSelected, selectedIds, orderedIds } = useSelection();
+	const { isSelected, selectedIds, getOrderedSelection } = useSelection();
 	const idsToDelete = isSelected(item.id) ? selectedIds : [item.id];
 	const deleteLabel = idsToDelete.length > 1 ? tr("Delete {n} items", { n: idsToDelete.length }) : tr("Delete");
 
 	// «Insert at the playhead»: this item; the selection's own row adds every selected item in Media's order (rule B)
 	const addAtPlayhead = () => insertMediaIntoRow({ editor, assets: [item] });
-	const selection = isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : null;
+	const selection = isSelected(item.id) && selectedIds.length > 1 ? getOrderedSelection() : null;
 	const addSelection = () =>
-		selection && insertMediaIntoRow({ editor, assets: selection.flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []) });
+		selection && insertMediaIntoRow({ editor, assets: mediaInOrder(editor.media.getAssets(), selection) });
 
-	const [cloning, setCloning] = useState(false);
-	const [mediaTool, setMediaTool] = useState<"lipsync" | "translate" | null>(null);
-	const handItems = (isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : [item.id]).flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []);
+	const handItems = mediaInOrder(editor.media.getAssets(), selection ?? [item.id]);
+	const handChoices = handOptions(handItems);
 	const canvasItems = handItems.map((asset) => ({ mediaId: asset.id, type: asset.type, name: asset.name }));
 	const soundFiles = handItems.filter((asset) => asset.file.size > 0 && (asset.type === "audio" || (asset.type === "video" && asset.hasAudio !== false)));
 	// The original file, through the app's Save dialog.
@@ -672,125 +715,124 @@ function MediaItemWithContextMenu({
 
 	return (
 		<>
-		<ContextMenu>
-			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-			<ContextMenuContent>
-				<ContextMenuItem onSelect={() => useSourceStore.getState().open(item.id)}>Open in the source preview</ContextMenuItem>
-				<ContextMenuItem onSelect={addAtPlayhead}>Insert at the playhead</ContextMenuItem>
-				{selection && (
-					<ContextMenuItem data-add-selection="" onSelect={addSelection}>
-						Add the selected to the timeline
-					</ContextMenuItem>
-				)}
-				{/* hand on to AI video (generate/handover.ts): this item, or the selection in Media's order */}
-				{handOptions(handItems).length > 0 && <ContextMenuSeparator />}
-				{handOptions(handItems).map((o) => (
-					<ContextMenuItem key={o.action} data-hand={o.action} onSelect={() => void handOver(o.action, handItems).catch((e) => toast.error((e as Error).message))}>
-						{t(o.label)}
-					</ContextMenuItem>
-				))}
-				{handOptions(handItems).length > 0 && <ContextMenuSeparator />}
-				{/* «В канве»: the node canvas's ready chain for what is selected (nodes/components/open-canvas.ts) */}
-				{canvasChoicesFor(canvasItems).map((c) => (
-					<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(canvasItems, c.id)}>
-						{t("In the canvas")}: {t(c.title)}
-					</ContextMenuItem>
-				))}
-				{/* a clip not on the timeline: the Lipsync and Translator services with the file itself (result into Media) */}
-				{item.type === "video" && (
-					<ContextMenuItem data-hand="lipsync" onSelect={() => setMediaTool("lipsync")}>
-						{t("Lipsync…")}
-					</ContextMenuItem>
-				)}
-				{(item.type === "video" || item.type === "audio") && (
-					<ContextMenuItem data-hand="translate" onSelect={() => setMediaTool("translate")}>
-						{t("Translate…")}
-					</ContextMenuItem>
-				)}
-				{/* Sound tools create Media results for the selected files that have sound. */}
-				{(item.type === "audio" || item.type === "video") &&
-					([
-						["voiceEnhance", "Clean up the sound"],
-						["separate", "Split voice and music"],
-						["voiceChange", "Change the voice"],
-					] as const).map(([fam, label]) => (
-						<ContextMenuItem
-							key={fam}
-							data-hand={`sound-${fam}`}
-							disabled={!soundFiles.length}
-							title={soundFiles.length ? undefined : t("This file has no sound")}
-							onSelect={() => {
-								const projectId = editor.project.getActiveOrNull()?.metadata.id;
-								if (!projectId) return;
-								void import("@/neural/apply")
-									.then(({ processMediaFiles }) => processMediaFiles(projectId, soundFiles, fam))
-									.catch((error) => toast.error((error as Error).message));
-							}}
-						>
-							{t(label)}
-						</ContextMenuItem>
-					))}
-				{/* the sound as the Lipsync tool's voice (the clip chosen there, or the one selected on the timeline) */}
-				{item.type === "audio" && (
+			<ContextMenuItem onSelect={() => useSourceStore.getState().open(item.id)}>Open in the source preview</ContextMenuItem>
+			<ContextMenuItem onSelect={addAtPlayhead}>Insert at the playhead</ContextMenuItem>
+			{selection && (
+				<ContextMenuItem data-add-selection="" onSelect={addSelection}>
+					Add the selected to the timeline
+				</ContextMenuItem>
+			)}
+			{handItems.some((asset) => asset.type !== "audio") && (
+				<ContextMenuItem data-media-auto-edit="" onSelect={() => openCutDirector(selection ?? [item.id])}>
+					<span className="text-primary font-medium">{getCutDirectorLabel(lang)}</span>
+					{selection && <ContextMenuShortcut>{selection.length}</ContextMenuShortcut>}
+				</ContextMenuItem>
+			)}
+			{/* hand on to AI video (generate/handover.ts): this item, or the selection in Media's order */}
+			{handChoices.length > 0 && <ContextMenuSeparator />}
+			{handChoices.map((o) => (
+				<ContextMenuItem key={o.action} data-hand={o.action} onSelect={() => void handOver(o.action, handItems).catch((e) => toast.error((e as Error).message))}>
+					{t(o.label)}
+				</ContextMenuItem>
+			))}
+			{handChoices.length > 0 && <ContextMenuSeparator />}
+			{/* «В канве»: the node canvas's ready chain for what is selected (nodes/components/open-canvas.ts) */}
+			{canvasChoicesFor(canvasItems).map((c) => (
+				<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(canvasItems, c.id)}>
+					{t("In the canvas")}: {t(c.title)}
+				</ContextMenuItem>
+			))}
+			{/* a clip not on the timeline: the Lipsync and Translator services with the file itself (result into Media) */}
+			{item.type === "video" && (
+				<ContextMenuItem data-hand="lipsync" onSelect={() => onMediaTool("lipsync")}>
+					{t("Lipsync…")}
+				</ContextMenuItem>
+			)}
+			{(item.type === "video" || item.type === "audio") && (
+				<ContextMenuItem data-hand="translate" onSelect={() => onMediaTool("translate")}>
+					{t("Translate…")}
+				</ContextMenuItem>
+			)}
+			{/* Sound tools create Media results for the selected files that have sound. */}
+			{(item.type === "audio" || item.type === "video") &&
+				([
+					["voiceEnhance", "Clean up the sound"],
+					["separate", "Split voice and music"],
+					["voiceChange", "Change the voice"],
+				] as const).map(([fam, label]) => (
 					<ContextMenuItem
-						data-hand="for-lipsync"
-						onSelect={() =>
-							void (async () => {
-								const pid = editor.project.getActiveOrNull()?.metadata.id;
-								if (!pid) return;
-								const { setVoiceFromAsset } = await import("@/studio/client/voice-timeline");
-								const { currentClip } = await import("@/studio/client/editor-bridge");
-								const { draftKey } = await import("@/studio/client/studio-store");
-								// the draft the Lipsync tool shows: the clip chosen there, else the project's own
-								const clip = currentClip(editor);
-								await setVoiceFromAsset(clip ? draftKey(pid, clip.elementId) : pid, item);
-								const { useAiWindows } = await import("../ai-windows-store");
-								if (!useAiWindows.getState().open.includes("photo")) {
-									const panel = useAssetsPanelStore.getState();
-									panel.setActiveTab("avatar");
-									panel.setSection("avatar", "photo");
-								}
-							})().catch((e) => toast.error((e as Error).message))
-						}
-					>
-						{t("For lipsync")}
-					</ContextMenuItem>
-				)}
-				{/* subtitles heard in the file, kept with it: captions under its clips now and every later one */}
-				{(item.type === "audio" || item.type === "video") && (
-					<ContextMenuItem
-						data-hand="subtitles"
+						key={fam}
+						data-hand={`sound-${fam}`}
+						disabled={!soundFiles.length}
+						title={soundFiles.length ? undefined : t("This file has no sound")}
 						onSelect={() => {
-							const id = toast.loading(t("Hearing the speech"));
-							void import("@/subtitles/media-captions")
-								.then((m) => m.subtitlesFromMediaFile(item))
-								.then((r) => toast.success(r.placed ? t("Subtitles are on the timeline under the clip") : t("Subtitles are kept with the file: they come with it onto the timeline"), { id }))
-								.catch((e) => toast.error(t((e as Error).message), { id }));
+							const projectId = editor.project.getActiveOrNull()?.metadata.id;
+							if (!projectId) return;
+							void import("@/neural/apply")
+								.then(({ processMediaFiles }) => processMediaFiles(projectId, soundFiles, fam))
+								.catch((error) => toast.error((error as Error).message));
 						}}
 					>
-						{t("Subtitles from speech")}
+						{t(label)}
 					</ContextMenuItem>
-				)}
-				{item.type === "audio" && (
-					<ContextMenuItem data-hand="clone-voice" onSelect={() => setCloning(true)}>
-						{t("Clone voice…")}
-					</ContextMenuItem>
-				)}
-				{/* Show in Finder · Rename… · Replace file… (complete/media-file-rows.tsx) */}
-				<MediaFileRows item={item} />
-				<ContextMenuItem onSelect={saveCopy}>Save a copy…</ContextMenuItem>
+				))}
+			{/* the sound as the Lipsync tool's voice (the clip chosen there, or the one selected on the timeline) */}
+			{item.type === "audio" && (
 				<ContextMenuItem
-					variant="destructive"
-					onClick={(event: React.MouseEvent<HTMLDivElement>) =>
-						onRemove({ event, ids: idsToDelete })
+					data-hand="for-lipsync"
+					onSelect={() =>
+						void (async () => {
+							const pid = editor.project.getActiveOrNull()?.metadata.id;
+							if (!pid) return;
+							const { setVoiceFromAsset } = await import("@/studio/client/voice-timeline");
+							const { currentClip } = await import("@/studio/client/editor-bridge");
+							const { draftKey } = await import("@/studio/client/studio-store");
+							// the draft the Lipsync tool shows: the clip chosen there, else the project's own
+							const clip = currentClip(editor);
+							await setVoiceFromAsset(clip ? draftKey(pid, clip.elementId) : pid, item);
+							const { useAiWindows } = await import("../ai-windows-store");
+							if (!useAiWindows.getState().open.includes("photo")) {
+								const panel = useAssetsPanelStore.getState();
+								panel.setActiveTab("avatar");
+								panel.setSection("avatar", "photo");
+							}
+						})().catch((e) => toast.error((e as Error).message))
 					}
 				>
-					{deleteLabel}
+					{t("For lipsync")}
 				</ContextMenuItem>
-			</ContextMenuContent>
-		</ContextMenu>
-		{mediaTool && <MediaClipToolDialog asset={item} kind={mediaTool} onClose={() => setMediaTool(null)} />}
-		{cloning && <AddVoiceDialog open={cloning} onOpenChange={setCloning} onAdded={() => setCloning(false)} file={item.file} />}
+			)}
+			{/* subtitles heard in the file, kept with it: captions under its clips now and every later one */}
+			{(item.type === "audio" || item.type === "video") && (
+				<ContextMenuItem
+					data-hand="subtitles"
+					onSelect={() => {
+						const id = toast.loading(t("Hearing the speech"));
+						void import("@/subtitles/media-captions")
+							.then((m) => m.subtitlesFromMediaFile(item))
+							.then((r) => toast.success(r.placed ? t("Subtitles are on the timeline under the clip") : t("Subtitles are kept with the file: they come with it onto the timeline"), { id }))
+							.catch((e) => toast.error(t((e as Error).message), { id }));
+					}}
+				>
+					{t("Subtitles from speech")}
+				</ContextMenuItem>
+			)}
+			{item.type === "audio" && (
+				<ContextMenuItem data-hand="clone-voice" onSelect={onCloneVoice}>
+					{t("Clone voice…")}
+				</ContextMenuItem>
+			)}
+			{/* Show in Finder · Rename… · Replace file… (complete/media-file-rows.tsx) */}
+			<MediaFileRows item={item} />
+			<ContextMenuItem onSelect={saveCopy}>Save a copy…</ContextMenuItem>
+			<ContextMenuItem
+				variant="destructive"
+				onClick={(event: React.MouseEvent<HTMLDivElement>) =>
+					onRemove({ event, ids: idsToDelete })
+				}
+			>
+				{deleteLabel}
+			</ContextMenuItem>
 		</>
 	);
 }
@@ -876,7 +918,15 @@ function MediaRows({
 					<PendingMediaTile key={row.pending.place?.media?.assetId} job={row.pending} variant={isGrid ? "grid" : "compact"} />
 				) : (
 				<MediaItemWithContextMenu item={row.asset} onRemove={onRemove} key={row.asset.id}>
-					<SelectableItem className={cn(!isGrid && "w-full", landing?.has(row.asset.id) && SETTLE_CLASS)} id={row.asset.id}>
+					<SelectableItem
+						data-media-tile={row.asset.id}
+						className={cn(
+							"rounded-xl border border-transparent p-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							!isGrid && "w-full",
+							landing?.has(row.asset.id) && SETTLE_CLASS,
+						)}
+						id={row.asset.id}
+					>
 						<MediaAssetDraggable
 							item={row.asset}
 							preview={
@@ -886,7 +936,7 @@ function MediaRows({
 								/>
 							}
 							variant={isGrid ? "card" : "compact"}
-							isRounded={isGrid ? false : undefined}
+							isRounded={isGrid ? true : undefined}
 						/>
 					</SelectableItem>
 				</MediaItemWithContextMenu>
@@ -907,7 +957,7 @@ function MediaDurationBadge({ duration }: { duration?: number }) {
 
 	return (
 		// Bottom left: the «+» of the tile takes the bottom-right corner on hover.
-		<div className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-xs text-white">
+		<div data-timecode="" className="absolute bottom-1 left-1 rounded bg-black/70 px-1 font-mono text-xs tabular-nums text-white">
 			{formatDuration({ duration })}
 		</div>
 	);
@@ -917,7 +967,7 @@ function MediaDurationLabel({ duration }: { duration?: number }) {
 	if (!duration) return null;
 
 	return (
-		<span className="text-xs opacity-70">{formatDuration({ duration })}</span>
+		<span data-timecode="" className="font-mono text-xs tabular-nums opacity-70">{formatDuration({ duration })}</span>
 	);
 }
 

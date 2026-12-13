@@ -9,6 +9,7 @@ import {
 	mediaTime,
 	subMediaTime,
 	TICKS_PER_SECOND,
+	ZERO_MEDIA_TIME,
 } from "@/wasm";
 import {
 	computeGroupResize,
@@ -17,6 +18,7 @@ import {
 	type GroupResizeUpdate,
 	type ResizeSide,
 } from "@/timeline/group-resize";
+import { getFeasibleGroupResizeDeltaRange } from "@/timeline/group-resize/compute-resize";
 import {
 	buildTimelineSnapPoints,
 	getTimelineSnapThresholdInTicks,
@@ -162,6 +164,8 @@ export class ResizeController {
 		this.onResizeStart = this.onResizeStart.bind(this);
 		this.handleMouseMove = this.handleMouseMove.bind(this);
 		this.handleMouseUp = this.handleMouseUp.bind(this);
+		this.handleKeyChange = this.handleKeyChange.bind(this);
+		this.handleScroll = this.handleScroll.bind(this);
 	}
 
 	private get config(): ResizeConfig {
@@ -283,11 +287,17 @@ export class ResizeController {
 	private activate(): void {
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		document.addEventListener("keydown", this.handleKeyChange);
+		document.addEventListener("keyup", this.handleKeyChange);
+		document.addEventListener("scroll", this.handleScroll, true);
 	}
 
 	private deactivate(): void {
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		document.removeEventListener("keydown", this.handleKeyChange);
+		document.removeEventListener("keyup", this.handleKeyChange);
+		document.removeEventListener("scroll", this.handleScroll, true);
 	}
 
 	private notify(): void {
@@ -303,105 +313,198 @@ export class ResizeController {
 		this.notify();
 	}
 
-	private snappedDelta({
+	/** Recomputes the active trim preview using the latest pointer, scroll, zoom, and Shift modifier state. */
+	recompute(options?: { shiftOverride?: boolean }): void {
+		if (this.session.kind !== "active") return;
+		const scrolledPx = (this.config.getScrollLeft?.() ?? 0) - this.session.startScrollLeft;
+		if (this.session.maxDeltaX === 0 && scrolledPx === 0 && this.session.result === null) {
+			return;
+		}
+		this.dragTo(this.session.lastClientX, options?.shiftOverride);
+	}
+
+	private handleKeyChange(event: KeyboardEvent): void {
+		if (this.session.kind !== "active") return;
+		if (event?.key === "Shift") {
+			this.recompute({ shiftOverride: event.type === "keydown" ? true : false });
+		}
+	}
+
+	private handleScroll(): void {
+		this.recompute();
+	}
+
+	private resolveResizePlan({
 		session,
 		rawDeltaTime,
+		shiftHeld,
 	}: {
 		session: ResizeSession;
 		rawDeltaTime: MediaTime;
-	}): { deltaTime: MediaTime; exact: boolean } {
-		const { snappingEnabled, isShiftHeld, zoomLevel } = this.config;
-
-		if (!snappingEnabled || isShiftHeld()) {
-			this.config.onSnapPointChange?.(null);
-			return { deltaTime: rawDeltaTime, exact: false };
-		}
-
-		const tracks = this.config.getSceneTracks();
-		const playheadTime = this.config.getCurrentPlayheadTime();
-		const excludeElementIds = new Set(session.members.map((m) => m.elementId));
-
-		const snapPoints = buildTimelineSnapPoints({
-			sources: [
-				() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
-				() => getPlayheadSnapPoints({ playheadTime }),
-				getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
-				() =>
-					getAnimationKeyframeSnapPointsForTimeline({
-						tracks,
-						excludeElementIds,
-					}),
-			],
+		shiftHeld: boolean;
+	}): {
+		result: GroupResizeResult;
+		snapPoint: SnapPoint | null;
+		limited: boolean;
+	} {
+		const { snappingEnabled, zoomLevel } = this.config;
+		const { minDeltaTime, maxDeltaTime } = getFeasibleGroupResizeDeltaRange({
+			members: session.members,
+			side: session.side,
+			fps: session.fps,
 		});
-		const maxSnapDistance = getTimelineSnapThresholdInTicks({ zoomLevel });
+		const physicalLimitHit =
+			rawDeltaTime < minDeltaTime || (maxDeltaTime !== null && rawDeltaTime > maxDeltaTime);
 
-		let closestSnapPoint: SnapPoint | null = null;
-		let closestSnapDistance = Infinity;
-		let deltaTime = rawDeltaTime;
+		let candidateSnapPoint: SnapPoint | null = null;
+		let candidateDeltaTime: MediaTime = rawDeltaTime;
 
-		for (const member of session.members) {
-			const baseEdgeTime =
-				session.side === "left"
-					? member.startTime
-					: addMediaTime({ a: member.startTime, b: member.duration });
-			const snapResult = resolveTimelineSnap({
-				targetTime: addMediaTime({ a: baseEdgeTime, b: rawDeltaTime }),
-				snapPoints,
-				maxSnapDistance,
+		if (snappingEnabled && !shiftHeld) {
+			const tracks = this.config.getSceneTracks();
+			const playheadTime = this.config.getCurrentPlayheadTime();
+			const excludeElementIds = new Set(session.members.map((m) => m.elementId));
+
+			const snapPoints = buildTimelineSnapPoints({
+				sources: [
+					() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
+					() => getPlayheadSnapPoints({ playheadTime }),
+					getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
+					() =>
+						getAnimationKeyframeSnapPointsForTimeline({
+							tracks,
+							excludeElementIds,
+						}),
+				],
 			});
-			if (
-				snapResult.snapPoint &&
-				snapResult.snapDistance < closestSnapDistance
-			) {
-				closestSnapDistance = snapResult.snapDistance;
-				closestSnapPoint = snapResult.snapPoint;
-				deltaTime = subMediaTime({ a: snapResult.snappedTime, b: baseEdgeTime });
+			const maxSnapDistance = getTimelineSnapThresholdInTicks({ zoomLevel });
+
+			let closestSnapDistance = Infinity;
+
+			for (const member of session.members) {
+				const baseEdgeTime =
+					session.side === "left"
+						? member.startTime
+						: addMediaTime({ a: member.startTime, b: member.duration });
+
+				// Filter candidates strictly to deltas achievable within the multi-member feasible interval
+				const feasibleSnapPoints = snapPoints.filter((sp) => {
+					const delta = subMediaTime({ a: sp.time, b: baseEdgeTime });
+					if (delta < minDeltaTime) return false;
+					if (maxDeltaTime !== null && delta > maxDeltaTime) return false;
+					if (session.pinHead && session.side === "left" && delta < ZERO_MEDIA_TIME) {
+						return false;
+					}
+					return true;
+				});
+
+				const snapResult = resolveTimelineSnap({
+					targetTime: addMediaTime({ a: baseEdgeTime, b: rawDeltaTime }),
+					snapPoints: feasibleSnapPoints,
+					maxSnapDistance,
+				});
+				if (
+					snapResult.snapPoint &&
+					snapResult.snapDistance < closestSnapDistance
+				) {
+					closestSnapDistance = snapResult.snapDistance;
+					candidateSnapPoint = snapResult.snapPoint;
+					candidateDeltaTime = subMediaTime({
+						a: snapResult.snappedTime,
+						b: baseEdgeTime,
+					});
+				}
 			}
 		}
 
-		this.config.onSnapPointChange?.(closestSnapPoint);
-		return { deltaTime, exact: closestSnapPoint !== null };
+		let computed = computeGroupResize({
+			members: session.members,
+			side: session.side,
+			deltaTime: candidateDeltaTime,
+			fps: session.fps,
+			exact: candidateSnapPoint !== null,
+		});
+		let withFollowed = withFollowers({ session, result: computed });
+
+		// Verify a resolved member edge genuinely reaches the advertised snap tick
+		if (candidateSnapPoint !== null) {
+			const memberIds = new Set(session.members.map((m) => m.elementId));
+			const snapTick = candidateSnapPoint.time;
+			const reached = withFollowed.updates.some((u) => {
+				if (!memberIds.has(u.elementId)) return false;
+				const edge =
+					session.side === "left"
+						? u.patch.startTime
+						: addMediaTime({ a: u.patch.startTime, b: u.patch.duration });
+				return edge === snapTick;
+			});
+			if (!reached) {
+				candidateSnapPoint = null;
+				computed = computeGroupResize({
+					members: session.members,
+					side: session.side,
+					deltaTime: rawDeltaTime,
+					fps: session.fps,
+					exact: false,
+				});
+				withFollowed = withFollowers({ session, result: computed });
+			}
+		}
+
+		return {
+			result: withFollowed,
+			snapPoint: candidateSnapPoint,
+			limited: candidateSnapPoint === null && (computed.limited === true || physicalLimitHit),
+		};
 	}
 
-	private handleMouseMove({ clientX }: MouseEvent): void {
-		this.dragTo(clientX);
+	private handleMouseMove(event: MouseEvent): void {
+		const shiftOverride = typeof event.shiftKey === "boolean" ? event.shiftKey : undefined;
+		this.dragTo(event.clientX, shiftOverride);
 	}
 
-	/** The trim with the pointer at `clientX` (a move, or the release's own position). */
-	private dragTo(clientX: number): void {
+	/** The trim with the pointer at `clientX` (a move, stationary modifier/scroll update, or release). */
+	private dragTo(clientX: number, shiftOverride?: boolean): void {
 		if (this.session.kind !== "active") return;
 		const session = this.session;
 
 		session.lastClientX = clientX;
 		session.maxDeltaX = Math.max(session.maxDeltaX, Math.abs(clientX - session.startX));
 		const scrolledPx = (this.config.getScrollLeft?.() ?? 0) - session.startScrollLeft;
+		const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel;
 		const rawDeltaTime = mediaTime({
-			ticks: Math.round(
-				((clientX - session.startX + scrolledPx) /
-					(BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel)) *
-					TICKS_PER_SECOND,
-			),
+			ticks:
+				pixelsPerSecond > 0
+					? Math.round(((clientX - session.startX + scrolledPx) / pixelsPerSecond) * TICKS_PER_SECOND)
+					: 0,
 		});
-		const { deltaTime, exact } = this.snappedDelta({ session, rawDeltaTime });
-		const result = computeGroupResize({
-			members: session.members,
-			side: session.side,
-			deltaTime,
-			fps: session.fps,
-			exact,
-		});
+		const shiftHeld = shiftOverride ?? this.config.isShiftHeld();
+		const plan = this.resolveResizePlan({ session, rawDeltaTime, shiftHeld });
 
-		hapticTrimLimit(result.limited === true); // a tap as the trim reaches its end (haptics)
-		session.result = withFollowers({ session, result });
+		this.config.onSnapPointChange?.(plan.snapPoint);
+		hapticTrimLimit(plan.limited);
+		session.result = plan.result;
 		this.config.previewElements(session.result.updates);
 	}
 
 	private handleMouseUp(event?: MouseEvent): void {
 		if (this.session.kind !== "active") return;
-		// The release commits from its own position (the last move may lie before it): tlc C1b. An omitted synthetic
-		// event keeps the last move; clientX 0 is a real release at the window's left edge, not a missing position.
-		if (event && event.clientX !== this.session.lastClientX) this.dragTo(event.clientX);
 		const session = this.session;
+		const finalClientX = event ? event.clientX : session.lastClientX;
+		const scrolledPx = (this.config.getScrollLeft?.() ?? 0) - session.startScrollLeft;
+		const hasDraggedOrScrolled =
+			session.maxDeltaX > 0 ||
+			finalClientX !== session.startX ||
+			scrolledPx !== 0 ||
+			session.result !== null;
+
+		// Recompute using final pointer, horizontal scroll, zoom, and Shift modifier state so release and preview agree.
+		if (hasDraggedOrScrolled) {
+			const shiftOverride =
+				event && typeof event.shiftKey === "boolean"
+					? event.shiftKey || this.config.isShiftHeld()
+					: undefined;
+			this.dragTo(finalClientX, shiftOverride);
+		}
 
 		this.config.discardPreview();
 
@@ -410,7 +513,7 @@ export class ResizeController {
 			hasResizeChanges({ members: session.members, result: session.result })
 		) {
 			this.config.commitElements(session.result.updates);
-		} else if (session.maxDeltaX < 3) {
+		} else if (session.maxDeltaX < 3 && scrolledPx === 0) {
 			// CapCut: a click on a clip's edge selects the clip like a click on its body (it did nothing, and the
 			// clip that was selected lost its selection).
 			this.config.selectOnClick?.(session.pressed, session.additive, session.range);

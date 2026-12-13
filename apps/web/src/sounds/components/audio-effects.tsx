@@ -96,7 +96,7 @@ export function AudioEffectsSection({ element, trackId, part = "cleanup" }: { el
 			id="audio.cleanup"
 			title={t("Clean up")}
 			trailing={
-				<span className={cn("text-[11px]", applying ? "text-primary" : "text-muted-foreground")} data-audio-fx-state={applying ? "applying" : error ? "error" : "ready"}>
+				<span className={cn("shrink-0 text-[11px] tabular-nums", applying ? "text-primary" : "text-muted-foreground")} data-audio-fx-state={applying ? "applying" : error ? "error" : "ready"}>
 					{applying ? t("Applying…") : ""}
 				</span>
 			}
@@ -203,7 +203,7 @@ export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement
 					aria-label={t("Add audio effect")}
 					title={t("Add audio effect")}
 					data-audio-fx-add=""
-					className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring flex size-6 items-center justify-center rounded-sm outline-none focus-visible:ring-1"
+					className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
 				>
 					<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
 				</button>
@@ -250,11 +250,11 @@ function FxSection({
 				<span className="flex items-center gap-0.5">
 					<FxPresets def={def} write={write} />
 					{own && (
-						<button type="button" aria-label={t("Reset")} title={t("Reset")} onClick={reset} className="text-muted-foreground hover:text-foreground flex size-6 items-center justify-center" data-audio-fx-reset="">
+						<button type="button" aria-label={t("Reset")} title={t("Reset")} onClick={reset} className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2" data-audio-fx-reset="">
 							<HugeiconsIcon icon={ArrowTurnBackwardIcon} className="size-3.5" />
 						</button>
 					)}
-					<button type="button" aria-label={t("Remove {name}", { name: t(def.label) })} title={t("Remove")} onClick={remove} className="text-muted-foreground hover:text-foreground flex size-6 items-center justify-center" data-audio-fx-remove="">
+					<button type="button" aria-label={t("Remove {name}", { name: t(def.label) })} title={t("Remove")} onClick={remove} className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2" data-audio-fx-remove="">
 						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 					</button>
 				</span>
@@ -380,7 +380,16 @@ export function FxCard({
 	};
 	const hasBody = fxHasBody(def);
 	return (
-		<div className={cn("rounded-md border border-foreground/[.08]", enabled ? "bg-accent/40" : "bg-transparent")} data-audio-fx={def.id} data-audio-fx-on={enabled ? "on" : "off"}>
+		<div
+			className={cn(
+				"rounded-md border transition-colors",
+				enabled
+					? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)]/35"
+					: "border-[var(--gz-line)] bg-[var(--gz-s2)]/60 hover:border-[var(--gz-input-border-hover)]",
+			)}
+			data-audio-fx={def.id}
+			data-audio-fx-on={enabled ? "on" : "off"}
+		>
 			<div className="flex h-8 items-center gap-2 px-2.5">
 				<Switch
 					aria-label={t("{name} on", { name: t(def.label) })}
@@ -394,7 +403,7 @@ export function FxCard({
 				{hasBody ? (
 					<button
 						type="button"
-						className={cn("min-w-0 flex-1 truncate text-left text-xs font-medium", !enabled && "text-muted-foreground")}
+						className={cn("focus-visible:ring-[var(--ring)] min-w-0 flex-1 truncate rounded-sm text-left text-xs font-medium outline-none focus-visible:ring-2", !enabled && "text-muted-foreground")}
 						onClick={() => setOpen(!open)}
 						aria-expanded={open}
 					>
@@ -420,7 +429,7 @@ export function FxCard({
 					</Select>
 				)}
 				{own && (
-					<button type="button" aria-label={t("Reset")} title={t("Back to the defaults")} onClick={reset} className="text-muted-foreground hover:text-foreground" data-audio-fx-reset="">
+					<button type="button" aria-label={t("Reset")} title={t("Back to the defaults")} onClick={reset} className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2" data-audio-fx-reset="">
 						<HugeiconsIcon icon={ArrowTurnBackwardIcon} className="size-3.5" />
 					</button>
 				)}
@@ -585,7 +594,7 @@ function NumberBox({ label, value, unit, min, max, step, disabled, onChange }: {
 		if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, Math.round(v / step) * step)));
 	};
 	return (
-		<label className={cn("bg-background/60 flex h-6 min-w-0 items-center rounded border border-foreground/[.08] px-1", disabled && "opacity-40")} title={label}>
+		<label className={cn("border-[var(--gz-input-border)] bg-[var(--gz-well)] hover:border-[var(--gz-input-border-hover)] focus-within:border-primary focus-within:ring-[var(--gz-accent-soft)] flex h-6 min-w-0 items-center gap-0.5 rounded border px-1.5 transition-colors focus-within:ring-2", disabled && "opacity-40")} title={label}>
 			<input
 				aria-label={label}
 				disabled={disabled}
@@ -597,7 +606,7 @@ function NumberBox({ label, value, unit, min, max, step, disabled, onChange }: {
 				}}
 				className="w-full min-w-0 bg-transparent text-[11px] tabular-nums outline-none"
 			/>
-			<span className="text-muted-foreground shrink-0 text-[10px]">{unit}</span>
+			<span className="text-muted-foreground shrink-0 text-[10px] tabular-nums">{unit}</span>
 		</label>
 	);
 }
@@ -616,13 +625,13 @@ function CompressorGraph({ values }: { values: Record<string, number> }) {
 	}).join("");
 	return (
 		<div className="flex items-end gap-2" data-compressor-graph="">
-			<svg viewBox={`0 0 ${size} ${size}`} className="bg-background/60 size-24 shrink-0 rounded border border-foreground/[.08]">
+			<svg viewBox={`0 0 ${size} ${size}`} className="border-[var(--gz-line)] bg-[var(--gz-well)] size-24 shrink-0 rounded border">
 				<title>{t("Compressor curve")}</title>
 				<line x1={0} y1={size} x2={size} y2={0} className="stroke-foreground/15" strokeDasharray="2 2" />
 				<line x1={pos(values.threshold)} x2={pos(values.threshold)} y1={0} y2={size} className="stroke-white/20" />
 				<path d={path} className="stroke-primary fill-none" strokeWidth={1.6} />
 			</svg>
-			<p className="text-muted-foreground text-[10px] leading-snug">
+			<p className="text-muted-foreground text-[10px] leading-snug tabular-nums" data-compressor-readout>
 				{t("in → out, −60…0 dB")}
 				<br />
 				{values.ratio.toFixed(1)}:1 · {values.threshold} dB

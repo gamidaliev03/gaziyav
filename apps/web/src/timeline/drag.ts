@@ -12,8 +12,8 @@ export interface MediaDragData extends BaseDragData {
 	type: "media";
 	mediaType: "image" | "video" | "audio";
 	targetElementTypes?: MaskableElement["type"][];
-	/** Several tiles dragged together ("a stack"), in Media order; `id` is the first. They land one after another. */
-	ids?: string[];
+	/** A shared snapshot in Media order. `id` remains the tile the user grabbed. */
+	ids?: readonly string[];
 }
 
 export interface TextDragData extends BaseDragData {

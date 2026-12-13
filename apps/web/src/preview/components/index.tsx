@@ -4,23 +4,35 @@ import { onFontReady } from "@/fonts/bundled";
 import { useSecondaries } from "@/colour/grade/secondaries/view";
 import { useLayerProxies } from "@/montage/layer-proxies";
 import { playbackTracks } from "@/montage/compositions";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { useContainerSize } from "@/hooks/use-container-size";
 import { usePlayerFullscreen } from "@/preview/hooks/use-player-fullscreen";
 import { cn } from "@/utils/ui";
+import { formatOf } from "@/preview/canvas-format";
+import { dimensionToAspectRatio } from "@/utils/geometry";
+import { frameRateToFloat } from "@/fps/utils";
 import { useActionHandler } from "@/actions/use-action-handler";
 import {
 	CanvasRenderer,
+	onCompositorAvailable,
 	onCompositorTakeover,
 	previewDecodeScale,
 } from "@/services/renderer/canvas-renderer";
 import { isWarming, onShaderReady } from "@/services/renderer/compositor/pipeline-warmup";
 import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { prerollUpcomingClips } from "@/services/renderer/preroll";
+import {
+	PreviewFrameScheduler,
+	type PreviewPersistentFailure,
+} from "@/services/renderer/preview-scheduler";
+import type { RenderIssue } from "@/services/renderer/compositor/types";
+import {
+	PreviewRenderIssuesNotice,
+	previewIssuesSignature,
+} from "./render-issues-notice";
 import { setThumbnailsPaused } from "@/services/video-cache/thumbnails";
 import { TICKS_PER_SECOND } from "@/wasm";
-import type { RootNode } from "@/services/renderer/nodes/root-node";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { PreviewOverlayLayer } from "./overlay-layer";
 import { PreviewInteractionOverlay } from "./preview-interaction-overlay";
@@ -38,6 +50,8 @@ import {
 } from "./preview-viewport";
 import { effectiveQuality, QUALITY_FACTOR, usePlaybackQuality } from "@/preview/playback-quality";
 import { t } from "@/i18n";
+import { PlayerTitle } from "./player-title";
+export { PlayerTitle };
 import { PlayerDropHint, usePlayerDrop } from "./player-drop";
 import { ScopesStrip } from "@/colour/scopes/strip";
 
@@ -187,10 +201,15 @@ function PreviewCanvas({
 }) {
 	const canvasMountRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
-	const lastFrameRef = useRef(-1);
-	const lastSceneRef = useRef<RootNode | null>(null);
-	const renderingRef = useRef(false);
-	const incompleteRef = useRef(false);
+	const schedulerRef = useRef<PreviewFrameScheduler | null>(null);
+	const [previewFailure, setPreviewFailure] = useState<PreviewPersistentFailure | null>(null);
+	const [previewIssues, setPreviewIssues] = useState<RenderIssue[]>([]);
+	const [shaderRetryState, setShaderRetryState] = useState({
+		canRetry: false,
+		attemptsUsed: 0,
+		maxRetries: 3,
+	});
+	const previewIssuesSigRef = useRef("");
 	const { width: nativeWidth, height: nativeHeight } = usePreviewSize();
 	const viewportSize = useContainerSize({ containerRef: viewportRef });
 	const editor = useEditor();
@@ -271,7 +290,7 @@ function PreviewCanvas({
 		const apply = () => {
 			appliedScaleRef.current = scale;
 			if (renderer.setDecodeScale(scale)) {
-				lastFrameRef.current = -1;
+				schedulerRef.current?.invalidatePresented();
 				wakeRef.current();
 			}
 		};
@@ -283,121 +302,105 @@ function PreviewCanvas({
 		return () => clearTimeout(timer);
 	}, [renderer, sceneWidth, nativeWidth, quality]);
 
-	const render = useCallback(() => {
-		const renderTree = editor.renderer.getRenderTree();
-		if (!renderTree || renderingRef.current) return;
-
-		// The preview axis shows the frame under the pointer on the timeline; the playhead's otherwise.
-		const renderTime = Math.min(
-			editor.playback.getPreviewTime() ?? editor.playback.getCurrentTime(),
-			editor.timeline.getLastFrameTime(),
-		);
-		const ticksPerFrame = Math.round(
-			(TICKS_PER_SECOND * renderer.fps.denominator) / renderer.fps.numerator,
-		);
-		const frame = Math.floor(renderTime / ticksPerFrame);
-
-		if (
-			frame === lastFrameRef.current &&
-			renderTree === lastSceneRef.current &&
-			// A snapshot or a rendering fallback can temporarily use the player's surface.
-			renderer.showsOwnFrame()
-		) {
-			return;
-		}
-
-		renderingRef.current = true;
-		lastSceneRef.current = renderTree;
-		lastFrameRef.current = frame;
-		// Also where the playhead rests (not while scrubbing): Play then starts with the next cut's decoder ready.
-		const playing = editor.playback.getIsPlaying();
-		if (playing || !editor.playback.getIsScrubbing()) {
-			prerollUpcomingClips({ renderer, root: renderTree, time: renderTime, throttle: playing });
-		}
-		// A still frame (a click, a scrub, a paused edit): a layer still seeking after 30 ms shows its last frame,
-		// then the exact frame is drawn when the seek ends. A layer that never showed one waits — nothing stale.
-		const stillFrame = !playing;
-		renderer
-			.render({ node: renderTree, time: renderTime, scrubBudgetMs: stillFrame ? SCRUB_LAYER_BUDGET_MS : undefined })
-			.then((rendered) => {
-				// Drawn with a layer's last frame: drawn again once its seek is done (the scrub may have stopped there).
-				const late = rendered ? renderer.lastFrameLate : null;
-				if (late) {
-					void late.then(() => {
-						lastFrameRef.current = -1;
-						wakeRef.current();
+	useEffect(() => {
+		const scheduler = new PreviewFrameScheduler({
+			getRenderer: () => renderer,
+			getSnapshot: () => {
+				const renderTree = editor.renderer.getRenderTree();
+				if (!renderTree) return null;
+				// The preview axis shows the frame under the pointer on the timeline; the playhead's otherwise.
+				const renderTime = Math.min(
+					editor.playback.getPreviewTime() ?? editor.playback.getCurrentTime(),
+					editor.timeline.getLastFrameTime(),
+				);
+				const ticksPerFrame = Math.max(
+					1,
+					Math.round((TICKS_PER_SECOND * renderer.fps.denominator) / renderer.fps.numerator),
+				);
+				const frame = Math.floor(renderTime / ticksPerFrame);
+				return {
+					scene: renderTree,
+					time: renderTime,
+					frame,
+					playing: editor.playback.getIsPlaying(),
+					scrubbing: editor.playback.getIsScrubbing(),
+				};
+			},
+			onCompositorAvailable,
+			onBeforeRender: (snapshot, activeRenderer) => {
+				// Also where the playhead rests (not while scrubbing): Play then starts with the next cut's decoder ready.
+				if (snapshot.playing || !snapshot.scrubbing) {
+					prerollUpcomingClips({
+						renderer: activeRenderer as CanvasRenderer,
+						root: snapshot.scene,
+						time: snapshot.time,
+						throttle: snapshot.playing,
 					});
 				}
-				// Skipped while an export holds the compositor: redraw afterwards.
-				if (!rendered) lastFrameRef.current = -1;
-				// Drawn without a pass whose shader was still compiling (a new transition shows as a cut for a moment):
-				// drawn again when that shader is ready (onShaderReady below), not every frame meanwhile.
-				incompleteRef.current = rendered && wasmCompositor.lastFrameIncomplete;
-				// Its compile may have ended while this frame was drawn: then draw it again right away.
-				if (incompleteRef.current && !isWarming()) lastFrameRef.current = -1;
+			},
+			onPresented: (snapshot, { late, issues }) => {
+				const failedShaderIds = issues
+					.filter((issue) => issue.kind === "shader-compile-failed" && issue.shader)
+					.map((issue) => issue.shader!);
+				const retry = renderer.getFailedShaderRetryState(failedShaderIds);
+				const nextSig = `${previewIssuesSignature(issues)}|retry:${retry.canRetry}:${retry.attemptsUsed}/${retry.maxRetries}`;
+				if (nextSig !== previewIssuesSigRef.current) {
+					previewIssuesSigRef.current = nextSig;
+					setPreviewIssues(issues.length > 0 ? [...issues] : []);
+					setShaderRetryState(retry);
+				}
 				// Speed tests (perf-core.mjs) count the frames the player really shows; nothing happens unless they ask.
-				const stats = (window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }).__previewStats;
-				if (rendered && stats) {
+				const stats = (
+					window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }
+				).__previewStats;
+				if (stats) {
 					stats.frames++;
-					stats.frame = frame;
+					stats.frame = snapshot.frame;
 					stats.at = performance.now();
 					// a layer still showed its last frame (scrubbing)
 					if (late) stats.partial = (stats.partial ?? 0) + 1;
 				}
-			})
-			.catch((error) => console.error("Preview frame failed", error))
-			.finally(() => {
-				// Never leave the preview frozen after a failed frame.
-				renderingRef.current = false;
-				// Look again: the playhead or the scene may have changed meanwhile, or the frame was skipped.
-				wakeRef.current();
-			});
-	}, [renderer, editor.renderer, editor.playback, editor.timeline]);
-
-	useEffect(() => {
-		let frameRequest = 0;
-		let stopped = false;
-		const tick = () => {
-			frameRequest = 0;
-			if (!stopped) render();
-		};
-		const schedule = () => {
-			if (!frameRequest && !stopped) frameRequest = requestAnimationFrame(tick);
-		};
+			},
+			onRetryShaderFailures: () => {
+				renderer.retryFailedShaders();
+			},
+			isLastFrameIncomplete: () => wasmCompositor.lastFrameIncomplete,
+			isWarmingShaders: () => isWarming(wasmCompositor.getOwnerDevice()),
+			onPersistentFailure: (failure) => setPreviewFailure(failure),
+			onError: (error) => console.error("Preview frame failed", error),
+			scrubBudgetMs: SCRUB_LAYER_BUDGET_MS,
+		});
+		schedulerRef.current = scheduler;
+		const schedule = () => scheduler.schedule();
 		wakeRef.current = schedule;
 		schedule();
+
 		const unsubscribers = [
 			editor.playback.subscribe(schedule),
 			// Playback advances in its own animation frame: draw in that same frame, as the old loop could.
-			editor.playback.onUpdate(() => {
-				if (frameRequest) {
-					cancelAnimationFrame(frameRequest);
-					frameRequest = 0;
-				}
-				tick();
-			}),
+			editor.playback.onUpdate(() => scheduler.tickNow()),
 			editor.renderer.subscribe(schedule),
 			editor.timeline.subscribe(schedule),
 			editor.playback.onPreviewTime(schedule),
 			onCompositorTakeover(schedule),
 			// a downloaded font replaced its stand-in: the paused frame shows the real letters
 			onFontReady(() => {
-				lastFrameRef.current = -1;
+				scheduler.invalidatePresented();
 				schedule();
 			}),
-			onShaderReady(() => {
-				if (!incompleteRef.current) return;
-				lastFrameRef.current = -1;
-				schedule();
+			onShaderReady((event) => {
+				const owner = wasmCompositor.getOwnerDevice();
+				if (owner && event && event.device !== owner) return;
+				scheduler.onShaderReady();
 			}),
 		];
 		return () => {
-			stopped = true;
-			if (frameRequest) cancelAnimationFrame(frameRequest);
+			scheduler.dispose();
+			if (schedulerRef.current === scheduler) schedulerRef.current = null;
 			for (const unsubscribe of unsubscribers) unsubscribe();
 			wakeRef.current = () => {};
 		};
-	}, [render, editor.playback, editor.renderer, editor.timeline]);
+	}, [renderer, editor.playback, editor.renderer, editor.timeline]);
 
 	useEffect(() => {
 		const container = viewportRef.current;
@@ -532,11 +535,45 @@ function PreviewCanvas({
 									instances={overlayInstances}
 									plane="under-interaction"
 								/>
+								{!previewFailure && (
+									<EmptyPreviewFormatPill
+										centerX={viewport.sceneLeft + viewport.sceneWidth / 2}
+										centerY={viewport.sceneTop + viewport.sceneHeight / 2}
+										sceneWidth={viewport.sceneWidth}
+										canvasSize={projectSettings.canvasSize}
+										fps={projectSettings.fps}
+									/>
+								)}
 								<PreviewInteractionOverlay />
 								<PreviewOverlayLayer
 									instances={overlayInstances}
 									plane="over-interaction"
 								/>
+								{!previewFailure && previewIssues.length > 0 && (
+									<PreviewRenderIssuesNotice
+										issues={previewIssues}
+										onRetry={() => schedulerRef.current?.retryShaderFailures()}
+										canRetry={shaderRetryState.canRetry}
+										retryAttempts={shaderRetryState.attemptsUsed}
+										maxRetries={shaderRetryState.maxRetries}
+									/>
+								)}
+								{previewFailure && (
+									<div
+										role="alert"
+										aria-live="assertive"
+										className="text-foreground absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-[var(--gz-err-border)] bg-[var(--gz-s3)] px-3 py-1.5 text-xs"
+									>
+										<span>{t("Preview frame failed to render")}</span>
+										<button
+											type="button"
+											onClick={() => schedulerRef.current?.retryNow()}
+											className="bg-primary text-primary-foreground rounded px-2 py-0.5 text-xs font-medium hover:opacity-90"
+										>
+											{t("Retry")}
+										</button>
+									</div>
+								)}
 							</div>
 						</ContextMenuTrigger>
 						<PreviewContextMenu
@@ -547,7 +584,7 @@ function PreviewCanvas({
 						/>
 					</ContextMenu>
 					{/* A media item clicked in Media plays here, over the timeline's picture. */}
-					<SourcePlayer />
+					<SourcePlayer isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
 				</div>
 				{/* The colour scopes (src/colour/scopes): a strip between the picture and the bar, nothing while closed. */}
 				<ScopesStrip />
@@ -557,8 +594,58 @@ function PreviewCanvas({
 	);
 }
 
-/** CapCut: «Player», and «Player-Timeline 02» once the project has several timelines. */
-/** «Player» (VoiceOver, full screen). One project, one timeline (14.11): no timeline's name after it, no timelines menu. */
-function PlayerTitle() {
-	return <span data-player-title-text="">{t("Player")}</span>;
+/** Calm format pill text for an empty preview canvas (e.g. "16:9 · 1920×1080 · 30 fps"). */
+export function formatEmptyPreviewLabel({
+	canvasSize,
+	fps,
+}: {
+	canvasSize: { width: number; height: number };
+	fps: Parameters<typeof frameRateToFloat>[0];
+}): string {
+	const ratio = formatOf(canvasSize) ?? dimensionToAspectRatio(canvasSize);
+	const rate = frameRateToFloat(fps);
+	const ntsc = [23.976, 29.97, 59.94].find((value) => Math.abs(value - rate) < 0.01);
+	const fpsText = `${ntsc ?? Number(rate.toFixed(2))} fps`;
+	return `${ratio} · ${canvasSize.width}×${canvasSize.height} · ${fpsText}`;
 }
+
+/** Understated format pill shown only when the timeline has zero clips; pointer-events-none with no blur/transitions. */
+const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
+	centerX,
+	centerY,
+	sceneWidth,
+	canvasSize,
+	fps,
+}: {
+	centerX: number;
+	centerY: number;
+	sceneWidth: number;
+	canvasSize: { width: number; height: number };
+	fps: Parameters<typeof frameRateToFloat>[0];
+}) {
+	const isEmpty = useEditor((e) => {
+		const scene = e.scenes.getActiveSceneOrNull();
+		if (!scene) return true;
+		const tracks = [scene.tracks.main, ...scene.tracks.overlay, ...scene.tracks.audio];
+		return tracks.every((track) => track.elements.length === 0);
+	}, ["timeline", "scenes"]);
+
+	if (!isEmpty) return null;
+
+	return (
+		<div
+			data-preview-empty-format=""
+			aria-hidden="true"
+			className="pointer-events-none absolute z-[1] max-w-[calc(100%-1rem)] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide text-white/65 tabular-nums select-none"
+			style={{
+				left: centerX,
+				top: centerY,
+				maxWidth: sceneWidth > 16 ? sceneWidth - 16 : undefined,
+			}}
+		>
+			{formatEmptyPreviewLabel({ canvasSize, fps })}
+		</div>
+	);
+});
+
+

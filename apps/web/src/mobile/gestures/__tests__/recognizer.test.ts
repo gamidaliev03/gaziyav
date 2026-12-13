@@ -1,4 +1,3 @@
-// The recogniser with synthetic pointer streams (mobile, 14.11). NOT RUN YET: written before the release, run after it.
 import { describe, expect, test } from "bun:test";
 import { dragRoleFor } from "../timeline-bridge";
 import { type Gesture, GestureRecognizer, inertiaSteps, pinchToWheelDelta, velocity } from "../recognizer";
@@ -200,6 +199,35 @@ describe("what a one-finger drag does on the timeline", () => {
 	test("held then dragged: picked up, moves even unselected", () => expect(dragRoleFor(clip, false, true)).toBe("move"));
 	test("a selected clip's fat trim handle trims", () => expect(dragRoleFor({ ...clip, trimHandle: true }, true, false)).toBe("trim"));
 	test("an unselected clip's edge scrolls (a swipe never trims by accident)", () => expect(dragRoleFor({ ...clip, trimHandle: true }, false, false)).toBe("pan"));
+	test("a locked clip never moves or trims even after a hold", () => {
+		expect(dragRoleFor({ ...clip, locked: true }, true, true)).toBe("pan");
+		expect(dragRoleFor({ ...clip, locked: true, trimHandle: true }, true, true)).toBe("pan");
+	});
 	test("empty track scrolls", () => expect(dragRoleFor({ native: false, trimHandle: false, elementId: null }, false, false)).toBe("pan"));
 	test("a pointer-native part keeps the finger", () => expect(dragRoleFor({ native: true, trimHandle: false, elementId: "c1" }, true, false)).toBe("native"));
+});
+
+describe("touch intent", () => {
+	test("a two-finger undo with jitter neither zooms nor flings", () => {
+		const r = new GestureRecognizer();
+		r.down({ id: 1, x: 40, y: 80, t: 0 });
+		r.down({ id: 2, x: 140, y: 80, t: 10 });
+		expect(r.move({ id: 1, x: 43, y: 85, t: 25 })).toEqual([]);
+		expect(r.move({ id: 2, x: 137, y: 80, t: 30 })).toEqual([]);
+		expect(r.up({ id: 1, x: 43, y: 85, t: 50 })).toEqual([{ kind: "two-end", vx: 0, vy: 0 }]);
+		expect(r.up({ id: 2, x: 137, y: 80, t: 60 })).toEqual([{ kind: "multi-tap", fingers: 2 }]);
+	});
+	test("stopping after a pinch ends motion without a fling", () => {
+		const r = new GestureRecognizer();
+		r.down({ id: 1, x: 40, y: 80, t: 0 });
+		r.down({ id: 2, x: 140, y: 80, t: 10 });
+		r.move({ id: 2, x: 210, y: 80, t: 35 });
+		expect(r.up({ id: 2, x: 210, y: 80, t: 300 })).toEqual([{ kind: "two-end", vx: 0, vy: 0 }]);
+	});
+	test("four contacts are never treated as a redo", () => {
+		const r = new GestureRecognizer();
+		for (let id = 0; id < 4; id++) r.down({ id, x: id * 45, y: 30, t: id });
+		const out = [0, 1, 2, 3].flatMap((id) => r.up({ id, x: id * 45, y: 30, t: 90 + id }));
+		expect(kinds(out)).not.toContain("multi-tap");
+	});
 });

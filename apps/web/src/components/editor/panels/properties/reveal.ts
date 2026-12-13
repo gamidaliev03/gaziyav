@@ -6,6 +6,7 @@ import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutr
 import { EditorCore } from "@/core";
 import { isAdjustmentLayer } from "@/effects/targets";
 import { isVisualElement } from "@/timeline/element-utils";
+import { scrollBehavior } from "@/utils/scroll";
 import { openInspectorGroups } from "./components/inspector-ui";
 import { openInspectorTab } from "./inspector-tab";
 import { placeOf } from "./layout-places";
@@ -64,7 +65,7 @@ export function revealInspectorSection(sectionId: string, ref?: { trackId: strin
 		}
 		const group = node.querySelector<HTMLElement>("[data-inspector-group]")?.getAttribute("data-inspector-group");
 		if (group && group !== sectionId) openInspectorGroups([group]);
-		node.scrollIntoView({ block: "start", behavior: "smooth" });
+		node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
 		node.setAttribute("data-revealed", "");
 		window.setTimeout(() => node.removeAttribute("data-revealed"), 1600);
 	};

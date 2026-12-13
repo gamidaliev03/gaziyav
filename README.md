@@ -1,18 +1,20 @@
 # Gaziyav
 
-**Cut the footage you have. Make the shot you're missing.**
+**Video editing in your words. Gaziyav 1.1**
 
-Gaziyav is an open-source video editor with a multitrack timeline, color grading and AI tools. Take a frame from your cut, generate the next shot and bring it straight back into the edit. On Mac, ChatGPT can make changes to the open timeline that you can inspect and undo.
+Describe the cut and select your footage. Gaziyav plans the shots, cuts to your music and adds a title. Check the plan, build the first cut and adjust any detail on the timeline.
 
-**[Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Try it in your browser](https://gamidaliev03.github.io/gaziyav/editor/)**
+**[Start editing](https://gamidaliev03.github.io/gaziyav/editor/?start) · [Try the sample](https://gamidaliev03.github.io/gaziyav/editor/?sample) · [Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest)**
 
 [User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
 
-[![Gaziyav's editor with source clips in the media pool and separate video, title and audio tracks on the timeline](assets/screens/en/02-editor.jpg)](https://gamidaliev03.github.io/gaziyav/editor/)
+[![Gaziyav 1.1 in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
 
 ## Make your first cut
 
-- **In your browser** with no account. Open the sample project, split a clip, add a title and export a watermark-free MP4. Save an editable `.gaziyav` project with its media to continue on Mac. [Open the sample project](https://gamidaliev03.github.io/gaziyav/editor/)
+- **In a desktop or mobile browser** try “Fast 15s reel, 9:16, with music, title "Weekend"”. Choose videos and a music file, check the plan and build your cut. Projects stay in your browser profile. Save a `.gaziyav` file to transfer the project with its media.
+- **On your phone** reach media, cuts, text and export from the bottom bar. Share a rendered file where the browser supports it.
+- **Auto edit** interprets commands using local rules. Shot sequencing can use colour and contrast, or a compatible installed browser model for local thumbnail analysis. Copy an anonymised brief into an external assistant to refine your instructions.
 - **On an Apple silicon Mac** with macOS 14 or later. Download the arm64 DMG and drag Gaziyav into Applications. Connect your own AI service account in Settings when you need generation. [Install and first launch](docs/en/install.md#macos)
 
 ## See what you can make

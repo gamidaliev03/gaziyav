@@ -1,5 +1,6 @@
 // The browser and Mac editor share this editable archive. Local originals are opened through project storage and
 // embedded as files, so an imported project owns its media on either platform.
+import { t } from "@/i18n";
 import type { MediaAsset, MediaType } from "@/media/types";
 import { validateBoards } from "@/nodes/model";
 import { storedFileDamaged } from "@/relink/damaged";
@@ -8,10 +9,40 @@ import { StorageQuotaExceededError } from "@/services/storage/quota";
 import { isOpenableProject } from "@/services/storage/recovery";
 import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
+import { GAP_DISCRIMINATOR_VERSION, isValidIntentionalGapClip, type GapTrackRole } from "@/timeline/gaps";
 import { generateUUID } from "@/utils/id";
 import { decode, encode, EXTENSION, type Header } from "./project-format";
 
 export { decode, encode, EXTENSION, MAGIC } from "./project-format";
+
+export interface ArchiveErrorLocation {
+	sceneId?: string;
+	trackId?: string;
+	clipId?: string;
+}
+
+export class ProjectArchiveValidationError extends Error {
+	readonly location?: ArchiveErrorLocation;
+
+	constructor(message: string, location?: ArchiveErrorLocation) {
+		super(message);
+		this.name = "ProjectArchiveValidationError";
+		this.location = location;
+	}
+}
+
+function formatLocation(location?: ArchiveErrorLocation): string {
+	if (!location) return "";
+	const parts: string[] = [];
+	if (location.sceneId) parts.push(`scene=${location.sceneId}`);
+	if (location.trackId) parts.push(`track=${location.trackId}`);
+	if (location.clipId) parts.push(`clip=${location.clipId}`);
+	return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
+function archiveError(message: string, location?: ArchiveErrorLocation): ProjectArchiveValidationError {
+	return new ProjectArchiveValidationError(`${t(message)}${formatLocation(location)}`, location);
+}
 
 /** Keep the extension within the native dialog's limit and the basename within filesystem byte limits. */
 export function projectArchiveName(name: string): string {
@@ -105,51 +136,286 @@ function portableEntry(entry: Entry): Entry {
 	};
 }
 
-function portableProject(project: SerializedProject, media: Entry[]): SerializedProject {
-	if (!isOpenableProject(project) || typeof project.metadata.name !== "string" || !isRecord(project.settings) || !isRecord(project.settings.canvasSize) || !isRecord(project.settings.fps)) {
-		throw new Error("The project file's timeline or settings are damaged.");
+const isSafeNonNegativeTick = (v: unknown): v is number =>
+	typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isSafePositiveTick = (v: unknown): v is number =>
+	typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+const ALLOWED_OVERLAY_TRACK_TYPES = new Set(["video", "text", "graphic", "effect"]);
+const ALLOWED_ELEMENTS_BY_TRACK_TYPE: Record<string, ReadonlySet<string>> = {
+	video: new Set(["video", "image", "graphic"]),
+	text: new Set(["text"]),
+	graphic: new Set(["sticker", "graphic"]),
+	effect: new Set(["effect"]),
+	audio: new Set(["audio"]),
+};
+
+function detectNestedSceneCycle(edges: Map<string, Set<string>>): string | null {
+	const visiting = new Set<string>();
+	const visited = new Set<string>();
+	const dfs = (node: string): string | null => {
+		if (visiting.has(node)) return node;
+		if (visited.has(node)) return null;
+		visiting.add(node);
+		for (const next of edges.get(node) ?? []) {
+			const cycle = dfs(next);
+			if (cycle) return cycle;
+		}
+		visiting.delete(node);
+		visited.add(node);
+		return null;
+	};
+	for (const node of edges.keys()) {
+		const cycle = dfs(node);
+		if (cycle) return cycle;
+	}
+	return null;
+}
+
+export function portableProject(project: SerializedProject, media: Entry[]): SerializedProject {
+	if (
+		!isRecord(project) ||
+		!isRecord(project.metadata) ||
+		!isNonEmptyString(project.metadata.id) ||
+		typeof project.metadata.name !== "string" ||
+		!isRecord(project.settings) ||
+		!isRecord(project.settings.canvasSize) ||
+		!isRecord(project.settings.fps) ||
+		(project.scenes !== undefined && project.scenes !== null && !Array.isArray(project.scenes))
+	) {
+		throw archiveError("The project file's timeline or settings are damaged.");
 	}
 	const { width, height } = project.settings.canvasSize;
 	const { numerator, denominator } = project.settings.fps;
 	if (!dimension(width) || !dimension(height) || !Number.isSafeInteger(numerator) || numerator <= 0 || !Number.isSafeInteger(denominator) || denominator <= 0) {
-		throw new Error("The project file contains invalid canvas dimensions or frame rate.");
+		throw archiveError("The project file contains invalid canvas dimensions or frame rate.");
 	}
 	const { defaults: _defaults, ...settings } = project.settings;
 	const { trashedAt: _trashedAt, ...metadata } = project.metadata;
 	const originals = new Map(media.filter(({ meta }) => meta.type === "audio" && typeof meta.librarySourceUrl === "string")
 		.map(({ meta }) => [meta.librarySourceUrl, meta.id]));
-	const ids = new Set(media.map(({ meta }) => meta.id));
+	const mediaById = new Map<string, MediaType>();
+	for (const { meta } of media) {
+		if (!isMediaType(meta.type)) {
+			throw archiveError("The project file contains an unknown media type.");
+		}
+		mediaById.set(meta.id, meta.type);
+	}
 	const boards = validateBoards(project.boards);
-	const scenes = (project.scenes ?? []).map((scene) => {
-		const cleanTrack = <T extends typeof scene.tracks.main | typeof scene.tracks.audio[number] | typeof scene.tracks.overlay[number]>(track: T): T => {
-			if (!isRecord(track) || !Array.isArray(track.elements)) throw new Error("The project file contains a damaged track.");
-			return { ...track, elements: track.elements.map((element) => {
-				if (!isRecord(element) || typeof element.id !== "string" || typeof element.type !== "string") throw new Error("The project file contains a damaged clip.");
-				if (element.type === "audio" && element.sourceType === "library") {
-					const id = originals.get(element.sourceUrl);
-					if (id) {
-						const { sourceUrl: _sourceUrl, ...rest } = element;
-						return { ...rest, sourceType: "upload", mediaId: id };
+
+	const rawScenes = project.scenes ?? [];
+	const sceneIds = new Set<string>();
+	for (const scene of rawScenes) {
+		if (!isRecord(scene) || !isNonEmptyString(scene.id)) {
+			throw archiveError("The project file contains a scene with an invalid identifier.");
+		}
+		if (sceneIds.has(scene.id)) {
+			throw archiveError("The project file contains duplicate scene identifiers.", { sceneId: scene.id });
+		}
+		sceneIds.add(scene.id);
+	}
+	if (rawScenes.length > 0 && (!isNonEmptyString(project.currentSceneId) || !sceneIds.has(project.currentSceneId))) {
+		throw archiveError("The project file references a missing active scene.", {
+			sceneId: typeof project.currentSceneId === "string" ? project.currentSceneId : undefined,
+		});
+	}
+	if (rawScenes.length === 0 && typeof project.currentSceneId === "string" && project.currentSceneId.length > 0) {
+		throw archiveError("The project file references a missing active scene.", { sceneId: project.currentSceneId });
+	}
+
+	const nestedEdges = new Map<string, Set<string>>();
+
+	const scenes = rawScenes.map((scene) => {
+		const sceneId = scene.id;
+		const trackIds = new Set<string>();
+		const elementIds = new Set<string>();
+
+		const cleanTrack = <T extends typeof scene.tracks.main | typeof scene.tracks.audio[number] | typeof scene.tracks.overlay[number]>(
+			track: T,
+			lane: GapTrackRole,
+		): T => {
+			if (!isRecord(track) || !Array.isArray(track.elements)) {
+				throw archiveError("The project file contains a damaged track.", { sceneId });
+			}
+			if (!isNonEmptyString(track.id)) {
+				throw archiveError("The project file contains a track with an invalid identifier.", { sceneId });
+			}
+			const trackId = track.id;
+			if (trackIds.has(trackId)) {
+				throw archiveError("The project file contains duplicate track identifiers.", { sceneId, trackId });
+			}
+			trackIds.add(trackId);
+
+			const trackType = track.type;
+			if (typeof trackType !== "string") {
+				throw archiveError("The project file contains a track with an invalid type.", { sceneId, trackId });
+			}
+			if (lane === "main" && trackType !== "video") {
+				throw archiveError("The project file's main track has an incompatible type.", { sceneId, trackId });
+			}
+			if (lane === "overlay" && !ALLOWED_OVERLAY_TRACK_TYPES.has(trackType)) {
+				throw archiveError("The project file contains an incompatible overlay track.", { sceneId, trackId });
+			}
+			if (lane === "audio" && trackType !== "audio") {
+				throw archiveError("The project file contains an incompatible audio track.", { sceneId, trackId });
+			}
+			const allowedElements = ALLOWED_ELEMENTS_BY_TRACK_TYPE[trackType];
+			if (!allowedElements) {
+				throw archiveError("The project file contains an unknown track type.", { sceneId, trackId });
+			}
+
+			return {
+				...track,
+				elements: track.elements.map((element) => {
+					if (!isRecord(element) || !isNonEmptyString(element.id) || typeof element.type !== "string") {
+						throw archiveError("The project file contains a damaged clip.", { sceneId, trackId });
 					}
-					const sourceUrl = portableLibraryUrl(element.sourceUrl);
-					if (!sourceUrl) throw new Error(`The sound “${element.name}” has no portable copy.`);
-					return { ...element, sourceUrl };
-				}
-				if ((element.type === "video" || element.type === "image" || (element.type === "audio" && element.sourceType === "upload"))
-					&& !ids.has(element.mediaId)) throw new Error(`The media for “${element.name}” is unavailable.`);
-				return element;
-			}) } as T;
+					const clipId = element.id;
+					const loc: ArchiveErrorLocation = { sceneId, trackId, clipId };
+					if (elementIds.has(clipId)) {
+						throw archiveError("The project file contains duplicate clip identifiers.", loc);
+					}
+					elementIds.add(clipId);
+
+					if (!allowedElements.has(element.type)) {
+						throw archiveError("The project file places a clip on an incompatible track.", loc);
+					}
+					if (!isSafeNonNegativeTick(element.startTime) || !isSafePositiveTick(element.duration)) {
+						throw archiveError("The project file contains invalid clip timing.", loc);
+					}
+					if (element.trimStart !== undefined && !isSafeNonNegativeTick(element.trimStart)) {
+						throw archiveError("The project file contains an invalid clip trim start.", loc);
+					}
+					if (element.trimEnd !== undefined && !isSafeNonNegativeTick(element.trimEnd)) {
+						throw archiveError("The project file contains an invalid clip trim end.", loc);
+					}
+					if (element.sourceDuration !== undefined) {
+						if (!isSafePositiveTick(element.sourceDuration)) {
+							throw archiveError("The project file contains an invalid clip source duration.", loc);
+						}
+						if (
+							(element.type === "video" || element.type === "audio") &&
+							typeof element.trimStart === "number" &&
+							element.trimStart >= element.sourceDuration
+						) {
+							throw archiveError("The project file contains a clip trim past its source duration.", loc);
+						}
+					}
+					if ("retime" in element && element.retime !== undefined) {
+						if (!isRecord(element.retime) || typeof element.retime.rate !== "number" || !Number.isFinite(element.retime.rate) || element.retime.rate <= 0) {
+							throw archiveError("The project file contains an invalid clip speed.", loc);
+						}
+					}
+
+					if (element.type === "audio") {
+						if (element.sourceType === "library") {
+							const id = originals.get(element.sourceUrl);
+							if (id) {
+								const { sourceUrl: _sourceUrl, ...rest } = element;
+								return { ...rest, sourceType: "upload", mediaId: id };
+							}
+							const sourceUrl = portableLibraryUrl(element.sourceUrl);
+							if (!sourceUrl) throw archiveError(`The sound “${element.name}” has no portable copy.`, loc);
+							return { ...element, sourceUrl };
+						}
+						if (element.sourceType === "upload") {
+							if (!isNonEmptyString(element.mediaId) || !mediaById.has(element.mediaId)) {
+								throw archiveError(`The media for “${element.name}” is unavailable.`, loc);
+							}
+							const assetType = mediaById.get(element.mediaId);
+							// Extracted/detached audio from a video clip legitimately references its video asset.
+							if (assetType !== "audio" && assetType !== "video") {
+								throw archiveError(`The media for “${element.name}” is not a compatible audio source.`, loc);
+							}
+							return element;
+						}
+						throw archiveError("The project file contains an audio clip with an unknown source type.", loc);
+					}
+
+					if (element.type === "video") {
+						if (!isNonEmptyString(element.mediaId) || !mediaById.has(element.mediaId)) {
+							throw archiveError(`The media for “${element.name}” is unavailable.`, loc);
+						}
+						if (mediaById.get(element.mediaId) !== "video") {
+							throw archiveError(`The media for “${element.name}” is not a video asset.`, loc);
+						}
+						return element;
+					}
+
+					if (element.type === "image") {
+						const hasGapFlag = isRecord(element.params) && element.params.gap === true;
+						if (hasGapFlag) {
+							if (!isValidIntentionalGapClip(element, lane)) {
+								throw archiveError("The project file contains an invalid magnetic gap clip.", loc);
+							}
+							return {
+								...element,
+								params: { ...element.params, gap: true, gapVersion: GAP_DISCRIMINATOR_VERSION },
+							};
+						}
+						if (!isNonEmptyString(element.mediaId) || !mediaById.has(element.mediaId)) {
+							throw archiveError(`The media for “${element.name}” is unavailable.`, loc);
+						}
+						if (mediaById.get(element.mediaId) !== "image") {
+							throw archiveError(`The media for “${element.name}” is not an image asset.`, loc);
+						}
+						return element;
+					}
+
+					if (element.type === "graphic" && isRecord(element.params) && typeof element.params.sceneId === "string") {
+						const targetSceneId = element.params.sceneId;
+						if (!sceneIds.has(targetSceneId)) {
+							throw archiveError("The project file references a missing nested scene.", loc);
+						}
+						if (targetSceneId === sceneId) {
+							throw archiveError("The project file contains a self-referencing nested scene.", loc);
+						}
+						let targets = nestedEdges.get(sceneId);
+						if (!targets) {
+							targets = new Set<string>();
+							nestedEdges.set(sceneId, targets);
+						}
+						targets.add(targetSceneId);
+					}
+
+					if (element.type === "sticker") {
+						if (!isNonEmptyString(element.stickerId)) {
+							throw archiveError("The project file contains a sticker without an identifier.", loc);
+						}
+						for (const dim of [element.intrinsicWidth, element.intrinsicHeight]) {
+							if (dim !== undefined && (typeof dim !== "number" || !Number.isFinite(dim) || dim <= 0)) {
+								throw archiveError("The project file contains invalid sticker dimensions.", loc);
+							}
+						}
+					}
+
+					return element;
+				}),
+			} as T;
 		};
+		if (!isRecord(scene.tracks)) {
+			throw archiveError("The project file contains a scene with damaged tracks.", { sceneId });
+		}
+		if (!Array.isArray(scene.tracks.overlay) || !Array.isArray(scene.tracks.audio)) {
+			throw archiveError("The project file contains a scene with damaged tracks.", { sceneId });
+		}
 		return {
 			...scene,
 			tracks: {
-				main: cleanTrack(scene.tracks.main),
-				overlay: scene.tracks.overlay.map(cleanTrack),
-				audio: scene.tracks.audio.map(cleanTrack),
+				main: cleanTrack(scene.tracks.main, "main"),
+				overlay: scene.tracks.overlay.map((track) => cleanTrack(track, "overlay")),
+				audio: scene.tracks.audio.map((track) => cleanTrack(track, "audio")),
 			},
 		};
 	});
-	return scrub({
+
+	const cycleSceneId = detectNestedSceneCycle(nestedEdges);
+	if (cycleSceneId) {
+		throw archiveError("The project file contains cyclic nested scene references.", { sceneId: cycleSceneId });
+	}
+
+	const normalized = scrub({
 		...project,
 		metadata: {
 			...metadata,
@@ -163,6 +429,10 @@ function portableProject(project: SerializedProject, media: Entry[]): Serialized
 			nodes: board.nodes.map(({ job: _job, ...node }) => node),
 		})) },
 	});
+	if (!isOpenableProject(normalized)) {
+		throw archiveError("The project file's timeline or settings are damaged.");
+	}
+	return normalized;
 }
 
 /** A library clip can exist before its background copy, or in a browser that has no media-copy watcher. */
@@ -226,8 +496,8 @@ export async function importProjectFile(file: Blob): Promise<string> {
 	const { id: _storedId, ...project } = header.project as SerializedProject & { id?: string };
 	const upgraded = await upgradeProjectSnapshot({ ...project, metadata: { ...project.metadata, id } });
 	if (!upgraded) throw new Error("This project file's timeline could not be upgraded.");
-	const serialized = portableProject(upgraded, header.media);
 	const media = header.media.map(portableEntry);
+	const serialized = portableProject(upgraded, media);
 	if (!(await storageService.canStoreFile({ size: file.size })).canStore) throw new StorageQuotaExceededError({ requiredBytes: file.size });
 	const assets: MediaAsset[] = media.map(({ meta, name, type }, i) => ({ ...meta, file: new File([files[i]], name, { type }) }));
 	for (const asset of assets) {

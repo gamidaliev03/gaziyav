@@ -10,6 +10,8 @@ import { BaseNode } from "./base-node";
  * resolved), a single draws the live group and warps it; outside the window only the live group is drawn.
  */
 export type LayerTransitionNodeParams = {
+	transitionId?: string;
+	elementId?: string;
 	transitionType: string;
 	transitionParams: ParamValues;
 	start: number;

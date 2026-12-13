@@ -39,6 +39,7 @@ import type { BuildCache, KeptInfo } from "./cache-client";
 import { type EntryHead, type EntryPacket, encodeEntry, fromBase64, toBase64 } from "./entry";
 import { type Fingerprinter, makeFingerprinter, sameFingerprint } from "./fingerprint";
 import { FrameEncoder, avcCodecString, bytesOf } from "./frame-encoder";
+import { KEY_VERSION } from "./key";
 import type { SegmentRange } from "./segments";
 
 /** This way of exporting can't make this file: the caller renders it the old way. */
@@ -207,11 +208,11 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			fps: fpsFloat,
 		});
 
-		// Which kept stretches can be used: this encoder's own (the same decoder configuration), the right length.
+		// Which kept stretches can be used: current key schema version, this encoder's own (same decoder config), exact length.
 		const hits = new Map<number, KeptInfo>();
 		params.segments.forEach((segment, index) => {
 			const info = params.kept.get(segment.key);
-			if (info && info.head.kind === "video" && info.head.frames === segment.frames && info.head.codec === codec && info.head.width === frameSize.width && info.head.height === frameSize.height) hits.set(index, info);
+			if (info && info.head.v === KEY_VERSION && info.head.key === segment.key && info.head.kind === "video" && info.head.frames === segment.frames && info.head.codec === codec && info.head.width === frameSize.width && info.head.height === frameSize.height) hits.set(index, info);
 		});
 		/** What this Mac's encoder writes for (its decoder configuration), asked with the film's first frame on the canvas — a canvas nothing was drawn on can't be read. */
 		const describe = async () => {
@@ -331,7 +332,8 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		let failed: unknown = null;
 		const puts = new Set<Promise<unknown>>();
 		const keep = (open: Open) => {
-			const head: EntryHead = { v: 1, kind: "video", key: open.segment.key, codec, description, width: frameSize.width, height: frameSize.height, frames: open.segment.frames, first: toBase64(open.first), last: toBase64(open.last), made: Date.now() };
+			if (this.isCancelled) return;
+			const head: EntryHead = { v: KEY_VERSION, kind: "video", key: open.segment.key, codec, description, width: frameSize.width, height: frameSize.height, frames: open.segment.frames, first: toBase64(open.first), last: toBase64(open.last), made: Date.now() };
 			const put = params.cache.put(open.segment.key, encodeEntry(head, open.packets)).catch(() => false);
 			puts.add(put);
 			void put.finally(() => puts.delete(put));
@@ -421,7 +423,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			const seconds = segment.frames / fpsFloat;
 			const reuseStart = performance.now();
 			let entry = hits.has(index) ? await params.cache.get(segment.key) : null;
-			if (entry && (entry.head.kind !== "video" || entry.packets.length !== segment.frames || !entry.packets[0]?.key || entry.head.description !== description || !entry.head.first)) entry = null;
+			if (entry && (entry.head.v !== KEY_VERSION || entry.head.key !== segment.key || entry.head.kind !== "video" || entry.packets.length !== segment.frames || !entry.packets[0]?.key || entry.head.description !== description || !entry.head.first)) entry = null;
 			if (entry) {
 				// looked at before it is trusted: the first of a run of kept stretches, then one in every `lookEvery` seconds
 				const look = lookAtAll || !previousWasReused || sinceLook >= lookEvery;
@@ -430,7 +432,13 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 					if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 					this.report.lookedAt++;
 					sinceLook = 0;
-					if (!sameFingerprint(fingerprinter.of(picture), fromBase64(entry.head.first as string))) {
+					let matches = sameFingerprint(fingerprinter.of(picture), fromBase64(entry.head.first as string));
+					if (matches && segment.frames > 1 && entry.head.last) {
+						await this.renderer.render({ node: rootNode, time: timing(segment.start + segment.frames - 1).ticks });
+						if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
+						matches = sameFingerprint(fingerprinter.of(picture), fromBase64(entry.head.last));
+					}
+					if (!matches) {
 						// what the key did not know about changed this stretch: nothing kept is used unlooked-at from here
 						if (!lookAtAll && this.report.reused > 0) throw new LookAtAll();
 						lookAtAll = true;
@@ -520,7 +528,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		if ("packets" in audio) {
 			const { head, packets } = audio;
 			const codec = head.codec.startsWith("mp4a") ? "aac" : head.codec === "opus" ? "opus" : null;
-			if (!codec || !head.sampleRate || !head.channels) throw new BuildFallback("the kept mix can't be read");
+			if (head.v !== KEY_VERSION || head.key !== audio.key || !codec || !head.sampleRate || !head.channels) throw new BuildFallback("the kept mix can't be read");
 			const decoderConfig: AudioDecoderConfig = { codec: head.codec, sampleRate: head.sampleRate, numberOfChannels: head.channels, ...(head.description ? { description: fromBase64(head.description) } : {}) };
 			this.report.audio = "reused";
 			return {
@@ -567,7 +575,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				(audio as { buffer: AudioBuffer | null }).buffer = null;
 				const written = decoder as AudioDecoderConfig | null;
 				const head: EntryHead = {
-					v: 1,
+					v: KEY_VERSION,
 					kind: "audio",
 					key: audio.key,
 					codec: written?.codec ?? (config.codec === "aac" ? "mp4a.40.2" : config.codec),
@@ -578,7 +586,9 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 					samples: shape.samples,
 					made: Date.now(),
 				};
-				await params.cache.put(audio.key, encodeEntry(head, made.map(({ packet }) => ({ key: true, data: packet.data, timestamp: packet.timestamp, duration: packet.duration })))).catch(() => false);
+				if (!this.isCancelled) {
+					await params.cache.put(audio.key, encodeEntry(head, made.map(({ packet }) => ({ key: true, data: packet.data, timestamp: packet.timestamp, duration: packet.duration })))).catch(() => false);
+				}
 			} catch (error) {
 				failure = error;
 			} finally {

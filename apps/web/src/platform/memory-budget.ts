@@ -42,6 +42,16 @@ let pressure: "normal" | "warning" | "critical" = "normal";
 let background = false;
 let shrinks = 0;
 let lastShrinkAt = 0;
+let ceilings: Readonly<Record<CacheName, number>> | undefined;
+
+/** Temporary upper bounds for a touch editor. Unmounting restores normal growth. */
+export function applyBudgetCeilings(limits: Readonly<Record<CacheName, number>>): () => void {
+	ceilings = limits;
+	shrinkAll(false);
+	return () => {
+		if (ceilings === limits) ceilings = undefined;
+	};
+}
 
 export function budgetLevel(): BudgetLevel {
 	if (pressure !== "normal") return pressure;
@@ -51,7 +61,8 @@ export function budgetLevel(): BudgetLevel {
 /** The limit for a cache on this machine at this moment. */
 export function budgetLimit(name: CacheName, tier: HardwareTier = hardwareTier(), level: BudgetLevel = budgetLevel()): number {
 	const spec = BUDGETS[name];
-	return Math.max(spec.floor, Math.floor(spec[tier] * LEVEL_SCALE[level]));
+	const limit = Math.min(spec[tier], ceilings?.[name] ?? Infinity);
+	return Math.max(spec.floor, Math.floor(limit * LEVEL_SCALE[level]));
 }
 
 /** A cache counts in; returns the unregister. */
@@ -122,6 +133,7 @@ export function resetBudgetForTests(): void {
 	members.clear();
 	peaks.clear();
 	pressure = "normal";
+	ceilings = undefined;
 	background = false;
 	shrinks = 0;
 }

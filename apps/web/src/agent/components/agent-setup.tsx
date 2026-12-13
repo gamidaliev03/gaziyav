@@ -2,11 +2,16 @@
 
 // Gaziyav AI thinks on fal.ai (OpenRouter's models through the one fal key). The chooser by the prompt comes up when a
 // request is sent with no key yet (it sends the user to Settings → Services) or from the AI badge (the model).
+import { Tick02Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { openFalSettings } from "@/fal/client";
 import { refreshServer } from "@/studio/client/actions";
@@ -97,12 +102,12 @@ export function BrainPicker({ setup, change, onDone, runLabel, only }: { setup: 
 								setError("");
 							}}
 							className={cn(
-								"flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors",
+								"focus-visible:ring-primary flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2",
 								picked === p.id ? "border-primary bg-primary/10" : "hover:bg-accent",
 							)}
 						>
 							<span className="truncate">{t(p.name)}</span>
-							{p.ready && <span className="text-emerald-500">✓</span>}
+							{p.ready && <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />}
 						</button>
 					))}
 				</div>
@@ -224,26 +229,41 @@ export function ApiKeysGroup() {
 		<section className="flex flex-col gap-2.5 border-t pt-5 first:border-t-0 first:pt-0" data-settings-group="api-keys">
 			<h3 className="text-[0.95rem] font-medium">{t("API keys")}</h3>
 			<p className="text-muted-foreground text-sm">{t("Gaziyav AI and the AI text features run on your own key. Pick which AI Gaziyav AI thinks with.")}</p>
-			<div className="flex flex-col divide-y rounded-lg border">
-				{(setup?.providers ?? []).map((p) => (
+			<RadioGroup
+				value={setup?.provider ?? ""}
+				onValueChange={(provider) => run("provider", { provider })}
+				aria-label={t("API keys")}
+				className="flex flex-col gap-0 divide-y rounded-xl border"
+			>
+				{(setup?.providers ?? []).map((p) => {
+					const radioId = `pointagent-brain-${p.id}`;
+					const modelOptions = [...new Set([p.model, ...(models[p.id] ?? [])])].filter(Boolean);
+					return (
 					<div key={p.id} className="flex flex-col gap-2 px-3 py-2.5" data-api-key-row={p.id}>
 						<div className="flex min-w-0 flex-wrap items-center gap-2">
-							<label className="flex min-w-0 items-center gap-2 text-sm">
-								<input
-									type="radio"
-									name="pointagent-brain"
-									checked={setup?.provider === p.id}
+							<div className="flex min-w-0 items-center gap-2 text-sm">
+								<RadioGroupItem
+									id={radioId}
+									value={p.id}
 									disabled={!p.ready}
-									onChange={() => run("provider", { provider: p.id })}
 									aria-label={t("Gaziyav AI thinks with {name}", { name: t(p.name) })}
 									data-api-key-use={p.id}
 								/>
-								<span className="truncate font-medium">{t(p.name)}</span>
-							</label>
-							<span className={cn("text-xs", p.ready ? "text-emerald-500" : "text-muted-foreground")} data-api-key-status={p.id}>
-								{p.ready ? `${p.mask || t("no key")} ✓` : t("Not set")}
+								<Label htmlFor={radioId} className={cn("truncate font-medium", !p.ready && "opacity-60")}>
+									{t(p.name)}
+								</Label>
+							</div>
+							<span className={cn("inline-flex items-center gap-1 text-xs", p.ready ? "text-emerald-500" : "text-muted-foreground")} data-api-key-status={p.id}>
+								{p.ready ? (
+									<>
+										<span>{p.mask || t("no key")}</span>
+										<HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" aria-hidden="true" />
+									</>
+								) : (
+									t("Not set")
+								)}
 							</span>
-							{setup?.provider === p.id && <span className="bg-primary/10 text-primary rounded px-1.5 py-0.5 text-[11px]">{t("Gaziyav AI's AI")}</span>}
+							{setup?.provider === p.id && <span className="bg-primary/10 text-primary rounded-md px-1.5 py-0.5 text-[11px] font-medium">{t("Gaziyav AI's AI")}</span>}
 							<div className="ml-auto flex gap-1.5">
 								<Button size="sm" variant="outline" className="h-7" onClick={() => setEditing(editing === p.id ? null : p.id)} data-api-key-edit={p.id}>
 									{p.ready ? t("Change") : t("Add")}
@@ -259,24 +279,30 @@ export function ApiKeysGroup() {
 						{p.ready && (
 							<div className="flex items-center gap-2 text-xs">
 								<span className="text-muted-foreground">{t("Model")}</span>
-								<select
+								<Select
 									value={p.model}
-									onFocus={() => void loadModels(p.id)}
-									onChange={(e) => run("model", { provider: p.id, model: e.target.value })}
-									className="bg-background min-w-0 max-w-64 rounded-md border px-2 py-1 text-xs"
-									data-api-key-model={p.id}
+									onOpenChange={(open) => {
+										if (open) void loadModels(p.id);
+									}}
+									onValueChange={(model) => run("model", { provider: p.id, model })}
 								>
-									{[...new Set([p.model, ...(models[p.id] ?? [])])].filter(Boolean).map((m) => (
-										<option key={m} value={m}>
-											{m}
-										</option>
-									))}
-								</select>
+									<SelectTrigger size="sm" className="h-7 min-w-0 max-w-64 text-xs" aria-label={t("Model")} data-api-key-model={p.id}>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{modelOptions.map((m) => (
+											<SelectItem key={m} value={m}>
+												{m}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
 							</div>
 						)}
 					</div>
-				))}
-			</div>
+					);
+				})}
+			</RadioGroup>
 		</section>
 	);
 }

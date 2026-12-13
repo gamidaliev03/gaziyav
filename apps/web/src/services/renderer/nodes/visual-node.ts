@@ -8,10 +8,18 @@ import type { RetimeConfig, VisualElement } from "@/timeline";
 import type { LayerShadow } from "@/shadow/layer-shadow";
 
 export interface VisualNodeParams {
+	/** Optional timeline element id for diagnostics / strict render errors. */
+	elementId?: string;
 	duration: number;
 	timeOffset: number;
 	trimStart: number;
 	trimEnd: number;
+	/** Immutable authored clip start (ticks), preserved when transition handles extend `timeOffset`. */
+	authoredTimeOffset?: number;
+	/** Immutable authored clip duration (ticks), preserved when transition handles extend `duration`. */
+	authoredDuration?: number;
+	/** Immutable authored trimStart (ticks), preserved when transition handles shift `trimStart`. */
+	authoredTrimStart?: number;
 	retime?: RetimeConfig;
 	transform: Transform;
 	animations?: VisualElement["animations"];

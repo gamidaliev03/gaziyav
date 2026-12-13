@@ -13,6 +13,7 @@ import { run } from "@/studio/server/tools";
 import fs from "node:fs";
 import path from "node:path";
 import { MONTAGE_KINDS } from "../catalog";
+import { ALLOWED_SANDBOX_MODULES, findForbiddenSandboxPattern, guardLoops } from "../remotion/sandbox";
 import { styleOf } from "../styles";
 import { maskDeep, maskSwears } from "../profanity";
 import { JSON_PREFIX, type PropValue } from "../types";
@@ -204,61 +205,28 @@ export function historyText(history?: ChatTurn[]): string {
 
 export const DEFAULT_REQUEST = "Design premium motion graphics for this composition: a hook and captions of the speech.";
 
-const FORBIDDEN =
-	/\b(fetch|XMLHttpRequest|WebSocket|eval|Function|localStorage|sessionStorage|indexedDB|cookie|window|document|globalThis|process|navigator|importScripts|setTimeout|setInterval|requestAnimationFrame|postMessage|while|require)\b|\bdo\s*\{|Math\.random|import\s*\(|https?:\/\/|\btransition\s*:|\banimation\s*:/;
-const ALLOWED_IMPORTS = new Set(["react", "remotion", "@remotion/noise", "@remotion/shapes", "@remotion/paths", "./kit"]);
+export { guardLoops };
 
 /** TSX → CommonJS for the sandboxed loader; an error with a reason when the code breaks the sandbox rules. */
 export function compileComponent(code: string): { js: string } | { error: string } {
 	if (code.length > 24000) return { error: "component too long (keep it under ~220 lines)" };
 	const imports = [...code.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-	const bad = imports.find((i) => !ALLOWED_IMPORTS.has(i));
+	const bad = imports.find((i) => !ALLOWED_SANDBOX_MODULES.has(i));
 	if (bad) return { error: `import "${bad}" is not allowed` };
-	const forbidden = FORBIDDEN.exec(code);
-	if (forbidden) return { error: `"${forbidden[0]}" is not allowed in components` };
 	try {
-		const js = guardLoops(transform(code, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "classic", production: true }).code);
+		const rawJs = transform(code, {
+			transforms: ["typescript", "jsx", "imports"],
+			jsxRuntime: "classic",
+			production: true,
+			disableESTransforms: true,
+		}).code;
+		// Validate compiled JS using spec-compliant Acorn AST (immune to regex/division/TSX syntax tricks).
+		const postForbidden = findForbiddenSandboxPattern(rawJs, "js");
+		if (postForbidden) return { error: `"${postForbidden}" is not allowed in components` };
+		const js = guardLoops(rawJs);
 		return { js };
 	} catch (error) {
 		return { error: `does not compile: ${(error as Error).message.slice(0, 300)}` };
-	}
-}
-
-/**
- * Every `for (…) {` body starts with a call to the loader's loop guard, so a runaway loop throws (and the layer
- * draws nothing) instead of freezing the editor or the renderer. `while`/`do` are not allowed at all.
- */
-export function guardLoops(js: string): string {
-	let out = "";
-	let i = 0;
-	for (;;) {
-		const at = js.indexOf("for (", i);
-		if (at < 0) return out + js.slice(i);
-		const prev = at > 0 ? js[at - 1] : " ";
-		if (/[\w$.]/.test(prev)) {
-			out += js.slice(i, at + 5);
-			i = at + 5;
-			continue;
-		}
-		let depth = 0;
-		let j = at + 4;
-		for (; j < js.length; j++) {
-			if (js[j] === "(") depth++;
-			else if (js[j] === ")" && --depth === 0) break;
-		}
-		let k = j + 1;
-		while (k < js.length && /\s/.test(js[k])) k++;
-		if (js[k] === "{") {
-			out += `${js.slice(i, k + 1)} __loopGuard();`;
-			i = k + 1;
-		} else {
-			out += `${js.slice(i, j + 1)} { __loopGuard(); `;
-			// Single-statement body: close the block after the statement (up to its semicolon).
-			const end = js.indexOf(";", k);
-			if (end < 0) return out + js.slice(j + 1);
-			out += `${js.slice(j + 1, end + 1)} }`;
-			i = end + 1;
-		}
 	}
 }
 

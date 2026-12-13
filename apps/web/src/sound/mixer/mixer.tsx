@@ -87,7 +87,7 @@ export function Fader({
 			aria-valuetext={`${formatDb(shown)} dB`}
 			aria-disabled={disabled || undefined}
 			data-mixer-fader={dataId}
-			className={cn("group/fader focus-visible:ring-ring relative h-full w-[22px] touch-none rounded-sm outline-hidden focus-visible:ring-1", disabled ? "opacity-40" : "cursor-grab active:cursor-grabbing")}
+			className={cn("group/fader focus-visible:ring-[var(--ring)] relative h-full w-[22px] touch-none rounded-sm outline-hidden focus-visible:ring-2", disabled ? "opacity-40" : "cursor-grab active:cursor-grabbing")}
 			onPointerDown={(event) => {
 				if (disabled || event.button !== 0) return;
 				event.preventDefault();
@@ -157,7 +157,7 @@ export function Fader({
 			<div className="bg-foreground/40 absolute left-[3px] h-px w-[16px]" style={{ bottom: `calc(${faderPosition(0) * 100}% - ${faderPosition(0) * THUMB_HEIGHT}px + ${THUMB_HEIGHT / 2}px)` }} />
 			<div
 				data-mixer-fader-cap=""
-				className="border-border bg-secondary absolute left-0 w-full rounded-[3px] border shadow-sm group-hover/fader:border-foreground/40"
+				className="border-[var(--gz-input-border-hover)] bg-[var(--gz-key)] absolute left-0 w-full rounded-[3px] border shadow-sm transition-colors group-hover/fader:border-foreground/50"
 				style={{ height: THUMB_HEIGHT, bottom: `calc(${position * 100}% - ${position * THUMB_HEIGHT}px)` }}
 			>
 				<div className="bg-foreground/70 absolute top-1/2 right-[3px] left-[3px] h-px -translate-y-1/2" />
@@ -314,7 +314,7 @@ export function useMeters() {
 
 // ───────────────────────── a track's strip ─────────────────────────
 
-const smallKey = "focus-visible:ring-ring flex h-[22px] w-6 cursor-pointer items-center justify-center rounded-[5px] text-[11px] font-semibold outline-hidden transition-colors focus-visible:ring-1";
+const smallKey = "focus-visible:ring-[var(--ring)] flex h-[22px] w-6 cursor-pointer items-center justify-center rounded-[5px] text-[11px] font-semibold outline-hidden transition-colors focus-visible:ring-2";
 
 const StripView = memo(function StripView({
 	strip,
@@ -411,7 +411,7 @@ const StripView = memo(function StripView({
 						data-mixer-mute={strip.trackId}
 						data-implied={silenced && !strip.muted ? "" : undefined}
 						onClick={() => editor.timeline.toggleTrackMute({ trackId: strip.trackId })}
-						className={cn(smallKey, strip.muted ? "bg-destructive/20 text-destructive" : silenced ? "text-destructive/60 ring-destructive/40 ring-1 ring-inset" : "text-muted-foreground hover:bg-accent hover:text-foreground")}
+						className={cn(smallKey, strip.muted ? "bg-destructive/20 text-destructive ring-destructive/45 ring-1 ring-inset" : silenced ? "text-destructive/60 ring-destructive/40 ring-1 ring-inset" : "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground")}
 					>
 						M
 					</button>
@@ -423,7 +423,7 @@ const StripView = memo(function StripView({
 						aria-pressed={strip.solo}
 						data-mixer-solo={strip.trackId}
 						onClick={(event) => toggleSolo(editor, strip.trackId, event.altKey)}
-						className={cn(smallKey, strip.solo ? "bg-foreground text-background" : "text-muted-foreground hover:bg-accent hover:text-foreground")}
+						className={cn(smallKey, strip.solo ? "bg-foreground text-background ring-foreground/35 ring-1 ring-inset" : "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground")}
 					>
 						S
 					</button>
@@ -450,7 +450,7 @@ const StripView = memo(function StripView({
 			</div>
 
 			<div className="flex h-6 w-full shrink-0 items-center justify-between pl-0.5">
-				<span data-mixer-value={strip.trackId} title={reading?.keyed ? t("Volume at this keyframe") : t("Volume of the whole track")} className={cn("text-[10px] tabular-nums", quiet ? "text-muted-foreground" : "text-foreground/90")}>
+				<span data-mixer-value={strip.trackId} title={reading?.keyed ? t("Volume at this keyframe") : t("Volume of the whole track")} className={cn("min-w-[2rem] whitespace-nowrap text-[10px] tabular-nums", quiet ? "text-muted-foreground" : "text-foreground/90")}>
 					{reading ? formatDb(reading.volumeDb) : "—"}
 				</span>
 				<KeyframeToggle
@@ -519,12 +519,12 @@ function MasterStrip() {
 					aria-label={t("Limiter")}
 					data-mixer-limiter=""
 					onClick={() => commitMaster(editor, limiterOn ? { gainDb: master.gainDb } : { gainDb: master.gainDb, ceilingDb: ceilingFor(currentTarget()) })}
-					className={cn("focus-visible:ring-ring h-[18px] w-full shrink-0 cursor-pointer rounded-[5px] text-[9px] font-semibold tracking-wide outline-hidden transition-colors focus-visible:ring-1", limiterOn ? "bg-foreground text-background" : "text-muted-foreground hover:bg-accent hover:text-foreground")}
+					className={cn("focus-visible:ring-[var(--ring)] h-[18px] w-full shrink-0 cursor-pointer rounded-[5px] text-[9px] font-semibold tracking-wide outline-hidden transition-colors focus-visible:ring-2", limiterOn ? "bg-foreground text-background" : "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground")}
 				>
 					LIM
 				</button>
 			</Hint>
-			<span ref={reduction} data-mixer-reduction="" title={t("How much the limiter is holding back")} className="text-caution flex h-6 shrink-0 items-center text-[10px] tabular-nums" />
+			<span ref={reduction} data-mixer-reduction="" title={t("How much the limiter is holding back")} className="text-caution flex h-6 min-w-[2.4rem] shrink-0 items-center justify-center whitespace-nowrap text-[10px] tabular-nums" />
 			<div className="flex min-h-[44px] w-full flex-1 items-stretch justify-center gap-[3px]">
 				<FaderScale />
 				<Fader

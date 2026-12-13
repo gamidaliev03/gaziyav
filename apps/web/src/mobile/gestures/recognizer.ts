@@ -132,6 +132,9 @@ export class GestureRecognizer {
 			return [{ kind: "drag-move", x: p.x, y: p.y }];
 		}
 		if (s.kind === "two" && s.ids.includes(p.id)) {
+			// Tiny contact jitter in a two-finger undo must not zoom or fling
+			// the timeline. Keep the original midpoint until motion is clear.
+			if (!this.anyMoved) return [];
 			const a = this.tracks.get(s.ids[0]);
 			const b = this.tracks.get(s.ids[1]);
 			if (!a || !b) return [];
@@ -166,6 +169,7 @@ export class GestureRecognizer {
 			out.push({ kind: "drag-end", x: p.x, y: p.y, vx, vy });
 			this.state = { kind: "idle" };
 		} else if (s.kind === "two" && s.ids.includes(p.id)) {
+			s.samples.push({ t: p.t, cx: s.cx, cy: s.cy });
 			const { vx, vy } = velocity(
 				s.samples.map((x) => ({ t: x.t, x: x.cx, y: x.cy })),
 				this.cfg.velocityWindowMs,
@@ -175,7 +179,7 @@ export class GestureRecognizer {
 		}
 
 		if (this.tracks.size === 0) {
-			if (this.maxFingers >= 2 && !this.anyMoved && p.t - this.firstDownAt <= this.cfg.multiTapMaxMs) {
+			if ((this.maxFingers === 2 || this.maxFingers === 3) && !this.anyMoved && p.t - this.firstDownAt <= this.cfg.multiTapMaxMs) {
 				// a two-finger tap also produced two-start / two-end with no movement: the bridge must treat a «two»
 				// that never moved as nothing (it does: no wheel is sent for dx = dy = 0, scale = 1)
 				out.push({ kind: "multi-tap", fingers: this.maxFingers >= 3 ? 3 : 2 });

@@ -4,9 +4,17 @@
 import { toast } from "sonner";
 import { resolveEffectParamsAtTime } from "@/animation";
 import { getElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
+import { TracksSnapshotCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
-import { buildDefaultEffectInstance } from "@/effects";
-import { tracksNow } from "@/effects/components/adjustment-view";
+import { buildDefaultEffectInstance, effectsRegistry } from "@/effects";
+import {
+	formatLookStackApplyToast,
+	isAsyncLookOperationCurrent,
+	markLookTargetsMutated,
+	tracksNow,
+	type AsyncTargetContext,
+	type LookApplyTransactionResult,
+} from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { formatCube } from "@/effects/luts/cube";
@@ -15,10 +23,12 @@ import type { Effect } from "@/effects/types";
 import { t } from "@/i18n";
 import type { ParamValues } from "@/params";
 import type { TimelineElement } from "@/timeline";
+import { findElementOnTrack } from "@/timeline/element-index";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { downloadBlob } from "@/utils/browser";
 import { generateUUID } from "@/utils/id";
-import { type CopiedGrade, pasteGrade } from "../clipboard";
-import { applyNodes, findElement, type GradeTarget, MAX_NODES, newNode, nodeParams } from "../edit";
+import { type CopiedGrade, withGrade } from "../clipboard";
+import { applyNodes, findElement, type GradeTarget, MAX_NODES, newNode, nodeParams, withEffects } from "../edit";
 import { useGrading } from "../store";
 import { type BakeInput, bakeGrade, cdlLosses, cdlToNodeParams, formatCdl, nodeToCdl, parseCdl } from "./exchange";
 
@@ -111,11 +121,127 @@ export function isGradeLook(look: StudioLook): boolean {
 	return look.effects.some((e) => e.type === GRADE_EFFECT_TYPE);
 }
 
-/** A look with grade nodes put on the target in place of its grade — one ⌘Z (on a clip or an adjustment layer). */
-export function applyGradeLook(target: GradeTarget, look: StudioLook) {
+/**
+ * Applies a saved/imported look containing grade nodes (and optionally Color plus any other
+ * supported effects such as Grain) in ONE atomic undo step (RF-09):
+ * - Replaces the target's grade (`studio.color` + `studio.grade` nodes) via `withGrade`.
+ * - Preserves and appends all additional supported non-grade effects (never silently dropping them).
+ * - Reports exact applied and skipped/unknown effect counts in EN/RU via `formatLookStackApplyToast`.
+ */
+export function applyGradeLook(
+	target: GradeTarget,
+	look: StudioLook,
+	options?: { asyncContext?: AsyncTargetContext; silent?: boolean },
+): LookApplyTransactionResult {
+	const editor = EditorCore.getInstance();
+	const targetRef = { trackId: target.trackId, elementId: target.element.id };
+	if (options?.asyncContext) {
+		if (!isAsyncLookOperationCurrent(options.asyncContext)) {
+			const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
+			const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+			const sessionChanged =
+				projectId !== options.asyncContext.projectId ||
+				sceneId !== options.asyncContext.sceneId ||
+				editor.project.getSessionRevision() !== options.asyncContext.sessionRevision;
+			return {
+				status: sessionChanged ? "context-changed" : "stale",
+				changed: 0,
+				skipped: 0,
+				rejected: 0,
+				appliedRefs: [],
+				skippedNames: [],
+			};
+		}
+	}
+
+	const supported = look.effects.filter((e) => effectsRegistry.has(e.type));
+	const unsupportedNames = look.effects.filter((e) => !effectsRegistry.has(e.type)).map((e) => e.type);
+	const skippedNames = [...look.skipped, ...unsupportedNames];
+
+	if (supported.length === 0) {
+		if (!options?.silent) {
+			toast.error(
+				t("“{name}” has no effects we support ({skipped}).", {
+					name: look.name,
+					skipped: skippedNames.join(", ") || "empty",
+				}),
+			);
+		}
+		return {
+			status: "empty",
+			changed: 0,
+			skipped: skippedNames.length,
+			rejected: 0,
+			appliedRefs: [],
+			skippedNames,
+		};
+	}
+
+	const before = tracksNow();
+	const found = before
+		? findElementOnTrack({ tracks: before, trackId: target.trackId, elementId: target.element.id })
+		: null;
+	if (!before || !found || isTrackLocked(found.track)) {
+		if (!options?.silent) {
+			toast.info(t("Target clip is no longer available or is locked."));
+		}
+		return {
+			status: "empty",
+			changed: 0,
+			skipped: skippedNames.length,
+			rejected: 1,
+			appliedRefs: [],
+			skippedNames,
+		};
+	}
+
+	const colorEntry = supported.find((e) => e.type === COLOR_EFFECT_TYPE) ?? null;
+	const gradeEntries = supported.filter((e) => e.type === GRADE_EFFECT_TYPE);
+	const extraEntries = supported.filter(
+		(e) => e.type !== COLOR_EFFECT_TYPE && e.type !== GRADE_EFFECT_TYPE,
+	);
 	const grade: CopiedGrade = {
-		color: look.effects.find((e) => e.type === COLOR_EFFECT_TYPE)?.params ?? null,
-		nodes: look.effects.filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => ({ params: { ...e.params }, enabled: true })),
+		color: colorEntry ? { ...colorEntry.params } : null,
+		nodes: gradeEntries.map((e) => ({ params: { ...e.params }, enabled: true })),
 	};
-	if (pasteGrade([target], grade) > 0) toast.success(t("Look “{name}” applied", { name: look.name }));
+
+	let after = withGrade(before, target, grade);
+	const addedExtras: Effect[] = extraEntries.map((e) => ({
+		id: generateUUID(),
+		type: e.type,
+		params: { ...e.params },
+		enabled: true,
+	}));
+	if (addedExtras.length > 0) {
+		after = withEffects(after, target, (effects) => [...effects, ...addedExtras]);
+	}
+
+	if (after === before) {
+		return {
+			status: "empty",
+			changed: 0,
+			skipped: skippedNames.length,
+			rejected: 1,
+			appliedRefs: [],
+			skippedNames,
+		};
+	}
+
+	editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+	if (!options?.asyncContext) {
+		markLookTargetsMutated([targetRef]);
+	}
+
+	const appliedCount = (colorEntry ? 1 : 0) + gradeEntries.length + addedExtras.length;
+	if (!options?.silent) {
+		toast.success(formatLookStackApplyToast(look.name, appliedCount, skippedNames));
+	}
+	return {
+		status: "applied",
+		changed: appliedCount,
+		skipped: skippedNames.length,
+		rejected: 0,
+		appliedRefs: [targetRef],
+		skippedNames,
+	};
 }

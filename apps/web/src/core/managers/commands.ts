@@ -1,7 +1,7 @@
 import { applyLinkage } from "@/timeline/linkage";
 import type { LinkageKind } from "@/timeline/timeline-store";
 import type { EditorCore } from "@/core";
-import type { Command, CommandResult } from "@/commands";
+import type { Command, CommandCommitStatus, CommandResult } from "@/commands/base-command";
 import type { EditorSelectionSnapshot } from "@/selection/editor-selection";
 import { applyRippleAdjustments, computeRippleAdjustments } from "@/ripple";
 import type { SceneTracks } from "@/timeline/types";
@@ -68,6 +68,8 @@ export class CommandManager {
 	public linkage: LinkageMode = { enabled: false, kinds: [] };
 	private history: CommandHistoryEntry[] = [];
 	private redoStack: CommandHistoryEntry[] = [];
+	private timelineRevision = 0;
+	private lastCommitStatus: CommandCommitStatus = "unchanged";
 	private reactors: Array<() => void> = [];
 	private failureListeners = new Set<HistoryFailureListener>();
 	private historyListeners = new Set<() => void>();
@@ -76,32 +78,73 @@ export class CommandManager {
 
 	constructor(private editor: EditorCore) {}
 
+	getLastCommitStatus(): CommandCommitStatus {
+		return this.lastCommitStatus;
+	}
+
+	executeWithStatus({ command }: { command: Command }): { command: Command; status: CommandCommitStatus } {
+		this.execute({ command });
+		return { command, status: this.lastCommitStatus };
+	}
+
 	execute({ command }: { command: Command }): Command {
 		// Stored with the step, so its redo ripples the same way. A command that closes the gap itself (Extract
 		// In–Out) gets no ripple on top: the clips after it moved twice.
 		const ripple = command.ripplesItself ? { ...this.currentRipple(), enabled: false } : this.currentRipple();
 		const linkage: LinkageMode = { enabled: this.linkage.enabled, kinds: [...this.linkage.kinds] };
 		// Always kept: captions follow their speech even with Linkage off (applyLinkageIfEnabled).
-		const tracksAtStart = this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
+		const scenesAtStart = this.editor.scenes.getScenes();
+		const sceneAtStart = this.editor.scenes.getActiveSceneOrNull();
+		const sceneId = sceneAtStart?.id ?? null;
+		const tracksAtStart = sceneAtStart?.tracks ?? null;
 		const beforeTracks = ripple.enabled ? tracksAtStart : null;
 		const previousSelection = this.getSelectionSnapshot();
 		const audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
-		const sceneAtStart = this.editor.scenes.getActiveSceneOrNull();
-		const sceneId = sceneAtStart?.id ?? null;
 		const stepStart = this.getTracksOrNull();
 		const magnetBefore = this.isRippleEnabled;
 		const bookmarksAtStart = sceneAtStart?.bookmarks;
 		const fitBefore = snapshotFitted(stepStart);
 		const ids: string[] = [];
-		const result = withStableIds({ ids, fn: () => command.execute() });
-		// A locked track takes no edit, whatever path the step came by (Q / W, paste, a menu, the connector): the step
-		// is taken back whole, nothing enters the history, and the user is told why (tlc2, register A1).
-		const made = this.getTracksOrNull();
-		if (stepStart && made && made !== stepStart && lockedTracksChanged(stepStart, made).length > 0) {
+
+		const rollbackWholeAttempt = (invokeCommandUndo: boolean) => {
+			if (invokeCommandUndo) {
+				try {
+					command.undo();
+				} catch {}
+			}
+			if (this.editor.scenes.getScenes() !== scenesAtStart) {
+				this.editor.scenes.setScenes({
+					scenes: scenesAtStart,
+					activeSceneId: sceneId ?? undefined,
+				});
+			}
 			this.restoreTracks(stepStart);
 			this.editor.selection.restoreSnapshot({ snapshot: previousSelection });
 			if (this.isRippleEnabled !== magnetBefore) this.restoreMagnet(magnetBefore);
+		};
+
+		let result: CommandResult | undefined;
+		try {
+			result = withStableIds({ ids, fn: () => command.execute() });
+		} catch (error) {
+			rollbackWholeAttempt(false);
+			this.lastCommitStatus = "rejected";
+			throw error;
+		}
+
+		if (result?.status === "rejected" || result?.status === "unchanged") {
+			rollbackWholeAttempt(false);
+			this.lastCommitStatus = result.status;
+			return command;
+		}
+
+		// A locked track takes no edit, whatever path the step came by (Q / W, paste, a menu, the connector): the step
+		// is taken back whole (including any staged child scenes), nothing enters the history, redo is kept, and the user is told why (tlc2, register A1, EDIT-17).
+		const made = this.getTracksOrNull();
+		if (stepStart && made && made !== stepStart && lockedTracksChanged(stepStart, made).length > 0) {
+			rollbackWholeAttempt(true);
 			toast.info(translate("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
+			this.lastCommitStatus = "rejected";
 			return command;
 		}
 		const afterCommand = audited ? made : null;
@@ -134,6 +177,8 @@ export class CommandManager {
 			fitBefore,
 		});
 		this.redoStack = [];
+		this.timelineRevision++;
+		this.lastCommitStatus = "committed";
 		this.notifyHistory();
 		if (leftBehind > 0) for (const listener of this.lockedListeners) listener(leftBehind);
 		if (audited) this.audit({ at: `do ${command.constructor.name}`, before: audited, afterCommand, after: finished, linkage });
@@ -171,6 +216,7 @@ export class CommandManager {
 			sceneId: this.activeSceneId(),
 		});
 		this.redoStack = [];
+		this.timelineRevision++;
 		this.keepSelectionPresent();
 		this.notifyHistory();
 		if (timelineAuditOn()) auditState({ editor: this.editor, at: `push ${command.constructor.name}` });
@@ -299,6 +345,7 @@ export class CommandManager {
 			if (entry.markers) this.setBookmarks(entry.markers.before);
 			this.restoreMagnet(entry.magnet?.before);
 			this.redoStack.push(entry);
+			this.timelineRevision++;
 			this.keepSelectionPresent();
 			this.keepPlayhead(entry, playhead);
 			if (audited) {
@@ -377,12 +424,18 @@ export class CommandManager {
 			selectionAfter: entry.selectionAfter ?? this.getSelectionSnapshot(),
 			fitBefore,
 		});
+		this.timelineRevision++;
 		this.notifyHistory();
 		if (audited) {
 			const at = `redo ${entry.command.constructor.name}`;
 			if (entry.audit) auditSame({ expected: [entry.audit.after], actual: made, rule: "redo-exact", at, unlessMoved: { from: entry.audit.before, now: audited } });
 			this.audit({ at, before: audited, afterCommand, after: made, linkage });
 		}
+	}
+
+	/** Monotonic revision incremented on every committed history mutation (used to detect conflicts during async ops). */
+	getRevision(): number {
+		return this.timelineRevision;
 	}
 
 	/** How many steps ⌘Z can take back (Gaziyav AI undoes exactly its own turn). */
@@ -405,6 +458,7 @@ export class CommandManager {
 	clear(): void {
 		this.history = [];
 		this.redoStack = [];
+		this.timelineRevision++;
 		this.notifyHistory();
 	}
 

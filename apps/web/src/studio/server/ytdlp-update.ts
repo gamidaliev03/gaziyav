@@ -2,6 +2,7 @@
 // (or at most once a day) the newest release is fetched from yt-dlp's GitHub, but only if its checksum list carries a
 // valid signature by yt-dlp's own key, shipped inside the app (a checksum from the same server would prove nothing).
 // The new copy lives in its own folder; the built-in one is never touched, and anything wrong means the built-in one.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { downloadFile } from "@/ondevice/download";
@@ -75,8 +76,30 @@ function readState(): State {
 
 function writeState(s: State) {
 	fs.mkdirSync(home(), { recursive: true });
-	fs.writeFileSync(`${stateFile()}.tmp`, JSON.stringify(s));
-	fs.renameSync(`${stateFile()}.tmp`, stateFile());
+	const tmp = `${stateFile()}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(s));
+		fs.renameSync(tmp, stateFile());
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+}
+
+function isInsideHome(exe: unknown): exe is string {
+	if (typeof exe !== "string" || !exe) return false;
+	const root = path.resolve(home());
+	const resolved = path.resolve(exe);
+	if (!resolved.startsWith(root + path.sep) || !fs.existsSync(resolved)) return false;
+	try {
+		const realpath = fs.realpathSync.native ?? fs.realpathSync;
+		const realRoot = realpath(root);
+		const realExe = realpath(resolved);
+		const norm = (p: string) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+		const nr = norm(realRoot);
+		return norm(realExe).startsWith(nr + path.sep) && fs.statSync(realExe).isFile();
+	} catch {
+		return false;
+	}
 }
 
 /** The yt-dlp updates start from: a copy inside the app (a development build), else the one fetched on first use. */
@@ -91,7 +114,7 @@ function baseYtdlp(): string | null {
 /** The yt-dlp to run: the installed update when there is a working one, else the base one. */
 export function ytdlpBinary(): string {
 	const s = readState();
-	if (s.exe?.startsWith(home()) && fs.existsSync(s.exe)) return s.exe;
+	if (isInsideHome(s.exe)) return s.exe;
 	const base = baseYtdlp();
 	if (!base) throw new StudioError("The link downloader isn't on this Mac yet. Import by link again to get it.");
 	return base;
@@ -100,7 +123,7 @@ export function ytdlpBinary(): string {
 /** The first import by link fetches yt-dlp (once, ≈ 54 MB; studio/server/components.ts). */
 export async function ensureYtdlp(onProgress?: (fraction: number) => void): Promise<void> {
 	const s = readState();
-	if ((s.exe?.startsWith(home()) && fs.existsSync(s.exe)) || baseYtdlp()) return;
+	if (isInsideHome(s.exe) || baseYtdlp()) return;
 	await ensureComponent("yt-dlp", onProgress);
 }
 
@@ -132,7 +155,11 @@ export async function runYtdlp(args: string[], opts: Parameters<typeof run>[2] =
 
 function dropUpdate(note: string) {
 	const s = readState();
-	if (s.version) fs.rmSync(path.join(home(), s.version), { recursive: true, force: true });
+	if (s.version) {
+		const root = path.resolve(home());
+		const dir = path.resolve(root, s.version);
+		if (dir.startsWith(root + path.sep)) fs.rmSync(dir, { recursive: true, force: true });
+	}
 	writeState({ checkedAt: s.checkedAt, note });
 }
 

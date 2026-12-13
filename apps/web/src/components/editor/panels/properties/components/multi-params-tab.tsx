@@ -1,8 +1,10 @@
 "use client";
 
+import { useMemo } from "react";
 import { resolveAnimationPathValueAtTime } from "@/animation";
 import { MIN_TRANSFORM_SCALE } from "@/animation/transform";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import type { NumberParamDefinition, ParamValue } from "@/params";
 import {
 	getElementParams,
@@ -20,6 +22,21 @@ import { NumberParamField, PropertyParamField } from "./property-param-field";
 
 type Item = { trackId: string; element: TimelineElement };
 type NumberParam = ElementParamDefinition & NumberParamDefinition;
+
+// Registry arrays are shared between all elements of the same kind. Do
+// the key search once per schema, even for a long selection of captions.
+const fields = new WeakMap<readonly ElementParamDefinition[], ReadonlyMap<string, ElementParamDefinition>>();
+function fieldsOf(element: TimelineElement) {
+	const schema = getElementParams({ element });
+	let cached = fields.get(schema);
+	if (!cached) {
+		const byKey = new Map<string, ElementParamDefinition>();
+		for (const field of schema) if (!byKey.has(field.key)) byKey.set(field.key, field);
+		cached = byKey;
+		fields.set(schema, cached);
+	}
+	return cached;
+}
 
 /** Text style shared by several selected text/caption clips. */
 const TEXT_KEYS: Array<{ key: string; label: string }> = [
@@ -41,21 +58,20 @@ const TEXT_KEYS: Array<{ key: string; label: string }> = [
  * A change goes to every selected clip in one step (one ⌘Z). Values that differ read "Mixed".
  */
 export function MultiParamsTab({ items }: { items: Item[] }) {
+	const t = useT();
 	const editor = useEditor();
 	// The playhead matters only for animated clips (their value is the one at the playhead); the others
 	// don't re-render the panel on every frame of playback.
-	const anyAnimated = items.some(({ element }) => Object.keys(element.animations ?? {}).length > 0);
-	const playheadTime = useEditor((e) => (anyAnimated ? e.playback.getCurrentTime() : ZERO_MEDIA_TIME));
+	const anyAnimated = useMemo(() => items.some(({ element }) => Object.keys(element.animations ?? {}).length > 0), [items]);
+	const playheadTime = useEditor((e) => (anyAnimated ? e.playback.getCurrentTime() : ZERO_MEDIA_TIME), ["playback"]);
 	const playheadOf = (element: TimelineElement) =>
 		getElementPlayhead({ playheadTime, startTime: element.startTime, duration: element.duration });
-	const perElement = items.map(({ element }) => getElementParams({ element }));
-	const common = (key: string): ElementParamDefinition | null => {
-		const defs = perElement.map((params) => params.find((p) => p.key === key));
-		return defs.every(Boolean) ? (defs[0] as ElementParamDefinition) : null;
-	};
+	const schemas = useMemo(() => [...new Set(items.map(({ element }) => fieldsOf(element)))], [items]);
+	const common = (key: string): ElementParamDefinition | null =>
+		schemas.every((schema) => schema.has(key)) ? schemas[0]?.get(key) ?? null : null;
 	/** What the clip shows now: for a keyframed value, its value at the playhead (as for one clip). */
 	const valueAt = ({ element, param }: { element: TimelineElement; param: ElementParamDefinition }): ParamValue => {
-		const own = getElementParams({ element }).find((p) => p.key === param.key) ?? param;
+		const own = fieldsOf(element).get(param.key) ?? param;
 		const base = readElementParamValue({ element, param: own }) ?? param.default;
 		return resolveAnimationPathValueAtTime({
 			animations: element.animations,
@@ -75,9 +91,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	const preview = (build: (element: TimelineElement) => Array<{ key: string; value: ParamValue }>) => {
 		editor.timeline.previewElements({
 			updates: items.map(({ trackId, element }) => {
-				const params = getElementParams({ element });
+				const params = fieldsOf(element);
 				const entries = build(element).flatMap(({ key, value }) => {
-					const param = params.find((p) => p.key === key);
+					const param = params.get(key);
 					return param ? [{ param, value }] : [];
 				});
 				const { localTime, isPlayheadWithinElementRange } = playheadOf(element);
@@ -147,16 +163,16 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 			clips: items,
 			entriesFor: (element) =>
 				entriesFor(element).flatMap(({ key, value }) => {
-					const own = getElementParams({ element }).find((p) => p.key === key);
+					const own = fieldsOf(element).get(key);
 					return own ? [{ param: own, value }] : [];
 				}),
 		});
 	/** Several parameters back to their defaults in one step (the row's ↺), in every chosen clip. */
 	const resetKeys = (keys: string[]) =>
 		resetOf((element) => {
-			const params = getElementParams({ element });
+			const params = fieldsOf(element);
 			return keys.flatMap((key) => {
-				const own = params.find((p) => p.key === key);
+				const own = params.get(key);
 				return own ? [{ key, value: own.default }] : [];
 			});
 		});
@@ -166,9 +182,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	const resetScale = (atPlayhead = false) => {
 		if (!scaleX || !scaleY) return;
 		const entries = (element: TimelineElement) => {
-			const params = getElementParams({ element });
-			const ownX = params.find((p) => p.key === scaleX.key);
-			const ownY = params.find((p) => p.key === scaleY.key);
+			const params = fieldsOf(element);
+			const ownX = params.get(scaleX.key);
+			const ownY = params.get(scaleY.key);
 			if (!ownX || !ownY) return [];
 			const sx = Number(valueAt({ element, param: ownX }));
 			const sy = Number(valueAt({ element, param: ownY }));
@@ -184,7 +200,13 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	};
 
 	if (!allText && !hasTransform && !hasOpacity && !hasAudio) {
-		return null;
+		return (
+			<div data-inspector-tab="multi" data-multi-empty="" className="px-4 py-6">
+				<div className="border-border/70 bg-muted/25 text-muted-foreground rounded-lg border px-3.5 py-4 text-center text-xs leading-relaxed">
+					{t("Selected clips have no common parameters")}
+				</div>
+			</div>
+		);
 	}
 
 	return (

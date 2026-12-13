@@ -10,6 +10,7 @@ import {
 	type DragDropConfig,
 } from "@/timeline/controllers/drag-drop-controller";
 import { TRANSITION_DRAG_MIME } from "@/transitions/components/assets-view";
+import { primaryMediaType } from "@/timeline/drag-media";
 import type { TimelineDragData } from "@/timeline/drag";
 import type { SceneTracks } from "@/timeline";
 import { getTracksTopOffset } from "@/timeline/tracks-offset";
@@ -28,13 +29,13 @@ function carriesPicture(dragData: TimelineDragData | null, event: DragEvent, ass
 	if (dragData) {
 		if (dragData.type === "source-file") return dragData.mediaType !== "audio";
 		if (dragData.type !== "media") return false;
-		const ids = dragData.ids ?? [dragData.id];
-		const first = ids.map((id) => assets.find((a) => a.id === id)).find((a) => a && a.type !== "audio");
-		return first ? true : dragData.mediaType !== "audio" && ids.length === 1;
+		return primaryMediaType(assets, dragData) !== "audio";
 	}
 	if (!event.dataTransfer?.types?.includes("Files")) return false;
-	const types = Array.from(event.dataTransfer.items ?? [], (item) => item.type);
-	return !types[0]?.startsWith("audio/");
+	const items = event.dataTransfer.items;
+	return !items?.length || Array.from(items).some(({ type }) =>
+		!type || type.startsWith("video/") || type.startsWith("image/"),
+	);
 }
 
 export function useTimelineDragDrop({

@@ -22,28 +22,41 @@ import { renderTextToContext, TextNode } from "../nodes/text-node";
 import { VideoNode } from "../nodes/video-node";
 import { TransitionNode } from "../nodes/transition-node";
 import type { ResolvedVisualSourceNodeState } from "../nodes/visual-node";
-import type {
-	FrameDescriptor,
-	FrameItemDescriptor,
-	LayerMaskDescriptor,
-	QuadTransformDescriptor,
-	TextureCanvasDrawFn,
-	TextureUploadDescriptor,
+import {
+	getPassGroupOwner,
+	IncompleteRenderError,
+	setFrameShaderOwners,
+	type FrameDescriptor,
+	type FrameItemDescriptor,
+	type LayerMaskDescriptor,
+	type PassOwnerInfo,
+	type QuadTransformDescriptor,
+	type RenderIssue,
+	type TextureCanvasDrawFn,
+	type TextureUploadDescriptor,
 } from "./types";
+import { visitFrameItems } from "./visit-items";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
 import { cropFillScale } from "@/timeline/crop";
-import { collectAuxTextures } from "./aux-textures";
+import { collectAuxTextures, type MissingAuxTexture } from "./aux-textures";
+import { runWithLutLease, type LutLease } from "@/effects/luts/looks";
 import { shadowPassGroups } from "@/shadow/layer-shadow";
+import { getSceneRootIndex } from "../scene-intervals";
 
 export async function buildFrameDescriptor({
 	node,
 	renderer,
+	strict = false,
+	lutLease,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
+	strict?: boolean;
+	lutLease?: LutLease;
 }): Promise<{
 	frame: FrameDescriptor;
 	textures: TextureUploadDescriptor[];
+	missingAuxTextures: MissingAuxTexture[];
 }> {
 	const items: FrameItemDescriptor[] = [];
 	const textures = new Map<string, TextureUploadDescriptor>();
@@ -56,21 +69,64 @@ export async function buildFrameDescriptor({
 		textures,
 	});
 
-	collectAuxTextures({ items, textures, canvas: { width: renderer.width, height: renderer.height } });
+	const missingAuxTextures = runWithLutLease(lutLease, () =>
+		collectAuxTextures({
+			items,
+			textures,
+			canvas: { width: renderer.width, height: renderer.height },
+		}),
+	);
+
+	if (strict && missingAuxTextures.length > 0) {
+		const issues: RenderIssue[] = missingAuxTextures.map((m) => ({
+			kind: "missing-aux-texture",
+			shader: m.shader,
+			textureId: m.textureId,
+			message: `Missing required auxiliary texture «${m.textureId}» for active shader «${m.shader}»`,
+		}));
+		throw new IncompleteRenderError(issues[0].message, issues);
+	}
 
 	incrementCounter({ name: "frameItems", by: items.length });
 	incrementCounter({ name: "frameTextures", by: textures.size });
 
-	return {
-		frame: {
-			width: renderer.width,
-			height: renderer.height,
-			clear: {
-				color: [0, 0, 0, 1],
-			},
-			items,
+	const frame: FrameDescriptor = {
+		width: renderer.width,
+		height: renderer.height,
+		clear: {
+			color: [0, 0, 0, 1],
 		},
+		items,
+		strict,
+	};
+
+	// Record shader -> effect/clip provenance so shader compile failures identify the affected effect & clip (RF-05).
+	const shaderOwners = new Map<string, PassOwnerInfo>();
+	const recordGroups = (groups: import("@/effects/types").EffectPass[][]) => {
+		for (const group of groups) {
+			const owner = getPassGroupOwner(group);
+			if (!owner) continue;
+			for (const pass of group) {
+				if (!shaderOwners.has(pass.shader)) {
+					shaderOwners.set(pass.shader, owner);
+				}
+			}
+		}
+	};
+	visitFrameItems(items, {
+		visitLayerPassGroups(groups) {
+			recordGroups(groups);
+		},
+		visitScenePassGroups(groups) {
+			recordGroups(groups);
+		},
+	});
+	setFrameShaderOwners(frame, shaderOwners);
+
+	return {
+		frame,
 		textures: [...textures.values()],
+		missingAuxTextures,
 	};
 }
 
@@ -88,11 +144,26 @@ async function collectNode({
 	textures: Map<string, TextureUploadDescriptor>;
 }): Promise<void> {
 	if (node instanceof RootNode) {
-		for (let index = 0; index < node.children.length; index++) {
+		const index = getSceneRootIndex(node);
+		const entries = index.lastActiveEntries;
+		if (entries) {
+			for (let i = 0; i < entries.length; i++) {
+				const entry = entries[i];
+				await collectNode({
+					node: entry.node,
+					renderer,
+					path: `${path}:${entry.index}`,
+					items,
+					textures,
+				});
+			}
+			return;
+		}
+		for (let i = 0; i < node.children.length; i++) {
 			await collectNode({
-				node: node.children[index],
+				node: node.children[i],
 				renderer,
-				path: `${path}:${index}`,
+				path: `${path}:${i}`,
 				items,
 				textures,
 			});

@@ -45,7 +45,8 @@ export function SnapIndicator({
 				zIndex: TIMELINE_LAYERS.snapIndicator,
 			}}
 		>
-			<div className={"bg-primary/40 h-full w-0.5 opacity-80"} />
+			<div className="bg-primary/85 h-full w-0.5" />
+			<span aria-hidden className="bg-primary absolute -top-0.5 left-1/2 size-1.5 -translate-x-1/2 rounded-full" />
 		</div>
 	);
 }

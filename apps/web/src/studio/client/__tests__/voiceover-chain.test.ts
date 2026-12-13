@@ -35,10 +35,10 @@ for (const chain of [true, false]) {
 		const clipId = "sample-clip";
 		const key = `${projectId}|${clipId}`;
 		useStudioStore.getState().patch(key, { text: "A local test", voice: "Ryan", captions: true });
-		const speechModel = spyOn(ondevice, "requireModel").mockRejectedValue(new Error("No space for the speech model"));
+		const speechModel = spyOn(ondevice, "requireModel").mockImplementation(() => Promise.reject(new Error("No space for the speech model")));
 		spyOn(useFal.getState(), "refresh").mockResolvedValue(null);
 		// Stop at the native request boundary. This test cannot submit to any provider.
-		const start = spyOn(studioApi, "startVoiceover").mockRejectedValue(new Error("QA stops before inference"));
+		const start = spyOn(studioApi, "startVoiceover").mockImplementation(() => Promise.reject(new Error("QA stops before inference")));
 		try {
 			const result = await voiceover(editor, projectId, undefined, { clipId, chain, modelId: MODAL_TTS, maxUsd: 0.02 });
 			expect(result?.error).toBe("QA stops before inference");
@@ -74,7 +74,7 @@ test("lipsync quotes and submits the visible WaveSpeed model, speaker and normal
 	useFal.setState({ status: null });
 	spyOn(useFal.getState(), "refresh").mockResolvedValue(null);
 	const quote = spyOn(studioApi, "preflight").mockResolvedValue({ checks: [], seconds: 1, typical: "a moment", voiceUsd: 0.01, voiceAccount: "test-account" });
-	const start = spyOn(studioApi, "startVoiceover").mockRejectedValue(new Error("QA stops before inference"));
+	const start = spyOn(studioApi, "startVoiceover").mockImplementation(() => Promise.reject(new Error("QA stops before inference")));
 	const selection = { modelId: PAID_QWEN_TTS, voiceId: "own:vivian" };
 	const expected = { model: PAID_QWEN_TTS, voiceId: "own:vivian", text, language: "it" };
 	try {

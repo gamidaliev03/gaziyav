@@ -1,3 +1,4 @@
+import { selectedCutSources } from "./director/open";
 import { isMediaPoolAsset } from "@/media/visibility";
 // Gaziyav AI's hands: every tool is a thin call into the same editor code the buttons use (commands with ⌘Z,
 // the job center, on-device models), so what the agent does looks and undoes exactly like a manual edit.
@@ -276,6 +277,10 @@ function getProject(mediaLimit = 60) {
 	});
 	const onTimeline = new Set(tracks().flatMap((tr) => (tr.elements as Array<{ mediaId?: string }>).map((e) => e.mediaId).filter(Boolean)));
 	const selected = ed.selection.getSelectedElements().map((r) => short(r.elementId));
+	const visible = visibleMedia();
+	const chosen = selectedCutSources();
+	const available = chosen?.length ? new Set(visible.map((a) => a.id)) : null;
+	const selectedMedia = available ? chosen?.filter((id) => available.has(id)).map(short) : undefined;
 	return {
 		project: {
 			name: project.metadata.name,
@@ -289,9 +294,10 @@ function getProject(mediaLimit = 60) {
 			...(masterMixLine(t) ? { master: masterMixLine(t) } : {}),
 		},
 		selected,
+		...(selectedMedia?.length ? { selectedMedia } : {}),
 		tracks: trackInfo,
 		elementCount: count,
-		media: visibleMedia()
+		media: visible
 			.slice(-mediaLimit)
 			.map((a) => ({
 				id: short(a.id),
@@ -2075,6 +2081,25 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	// Claude's production desk (produce-tools.ts): analyze_material, apply_plan, review, taste_profile.
 	...PRODUCE_TOOLS,
 	{
+		name: "rough_cut",
+		description: "Assemble an ordered selection of project pictures and videos into one undoable montage. Use for visual edits, not dialogue. No network, no export.",
+		parameters: obj({
+			brief: S("Length 1–180 s, aspect, fast/steady/slow, optional title in quotes, with music or silent"),
+			sources: { type: "array", items: { type: "string" }, description: "Ordered Media ids. First supplied audio file is the soundtrack when requested." },
+			mode: S("append keeps the current frame and edit, replace recuts the timeline only when requested"),
+		}, ["brief", "sources"]),
+		run: async (a, signal) => {
+			const ed = editor();
+			const session = ed.media.getSessionToken();
+			const project = projectId();
+			const scene = ed.scenes.getActiveScene().id;
+			const revision = ed.command.getRevision();
+			const { roughCut } = await import("./director/agent-cut");
+			if (ed.media.getSessionToken() !== session || projectId() !== project || ed.scenes.getActiveScene().id !== scene || ed.command.getRevision() !== revision) fail("The edit changed. Read get_project before continuing.");
+			return roughCut(ed, a, signal);
+		},
+	},
+	{
 		name: "add_media",
 		description: "Put a Media file (video, image, audio) on the timeline. track 'main' = the main video track; otherwise a free track. sourceFrom/duration take a piece of a long video.",
 		parameters: obj({ media: S("Media id"), start: N("Timeline seconds (default: playhead)"), duration: N("Seconds"), sourceFrom: N("Seconds into the file"), track: S("'main' or omit") }, ["media"]),
@@ -2401,6 +2426,8 @@ export function stepLabel(name: string, args: Args): string {
 			return "Trimming";
 		case "delete":
 			return "Deleting";
+		case "rough_cut":
+			return "Assembling a rough cut";
 		case "add_media":
 			return "Adding to the timeline";
 		case "add_text":

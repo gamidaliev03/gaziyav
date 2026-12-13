@@ -58,11 +58,24 @@ function read(): MemoryFile {
 }
 
 function write(m: MemoryFile) {
-	fs.writeFileSync(`${file()}.tmp`, JSON.stringify(m), { mode: 0o600 });
-	fs.renameSync(`${file()}.tmp`, file());
+	const target = file();
+	const tmp = `${target}.${process.pid}-${crypto.randomUUID()}.tmp`;
 	try {
-		fs.writeFileSync(textFile(), memoryText(m), { mode: 0o600 });
-	} catch {}
+		fs.writeFileSync(tmp, JSON.stringify(m), { mode: 0o600 });
+		fs.renameSync(tmp, target);
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+	const textTarget = textFile();
+	const textTmp = `${textTarget}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	try {
+		fs.writeFileSync(textTmp, memoryText(m), { mode: 0o600 });
+		fs.renameSync(textTmp, textTarget);
+	} catch {
+		// best effort summary file
+	} finally {
+		fs.rmSync(textTmp, { force: true });
+	}
 }
 
 /** A picture for a character or a logo, kept here (so it outlives the project it came from). */

@@ -1,16 +1,16 @@
 "use client";
 
-// The small list of kinds that opens where it was asked for: from «+», a double-click on the ground, or a wire let go
-// on the ground (then only the kinds that take — or feed — that wire). From «+» with one card selected, the kinds that
-// take what it makes come first («After …»: the new card comes after it, wired), the rest under them. A Picture and a
-// Video are offered twice: one you bring, one made by AI. ↑ ↓ and ↵ pick, Esc or a press outside closes.
+// The grouped studio node picker that opens from «+», a double-click on the canvas, or a wire let go on the ground
+// (then only the kinds that take — or feed — that wire). From «+» with one card selected, compatible next steps come
+// first («After …»: added wired), followed by the remaining options. Every item carries a colored kind badge and a
+// concise 1-line subtitle so each step is self-explanatory. ↑ ↓ and ↵ pick, Esc or a press outside closes.
 import { useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import type { NodeKind, NodeMode } from "../model";
 import type { WireChoice } from "./flow";
-import { KIND_ICON, kindName, MENU_KINDS } from "./kinds";
+import { KIND_ACCENT, KIND_ICON, kindName } from "./kinds";
 
 export interface AddMenuState {
 	/** Where it opens (client pixels) and where the node goes (board units). */
@@ -25,31 +25,90 @@ export interface AddMenuState {
 	after?: { nodeId: string; name: string };
 }
 
-type Row = WireChoice | { kind: NodeKind; port?: undefined; mode?: NodeMode };
+export type AddMenuRow = WireChoice | { kind: NodeKind; port?: undefined; mode?: NodeMode };
 
-/** A row's name: «ИИ-картинка» / «Картинка из файла» where a kind has both rows, else the kind's own name. */
-function rowName(row: Row): string {
+export interface AddMenuSection {
+	id: "after" | "other" | "ai" | "media" | "wire";
+	title?: string;
+	titleVars?: Record<string, string>;
+	rows: AddMenuRow[];
+}
+
+/** A row's name: «AI picture» / «Picture from a file» where a kind has both rows, else the kind's own name. */
+export function rowName(row: AddMenuRow): string {
 	if (row.kind === "picture") return row.mode === "generate" ? "AI picture" : "Picture from a file";
 	if (row.kind === "video") return row.mode === "generate" ? "AI video" : "Video from a file";
 	return kindName(row.kind);
 }
 
-/** Every kind, the two that can be brought or made by AI twice. */
-const ALL_ROWS: Row[] = MENU_KINDS.flatMap((kind): Row[] => (kind === "picture" || kind === "video" ? [{ kind }, { kind, mode: "generate" }] : [{ kind }]));
+/** Short 1-line subtitle explaining what each node does (English key for t()). */
+export function rowSubtitle(row: AddMenuRow): string {
+	switch (row.kind) {
+		case "picture":
+			return row.mode === "generate" ? "Generate an image from a prompt" : "Import an image from Mac or Media";
+		case "video":
+			return row.mode === "generate" ? "Animate a frame or describe a shot" : "Use a clip from Mac, Media, or timeline";
+		case "voice":
+			return "Turn text into natural speech";
+		case "lipsync":
+			return "Match speech to a face or clip";
+		case "dub":
+			return "Dub a video into another language";
+		case "text":
+			return "Write a script, prompt, or dialogue";
+		case "audio":
+			return "Bring music, voice, or sound effects";
+	}
+}
 
-export function AddMenu({ state, onPick, onClose }: { state: AddMenuState; onPick: (choice: Row) => void; onClose: () => void }) {
+const AI_ROWS: readonly AddMenuRow[] = [
+	{ kind: "picture", mode: "generate" },
+	{ kind: "video", mode: "generate" },
+	{ kind: "voice" },
+	{ kind: "lipsync" },
+	{ kind: "dub" },
+];
+
+const MEDIA_ROWS: readonly AddMenuRow[] = [
+	{ kind: "text" },
+	{ kind: "picture" },
+	{ kind: "video" },
+	{ kind: "audio" },
+];
+
+const ALL_ROWS: readonly AddMenuRow[] = [...AI_ROWS, ...MEDIA_ROWS];
+
+/** Builds grouped sections for AddMenu (tested directly). */
+export function menuSections(state: Pick<AddMenuState, "after" | "choices">): AddMenuSection[] {
+	if (state.after) {
+		const fits = state.choices ?? [];
+		const rest = ALL_ROWS.filter((r) => !fits.some((f) => f.kind === r.kind && (f.mode ?? "") === (r.mode ?? "")));
+		const out: AddMenuSection[] = [];
+		if (fits.length) out.push({ id: "after", title: "After «{name}»", titleVars: { name: state.after.name }, rows: fits });
+		if (rest.length) out.push({ id: "other", title: "Not connected", rows: rest });
+		return out;
+	}
+	if (state.choices) {
+		return [{ id: "wire", rows: state.choices }];
+	}
+	return [
+		{ id: "ai", title: "AI Generation", rows: [...AI_ROWS] },
+		{ id: "media", title: "Bring your own media", rows: [...MEDIA_ROWS] },
+	];
+}
+
+export function AddMenu({ state, onPick, onClose }: { state: AddMenuState; onPick: (choice: AddMenuRow) => void; onClose: () => void }) {
 	const t = useT();
 	const box = useRef<HTMLDivElement>(null);
-	const fits = state.after ? (state.choices ?? []) : [];
-	const rest = state.after ? ALL_ROWS.filter((r) => !fits.some((f) => f.kind === r.kind && (f.mode ?? "") === (r.mode ?? ""))) : [];
-	const rows: Row[] = state.after ? [...fits, ...rest] : (state.choices ?? ALL_ROWS);
+	const sections = menuSections(state);
+	const rows = sections.flatMap((s) => s.rows);
 	const [at, setAt] = useState(0);
 	// kept inside the window: a menu opened near the right or bottom edge opens to the other side
 	const [pos, setPos] = useState({ left: state.x, top: state.y });
 	useEffect(() => {
 		const r = box.current?.getBoundingClientRect();
 		if (!r) return;
-		setPos({ left: Math.min(state.x, window.innerWidth - r.width - 8), top: Math.min(state.y, window.innerHeight - r.height - 8) });
+		setPos({ left: Math.max(8, Math.min(state.x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(state.y, window.innerHeight - r.height - 8)) });
 	}, [state.x, state.y]);
 	useEffect(() => {
 		box.current?.focus();
@@ -70,6 +129,8 @@ export function AddMenu({ state, onPick, onClose }: { state: AddMenuState; onPic
 			window.removeEventListener("keydown", esc, true);
 		};
 	}, [onClose]);
+
+	let flatIndex = 0;
 	return (
 		<div
 			ref={box}
@@ -77,40 +138,57 @@ export function AddMenu({ state, onPick, onClose }: { state: AddMenuState; onPic
 			tabIndex={-1}
 			data-canvas-popup
 			data-canvas-add-menu={state.choices ? "wire" : "all"}
-			className="bg-popover text-popover-foreground fixed z-50 flex min-w-44 flex-col rounded-lg border p-1 shadow-lg outline-none"
+			className="border-border/80 bg-popover/95 text-popover-foreground fixed z-50 flex max-h-[min(78vh,30rem)] w-68 flex-col overflow-y-auto rounded-xl border p-1.5 shadow-2xl backdrop-blur-xl outline-none"
 			style={pos}
 			onKeyDown={(e) => {
 				if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 					e.preventDefault();
-					setAt((i) => (i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+					if (rows.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
 				} else if (e.key === "Enter" && rows[at]) {
 					e.preventDefault();
 					onPick(rows[at]);
 				}
 			}}
 		>
-			{rows.length === 0 && <span className="text-muted-foreground px-2 py-1.5 text-xs">{t("Nothing takes this")}</span>}
-			{rows.map((row, i) => (
-				<div key={`${row.kind}:${row.mode ?? ""}:${row.port ?? ""}`} className="contents">
-				{state.after && (i === 0 || i === fits.length) && (
-					<span className={cn("text-muted-foreground truncate px-2 pt-1.5 pb-1 text-[11px]", i > 0 && "mt-1 border-t")} data-canvas-add-section={i === 0 && fits.length ? "after" : "other"}>
-						{i === 0 && fits.length ? t("After «{name}»", { name: state.after.name }) : t("Not connected")}
-					</span>
-				)}
-				<button
-					type="button"
-					role="menuitem"
-					onPointerEnter={() => setAt(i)}
-					onClick={() => onPick(row)}
-					className={cn("flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs", i === at && "bg-accent")}
-					data-canvas-add-kind={row.kind}
-					data-canvas-add-mode={row.mode ?? ""}
-					data-canvas-add-after={state.after && row.port ? "" : undefined}
-				>
-					<HugeiconsIcon icon={KIND_ICON[row.kind]} className="text-primary size-3.5 shrink-0" />
-					{/* one name per row: a picture / a video brought in, or made by AI (the final gate: two «Картинка» rows) */}
-					<span className="flex-1">{t(rowName(row))}</span>
-				</button>
+			{rows.length === 0 && <span className="text-muted-foreground px-2.5 py-2 text-xs">{t("Nothing takes this")}</span>}
+			{sections.map((section, sIdx) => (
+				<div key={section.id} className={cn("flex flex-col gap-0.5", sIdx > 0 && "border-border/60 mt-1.5 border-t pt-1.5")}>
+					{section.title && (
+						<span
+							className="text-muted-foreground/85 truncate px-2 py-1 text-[10px] font-semibold tracking-wider uppercase"
+							data-canvas-add-section={section.id}
+						>
+							{t(section.title, section.titleVars)}
+						</span>
+					)}
+					{section.rows.map((row) => {
+						const idx = flatIndex++;
+						const accent = KIND_ACCENT[row.kind];
+						return (
+							<button
+								key={`${section.id}:${row.kind}:${row.mode ?? ""}:${row.port ?? ""}`}
+								type="button"
+								role="menuitem"
+								onPointerEnter={() => setAt(idx)}
+								onClick={() => onPick(row)}
+								className={cn(
+									"flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+									idx === at ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+								)}
+								data-canvas-add-kind={row.kind}
+								data-canvas-add-mode={row.mode ?? ""}
+								data-canvas-add-after={state.after && row.port ? "" : undefined}
+							>
+								<span className={cn("grid size-7 shrink-0 place-items-center rounded-lg", accent.icon)}>
+									<HugeiconsIcon icon={KIND_ICON[row.kind]} className="size-3.5" />
+								</span>
+								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+									<span className="truncate text-xs leading-tight font-medium">{t(rowName(row))}</span>
+									<span className="text-muted-foreground truncate text-[10px] leading-tight">{t(rowSubtitle(row))}</span>
+								</span>
+							</button>
+						);
+					})}
 				</div>
 			))}
 		</div>

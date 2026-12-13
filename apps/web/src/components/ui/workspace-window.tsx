@@ -44,6 +44,8 @@ import {
 	type WorkspaceRoom,
 } from "./workspace-window-store";
 import { editorRoomWidth } from "./chat-inset";
+import { captureFocusTarget, isRestorableFocusTarget } from "./dialog";
+import { registerWindowReturnFocus } from "./window-focus-return";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
 
 /** The header's height; an icon button's box; the gap between two header items; the inset of the last button. */
@@ -52,8 +54,185 @@ export const WS_ICON_BOX = 28;
 export const WS_GAP = 8;
 export const WS_INSET = (WS_HEADER_H - WS_ICON_BOX) / 2;
 const EDGE = 6;
-type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export type WorkspaceResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+type Edge = WorkspaceResizeEdge;
 const EDGES: Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+export interface WorkspaceDragHandleTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	setPointerCapture?: (pointerId: number) => void;
+	releasePointerCapture?: (pointerId: number) => void;
+	hasPointerCapture?: (pointerId: number) => boolean;
+}
+
+export interface WorkspaceDragWindowTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+}
+
+export interface WorkspaceWindowDragTransaction {
+	readonly pointerId: number;
+	readonly startRect: WorkspaceRect;
+	isActive: () => boolean;
+	cancel: () => void;
+}
+
+/** Pure clamped rect computation shared identically by pointermove preview and matching pointerup commit. */
+export function computeWorkspaceDragRect(
+	edge: WorkspaceResizeEdge | "move",
+	from: { x: number; y: number; rect: WorkspaceRect },
+	clientX: number,
+	clientY: number,
+	room: WorkspaceRoom,
+	minSize: { w: number; h: number },
+): WorkspaceRect {
+	const dx = clientX - from.x;
+	const dy = clientY - from.y;
+	const r = { ...from.rect };
+	if (edge === "move") {
+		r.x += dx;
+		r.y += dy;
+	} else {
+		if (edge.includes("e")) r.w = Math.max(minSize.w, from.rect.w + dx);
+		if (edge.includes("s")) r.h = Math.max(minSize.h, from.rect.h + dy);
+		if (edge.includes("w")) {
+			r.w = Math.max(minSize.w, from.rect.w - dx);
+			r.x = from.rect.x + from.rect.w - r.w;
+		}
+		if (edge.includes("n")) {
+			r.h = Math.max(minSize.h, from.rect.h - dy);
+			r.y = from.rect.y + from.rect.h - r.h;
+		}
+	}
+	return fitWorkspaceRect(r, room, minSize);
+}
+
+/**
+ * Tracks a single workspace move/resize pointer transaction keyed by `pointerId`.
+ * Recomputes and commits the final rect from matching `pointerup` coordinates; rolls back without committing on
+ * `pointercancel`, unexpected `lostpointercapture`, `Escape`, window `blur`, or explicit cancellation (e.g. unmount).
+ */
+export function beginWorkspaceWindowDrag({
+	handle,
+	win,
+	pointerId,
+	edge,
+	startX,
+	startY,
+	startRect,
+	room,
+	minSize,
+	onPreview,
+	onCommit,
+	onCancel,
+}: {
+	handle: WorkspaceDragHandleTarget;
+	win: WorkspaceDragWindowTarget;
+	pointerId: number;
+	edge: WorkspaceResizeEdge | "move";
+	startX: number;
+	startY: number;
+	startRect: WorkspaceRect;
+	room: WorkspaceRoom;
+	minSize: { w: number; h: number };
+	onPreview: (rect: WorkspaceRect) => void;
+	onCommit: (rect: WorkspaceRect) => void;
+	onCancel: (startRect: WorkspaceRect) => void;
+}): WorkspaceWindowDragTransaction {
+	const initial = fitWorkspaceRect(startRect, room, minSize);
+	const from = { x: startX, y: startY, rect: initial };
+	let current = initial;
+	let finished = false;
+
+	const cleanup = () => {
+		handle.removeEventListener("pointermove", onMove);
+		handle.removeEventListener("pointerup", onUp);
+		handle.removeEventListener("pointercancel", onCancelEvent);
+		handle.removeEventListener("lostpointercapture", onLostCapture);
+		win.removeEventListener("keydown", onKeyDown, true);
+		win.removeEventListener("blur", onBlur);
+		try {
+			if (handle.hasPointerCapture?.(pointerId)) {
+				handle.releasePointerCapture?.(pointerId);
+			}
+		} catch {}
+	};
+
+	const cancel = () => {
+		if (finished) return;
+		finished = true;
+		cleanup();
+		onCancel(initial);
+	};
+
+	const computeFromEvent = (e: PointerEvent): WorkspaceRect =>
+		Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
+			? computeWorkspaceDragRect(edge, from, e.clientX, e.clientY, room, minSize)
+			: current;
+
+	const onMove: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		current = computeFromEvent(e);
+		onPreview(current);
+	};
+
+	const onUp: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		finished = true;
+		const finalRect = computeFromEvent(e);
+		cleanup();
+		onCommit(finalRect);
+	};
+
+	const onCancelEvent: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onLostCapture: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (typeof e.pointerId === "number" && e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onKeyDown: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as KeyboardEvent;
+		if (e.key !== "Escape") return;
+		e.preventDefault();
+		e.stopPropagation();
+		cancel();
+	};
+
+	const onBlur: EventListener = () => {
+		cancel();
+	};
+
+	try {
+		handle.setPointerCapture?.(pointerId);
+	} catch {}
+	handle.addEventListener("pointermove", onMove);
+	handle.addEventListener("pointerup", onUp);
+	handle.addEventListener("pointercancel", onCancelEvent);
+	handle.addEventListener("lostpointercapture", onLostCapture);
+	win.addEventListener("keydown", onKeyDown, true);
+	win.addEventListener("blur", onBlur);
+
+	return {
+		pointerId,
+		startRect: initial,
+		isActive: () => !finished,
+		cancel,
+	};
+}
 // The resize edges lie OUTSIDE the window's frame, as a Mac window's do: never over its content (a readout at the
 // bottom of the mixer lay under the bottom edge, 1.0.75 build 1).
 const EDGE_CLASS: Record<Edge, string> = {
@@ -105,7 +284,11 @@ export function WsHint({ label, shortcut, side = "bottom", children }: { label?:
 				data-ws-tooltip=""
 			>
 				<span className="whitespace-pre-line">{label}</span>
-				{shortcut && <kbd className="text-muted-foreground shrink-0 font-sans text-[11px]">{shortcut}</kbd>}
+				{shortcut && (
+					<kbd className="bg-foreground/[0.08] border-foreground/10 text-muted-foreground shrink-0 rounded border px-1 py-px font-sans text-[10.5px] leading-none tabular-nums">
+						{shortcut}
+					</kbd>
+				)}
 			</TooltipContent>
 		</Tooltip>
 	);
@@ -128,7 +311,7 @@ export const WsIconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
 					aria-label={label}
 					data-ws-icon=""
 					className={cn(
-						"text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
+						"text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center transition-[background-color,color] duration-100 ease-out outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
 						active && "bg-accent text-foreground",
 						className,
 					)}
@@ -151,7 +334,7 @@ export const WsTextButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
 				type="button"
 				data-ws-text=""
 				className={cn(
-					"text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-2.5 text-[12px] leading-none font-medium whitespace-nowrap outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
+					"text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-2.5 text-[12px] leading-none font-medium whitespace-nowrap transition-[background-color,color] duration-100 ease-out outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40",
 					active && "bg-accent text-foreground",
 					className,
 				)}
@@ -204,6 +387,10 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	const stored = useWorkspaceWindows((s) => s.rects[id]);
 	const max = useWorkspaceWindows((s) => s.maximised[id] ?? false);
 	const [moving, setMoving] = useState<WorkspaceRect | null>(null);
+	// Strictly one-way per-mount enter flag: cleared permanently on animationend, drag/resize start, or fallback timer
+	// so dropping/releasing the window never replays gz-window-in from opacity: 0.
+	const [entering, setEntering] = useState(true);
+	const dragRef = useRef<WorkspaceWindowDragTransaction | null>(null);
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const rect = max || host ? maximisedWorkspaceRect(room) : fitWorkspaceRect(moving ?? stored ?? defaultWorkspaceRect(room), room, minSize);
@@ -213,13 +400,44 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	const escapeRef = useRef(onEscape);
 	escapeRef.current = onEscape;
 
+	useEffect(() => {
+		if (!entering) return;
+		const timer = setTimeout(() => setEntering(false), 250);
+		return () => clearTimeout(timer);
+	}, [entering]);
+
+	useEffect(() => {
+		return () => {
+			dragRef.current?.cancel();
+			dragRef.current = null;
+		};
+	}, [host]);
+
+	// Capture the triggering element before mount commit so child autoFocus / effects cannot overwrite it.
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const capturedFocusRef = useRef(false);
+	if (!capturedFocusRef.current) {
+		capturedFocusRef.current = true;
+		returnFocusRef.current = captureFocusTarget();
+	}
+
+	useLayoutEffect(() => registerWindowReturnFocus(root, returnFocusRef), [root]);
+
 	// opens with the keys inside it; on close the focus goes back where it was in the editor
 	useEffect(() => {
-		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		// (on a second display it waits for the person: focusing it would take the keyboard from the editor)
-		if (!host) rootRef.current?.focus({ preventScroll: true });
+		if (!host && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
 		return () => {
-			if (before?.isConnected) before.focus({ preventScroll: true });
+			const before = returnFocusRef.current;
+			if (!before || !isRestorableFocusTarget(before)) return;
+			const activeEl = document.activeElement;
+			const stillInsideOrBody = !activeEl || activeEl === document.body || activeEl === document.documentElement || rootRef.current?.contains(activeEl);
+			if (!stillInsideOrBody) return;
+			const openModal = [...document.querySelectorAll<HTMLElement>(
+				'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"])',
+			)].some((el) => !el.closest("[data-radix-popper-content-wrapper]"));
+			if (openModal) return;
+			before.focus({ preventScroll: true });
 		};
 	}, []);
 
@@ -228,6 +446,12 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (dragRef.current?.isActive()) {
+				event.preventDefault();
+				event.stopPropagation();
+				dragRef.current.cancel();
+				return;
+			}
 			const el = document.activeElement as HTMLElement | null;
 			const inside = !!el && !!rootRef.current?.contains(el);
 			if (!inside && el && el !== document.body) return;
@@ -242,55 +466,43 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 		return () => window.removeEventListener("keydown", onKey, true);
 	}, []);
 
-	/** A drag of the header (move) or an edge (resize), kept on release. */
+	/** A drag of the header (move) or an edge (resize), kept only on matching release. */
 	const startDrag = (event: React.PointerEvent, edge: Edge | "move") => {
-		if (event.button !== 0 || max || host) return;
+		if (event.button !== 0 || max || host || dragRef.current?.isActive()) return;
 		if (edge === "move" && (event.target as HTMLElement).closest("button, input, a, [role=menu]")) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const from = { x: event.clientX, y: event.clientY, rect };
+		setEntering(false);
 		const handle = event.currentTarget as HTMLElement;
-		handle.setPointerCapture(event.pointerId);
-		let last = rect;
-		const move = (e: PointerEvent) => {
-			const dx = e.clientX - from.x;
-			const dy = e.clientY - from.y;
-			const r = { ...from.rect };
-			if (edge === "move") {
-				r.x += dx;
-				r.y += dy;
-			} else {
-				if (edge.includes("e")) r.w = Math.max(minSize.w, from.rect.w + dx);
-				if (edge.includes("s")) r.h = Math.max(minSize.h, from.rect.h + dy);
-				if (edge.includes("w")) {
-					r.w = Math.max(minSize.w, from.rect.w - dx);
-					r.x = from.rect.x + from.rect.w - r.w;
-				}
-				if (edge.includes("n")) {
-					r.h = Math.max(minSize.h, from.rect.h - dy);
-					r.y = from.rect.y + from.rect.h - r.h;
-				}
-			}
-			last = fitWorkspaceRect(r, room, minSize);
-			setMoving(last);
-		};
-		const up = () => {
-			handle.removeEventListener("pointermove", move);
-			handle.removeEventListener("pointerup", up);
-			handle.removeEventListener("lostpointercapture", up);
-			setMoving(null);
-			useWorkspaceWindows.getState().setRect(id, last);
-		};
-		handle.addEventListener("pointermove", move);
-		handle.addEventListener("pointerup", up);
-		handle.addEventListener("lostpointercapture", up);
+		const ownerWin = handle.ownerDocument?.defaultView ?? window;
+		dragRef.current = beginWorkspaceWindowDrag({
+			handle,
+			win: ownerWin,
+			pointerId: event.pointerId,
+			edge,
+			startX: event.clientX,
+			startY: event.clientY,
+			startRect: rect,
+			room,
+			minSize,
+			onPreview: (next) => setMoving(next),
+			onCommit: (finalRect) => {
+				dragRef.current = null;
+				setMoving(null);
+				useWorkspaceWindows.getState().setRect(id, finalRect);
+			},
+			onCancel: () => {
+				dragRef.current = null;
+				setMoving(null);
+			},
+		});
 	};
 
 	if (typeof document === "undefined") return null;
 	return createPortal(
 		<>
 			{/* the editor under the workspace: veiled, and no press reaches it (the app's title bar stays free) */}
-			{!host && <div aria-hidden data-workspace-veil={id} className="fixed bottom-0 left-0 right-[var(--gz-chat-w,0px)] z-[118] bg-[var(--gz-veil,rgb(0_0_0/0.35))]" style={{ top: room.top }} />}
+			{!host && <div aria-hidden data-workspace-veil={id} data-gz-scrim="" className="fixed bottom-0 left-0 right-[var(--gz-chat-w,0px)] z-[118] bg-[var(--gz-veil,rgb(0_0_0/0.35))]" style={{ top: room.top }} />}
 			<div
 				ref={(el) => {
 					rootRef.current = el;
@@ -300,6 +512,8 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 				aria-modal={false}
 				aria-label={title}
 				tabIndex={-1}
+				data-gz-surface="window"
+				data-gz-entering={entering ? "" : undefined}
 				data-workspace={id}
 				// (the editor's key listener leaves Esc to a window marked so)
 				data-tool-window="workspace"
@@ -309,6 +523,9 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 				// (no overflow-hidden here: the edges lie outside; the frame's own clip is the inner box)
 				className={cn("bg-popover text-popover-foreground fixed z-[120] flex flex-col border outline-hidden select-none", className)}
 				style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, ...(max || host ? { borderRadius: 0, ...(host ? { borderWidth: 0 } : null) } : null) }}
+				onAnimationEnd={(event) => {
+					if (event.target === event.currentTarget && event.animationName === "gz-window-in") setEntering(false);
+				}}
 			>
 				<WorkspaceBoundary.Provider value={root}>
 					<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
@@ -361,11 +578,17 @@ function HeaderTools({ tools, max, onMax, onClose, t }: { tools: WorkspaceTool[]
 	const lang = useLang((s) => s.lang);
 	const ids = tools.map((tool) => tool.id).join("|");
 	const [shown, setShown] = useState(tools.length);
+	const [moreOpen, setMoreOpen] = useState(false);
 	const measureKey = `${lang}|${ids}`;
 	const lastKey = useRef("");
 	// whether the «⋯» is drawn now (it takes its box from the toolbar row's width)
 	const moreDrawn = useRef(false);
 	moreDrawn.current = shown < tools.length;
+
+	// Maximise/restore or unfolding closes the folded «⋯» menu so nested popovers never stay orphaned.
+	useEffect(() => {
+		setMoreOpen(false);
+	}, [max, shown]);
 
 	const fit = useCallback(() => {
 		const el = row.current;
@@ -414,7 +637,7 @@ function HeaderTools({ tools, max, onMax, onClose, t }: { tools: WorkspaceTool[]
 			</div>
 			<div className="flex shrink-0 items-center" style={{ gap: WS_GAP }} data-ws-controls="">
 				{folded.length > 0 && (
-					<DropdownMenu>
+					<DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
 						<DropdownMenuTrigger asChild>
 							<WsIconButton icon={MoreHorizontalIcon} label={t("More")} data-workspace-more="" data-ws-folded={folded.map((f) => f.id).join(" ")} />
 						</DropdownMenuTrigger>

@@ -5,6 +5,7 @@ import type { SceneTracks } from "@/timeline/types";
 import { assetIdentities, audioKey, canonical, KEY_VERSION, type TracksLike, transitionReach, videoKeys } from "../key";
 import { cutFrames, segmentRanges } from "../segments";
 import { sha256 } from "../sha256";
+import { BUILD_DEFAULT_ON, buildExportOn } from "../switch";
 
 const TPS = 120000;
 const TPF = 4000;
@@ -148,8 +149,7 @@ describe("what a stretch of the film is", () => {
 	test("a transition reaches across its cut", async () => {
 		const p = project();
 		expect(transitionReach(p.tracks, TPS)).toBe(TPS);
-		const withTransition = clone(p);
-		withTransition.assets = p.assets;
+		const withTransition = { assets: p.assets, tracks: clone(p.tracks) };
 		(withTransition.tracks.main as Record<string, unknown>).transitions = [{ id: "x1", type: "studio.transition.whip", fromElementId: "v1", toElementId: "v2", duration: sec(4), params: {} }];
 		expect(transitionReach(withTransition.tracks, TPS)).toBe(sec(4));
 		const ranges = rangesOf(p.tracks);
@@ -257,5 +257,114 @@ describe("the mix's key and the mixer", () => {
 			(t) => ({ ...t, main: { ...t.main, solo: true } }),
 		];
 		for (const change of changes) expect(await keysOf(mixed(change))).toEqual(base);
+	});
+});
+
+describe("FX-21: strengthen incremental export cache identities before rollout", () => {
+	test("build export switch stays off by default and key version is bumped", () => {
+		expect(BUILD_DEFAULT_ON).toBe(false);
+		expect(buildExportOn()).toBe(false);
+		expect(KEY_VERSION).toBeGreaterThanOrEqual(2);
+	});
+
+	test("middle-only mutation at offset 98304 in a 196608-byte file invalidates audio key and dependent video ranges while retaining untouched hits", async () => {
+		const makeBlob = (midByte: number) => {
+			const bytes = new Uint8Array(196_608);
+			bytes.fill(0x2a);
+			bytes[98_304] = midByte;
+			return new Blob([bytes], { type: "video/mp4" });
+		};
+		const before = project();
+		const after = project();
+		before.assets[1].file = makeBlob(0x11);
+		after.assets[1].file = makeBlob(0x22);
+
+		// Identities differ despite identical first 64 KiB, last 64 KiB, and byte size
+		const idA = await assetIdentities([before.assets[1]]);
+		const idB = await assetIdentities([after.assets[1]]);
+		expect(idA.get(before.assets[1].id)).not.toBe(idB.get(after.assets[1].id));
+
+		// Audio key invalidates
+		const audible = (p: ReturnType<typeof project>) => [...p.tracks.main.elements, ...p.tracks.audio[0].elements];
+		const audioA = await audioKey({ elements: audible(before), tracks: before.tracks, assets: before.assets, global: { lufs: -14 } });
+		const audioB = await audioKey({ elements: audible(after), tracks: after.tracks, assets: after.assets, global: { lufs: -14 } });
+		expect(audioB).not.toBe(audioA);
+
+		// Dependent video ranges (>= 300s) invalidate while untouched ranges (<= 298s) retain hits
+		const ranges = rangesOf(before.tracks);
+		const [vidA, vidB] = [await keysOf(before), await keysOf(after)];
+		for (let i = 0; i < ranges.length; i++) {
+			if (ranges[i].start / 30 >= 300) expect(vidB[i]).not.toBe(vidA[i]);
+			if ((ranges[i].start + ranges[i].frames) / 30 <= 298) expect(vidB[i]).toBe(vidA[i]);
+		}
+	});
+
+	test("LUT binary table changes invalidate video keys", async () => {
+		const lutA = new Float32Array(33 * 33 * 33 * 3);
+		const lutB = new Float32Array(lutA);
+		lutB[5000] = 0.5;
+		const pA = project();
+		const pB = project();
+		(pA.tracks.main.elements[0] as Record<string, unknown>).effects = [{ id: "fx-color", type: "studio.color", params: { lutData: lutA } }];
+		(pB.tracks.main.elements[0] as Record<string, unknown>).effects = [{ id: "fx-color", type: "studio.color", params: { lutData: lutB } }];
+		expect((await keysOf(pA))[0]).not.toBe((await keysOf(pB))[0]);
+	});
+
+	test("unreadable asset file rejects instead of inventing a random cache key", async () => {
+		const unreadable = new Blob([new Uint8Array(128)]);
+		Object.defineProperty(unreadable, "slice", {
+			value: () => ({
+				arrayBuffer: () => Promise.reject(new Error("EIO: disk read error")),
+			}),
+		});
+		await expect(assetIdentities([{ id: "bad-asset", file: unreadable }])).rejects.toThrow("EIO");
+	});
+
+	test("cancelled digest rejects with AbortError, admits no partial key, and enforces bounded concurrency", async () => {
+		// 1. Pre-aborted and mid-stream cancellation
+		const abort = new AbortController();
+		let slicesRead = 0;
+		const multiChunk = new Blob([new Uint8Array(3 * 1024 * 1024)]);
+		const origSlice = multiChunk.slice.bind(multiChunk);
+		Object.defineProperty(multiChunk, "slice", {
+			value: (start?: number, end?: number) => {
+				slicesRead++;
+				if (slicesRead === 2) abort.abort();
+				return origSlice(start, end);
+			},
+		});
+		await expect(assetIdentities([{ id: "cancel-asset", file: multiChunk }], { signal: abort.signal })).rejects.toThrow();
+		expect(slicesRead).toBe(2);
+
+		// A fresh non-cancelled call must still hash all 3 chunks cleanly (no partial key was cached)
+		slicesRead = 0;
+		const ok = await assetIdentities([{ id: "cancel-asset", file: multiChunk }]);
+		expect(ok.get("cancel-asset")).toBeTruthy();
+		expect(slicesRead).toBe(3);
+
+		// 2. Bounded concurrency
+		let active = 0;
+		let peak = 0;
+		const many = Array.from({ length: 8 }, (_, idx) => {
+			const b = new Blob([new Uint8Array(64).fill(idx)]);
+			const realSlice = b.slice.bind(b);
+			Object.defineProperty(b, "slice", {
+				value: (start?: number, end?: number) => ({
+					arrayBuffer: async () => {
+						active++;
+						peak = Math.max(peak, active);
+						await new Promise((r) => setTimeout(r, 5));
+						try {
+							return await realSlice(start, end).arrayBuffer();
+						} finally {
+							active--;
+						}
+					},
+				}),
+			});
+			return { id: `asset-${idx}`, file: b };
+		});
+		await assetIdentities(many, { concurrency: 2 });
+		expect(peak).toBeLessThanOrEqual(2);
 	});
 });

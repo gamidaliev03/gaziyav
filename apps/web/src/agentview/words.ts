@@ -131,6 +131,7 @@ function groupOf(op: string, a: Args): Group {
 			return "title";
 		case "add_sound":
 			return "music";
+		case "rough_cut":
 		case "add_media":
 			return "clips";
 		case "place": {
@@ -508,6 +509,7 @@ export function wordsFor(tool: string, rawArgs: Args | null | undefined): CallWo
 			return does(P("placing {n} {n|thing|things} on the timeline", { n: items.length }));
 		}
 		case "edit": {
+			if (list(a.ops).length === 1 && list(a.ops)[0].op === "rough_cut") return does(P("editing by the plan"));
 			const groups = editGroups(list(a.ops));
 			if (groups.size === 1) {
 				const [g, x] = [...groups][0];
@@ -517,6 +519,7 @@ export function wordsFor(tool: string, rawArgs: Args | null | undefined): CallWo
 			const n = list(a.ops).length;
 			return does(n ? P("editing, {n} {n|step|steps}", { n }) : P("editing"));
 		}
+		case "rough_cut":
 		case "apply_plan":
 			return does(P("editing by the plan"));
 		case "fit_music":
@@ -749,6 +752,7 @@ export function doneFor(tool: string, rawArgs: Args | null | undefined, answer: 
 			return out(one(n, P("Added a sticker"), P("Added {n} {n|sticker|stickers}", { n })));
 		}
 		case "edit": {
+			if (list(a.ops).length === 1 && list(a.ops)[0].op === "rough_cut") return out(P("Edited by the plan"));
 			const groups = [...editGroups(list(a.ops))];
 			if (!groups.length) return out(P("Edited"));
 			const [first, ...more] = groups.slice(0, 2).map(([g, x]) => groupDone(g, x.n, x.ops));
@@ -756,6 +760,7 @@ export function doneFor(tool: string, rawArgs: Args | null | undefined, answer: 
 			const then = [...more, ...(rest ? [P("and {n} more", { n: rest })] : [])];
 			return out(then.length ? { ...first, then } : first);
 		}
+		case "rough_cut":
 		case "apply_plan":
 			return out(P("Edited by the plan"));
 		case "fit_music":

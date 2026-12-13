@@ -1,30 +1,53 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { requestTileWaveform } from "./tile-waveforms";
 import type { MediaAsset } from "@/media/types";
-import { useSourceMarks } from "@/media/source-marks";
+import { useSourceMarks, type SourceMarks } from "@/media/source-marks";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
 import { waveformCache } from "@/services/waveform-cache/service";
+import { createSourceRangeDragController, type SourceRangeDragController } from "./source-controller";
 import { clearSkim, setSkim, useSourceStore } from "./source-store";
 
-/** A playable URL for a media item (its own blob URL, else one made from the file). */
+/** A playable URL for a media item (its own blob URL, else one allocated & revoked strictly inside useEffect for React 19 StrictMode safety). */
 export function useAssetUrl(asset: MediaAsset | null | undefined): string | null {
-	const made = useMemo(() => (asset && !asset.url && asset.file ? URL.createObjectURL(asset.file) : null), [asset]);
-	useEffect(() => () => {
-		if (made) URL.revokeObjectURL(made);
-	}, [made]);
-	return asset?.url ?? made;
+	const [made, setMade] = useState<{ file: File; url: string } | null>(null);
+	const externalUrl = asset?.url ?? null;
+	const file = asset?.file ?? null;
+	useEffect(() => {
+		if (externalUrl || !file) {
+			setMade(null);
+			return;
+		}
+		const next = URL.createObjectURL(file);
+		setMade({ file, url: next });
+		return () => URL.revokeObjectURL(next);
+	}, [externalUrl, file]);
+	return externalUrl ?? (made && made.file === file ? made.url : null);
 }
 
-/** Peaks (0..1) of a media item's sound, `count` bars. */
-export function useWaveformPeaks(asset: MediaAsset | null | undefined, count: number): number[] | null {
-	const [peaks, setPeaks] = useState<number[] | null>(null);
+/** The source monitor gets immediate demand. Only Media tiles use a visibility gate. */
+export function useWaveformPeaks(asset: MediaAsset | null | undefined, count: number, tile?: RefObject<Element | null>): number[] | null {
+	const [result, setResult] = useState<{ id: string; file: File; count: number; peaks: number[] } | null>(null);
+	const id = asset?.id;
+	const file = asset?.type === "image" ? undefined : asset?.file;
 	useEffect(() => {
-		if (!asset || asset.type === "image") return;
+		if (!id || !file) return;
 		let cancelled = false;
-		waveformCache
-			.getSourceSummary({ sourceKey: buildWaveformSourceKey({ kind: "media", id: asset.id }), sourceFile: asset.file })
-			.then((summary) => {
+		const target = tile?.current;
+		let timeout: number | undefined;
+		const load = async () => {
+			// A long decode can finish later. Stop the decorative loading indicator
+			// without interrupting a cache request shared with the timeline.
+			timeout = window.setTimeout(() => {
+				if (!cancelled) setResult({ id, file, count, peaks: [] });
+			}, 30_000);
+			target?.setAttribute("data-reading", "");
+			try {
+				const summary = await waveformCache.getSourceSummary({
+					sourceKey: buildWaveformSourceKey({ kind: "media", id }),
+					sourceFile: file,
+				});
 				if (cancelled) return;
 				const amps = summary.amplitudes;
 				const out: number[] = [];
@@ -37,14 +60,25 @@ export function useWaveformPeaks(asset: MediaAsset | null | undefined, count: nu
 					out.push(peak);
 					max = Math.max(max, peak);
 				}
-				setPeaks(out.map((v) => (max > 0 ? v / max : 0)));
-			})
-			.catch(() => setPeaks([]));
+				setResult({ id, file, count, peaks: out.map((v) => (max > 0 ? v / max : 0)) });
+			} catch {
+				if (!cancelled) setResult({ id, file, count, peaks: [] });
+			} finally {
+				window.clearTimeout(timeout);
+				if (!cancelled) target?.removeAttribute("data-reading");
+			}
+		};
+		const remove = target ? requestTileWaveform(target, load) : undefined;
+		if (!remove) void load();
 		return () => {
 			cancelled = true;
+			window.clearTimeout(timeout);
+			target?.removeAttribute("data-reading");
+			remove?.();
 		};
-	}, [asset, count]);
-	return peaks;
+	}, [id, file, count, tile]);
+	if (!file) return [];
+	return result && result.id === id && result.file === file && result.count === count ? result.peaks : null;
 }
 
 export function WaveformBars({ peaks, className }: { peaks: number[] | null; className?: string }) {
@@ -62,34 +96,82 @@ export function WaveformBars({ peaks, className }: { peaks: number[] | null; cla
 }
 
 /**
- * In/Out of a media item as a bar along the bottom of its tile. The marked part slides as a whole by its middle (the
+ * In/Out of a media item as a bar along the bottom of its tile. The marked part slides as a whole by its middle,
+ * committing once on release and rolling back cleanly on pointercancel, lost capture, or Escape (EDIT-13).
  */
 export function MarksBar({ asset }: { asset: MediaAsset }) {
-	const marks = useSourceMarks((state) => state.marks[asset.id]);
+	const persistedMarks = useSourceMarks((state) => state.marks[asset.id]);
+	// Unmarked tiles need neither a drag controller nor a window-level Escape listener.
+	if (!persistedMarks || !asset.duration || (persistedMarks.in === undefined && persistedMarks.out === undefined)) return null;
+	return <MarkedRange key={asset.id} asset={asset} persistedMarks={persistedMarks} />;
+}
+
+function MarkedRange({ asset, persistedMarks }: { asset: MediaAsset; persistedMarks: SourceMarks }) {
+	const [previewMarks, setPreviewMarks] = useState<SourceMarks | undefined>(undefined);
 	const track = useRef<HTMLDivElement>(null);
-	if (!marks || !asset.duration || (marks.in === undefined && marks.out === undefined)) return null;
+	const assetRef = useRef(asset);
+	assetRef.current = asset;
+
+	const dragControllerRef = useRef<SourceRangeDragController | null>(null);
+	if (!dragControllerRef.current) {
+		dragControllerRef.current = createSourceRangeDragController({
+			getAsset: () => assetRef.current,
+			getDuration: () => assetRef.current.duration ?? 0,
+			getTime: () => 0,
+			onPreviewMarksChange: setPreviewMarks,
+		});
+	}
+
+	useEffect(() => {
+		const ctrl = dragControllerRef.current;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || !ctrl?.isDragging()) return;
+			if (ctrl.escape()) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			ctrl?.abort();
+		};
+	}, []);
+
+	const marks = previewMarks ?? persistedMarks;
+	if (!asset.duration) return null;
 	const duration = asset.duration;
 	const from = Math.max(0, Math.min(duration, marks.in ?? 0));
 	const to = Math.max(from, Math.min(duration, marks.out ?? duration));
 	const start = from / duration;
 	const end = to / duration;
+
+	const getTrackRect = () => {
+		const r = track.current?.getBoundingClientRect();
+		return { left: r?.left ?? 0, width: Math.max(1, r?.width ?? 1) };
+	};
+
 	const slide = (event: React.PointerEvent<HTMLDivElement>) => {
+		const ctrl = dragControllerRef.current;
+		if (!ctrl) return;
+		if (ctrl.isDragging()) {
+			event.preventDefault();
+			return;
+		}
 		// the tile under it is draggable and opens the item on a click: this press is the bar's alone
 		event.preventDefault();
 		event.stopPropagation();
-		const width = track.current?.getBoundingClientRect().width || 1;
-		const x0 = event.clientX;
-		const length = to - from;
-		const move = (ev: PointerEvent) => {
-			const next = Math.max(0, Math.min(Math.max(0, duration - length), from + ((ev.clientX - x0) / width) * duration));
-			useSourceMarks.setState((state) => ({ marks: { ...state.marks, [asset.id]: { in: next, out: next + length } } }));
-		};
-		const up = () => {
-			window.removeEventListener("pointermove", move);
-			window.removeEventListener("pointerup", up);
-		};
-		window.addEventListener("pointermove", move);
-		window.addEventListener("pointerup", up);
+		try {
+			event.currentTarget.setPointerCapture(event.pointerId);
+		} catch {
+			// Synthetic test pointer events may omit browser capture registration.
+		}
+		ctrl.pointerDown({
+			pointerId: event.pointerId,
+			clientX: event.clientX,
+			barRect: getTrackRect(),
+			kind: "move-range",
+		});
 	};
 	const quiet = (event: React.SyntheticEvent) => {
 		event.preventDefault();
@@ -104,6 +186,26 @@ export function MarksBar({ asset }: { asset: MediaAsset }) {
 				data-marks-range
 				draggable={false}
 				onPointerDown={slide}
+				onPointerMove={(event) => {
+					dragControllerRef.current?.pointerMove({
+						pointerId: event.pointerId,
+						clientX: event.clientX,
+						barRect: getTrackRect(),
+					});
+				}}
+				onPointerUp={(event) => {
+					dragControllerRef.current?.pointerUp({
+						pointerId: event.pointerId,
+						clientX: event.clientX,
+						barRect: getTrackRect(),
+					});
+				}}
+				onPointerCancel={(event) => {
+					dragControllerRef.current?.pointerCancel({ pointerId: event.pointerId });
+				}}
+				onLostPointerCapture={(event) => {
+					dragControllerRef.current?.lostPointerCapture({ pointerId: event.pointerId });
+				}}
 				onMouseDown={quiet}
 				onClick={quiet}
 				onDragStart={quiet}
@@ -199,13 +301,16 @@ export function HoverScrubVideo({ asset }: { asset: MediaAsset }) {
 
 /** Audio tile: the waveform, a hover line, and the source playhead while the source preview plays it. */
 export function AudioTileWaveform({ asset }: { asset: MediaAsset }) {
-	const peaks = useWaveformPeaks(asset, 40);
+	const tile = useRef<HTMLDivElement>(null);
+	const peaks = useWaveformPeaks(asset, 40, tile);
 	const [x, setX] = useState<number | null>(null);
 	useEffect(() => () => clearSkim(asset.id), [asset.id]);
 	const playhead = useSourceStore((state) => (state.assetId === asset.id && asset.duration ? state.time / asset.duration : null));
 	return (
 		<div
-			className="text-primary/80 relative flex size-full items-center rounded border bg-muted/30 px-1"
+			ref={tile}
+			aria-busy={peaks === null}
+			className="group/wave text-primary/80 relative flex size-full items-center overflow-hidden rounded border bg-muted/30 px-1"
 			onPointerMove={(event) => {
 				const r = event.currentTarget.getBoundingClientRect();
 				const fraction = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
@@ -220,7 +325,14 @@ export function AudioTileWaveform({ asset }: { asset: MediaAsset }) {
 			{peaks?.length ? (
 				<WaveformBars peaks={peaks} className="h-3/5 w-full" />
 			) : (
-				<span className="text-muted-foreground w-full text-center text-xs">Audio</span>
+				<>
+					<span className="text-muted-foreground w-full text-center text-xs">Audio</span>
+					{peaks === null && (
+						<span aria-hidden="true" className="bg-primary/10 absolute inset-x-3 top-[64%] hidden h-0.5 overflow-hidden rounded-full group-data-[reading]/wave:block">
+							<span className="gaziyav-progress-wait bg-primary/60 absolute inset-y-0 w-1/3 rounded-full" />
+						</span>
+					)}
+				</>
 			)}
 			{x !== null && <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${x * 100}%` }} />}
 			{playhead !== null && (

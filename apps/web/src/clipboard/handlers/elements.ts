@@ -1,7 +1,26 @@
-import { PasteCommand } from "@/commands/timeline";
+import { PasteCommand, type CopiedElementsExtras } from "@/commands/timeline/clipboard/paste";
 import { regroupCopies } from "@/timeline/groups";
 import { lockstepSounds } from "@/timeline/linkage";
-import type { ClipboardHandler } from "../types";
+import type { TimelineTrack } from "@/timeline/types";
+import type { TimelineTransition } from "@/transitions/types";
+import type { ClipboardHandler, ElementsClipboardEntry } from "../types";
+
+const copiedExtrasMap = new WeakMap<object, CopiedElementsExtras>();
+
+export function getCopiedElementsExtras(entry: unknown): CopiedElementsExtras | undefined {
+	if (!entry || typeof entry !== "object") return undefined;
+	return copiedExtrasMap.get(entry);
+}
+
+export function propagateCopiedElementsExtras(fromEntry: unknown, toEntry: unknown): void {
+	if (!fromEntry || typeof fromEntry !== "object" || !toEntry || typeof toEntry !== "object") {
+		return;
+	}
+	const existing = copiedExtrasMap.get(fromEntry);
+	if (existing) {
+		copiedExtrasMap.set(toEntry, existing);
+	}
+}
 
 export const ElementsClipboardHandler = {
 	type: "elements",
@@ -31,6 +50,22 @@ export const ElementsClipboardHandler = {
 			}),
 		);
 		const results = [...picked, ...sounds];
+		const sourceElementIds = results.map(({ element }) => element.id);
+		const copiedIdSet = new Set(sourceElementIds);
+
+		const transitionsByTrackId = new Map<string, TimelineTransition[]>();
+		for (const track of [tracks.main, ...tracks.overlay] as TimelineTrack[]) {
+			const rawTransitions = (track as TimelineTrack & { transitions?: TimelineTransition[] })
+				.transitions;
+			if (!rawTransitions?.length) continue;
+			const matching = rawTransitions
+				.filter((tr) => copiedIdSet.has(tr.fromElementId) && copiedIdSet.has(tr.toElementId))
+				.map((tr) => ({ ...tr, params: structuredClone(tr.params ?? {}) }));
+			if (matching.length > 0) {
+				transitionsByTrackId.set(track.id, matching);
+			}
+		}
+
 		const items = results.map(({ track, element }) => {
 			const { id: _elementId, ...elementWithoutId } = element;
 			return {
@@ -44,10 +79,15 @@ export const ElementsClipboardHandler = {
 			return null;
 		}
 
-		return {
+		const entry: ElementsClipboardEntry = {
 			type: "elements",
 			items,
 		};
+		copiedExtrasMap.set(entry, {
+			sourceElementIds,
+			transitionsByTrackId,
+		});
+		return entry;
 	},
 
 	paste({ entry, context }) {
@@ -65,6 +105,7 @@ export const ElementsClipboardHandler = {
 			clipboardItems: entry.items.map((item, index) => ({ ...item, element: regrouped[index] as typeof item.element })),
 			targetTrackId,
 			mode: context.mode,
+			copiedExtras: getCopiedElementsExtras(entry),
 		});
 	},
 } satisfies ClipboardHandler<"elements">;

@@ -24,6 +24,8 @@ import { useActionHandler } from "@/actions/use-action-handler";
 const MIDDLE_MOUSE_BUTTON = 1;
 const IS_AT_FIT_EPSILON = 0.001;
 const FIT_INSET = 8;
+/** Vertical Fit margin that keeps the canvas rotation handle (18 px offset + 11 px radius) cleanly above the frame in compact viewports. */
+const FIT_ROTATION_SAFE_INSET = 30;
 const IS_AT_ACTUAL_SIZE_EPSILON = 0.01;
 
 interface PreviewViewportContextValue {
@@ -188,11 +190,15 @@ function getFitScale({
 		return 1;
 	}
 
-	// Fit leaves just the room of the selection handles on the frame's edges (the picture is what the player is for:
-	// a percentage of the panel took up to 32 px a side). No room above the frame: the rotation handle goes inside it.
+	// Fit leaves room for selection handles on the sides and a clean rotation-handle margin vertically
+	// (30 px when viewport >= 220 px tall, scaling down smoothly on tiny panels so the canvas stays readable).
+	const verticalInset =
+		viewportHeight >= 220
+			? FIT_ROTATION_SAFE_INSET
+			: Math.min(FIT_ROTATION_SAFE_INSET, Math.max(FIT_INSET, Math.floor(viewportHeight * 0.12)));
 	return Math.min(
 		Math.max(1, viewportWidth - 2 * FIT_INSET) / canvasWidth,
-		Math.max(1, viewportHeight - 2 * FIT_INSET) / canvasHeight,
+		Math.max(1, viewportHeight - 2 * verticalInset) / canvasHeight,
 	);
 }
 

@@ -1,46 +1,59 @@
 "use client";
-// A bottom sheet over the timeline (mobile, 14.11): half the timeline's height, its grabber drags it down to close
-// (past a third of its height, or a downward fling), a tap on the grabber closes it too. The player stays visible
-// above it, so a change made in the sheet is seen at once.
-import { type ReactNode, useRef, useState } from "react";
+
+import { type ReactNode, useRef } from "react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 
-export function Sheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+/** A non-modal tool tray. Native scrolling, text entry and sliders inside it
+ * must never enter the timeline gesture recognizer. */
+export function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
 	const t = useT();
-	const [dy, setDy] = useState(0);
-	const start = useRef<{ y: number; t: number } | null>(null);
-	const box = useRef<HTMLDivElement>(null);
-
+	const panel = useRef<HTMLElement>(null);
+	const start = useRef<{ y: number; time: number; id: number } | null>(null);
+	const reset = () => {
+		start.current = null;
+		panel.current?.removeAttribute("data-dragging");
+		panel.current?.style.removeProperty("--drag");
+	};
 	return (
-		<div
-			ref={box}
-			role="dialog"
-			aria-label={t("Tools")}
-			className="gz-sheet bg-background border-border absolute inset-x-0 bottom-0 z-30 flex max-h-full min-h-[50%] flex-col rounded-t-2xl border-t shadow-2xl"
-			style={{ transform: dy > 0 ? `translateY(${dy}px)` : undefined }}
+		<section
+			className="gz-sheet"
+			aria-label={title}
+			ref={panel}
+			onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); }}
 		>
-			<button
-				type="button"
-				aria-label={t("Close")}
-				className="flex h-7 shrink-0 touch-none items-center justify-center"
-				onPointerDown={(e) => {
-					start.current = { y: e.clientY, t: performance.now() };
-					e.currentTarget.setPointerCapture(e.pointerId);
-				}}
-				onPointerMove={(e) => start.current && setDy(Math.max(0, e.clientY - start.current.y))}
-				onPointerUp={(e) => {
-					const s = start.current;
-					start.current = null;
-					const moved = s ? e.clientY - s.y : 0;
-					const speed = s ? moved / Math.max(1, performance.now() - s.t) : 0;
-					const h = box.current?.offsetHeight ?? 1;
-					if (moved < 4 || moved > h / 3 || speed > 0.5) onClose();
-					setDy(0);
-				}}
-			>
-				<span className="bg-muted-foreground/40 h-1 w-10 rounded-full" />
-			</button>
-			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-		</div>
+			<div className="gz-sheet-grip">
+				<div
+					className="gz-sheet-drag"
+					onPointerDown={(event) => {
+						if (!event.isPrimary) return;
+						start.current = { y: event.clientY, time: performance.now(), id: event.pointerId };
+						event.currentTarget.setPointerCapture(event.pointerId);
+					}}
+					onPointerMove={(event) => {
+						if (!start.current || start.current.id !== event.pointerId) return;
+						const dy = Math.max(0, event.clientY - start.current.y);
+						panel.current?.setAttribute("data-dragging", "");
+						panel.current?.style.setProperty("--drag", dy + "px");
+					}}
+					onPointerUp={(event) => {
+						if (!start.current || start.current.id !== event.pointerId) return;
+						const dy = event.clientY - start.current.y;
+						const speed = dy / Math.max(1, performance.now() - start.current.time);
+						reset();
+						if (dy > 74 || (dy > 14 && speed > 0.55)) onClose();
+					}}
+					onLostPointerCapture={reset}
+					onPointerCancel={reset}
+				>
+					<h2>{title}</h2>
+				</div>
+				<button type="button" aria-label={t("Close")} className="gz-hit" data-phone-close="" onClick={onClose}>
+					<HugeiconsIcon icon={Cancel01Icon} className="size-5" aria-hidden="true" />
+				</button>
+			</div>
+			<div className="gz-sheet-body">{children}</div>
+		</section>
 	);
 }

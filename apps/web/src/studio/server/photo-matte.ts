@@ -2,6 +2,7 @@
 // macOS 14+ — people, pets, things; its person segmentation before that) makes a PNG with alpha at the photo's own size
 // in about a second (the very first run of a boot also loads Vision's model, ~20 s). Results are kept by the key the
 // editor computes from the photo and the settings, next to the video results (ai-effects/), so a redo is instant.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -19,7 +20,17 @@ const resultPath = (key: string) => {
 };
 
 /** The PNG for `key` (made now from the streamed photo, or the one made before). */
-export async function photoMatte({ body, key, params }: { body: ReadableStream | null; key: string; params: Record<string, string | number> }): Promise<string> {
+export async function photoMatte({
+	body,
+	key,
+	params,
+	signal,
+}: {
+	body: ReadableStream | null;
+	key: string;
+	params: Record<string, string | number>;
+	signal?: AbortSignal;
+}): Promise<string> {
 	if (!/^[0-9a-f]{16,64}$/.test(key)) throw new StudioError("Invalid AI effect key");
 	const out = resultPath(key);
 	if (fs.existsSync(out) && fs.statSync(out).size > 0) {
@@ -27,10 +38,12 @@ export async function photoMatte({ body, key, params }: { body: ReadableStream |
 		return out;
 	}
 	if (!body) throw new StudioError("Empty photo");
-	const input = `${out}.in`;
+	const tag = `${process.pid}-${crypto.randomUUID()}`;
+	const input = `${out}.${tag}.in`;
+	const part = `${out}.${tag}.part.png`;
 	try {
-		await pipeline(Readable.fromWeb(body as never), fs.createWriteStream(input));
-		const args = ["photo", input, `${out}.part.png`];
+		await pipeline(Readable.fromWeb(body as never), fs.createWriteStream(input), { signal });
+		const args = ["photo", input, part];
 		for (const [k, v] of Object.entries(params)) if (OPTIONS.has(k)) args.push(`--${k}`, String(v));
 		let tool: string;
 		try {
@@ -38,15 +51,15 @@ export async function photoMatte({ body, key, params }: { body: ReadableStream |
 		} catch {
 			throw new StudioError("On-device AI effects aren't part of this build. Reinstall Gaziyav.");
 		}
-		const r = await run(tool, args, { timeout: 120, heavy: true });
-		if (r.status !== 0 || !fs.existsSync(`${out}.part.png`)) {
+		const r = await run(tool, args, { timeout: 120, heavy: true, signal });
+		if (r.status !== 0 || !fs.existsSync(part)) {
 			const line = (r.stderr || r.stdout || "").trim().split("\n").pop() ?? "";
 			throw new StudioError(/nobody and nothing/.test(line) ? "Nothing to keep was found in this photo." : `Remove background failed: ${line.slice(0, 160)}`);
 		}
-		fs.renameSync(`${out}.part.png`, out);
+		fs.renameSync(part, out);
 		return out;
 	} finally {
 		fs.rmSync(input, { force: true });
-		fs.rmSync(`${out}.part.png`, { force: true });
+		fs.rmSync(part, { force: true });
 	}
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,9 +16,18 @@ import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { frameRateToFloat } from "@/fps/utils";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { downloadBuffer, type ExportOptions } from "@/export";
-import { Copy01Icon, Download04Icon, Edit03Icon, FolderOpenIcon, RefreshIcon, Tick02Icon, Video01Icon } from "@hugeicons/core-free-icons";
+import {
+	exportProgressPercent,
+	exportStepStates,
+	isExportVerifiedDone,
+	resolveExportStage,
+	type ExportStageInfo,
+	type ExportStepItem,
+} from "@/export/stage";
+import { Copy01Icon, Download04Icon, Edit03Icon, FolderOpenIcon, RefreshIcon, SparklesIcon, Tick02Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import type { ExportQuality } from "@/export";
 import { useEditor } from "@/editor/use-editor";
 import type { EditorCore } from "@/core";
@@ -47,11 +56,13 @@ import {
 	encodedInPage,
 	ffmpegRate,
 	fileExtension,
+	gifFps,
 	isProRes,
 	masterBitrate,
 	normalizeTarget,
 	outputSize,
 	pageEncode,
+	planGifExport,
 	resolutionLabel,
 	resolutionOf,
 } from "@/export/target";
@@ -75,11 +86,11 @@ import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
 import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
+import { buildDeliveryExpectation, createExportRunRef, type ExportRunRef, onceClose, runExportStartWithRoomCheck, verifySavedExport } from "./export/lifecycle";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
 	exportFileBase,
-	formatBytes,
 	formatLength,
 	NAME_TOKENS,
 	type PlatformIssues,
@@ -90,6 +101,13 @@ import {
 	videoBitrate,
 	writeExportPrefs,
 } from "./export-prefs";
+
+/** Localized byte size: "640 KB" / "8.2 MB" / "1.4 GB" in EN, "640 КБ" / "8.2 МБ" / "1.4 ГБ" in RU. */
+export function formatExportBytes(bytes: number, tFn: typeof t = t): string {
+	if (bytes < 1_000_000) return tFn("{n} KB", { n: Math.max(1, Math.round(bytes / 1000)) });
+	if (bytes < 1_000_000_000) return tFn("{n} MB", { n: (bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0) });
+	return tFn("{n} GB", { n: (bytes / 1_000_000_000).toFixed(1) });
+}
 
 const EXPORT_JOB = "export";
 
@@ -171,62 +189,58 @@ const forcedFallbacks = (): Array<"smooth" | "upscale" | "hardware"> => {
 };
 
 /** The file is on disk: the job says where, with Show in Finder; Share learns of it; the chime and the Mac notification (Settings). */
-function exportSaved(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, expect?: WrittenExportExpectation) {
-	// the written file is looked at first: «Done» only for a file that is whole (IDEAL reliable §4). The line stays as it
-	// is meanwhile — running, its bar full — and ends once, at the look's answer: finished first and set running again
-	// here, the Dock bar went full → gone → full → gone at the end of every export (exp, 14.11).
-	if (useJobsStore.getState().jobs.find((j) => j.id === jobId)?.status === "running") jobCenter.update(jobId, { stage: "Checking the file", progress: 1, eta: null, cancel: undefined });
-	void lookAtWrittenExport(filePath, expect ?? manifest).then(({ problem, verified }) => {
-		journalEnd(journal);
-		if (!problem) return exportDone(projectId, filePath, bytes, manifest, jobId, verified);
-		const app = studioApp();
-		jobCenter.update(jobId, {
-			status: "error",
-			message: t("The exported file is not right: {what}", { what: problem }),
-			messageDetail: filePath,
-			messageTitle: filePath,
-			reveal: () => app?.reveal?.(filePath),
-			revealLabel: app?.platform === "win32" ? t("Show in Explorer") : t("Show in Finder"),
-			endedAt: Date.now(),
-		});
-	});
-}
-function exportDone(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, verified = false) {
+function exportSaved(
+	projectId: string,
+	filePath: string,
+	bytes: number,
+	manifest?: ManifestDraft,
+	lineOrJobId: string | ExportRunRef = EXPORT_JOB,
+	journal?: Journal,
+	expect?: WrittenExportExpectation,
+) {
+	const existing =
+		typeof lineOrJobId === "string"
+			? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId)
+			: jobCenter.findByRunId(lineOrJobId.runId) ?? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId.jobId);
+	const line: ExportRunRef =
+		typeof lineOrJobId === "string"
+			? createExportRunRef(lineOrJobId, existing?.runId, existing?.artifactId)
+			: lineOrJobId;
+	if (existing && !existing.runId) {
+		jobCenter.update(existing.id, { runId: line.runId, artifactId: line.artifactId });
+	}
 	const app = studioApp();
 	const windows = app?.platform === "win32";
 	const slash = windows ? Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\")) : filePath.lastIndexOf("/");
-	const file = filePath.slice(slash + 1);
-	const said = fallbackSentences(jobId).map((note) => note.text);
-	const detail = `${t("in {folder}", { folder: windows ? shortWindowsFolder(filePath.slice(0, slash)) : shortFolder(filePath.slice(0, slash)) })}${bytes ? ` · ${formatBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
-	if (manifest && !manifest.probeOnly) {
-		const { probeOnly: _probe, ...fields } = manifest;
-		void saveManifest(filePath, { ...fields, file, bytes }).then((saved) =>
-			jobCenter.update(jobId, { messageDetail: `${detail} · ${saved ? t("manifest saved") : t("manifest not saved")}` }),
-		);
-	}
-	// Video and sound saved by one export: the job names both (the sound's line replaced the video's — targeted test
-	// 05.11). A new export starts the job again (running), so an earlier run's file is never joined in.
-	const earlier = useJobsStore.getState().jobs.find((job) => job.id === jobId);
-	const earlierFile = earlier?.status === "done" && earlier.messageTitle && earlier.messageTitle !== filePath ? earlier.messageTitle.split(/[\\/]/).pop() : null;
-	jobCenter.update(jobId, {
-		status: "done",
-		message: earlierFile ? t("Saved {file}", { file: `${earlierFile} + ${file}` }) : t("Saved {file}", { file }),
-		messageDetail: detail,
-		messageTitle: filePath,
-		reveal: () => app?.reveal?.(filePath),
+	const folderPath = slash >= 0 ? filePath.slice(0, slash) : "";
+	const closeJournal = onceClose(() => journalEnd(journal));
+
+	void verifySavedExport({
+		projectId,
+		filePath,
+		bytes,
+		line,
+		expect,
+		manifest,
+		closeJournal,
+		verify: lookAtWrittenExport,
+		writeManifest: saveManifest,
+		reveal: app?.reveal ? (p) => app.reveal?.(p) : undefined,
 		revealLabel: windows ? t("Show in Explorer") : t("Show in Finder"),
-		retry: undefined,
-		cancel: undefined,
-		stage: undefined,
-		progress: 1,
-		seen: false,
-		endedAt: Date.now(),
+		formatDetail: (currentJobId) => {
+			const said = fallbackSentences(currentJobId).map((note) => note.text);
+			return `${t("in {folder}", { folder: windows ? shortWindowsFolder(folderPath) : shortFolder(folderPath) })}${bytes ? ` · ${formatExportBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
+		},
+		onVerified: ({ projectId: pid, path: verifiedPath, bytes: verifiedBytes, file }) => {
+			rememberExport(pid, verifiedPath);
+			announceExport(file);
+			announceProvenExport({ projectId: pid, path: verifiedPath, bytes: verifiedBytes });
+		},
+		trackVerification: (ref, active) => {
+			if (active) pendingVerifications.add(ref);
+			else pendingVerifications.delete(ref);
+		},
 	});
-	rememberExport(projectId, filePath);
-	announceExport(file);
-	// The file is saved AND looked at (checkWrittenExport passed): whatever celebrates a finished film — a premiere of
-	// the saved file, retain-2026-11 B1 — starts from here, never from a file that failed its check (export/proven.ts).
-	if (verified) announceProvenExport({ projectId, path: filePath, bytes });
 }
 
 function announceExport(file: string) {
@@ -236,14 +250,15 @@ function announceExport(file: string) {
 }
 
 /**
- * Exports whose Save dialog is still open (or whose chosen place waits for room on its disk), each with the job line it
- * writes to. The next export moves a finished job's line aside (keepFinishedExport), and the dialog's answer must
- * follow it there — not land in the new export's line (check-export E4: the first export stayed at «Choose where to
- * save…» for ever, the second got its «Saved»).
+ * Exports whose Save dialog is still open (or whose chosen place waits for room on its disk), and exports whose
+ * post-write verification is still running, each with the immutable run/line reference it writes to. When the next
+ * export moves a line aside (keepFinishedExport), late callbacks follow their own relocated line and never touch the
+ * new export's line.
  */
-const pendingSaves = new Set<{ jobId: string }>();
+const pendingSaves = new Set<ExportRunRef>();
+const pendingVerifications = new Set<ExportRunRef>();
 // A completed file can outlast a placement error. Its visible Retry action owns the saved-file state.
-const retainedSaveLines = new WeakMap<NonNullable<Job["retry"]>, { jobId: string }>();
+const retainedSaveLines = new WeakMap<NonNullable<Job["retry"]>, ExportRunRef>();
 
 /**
  * The Save dialog's answer for `filename`: saved (Show in Finder) or closed (Save again, no re-render). A place on a
@@ -256,20 +271,30 @@ function watchDownload(
 	bytes: number,
 	again: (samePlace?: boolean) => void | Promise<void>,
 	manifest?: ManifestDraft,
-	jobId = EXPORT_JOB,
+	lineOrJobId: string | ExportRunRef = EXPORT_JOB,
 	options: { journal?: Journal; saveId?: string; waiting?: boolean; expect?: WrittenExportExpectation; failure?: string } = {},
 ) {
 	const { journal, saveId, waiting = false, expect, failure } = options;
-	const line = { jobId };
+	const existing =
+		typeof lineOrJobId === "string"
+			? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId)
+			: jobCenter.findByRunId(lineOrJobId.runId);
+	const line: ExportRunRef =
+		typeof lineOrJobId === "string"
+			? createExportRunRef(lineOrJobId, existing?.runId, existing?.artifactId)
+			: lineOrJobId;
+	const closeJournal = onceClose(() => journalEnd(journal));
 	const saveAgain = () => {
 		if (!retainedSaveLines.delete(saveAgain)) return;
-		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { journal, saveId, expect });
+		watchDownload(projectId, filename, bytes, again, manifest, line, { journal, saveId, expect });
 	};
 	const failed = (message: string) => {
-		journalEnd(journal);
-		jobCenter.fail(line.jobId, message);
+		closeJournal();
 		retainedSaveLines.set(saveAgain, line);
-		jobCenter.update(line.jobId, { retry: saveAgain });
+		if (!jobCenter.updateScoped(line.jobId, line.runId, { status: "error", message, endedAt: Date.now(), cancel: undefined, seen: false, retry: saveAgain })) {
+			jobCenter.fail(line.jobId, message);
+			jobCenter.update(line.jobId, { retry: saveAgain, runId: line.runId, artifactId: line.artifactId });
+		}
 	};
 	if (failure) {
 		failed(failure);
@@ -283,6 +308,9 @@ function watchDownload(
 		jobCenter.upsert(line.jobId, {
 			kind: "export",
 			title: "Export",
+			runId: line.runId,
+			artifactId: line.artifactId,
+			verification: "written-unchecked",
 			status: app?.onDownload ? "done" : "running",
 			stage: undefined,
 			message: app?.onDownload ? t("Choose where to save {file}", { file: filename }) : undefined,
@@ -298,9 +326,17 @@ function watchDownload(
 	if (!app?.onDownload) {
 		void startSave().then(() => {
 			pendingSaves.delete(line);
-			journalEnd(journal);
-			jobCenter.finish(line.jobId, t("Download started for {file}", { file: filename }));
-			jobCenter.update(line.jobId, { messageDetail: formatBytes(bytes) });
+			closeJournal();
+			jobCenter.updateScoped(line.jobId, line.runId, {
+				status: "done",
+				verification: "written-unchecked",
+				message: t("Download started for {file}", { file: filename }),
+				messageDetail: formatExportBytes(bytes),
+				endedAt: Date.now(),
+				progress: 1,
+				cancel: undefined,
+				seen: false,
+			});
 		}, (error: unknown) => {
 			pendingSaves.delete(line);
 			startError(error);
@@ -319,7 +355,7 @@ function watchDownload(
 		// Chromium's own version of the name (" * ? < > | become _): still this export
 		if (!matchesDownload(info, filename, saveId)) return;
 		if (!stopWatching()) return;
-		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal, expect);
+		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line, journal, expect);
 		else if (info.state === "interrupted" && info.reason === "space") {
 			// The disk of the chosen place is full: the made file is kept, and tried again every few seconds.
 			const short = Math.max(0, (info.needBytes ?? bytes) - (info.freeBytes ?? 0));
@@ -329,11 +365,13 @@ function watchDownload(
 			const timer = window.setTimeout(() => {
 				pendingSaves.delete(line);
 				if (stopped) return;
-				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: true });
+				watchDownload(projectId, filename, bytes, again, manifest, line, { ...options, waiting: true });
 			}, SPACE_RETRY_MS);
 			jobCenter.upsert(line.jobId, {
 				kind: "export",
 				title: "Export",
+				runId: line.runId,
+				artifactId: line.artifactId,
 				status: "running",
 				stage: waitingForSpaceText(short || null),
 				progress: undefined,
@@ -419,15 +457,16 @@ async function bufferToDisk(file: Partial<AppExportFile>, buffer: ArrayBuffer, w
  * went: the job then offers "Show in Finder". A closed dialog keeps the file, so "Save again" does not render again.
  * The file is never written under its final name: it gets it by one rename when it is whole (export/disk.ts).
  */
-async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal; expect?: WrittenExportExpectation } = {}) {
+async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal; expect?: WrittenExportExpectation; line?: ExportRunRef } = {}) {
 	// as it can be saved: no characters Chromium changes, within the file-name limit, its extension kept
 	const filename = exportSaveName(asked);
 	const file = studioApp()?.exportFile;
 	const saving = { folder, signal: extra.signal, stage: "Saving the file" };
+	const line = extra.line ?? createExportRunRef(EXPORT_JOB);
 	let buffer = rendered;
 	let failure: string | undefined;
 	if (buffer instanceof ArrayBuffer && file && (folder ? file.moveTo : file.save)) {
-		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 		try {
 			buffer = (await bufferToDisk(file, buffer, folder ? { folder, filename } : null, extra.signal)) ?? buffer;
 		} catch (error) {
@@ -438,10 +477,10 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 		const { disk, bytes } = buffer;
 		if (folder && file?.moveTo) {
 			const moveTo = file.moveTo;
-			jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+			jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 			try {
 				const saved = await throughFullDisk(() => moveTo(disk, folder, filename), { ...saving, bytes });
-				exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal, extra.expect);
+				exportSaved(projectId, saved, bytes, manifest, line, extra.journal, extra.expect);
 				return;
 			} catch (error) {
 				if (!file.save) throw error;
@@ -450,22 +489,22 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 		}
 		const saveId = file?.supportsSaveId ? crypto.randomUUID() : undefined;
 		const again = (samePlace?: boolean) => file?.save?.(disk, filename, samePlace, saveId);
-		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, { ...extra, saveId, failure });
+		watchDownload(projectId, filename, bytes, again, manifest, line, { ...extra, saveId, failure });
 		return;
 	}
 	const held = buffer;
 	if (folder && !failure) {
-		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 		try {
 			const saved = await throughFullDisk(() => saveToFolder({ data: held, folder, name: filename, signal: extra.signal }), { ...saving, bytes: held.byteLength });
-			exportSaved(projectId, saved, held.byteLength, manifest, EXPORT_JOB, extra.journal, extra.expect);
+			exportSaved(projectId, saved, held.byteLength, manifest, line, extra.journal, extra.expect);
 			return;
 		} catch (error) {
 			failure = failedPlacementText(error);
 		}
 	}
 	const again = () => downloadBuffer({ buffer: held, filename, mimeType });
-	watchDownload(projectId, filename, held.byteLength, again, manifest, EXPORT_JOB, { ...extra, failure });
+	watchDownload(projectId, filename, held.byteLength, again, manifest, line, { ...extra, failure });
 }
 
 /** What a second pass makes, as a name: its speed on this Mac is remembered under it. */
@@ -504,8 +543,11 @@ async function transcodeAndSave(input: {
 	signal: AbortSignal;
 	manifest?: ManifestDraft;
 	journal?: Journal;
+	expect?: WrittenExportExpectation;
+	line?: ExportRunRef;
 }) {
-	jobCenter.update(EXPORT_JOB, { stage: input.stage, progress: 1 - input.share, eta: null });
+	const line = input.line ?? createExportRunRef(EXPORT_JOB);
+	jobCenter.updateScoped(line.jobId, line.runId, { stage: input.stage, progress: 1 - input.share, eta: null });
 	const filename = exportSaveName(input.filename);
 	const file = studioApp()?.exportFile;
 	// The pass's time left from its own speed (the encoder reports how far into the film it is). With AI upscale or
@@ -526,7 +568,7 @@ async function transcodeAndSave(input: {
 			try {
 				const force = "target" in input.job ? forcedFallbacks() : [];
 				const made = await transcodeOnServer({
-					onStage: (stage) => jobCenter.update(EXPORT_JOB, { stage }),
+					onStage: (stage) => jobCenter.updateScoped(line.jobId, line.runId, { stage }),
 					data: input.data instanceof ArrayBuffer ? input.data : undefined,
 					from,
 					job: force.length && "target" in input.job ? { ...input.job, force } : input.job,
@@ -536,14 +578,14 @@ async function transcodeAndSave(input: {
 					signal: input.signal,
 					onProgress: (p) => {
 						const elapsed = (performance.now() - passStarted) / 1000;
-						jobCenter.update(EXPORT_JOB, { progress: 1 - input.share + p * input.share, eta: steady && p > 0.03 && p < 1 && elapsed > 2 ? { seconds: (elapsed / p) * (1 - p), at: Date.now() } : null });
+						jobCenter.updateScoped(line.jobId, line.runId, { progress: 1 - input.share + p * input.share, eta: steady && p > 0.03 && p < 1 && elapsed > 2 ? { seconds: (elapsed / p) * (1 - p), at: Date.now() } : null });
 					},
 				});
-				noteFallbacks(made.fallbacks);
+				noteFallbacks(made.fallbacks, line.jobId);
 				return made;
 			} catch (error) {
 				kept = keptFileOf(error);
-				noteFallbacks(kept?.fallbacks);
+				noteFallbacks(kept?.fallbacks, line.jobId);
 				// (a pass that runs again after a full disk is timed from its own start)
 				passStarted = performance.now();
 				throw error;
@@ -559,7 +601,7 @@ async function transcodeAndSave(input: {
 	if (steady && !kept && input.seconds > 0) notePassSpeed(passKindOf(input.job), (performance.now() - passStarted) / 1000 / input.seconds);
 	if (master) void file?.discard?.(master.disk);
 	if (!result.id) {
-		exportSaved(input.projectId, result.path, result.bytes, input.manifest, EXPORT_JOB, input.journal);
+		exportSaved(input.projectId, result.path, result.bytes, input.manifest, line, input.journal, input.expect);
 		return;
 	}
 	const id = result.id;
@@ -567,7 +609,7 @@ async function transcodeAndSave(input: {
 	// (the Mac app places the server's file by one rename; a browser downloads it)
 	const saveId = file?.supportsSaveId && file.saveFrom ? crypto.randomUUID() : undefined;
 	const again = (samePlace?: boolean) => (file?.saveFrom ? file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
-	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, { journal: input.journal, saveId, failure });
+	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, line, { journal: input.journal, saveId, expect: input.expect, failure });
 }
 
 /** C:\Users\Name\Videos → "Videos": the last folder, full path in the tooltip. */
@@ -632,26 +674,128 @@ export type ExportRequest =
 	| { kind: "video"; options: Omit<ExportOptions, "cover" | "toFile" | "alphaToFile">; cover?: { dataUrl: string; seconds: number }; delivery: Delivery; captions: boolean; manifest?: ManifestDraft }
 	| { kind: "audio"; input: { range?: { start: number; end: number }; normalize: boolean; targetLufs?: number }; fileBase: string; format: AudioFileFormat; folder?: string; manifest?: ManifestDraft };
 
-/** The cover's picture as text (it lives only in memory): a PNG, or a JPEG when the PNG is too large for the journal. */
-function coverData(cover: NonNullable<ExportOptions["cover"]>): { dataUrl: string; seconds: number } | undefined {
+/** Cover payload handed off to background export & retry — holds only Blob + optional cached dataUrl, never a live GPU ImageBitmap. */
+export interface ExportCoverPayload {
+	blob: Blob;
+	seconds: number;
+	dataUrl?: string;
+}
+
+const MAX_COVER_DATA_URL_CHARS = 6_000_000;
+const COVER_JPEG_FALLBACKS: ReadonlyArray<{ maxDim: number; quality: number }> = [
+	{ maxDim: 1920, quality: 0.86 },
+	{ maxDim: 1920, quality: 0.74 },
+	{ maxDim: 1280, quality: 0.86 },
+	{ maxDim: 1280, quality: 0.74 },
+	{ maxDim: 960, quality: 0.7 },
+];
+
+/** Respects both in-app `html[data-gz-motion="reduced"]` and OS `prefers-reduced-motion: reduce`. */
+export function exportScrollBehavior(): ScrollBehavior {
+	if (typeof window === "undefined") return "auto";
+	return prefersReducedMotion() ? "auto" : "smooth";
+}
+
+/**
+ * Encodes a decoded bitmap or image into a journal-safe PNG/JPEG data URL (<= 6 MB) for restart recovery (RS111-RISK-01).
+ * Progressively downscales and re-encodes large noisy images as JPEG so valid covers persist reliably across restarts.
+ */
+export function encodeCoverSource(image: { width: number; height: number } & CanvasImageSource): string | undefined {
 	try {
+		if (
+			!Number.isFinite(image.width) ||
+			!Number.isFinite(image.height) ||
+			image.width <= 0 ||
+			image.height <= 0
+		) {
+			return undefined;
+		}
 		const canvas = document.createElement("canvas");
-		canvas.width = cover.image.width;
-		canvas.height = cover.image.height;
-		canvas.getContext("2d")?.drawImage(cover.image, 0, 0);
-		const tooLong = (text: string) => text.length > 6_000_000;
+		const fits = (text: string) =>
+			typeof text === "string" && text.startsWith("data:image/") && text.length <= MAX_COVER_DATA_URL_CHARS;
+		let drawnW = 0;
+		let drawnH = 0;
+		const drawAt = (width: number, height: number): boolean => {
+			if (drawnW !== width || drawnH !== height) {
+				canvas.width = width;
+				canvas.height = height;
+				const ctx = canvas.getContext("2d");
+				if (!ctx) return false;
+				ctx.imageSmoothingEnabled = true;
+				ctx.imageSmoothingQuality = "high";
+				ctx.drawImage(image, 0, 0, width, height);
+				drawnW = width;
+				drawnH = height;
+			}
+			return true;
+		};
+
+		const nativeW = Math.max(1, Math.round(image.width));
+		const nativeH = Math.max(1, Math.round(image.height));
+		if (!drawAt(nativeW, nativeH)) return undefined;
+
 		let dataUrl = canvas.toDataURL("image/png");
-		if (tooLong(dataUrl)) dataUrl = canvas.toDataURL("image/jpeg", 0.95);
-		if (tooLong(dataUrl)) return undefined;
-		return { dataUrl, seconds: cover.seconds };
+		if (fits(dataUrl)) return dataUrl;
+
+		dataUrl = canvas.toDataURL("image/jpeg", 0.95);
+		if (fits(dataUrl)) return dataUrl;
+
+		const longest = Math.max(nativeW, nativeH);
+		for (const step of COVER_JPEG_FALLBACKS) {
+			const scale = longest > step.maxDim ? step.maxDim / longest : 1;
+			const targetW = Math.max(1, Math.round(nativeW * scale));
+			const targetH = Math.max(1, Math.round(nativeH * scale));
+			if (!drawAt(targetW, targetH)) return undefined;
+			dataUrl = canvas.toDataURL("image/jpeg", step.quality);
+			if (fits(dataUrl)) return dataUrl;
+		}
+		return undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-function videoRequest(options: ExportOptions, delivery: Delivery, captions: boolean, manifest?: ManifestDraft): ExportRequest {
+/** The cover's picture as text (it lives only in memory): a PNG, or a JPEG when the PNG is too large for the journal. */
+function coverData(cover: NonNullable<ExportOptions["cover"]>): { dataUrl: string; seconds: number } | undefined {
+	const dataUrl = encodeCoverSource(cover.image);
+	return dataUrl ? { dataUrl, seconds: cover.seconds } : undefined;
+}
+
+/** Runs an export task with a freshly decoded, export-owned ImageBitmap that is unconditionally closed in finally. */
+export async function withOwnedCoverBitmap<T>(
+	options: ExportOptions,
+	coverPayload: ExportCoverPayload | undefined,
+	run: (resolvedOptions: ExportOptions) => Promise<T>,
+): Promise<T> {
+	const ownedCover = coverPayload && coverPayload.seconds > 0 ? await createImageBitmap(coverPayload.blob) : null;
+	const resolvedOptions =
+		ownedCover && coverPayload
+			? { ...options, cover: { image: ownedCover, seconds: coverPayload.seconds } }
+			: options;
+	try {
+		return await run(resolvedOptions);
+	} finally {
+		ownedCover?.close();
+	}
+}
+
+export function videoRequest(
+	options: ExportOptions,
+	delivery: Delivery,
+	captions: boolean,
+	manifest?: ManifestDraft,
+	coverPayload?: ExportCoverPayload,
+): ExportRequest {
 	const { cover, toFile: _toFile, alphaToFile: _alphaToFile, ...plain } = options;
-	return { kind: "video", options: plain, ...(cover ? { cover: coverData(cover) } : {}), delivery, captions, manifest };
+	const serializedCover =
+		coverPayload && coverPayload.seconds > 0
+			? coverPayload.dataUrl
+				? { dataUrl: coverPayload.dataUrl, seconds: coverPayload.seconds }
+				: undefined
+			: cover
+				? coverData(cover)
+				: undefined;
+	return { kind: "video", options: plain, ...(serializedCover ? { cover: serializedCover } : {}), delivery, captions, manifest };
 }
 
 function enqueueExport(editor: EditorCore, name: string, run: (journal: Journal) => Promise<void>, { quiet = false, request }: { quiet?: boolean; request?: ExportRequest } = {}) {
@@ -736,14 +880,17 @@ async function runQueued(editor: EditorCore, item: QueuedExport) {
  * A line whose Save dialog is still open stays: its answer lands there.
  */
 function sweepOlderExports() {
-	const pending = new Set([...pendingSaves].map((line) => line.jobId));
+	const pending = new Set([
+		...[...pendingSaves].map((line) => line.jobId),
+		...[...pendingVerifications].map((line) => line.jobId),
+	]);
 	for (const job of useJobsStore.getState().jobs) {
 		if (job.kind === "export" && job.id.startsWith("export-done-") && job.status === "done" && !pending.has(job.id)) jobCenter.remove(job.id);
 	}
 }
 
 /**
- * When the next export starts, a finished export keeps its line and any action that saves its existing file.
+ * When the next export starts, a finished export keeps its line and any action that saves or verifies its existing file.
  * A failed render is replaced by the new run.
  */
 function keepFinishedExport() {
@@ -753,14 +900,16 @@ function keepFinishedExport() {
 	const notes = fallbackNotes.get(EXPORT_JOB);
 	fallbackNotes.delete(EXPORT_JOB);
 	const saving = [...pendingSaves].some((line) => line.jobId === EXPORT_JOB);
+	const verifying = [...pendingVerifications].some((line) => line.jobId === EXPORT_JOB);
 	const retained = previous?.status === "error" && previous.retry ? retainedSaveLines.get(previous.retry) : undefined;
-	if (previous && (retained || previous.status === "done" || (saving && previous.status === "running"))) {
+	if (previous && (retained || previous.status === "done" || ((saving || verifying) && previous.status === "running"))) {
 		const id = `export-done-${++queueCount}`;
 		if (retained) retained.jobId = id;
 		jobCenter.start({ ...previous, id });
 		if (notes) fallbackNotes.set(id, notes);
-		// a Save dialog still open for that export answers into its moved line
+		// Open Save dialogs and in-flight post-write verifications follow their moved line instead of touching the new run.
 		for (const line of pendingSaves) if (line.jobId === EXPORT_JOB) line.jobId = id;
+		for (const line of pendingVerifications) if (line.jobId === EXPORT_JOB) line.jobId = id;
 	}
 	const activeIds = new Set(useJobsStore.getState().jobs.map((job) => job.id));
 	for (const id of fallbackNotes.keys()) {
@@ -776,6 +925,8 @@ interface Delivery {
 	job?: TranscodeJob;
 	folder?: string;
 	seconds: number;
+	/** Exact planned frame count (passed into post-write verification, e.g. for GIF coverage). */
+	expectedFrames?: number;
 	label: string;
 	/** About how large the file the page writes will be (its own file, or the master of the server's part). */
 	bytes?: number;
@@ -785,7 +936,7 @@ interface Delivery {
  * Runs the export as a background job: it keeps going when the window closes and shows up in the header job chip
  * with progress, time left and Cancel.
  */
-async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal) {
+async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal, coverPayload?: ExportCoverPayload) {
 	const project = editor.project.getActiveOrNull();
 	if (!project || editor.project.getExportState().isExporting) {
 		journalEnd(journal);
@@ -803,13 +954,16 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			jobCenter.fail(EXPORT_JOB, `Open «${name}» to export it again.`);
 			return;
 		}
-		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again), { request: videoRequest(options, delivery, withCaptions, manifest) });
+		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again, coverPayload), { request: videoRequest(options, delivery, withCaptions, manifest, coverPayload) });
 	};
 	keepFinishedExport();
+	const line = createExportRunRef(EXPORT_JOB);
 	// The server's part takes the last part of the bar (more of it with AI upscale or frame interpolation).
 	const share = !delivery.job ? 0 : "target" in delivery.job && (delivery.job.upscale || delivery.job.smooth) ? 0.5 : 0.2;
 	jobCenter.start({
 		id: EXPORT_JOB,
+		runId: line.runId,
+		artifactId: line.artifactId,
 		kind: "export",
 		title: "Export",
 		stage: captions ? "Writing captions" : options.includeAudio ? "Mixing the sound" : "Rendering frames",
@@ -863,7 +1017,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			insertCaptionChunksAsTextTrack({ editor, captions: chunks });
 			withCaptions = false;
 			// (the captions are on the timeline now: the same export run again after a kill must not add them twice)
-			journalUpdate(journal, { request: videoRequest(options, delivery, false, manifest) });
+			journalUpdate(journal, { request: videoRequest(options, delivery, false, manifest, coverPayload) });
 		} catch (error) {
 			stop();
 			journalEnd(journal);
@@ -924,7 +1078,9 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 				: undefined;
 		const renderStarted = Date.now();
 		takeEncoderFallbacks();
-		const result = await editor.project.export({ options: alphaToFile ? { ...options, alphaToFile } : toFile ? { ...options, toFile } : options });
+		const result = await withOwnedCoverBitmap(options, coverPayload, (runOptions) =>
+			editor.project.export({ options: alphaToFile ? { ...runOptions, alphaToFile } : toFile ? { ...runOptions, toFile } : runOptions }),
+		);
 		stop();
 		if (result.cancelled || abort.signal.aborted) {
 			dropDisk();
@@ -949,6 +1105,16 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			const renderedManifest = manifest && result.expectedAudio !== undefined
 				? { ...manifest, audio: result.expectedAudio, loudness_lufs: result.expectedAudio ? manifest.loudness_lufs : null }
 				: manifest;
+			const expect: WrittenExportExpectation = buildDeliveryExpectation({
+				target: delivery.target,
+				seconds: delivery.seconds,
+				expectedFrames: delivery.expectedFrames,
+				optionsFps: options.fps,
+				includeAudio: options.includeAudio,
+				resultExpectedAudio: result.expectedAudio,
+				alpha: Boolean(alphaCodec),
+				artifactId: line.artifactId,
+			});
 			try {
 				if (share > 0) {
 					await transcodeAndSave({
@@ -963,17 +1129,11 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 						signal: abort.signal,
 						manifest: renderedManifest,
 						journal,
+						expect,
+						line,
 					});
 				} else {
-					const expect: WrittenExportExpectation | undefined = alphaCodec ? {
-						alpha: true,
-						width: delivery.target.width,
-						fps: delivery.target.fps,
-						seconds: delivery.seconds,
-						audio: result.expectedAudio,
-						format: delivery.target.container,
-					} : undefined;
-					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal, expect });
+					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal, expect, line });
 				}
 			} catch (error) {
 				dropDisk();
@@ -1027,8 +1187,11 @@ async function runAudioExport(
 	dismissedAt = 0;
 	const abort = new AbortController();
 	keepFinishedExport();
+	const line = createExportRunRef(EXPORT_JOB);
 	jobCenter.start({
 		id: EXPORT_JOB,
+		runId: line.runId,
+		artifactId: line.artifactId,
 		kind: "export",
 		title: "Export",
 		stage: "Mixing the sound",
@@ -1040,15 +1203,24 @@ async function runAudioExport(
 	});
 	const filename = `${exportFileBase(fileBase)}${AUDIO_EXTENSION[format]}`;
 	try {
-		const wav = await renderTimelineWav({ editor, ...input });
+		const wav = await renderTimelineWav({ editor, ...input, signal: abort.signal });
 		if (abort.signal.aborted) return;
 		if (!wav) {
 			journalEnd(journal);
-			jobCenter.fail(EXPORT_JOB, "Nothing on the timeline makes a sound.");
+			jobCenter.updateScoped(line.jobId, line.runId, { status: "error", message: "Nothing on the timeline makes a sound.", endedAt: Date.now(), cancel: undefined, seen: false });
 			return;
 		}
 		const seconds = input.range ? (input.range.end - input.range.start) / TICKS_PER_SECOND : editor.timeline.getTotalDuration() / TICKS_PER_SECOND;
-		if (format === "wav") await saveRendered(projectId, wav, filename, AUDIO_MIME.wav, manifest, folder, { journal, signal: abort.signal });
+		const audioExpect: WrittenExportExpectation = {
+			kind: "audio",
+			format,
+			codec: format === "wav" ? "pcm" : format,
+			video: false,
+			audio: true,
+			seconds,
+			artifactId: line.artifactId,
+		};
+		if (format === "wav") await saveRendered(projectId, wav, filename, AUDIO_MIME.wav, manifest, folder, { journal, signal: abort.signal, expect: audioExpect, line });
 		else
 			await transcodeAndSave({
 				projectId,
@@ -1062,12 +1234,18 @@ async function runAudioExport(
 				signal: abort.signal,
 				manifest,
 				journal,
+				expect: audioExpect,
+				line,
 			});
 	} catch (error) {
 		journalEnd(journal);
 		if (abort.signal.aborted) return;
-		jobCenter.fail(EXPORT_JOB, `Couldn't make the sound file: ${error instanceof Error ? error.message : "unknown error"}`);
-		jobCenter.update(EXPORT_JOB, {
+		jobCenter.updateScoped(line.jobId, line.runId, {
+			status: "error",
+			message: `Couldn't make the sound file: ${error instanceof Error ? error.message : "unknown error"}`,
+			endedAt: Date.now(),
+			cancel: undefined,
+			seen: false,
 			retry: () => enqueueExport(editor, fileBase, (again) => runAudioExport(editor, input, fileBase, format, folder, manifest, again), { request: { kind: "audio", input, fileBase, format, folder, manifest } }),
 		});
 	}
@@ -1125,24 +1303,33 @@ export function openExportCover() {
 let openWithCover = false;
 
 /** A running export fills the Export button from the left (its own progress; it breathes while nothing is measured). */
-function ExportFill() {
-	const p = useJobsStore((s) => {
-		const job = s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "running");
-		return job ? (job.progress ?? -1) : null;
-	});
-	// The moment it ends: one soft sweep over the button (CRAFT.md §4), once per export.
+export function ExportFill() {
+	const running = useJobsStore((s) => s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "running"));
+	// The moment a verified export ends: one soft sweep over the button (CRAFT.md §4), once per export — never before verification succeeds.
 	const ended = useJobsStore((s) => {
-		const job = s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "done");
+		const job = s.jobs.find((j) => j.id === EXPORT_JOB && isExportVerifiedDone(j));
 		return job?.endedAt && Date.now() - job.endedAt < 1500 ? job.endedAt : null;
 	});
-	if (p === null) return ended ? <span key={ended} aria-hidden data-export-done className="gz-sweep pointer-events-none absolute inset-0 -z-10 overflow-hidden" /> : null;
+	if (!running) {
+		return ended ? <span key={ended} aria-hidden data-export-done className="gz-sweep pointer-events-none absolute inset-0 -z-10 overflow-hidden" /> : null;
+	}
+	const stage = resolveExportStage({ job: running });
+	const rawProgress = running.progress;
+	const p =
+		stage.kind === "verifying" || rawProgress == null || !Number.isFinite(rawProgress)
+			? -1
+			: Math.max(0, Math.min(1, rawProgress));
 	return (
 		<span
 			aria-hidden
 			data-export-fill={p < 0 ? "" : Math.round(p * 1000) / 1000}
-			className={cn("pointer-events-none absolute inset-0 -z-10 origin-left bg-white/30", p < 0 && "animate-[gz-breathe_1.6s_ease-in-out_infinite]")}
+			data-export-phase={stage.kind}
+			className={cn(
+				"pointer-events-none absolute inset-0 -z-10 origin-left bg-white/30 motion-reduce:transition-none! [[data-gz-motion=reduced]_&]:transition-none!",
+				p < 0 && "animate-[gz-breathe_1.6s_ease-in-out_infinite] motion-reduce:animate-none! [[data-gz-motion=reduced]_&]:animate-none!",
+			)}
 			// transform only (CRAFT.md §8): no layout while it fills
-			style={{ transform: `scaleX(${p < 0 ? 1 : Math.max(0, Math.min(1, p))})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
+			style={{ transform: `scaleX(${p < 0 ? 1 : p})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
 		/>
 	);
 }
@@ -1163,9 +1350,13 @@ export function ExportButton() {
 		if (exportOf.current && activeId && exportOf.current !== activeId) {
 			const job = useJobsStore.getState().jobs.find((candidate) => candidate.id === EXPORT_JOB);
 			if (job?.status === "error") jobCenter.remove(EXPORT_JOB);
+			releaseProjectCover(exportOf.current);
 		}
 		exportOf.current = activeId;
 	}, [activeId]);
+	useEffect(() => () => {
+		if (exportOf.current) releaseProjectCover(exportOf.current);
+	}, []);
 
 	const handleOpenChange = ({ open }: { open: boolean }) => {
 		// Closing the window never stops a running export: it continues in the job chip.
@@ -1240,10 +1431,10 @@ function filmRevision(editor: EditorCore): string {
 	}
 	return hash.toString(36);
 }
-/** CapCut's Format list: mov, then mp4 (ProRes and RLE are mov only). */
+/** CapCut's Format list: MOV, then MP4 (ProRes and RLE are MOV only). */
 const FORMATS: { value: ExportContainer; label: string }[] = [
-	{ value: "mov", label: "mov" },
-	{ value: "mp4", label: "mp4" },
+	{ value: "mov", label: "mov".toUpperCase() },
+	{ value: "mp4", label: "mp4".toUpperCase() },
 ];
 const FRAME_RATES = ["23.976", "24", "25", "29.97", "30", "50", "59.94", "60"];
 const COLOR_SPACES: { value: ExportColor; label: string }[] = [
@@ -1314,17 +1505,18 @@ function CompactSizeInput({ mb, onMb }: { mb: number; onMb: (mb: number) => void
 			onBlur={() => setDraft(null)}
 			aria-label="File size in MB"
 			data-testid="export-compact-size"
+			className="tabular-nums"
 		/>
 	);
 }
 
 function ExportField({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
 	return (
-		<div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
+		<div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 @max-[23rem]/export:grid-cols-1">
 			{/* a long name («Цветовое пространство») wraps to a second line instead of ending in «…» (check-export E8) */}
-			<span className="text-muted-foreground text-xs leading-tight break-words">{label}</span>
+			<span className="text-muted-foreground min-w-0 text-xs leading-tight break-words">{label}</span>
 			<div className="min-w-0">{children}</div>
-			{hint && <p className="text-muted-foreground col-start-2 text-[11px] leading-tight">{hint}</p>}
+			{hint && <p className="text-muted-foreground col-start-2 text-[11px] leading-tight @max-[23rem]/export:col-start-1">{hint}</p>}
 		</div>
 	);
 }
@@ -1344,7 +1536,7 @@ function ExportSelect({
 }) {
 	return (
 		<Select value={value} onValueChange={onChange} disabled={disabled}>
-			<SelectTrigger size="sm" className="w-full" aria-label={label} data-export-field={label}>
+			<SelectTrigger size="sm" className="w-full min-w-0 [&>span]:truncate" aria-label={label} data-export-field={label}>
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
@@ -1383,7 +1575,14 @@ function ExportSection({
 	const t = useT();
 	const [open, setOpen] = useState(true);
 	return (
-		<section className="border-foreground/[0.07] flex flex-col gap-2.5 border-t pt-3.5 first:border-t-0 first:pt-0" aria-labelledby={`export-section-${id}`}>
+		<section
+			className={cn(
+				"flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2.5 transition-colors",
+				!checked && "opacity-80",
+			)}
+			aria-labelledby={`export-section-${id}`}
+			data-export-card={id}
+		>
 			<div className="flex items-center gap-2">
 				<Checkbox
 					id={`export-section-${id}-box`}
@@ -1398,7 +1597,7 @@ function ExportSection({
 				</Label>
 				<button
 					type="button"
-					className="text-muted-foreground hover:text-foreground -ml-1.5 flex size-6 items-center justify-center rounded-sm"
+					className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 flex size-6 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
 					aria-label={open ? t("Fold {section}", { section: t(label) }) : t("Unfold {section}", { section: t(label) })}
 					aria-expanded={open}
 					data-export-fold={id}
@@ -1413,7 +1612,7 @@ function ExportSection({
 				)}
 			</div>
 			{open && (
-				<fieldset disabled={!checked} data-export-fields={id} className={cn("m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0", !checked && "opacity-45")}>
+				<fieldset disabled={!checked} data-export-fields={id} className={cn("m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0", !checked && "opacity-50")}>
 					{children}
 				</fieldset>
 			)}
@@ -1442,14 +1641,29 @@ function selectedClips(editor: EditorCore): TimelineElement[] {
 		.sort((a, b) => a.startTime - b.startTime);
 }
 
-/** Edit cover: the chosen picture per project while the app runs (CapCut: «Select a cover»). */
+/** Edit cover: the chosen picture per project while the app runs (CapCut: «Select a cover»).
+ * Never holds a live GPU ImageBitmap in state or module cache — preview uses `url`, journaling/retry uses `dataUrl`,
+ * and each export decodes and closes its own export-owned ImageBitmap from `blob`. */
 interface Cover {
 	url: string;
-	image: ImageBitmap;
+	blob: Blob;
+	dataUrl?: string;
 	/** «Add video cover at the beginning». */
 	atStart: boolean;
 }
 const covers = new Map<string, Cover>();
+
+function disposeCover(cover: Cover | null | undefined) {
+	if (!cover) return;
+	URL.revokeObjectURL(cover.url);
+}
+
+function releaseProjectCover(projectId: string) {
+	const existing = covers.get(projectId);
+	if (!existing) return;
+	disposeCover(existing);
+	covers.delete(projectId);
+}
 /** How long the cover shows at the start: a tenth of a second in whole frames of the file's exact rate, at least one. */
 const coverLead = (fps: number) => coverSeconds(exactRate(fps));
 /**
@@ -1571,25 +1785,41 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 	const frameCanvas = useRef<HTMLCanvasElement>(null);
 	const frameSize = scaledTo(size, 960);
 	const thumbSize = scaledTo(size, 160);
-	// The frames go straight onto the canvases below (stillFramePainter): one painter for the frame under the handle,
-	// one for the filmstrip, so a drag of the handle never waits for the strip.
-	const painters = useRef<{ frame: StillFramePainter; strip: StillFramePainter } | null>(null);
-	painters.current ??= { frame: stillFramePainter(editor, frameSize), strip: stillFramePainter(editor, thumbSize) };
-	useEffect(
-		() => () => {
-			painters.current?.frame.dispose();
-			painters.current?.strip.dispose();
-		},
-		[],
-	);
+	// Create painters inside useEffect so React 19 StrictMode cleanup/remount always receives live, undisposed painters.
+	const [painters, setPainters] = useState<{ frame: StillFramePainter; strip: StillFramePainter } | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: depend on scalar dimensions, not fresh size objects per render
+	useEffect(() => {
+		const next = {
+			frame: stillFramePainter(editor, frameSize),
+			strip: stillFramePainter(editor, thumbSize),
+		};
+		setPainters(next);
+		return () => {
+			next.frame.dispose();
+			next.strip.dispose();
+			setPainters(null);
+		};
+	}, [editor, frameSize.width, frameSize.height, thumbSize.width, thumbSize.height]);
+	// Revoke the local preview blob URL whenever replaced or when CoverDialog unmounts.
+	useEffect(() => {
+		const url = picture?.url;
+		return () => {
+			if (url) URL.revokeObjectURL(url);
+		};
+	}, [picture?.url]);
 	// The frame under the handle, drawn a moment after it stops moving.
 	useEffect(() => {
+		if (!painters) return;
+		let cancelled = false;
 		const id = window.setTimeout(() => {
 			const canvas = frameCanvas.current;
-			if (canvas) void painters.current?.frame.paint(canvas, at).then(() => setFrameShown(true), () => {});
+			if (canvas && !cancelled) void painters.frame.paint(canvas, at).then(() => { if (!cancelled) setFrameShown(true); }, () => {});
 		}, 120);
-		return () => window.clearTimeout(id);
-	}, [at]);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(id);
+		};
+	}, [at, painters]);
 	const timeAt = (clientX: number) => {
 		const box = strip.current?.getBoundingClientRect();
 		if (!box || box.width === 0) return at;
@@ -1597,7 +1827,6 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 	};
 	const choosePicture = (picked: File | undefined) => {
 		if (!picked || !picked.type.startsWith("image/")) return;
-		if (picture) URL.revokeObjectURL(picture.url);
 		setPicture({ file: picked, url: URL.createObjectURL(picked) });
 	};
 	const save = async () => {
@@ -1624,7 +1853,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					<DialogTitle>Select a cover</DialogTitle>
 				</DialogHeader>
 				<div className="flex flex-col items-center gap-3">
-					<div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden rounded-md bg-black/40">
+					<div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-well)]">
 						{/* kept while «Local» is shown: the frame is there again when the video side comes back */}
 						<canvas
 							ref={frameCanvas}
@@ -1649,7 +1878,10 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 									setOver(false);
 									choosePicture(event.dataTransfer.files[0]);
 								}}
-								className={cn("bg-foreground/[0.05] flex h-[150px] w-[226px] flex-col items-center justify-center gap-2 rounded-lg", over && "ring-primary ring-2")}
+								className={cn(
+									"flex h-[150px] w-[226px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--gz-input-border)] bg-[var(--gz-s4-card)] transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-hidden",
+									over && "border-primary bg-[var(--gz-accent-soft)] ring-primary ring-2",
+								)}
 								data-export-cover-drop
 							>
 								<span className="bg-primary text-primary-foreground grid size-6 place-items-center rounded-full text-lg leading-none">+</span>
@@ -1661,7 +1893,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 							<img src={picture.url} alt="Cover" className="max-h-full max-w-full object-contain" data-export-cover-preview />
 						)}
 					</div>
-					<div className="bg-foreground/[0.06] flex rounded-md p-0.5 text-xs">
+					<div className="flex rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5 text-xs">
 						{(["video", "local"] as const).map((value) => (
 							<button
 								key={value}
@@ -1669,7 +1901,10 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 								data-export-cover-from={value}
 								aria-pressed={from === value}
 								onClick={() => setFrom(value)}
-								className={cn("h-6 rounded px-3", from === value ? "bg-background font-medium shadow-sm" : "text-muted-foreground")}
+								className={cn(
+									"focus-visible:ring-ring h-6 rounded-md px-3 transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+									from === value ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+								)}
 							>
 								{value === "video" ? "Select from video" : "Local"}
 							</button>
@@ -1678,7 +1913,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					{from === "video" ? (
 						<div
 							ref={strip}
-							className="relative flex h-12 w-full cursor-pointer touch-none overflow-hidden rounded-md bg-black/40 select-none"
+							className="focus-visible:ring-ring relative flex h-12 w-full cursor-pointer touch-none overflow-hidden rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] select-none focus-visible:ring-2 focus-visible:outline-hidden"
 							role="slider"
 							tabIndex={0}
 							aria-label="Cover frame"
@@ -1700,9 +1935,9 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 								if (event.key === "ArrowLeft") setAt((value) => Math.max(0, value - frame));
 							}}
 						>
-							{painters.current && <CoverStrip painter={painters.current.strip} duration={duration} size={thumbSize} />}
+							{painters && <CoverStrip painter={painters.strip} duration={duration} size={thumbSize} />}
 							<span
-								className="bg-foreground pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2"
+								className="bg-primary pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 shadow-[0_0_0_1px_rgb(0_0_0/0.45)]"
 								style={{ left: `${duration > 0 ? (at / duration) * 100 : 0}%` }}
 								data-export-cover-handle
 							/>
@@ -1710,7 +1945,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					) : (
 						<div className="flex w-full items-center gap-2">
 							<span className="text-muted-foreground text-xs">From</span>
-							<p className="bg-foreground/[0.05] h-7 min-w-0 flex-1 truncate rounded-md px-2 text-xs leading-7">{picture?.file.name ?? "…"}</p>
+							<p className="h-7 min-w-0 flex-1 truncate rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs leading-[26px]">{picture?.file.name ?? "…"}</p>
 							<Button variant="outline" size="icon" className="size-7" onClick={() => file.current?.click()} aria-label="Choose a picture" data-export-cover-local>
 								<HugeiconsIcon icon={FolderOpenIcon} className="size-3.5" />
 							</Button>
@@ -1828,20 +2063,44 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const projectId = activeProject.metadata.id;
 	const [transparentProject, setTransparentProject] = useState<string | null>(null);
 	const [cover, setCoverState] = useState<Cover | null>(() => covers.get(projectId) ?? null);
+	const coverRef = useRef<Cover | null>(cover);
+	coverRef.current = cover;
+	const mountedRef = useRef(true);
 	const [coverOpen, setCoverOpen] = useState(coverOpenAtStart && !clipsMode);
 	const setCover = (next: Cover | null) => {
 		if (next) covers.set(projectId, next);
 		else covers.delete(projectId);
+		coverRef.current = next;
 		setCoverState(next);
 	};
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 	const pickCover = async (picture: Blob) => {
 		try {
-			const image = await createImageBitmap(picture);
-			if (cover) URL.revokeObjectURL(cover.url);
-			setCover({ url: URL.createObjectURL(picture), image, atStart: cover?.atStart ?? true });
+			// Validate that the picture decodes cleanly and snapshot its journal dataUrl, then immediately close the temporary GPU bitmap.
+			const bitmap = await createImageBitmap(picture);
+			let dataUrl: string | undefined;
+			try {
+				dataUrl = encodeCoverSource(bitmap);
+			} finally {
+				bitmap.close();
+			}
+			// Never silently accept a cover that failed journal serialization and would vanish across restart recovery (RS111-RISK-01).
+			if (!dataUrl) {
+				throw new Error("cover-unencodable");
+			}
+			if (!mountedRef.current) return;
+			const previous = covers.get(projectId) ?? coverRef.current;
+			const atStart = previous?.atStart ?? true;
+			disposeCover(previous);
+			setCover({ url: URL.createObjectURL(picture), blob: picture, dataUrl, atStart });
 			setCoverOpen(false);
 		} catch {
-			toast.error("This picture can't be read. Choose a PNG or JPEG.");
+			toast.error(t("This picture can't be read. Choose a PNG or JPEG."));
 		}
 	};
 	const clipMode = mode === "clips" && clips.length > 0;
@@ -1928,12 +2187,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					...(smoothFps ? { smooth: { factor: Math.round((fps / projectFps) * 1000) / 1000, fps: projectFps } } : {}),
 				}
 			: undefined;
-	const resolutionItems = EXPORT_RESOLUTIONS.filter((value) => value < 4320 || isProRes(target.codec)).map((value) => ({ value: String(value), label: resolutionLabel(value) }));
+	const resolutionItems = EXPORT_RESOLUTIONS.filter((value) => value < 4320 || isProRes(target.codec)).map((value) => ({
+		value: String(value),
+		label: resolutionLabel(value).replace(/P$/, "p"),
+	}));
 	const formatItems = FORMATS.filter((item) => codecInfo.containers.includes(item.value));
 	// Export GIF: its own file at 240P / 320P / 640P (the long side), drawn small and turned into a GIF on this Mac.
 	const gifResolution = GIF_SIZES.includes(prefs.gifResolution ?? 0) ? (prefs.gifResolution as number) : 240;
 	const gifSize = outputSize(canvasSize, Math.round((gifResolution * Math.min(canvasSize.width, canvasSize.height)) / Math.max(canvasSize.width, canvasSize.height)));
-	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height });
+	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height, fps: gifFps(target.fps) });
 	const chooseContainer = (value: ExportContainer) => {
 		if (value !== "mov") setTransparentProject(null);
 		update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
@@ -2086,7 +2348,6 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			size: !aiUpscale && (width !== canvasSize.width || height !== canvasSize.height) ? size : undefined,
 			bitrate: customBitrate || viaServer ? master.bitrate : undefined,
 			hardwareEncoding: target.hardware,
-			...(lead > 0 && cover ? { cover: { image: cover.image, seconds: lead } } : {}),
 			...(viaServer ? { master: true } : {}),
 			...(alphaCodec ? { alphaCodec } : {}),
 		};
@@ -2148,43 +2409,54 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const checkingRoom = useRef(false);
 	const [roomError, setRoomError] = useState<string | null>(null);
+	const [roomNotice, setRoomNotice] = useState<string | null>(null);
+	const [cancelledNotice, setCancelledNotice] = useState(false);
+	useEffect(() => {
+		if (exportResult?.cancelled) setCancelledNotice(true);
+	}, [exportResult?.cancelled]);
 	const handleExport = async () => {
 		if (!activeProject || checkingRoom.current) return;
+		setCancelledNotice(false);
 		if (clipMode) {
 			void handleExportClips();
 			return;
 		}
-		// Room on the disk first: a full disk is said before the export starts, not as a failed file at its end.
-		// one check at a time: a double-click must not queue the export twice
-		checkingRoom.current = true;
-		// (counted per volume: where the file grows and where it lands; with a second pass, its master too)
-		const room = await studioApp()
-			?.exportFile?.room?.(bytes, folder ?? null, videoOn && viaServer ? { masterBytes: pageBytes } : null)
-			.catch(() => null)
-			.finally(() => {
-				checkingRoom.current = false;
-			});
-		// Said in the window itself, by its Export button: a toast's own button can't be clicked while this window is open.
-		setRoomError(room && !room.ok ? noRoomText(room, bytes) : null);
-		if (room && !room.ok) return;
-		const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
-		const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
-		if (captionsOn) {
-			const text = captionFileText(captionCues(editor.scenes.getActiveScene().tracks, range.range), captionsFormat);
-			const buffer = new TextEncoder().encode(text).buffer as ArrayBuffer;
-			const filename = exportSaveName(`${name}.${captionsFormat}`);
-			if (folder) {
-				void saveToFolder({ data: buffer, folder, name: filename }).then(
-					(saved) => !videoOn && !audioOn && !gifOn && toast.success(`Saved ${saved.split("/").pop()}`),
-					(error) => toast.error(error instanceof Error ? error.message : "Couldn't save the captions."),
-				);
-			} else downloadBuffer({ buffer, filename, mimeType: captionsFormat === "srt" ? "application/x-subrip" : "text/plain" });
-			if (!videoOn && !audioOn && !gifOn) {
-				onClose();
-				return;
-			}
-		}
-		const manifest: ManifestDraft | undefined = (() => ({
+		const roomFn = studioApp()?.exportFile?.room;
+		await runExportStartWithRoomCheck({
+			inFlightRef: checkingRoom,
+			getContext: () => {
+				const current = editor.project.getActiveOrNull();
+				if (!current) return null;
+				const scene = editor.scenes.getActiveScene();
+				return { projectId: current.metadata.id, sceneId: scene?.id ?? null };
+			},
+			checkRoom: roomFn
+				? () => roomFn(bytes, folder ?? null, videoOn && viaServer ? { masterBytes: pageBytes } : null)
+				: null,
+			formatInsufficientSpace: (room) => noRoomText(room as Parameters<typeof noRoomText>[0], bytes),
+			onRoomError: (error) => setRoomError(error),
+			onRoomNotice: (notice) => setRoomNotice(notice),
+			onNotifyUnmeasurable: (notice) => toast(notice, { id: "export-space-unmeasurable" }),
+			translate: t,
+			onProceed: () => {
+				const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
+				const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
+				if (captionsOn) {
+					const text = captionFileText(captionCues(editor.scenes.getActiveScene().tracks, range.range), captionsFormat);
+					const buffer = new TextEncoder().encode(text).buffer as ArrayBuffer;
+					const filename = exportSaveName(`${name}.${captionsFormat}`);
+					if (folder) {
+						void saveToFolder({ data: buffer, folder, name: filename }).then(
+							(saved) => !videoOn && !audioOn && !gifOn && toast.success(`Saved ${saved.split("/").pop()}`),
+							(error) => toast.error(error instanceof Error ? error.message : "Couldn't save the captions."),
+						);
+					} else downloadBuffer({ buffer, filename, mimeType: captionsFormat === "srt" ? "application/x-subrip" : "text/plain" });
+					if (!videoOn && !audioOn && !gifOn) {
+						onClose();
+						return;
+					}
+				}
+				const manifest: ManifestDraft | undefined = (() => ({
 					project: activeProject.metadata.name,
 					platform: audioOnly ? "" : (platformInfo?.label ?? ""),
 					format: audioOnly ? audioFormat : container,
@@ -2203,30 +2475,65 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					exported_at: new Date().toISOString(),
 					probeOnly: !prefs.manifest,
 				}))();
-		// Each checked section is a file of its own, made one after another: the video, its sound, the GIF.
-		if (videoOn) {
-			if (adMarked) {
-				if (adBlocked) return;
-				placeAdLabel(editor, adLabelText({ advertiser, erid }));
-			}
-			const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
-			const videoOptions = exportOptions(range.range);
-			enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
-		}
-		if (audioOn) {
-			const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
-			const audioManifest = audioOnly ? manifest : manifest && { ...manifest, probeOnly: true, format: audioFormat, width: null, height: null, fps: null, audio: true };
-			enqueueExport(editor, `${name} · ${audioFormat.toUpperCase()}`, (journal) => runAudioExport(editor, audioInput, name, audioFormat, folder, audioManifest, journal), {
-				quiet: videoOn,
-				request: { kind: "audio", input: audioInput, fileBase: name, format: audioFormat, folder, manifest: audioManifest },
-			});
-		}
-		if (gifOn) {
-			const gifDelivery: Delivery = { filename: `${exportFileBase(name)}.gif`, target: gifTarget, job: { target: gifTarget }, folder, seconds, label: "GIF" };
-			const gifRender = gifOptions(range.range);
-			enqueueExport(editor, `${name} · GIF`, (journal) => runExport(editor, gifRender, gifDelivery, false, undefined, journal), { quiet: videoOn || audioOn, request: videoRequest(gifRender, gifDelivery, false) });
-		}
-		setShowSettings(false);
+				// Each checked section is a file of its own, made one after another: the video, its sound, the GIF.
+				if (videoOn) {
+					if (adMarked) {
+						if (adBlocked) return;
+						placeAdLabel(editor, adLabelText({ advertiser, erid }));
+					}
+					const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
+					const videoOptions = exportOptions(range.range);
+					const coverPayload: ExportCoverPayload | undefined =
+						lead > 0 && cover ? { blob: cover.blob, seconds: lead, dataUrl: cover.dataUrl } : undefined;
+					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal, coverPayload), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest, coverPayload) });
+				}
+				if (audioOn) {
+					const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
+					const audioManifest = audioOnly ? manifest : manifest && { ...manifest, probeOnly: true, format: audioFormat, width: null, height: null, fps: null, audio: true };
+					enqueueExport(editor, `${name} · ${audioFormat.toUpperCase()}`, (journal) => runAudioExport(editor, audioInput, name, audioFormat, folder, audioManifest, journal), {
+						quiet: videoOn,
+						request: { kind: "audio", input: audioInput, fileBase: name, format: audioFormat, folder, manifest: audioManifest },
+					});
+				}
+				if (gifOn) {
+					const gifPlan = planGifExport({
+						durationTicks: length,
+						ticksPerSecond: TICKS_PER_SECOND,
+						fps: gifTarget.fps,
+						masterFps: activeProject.settings.fps,
+					});
+					const gifDelivery: Delivery = {
+						filename: `${exportFileBase(name)}.gif`,
+						target: gifTarget,
+						job: { target: gifTarget },
+						folder,
+						seconds: gifPlan.seconds,
+						expectedFrames: gifPlan.expectedFrames,
+						label: "GIF",
+					};
+					const gifRender = gifOptions(range.range);
+					const gifManifest: ManifestDraft = {
+						project: activeProject.metadata.name,
+						platform: "",
+						format: "gif",
+						width: gifTarget.width,
+						height: gifTarget.height,
+						fps: gifTarget.fps,
+						seconds: Math.round(gifPlan.seconds * 100) / 100,
+						quality: null,
+						video_kbps: null,
+						audio: false,
+						loudness_lufs: null,
+						captions: false,
+						range: inOutRange && exportRangeOnly ? `${formatRangeTime(inOutRange.start)}-${formatRangeTime(inOutRange.end)}` : "whole",
+						exported_at: new Date().toISOString(),
+						probeOnly: true,
+					};
+					enqueueExport(editor, `${name} · GIF`, (journal) => runExport(editor, gifRender, gifDelivery, false, gifManifest, journal), { quiet: videoOn || audioOn, request: videoRequest(gifRender, gifDelivery, false, gifManifest) });
+				}
+				setShowSettings(false);
+			},
+		});
 	};
 
 	const handleStillFrame = async () => {
@@ -2248,78 +2555,55 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const exportAgain = () => {
 		dismissedAt = Date.now();
+		setCancelledNotice(false);
 		setShown((n) => n + 1);
 	};
 
-	// The job chip's progress (it includes the ffmpeg pass); the renderer's own while the job has none yet.
-	const barProgress = job?.progress ?? (isExporting ? progress : 0);
+	const handleCancelExport = () => {
+		setCancelledNotice(true);
+		if (job?.cancel) job.cancel();
+		else if (isExporting) editor.project.cancelExport();
+	};
+
+	// Keep unmeasured progress (`undefined`) distinct from measured `0%` during disk-space wait or unmeasured mixing.
+	const barProgress: number | undefined =
+		job?.progress != null && Number.isFinite(job.progress)
+			? job.progress
+			: isExporting && Number.isFinite(progress) && (!job || progress > 0)
+				? progress
+				: undefined;
+	const activeStage = resolveExportStage({ job, isExporting });
 
 	return (
-		<DialogContent inset="compact" className="flex max-h-[min(92vh,700px)] w-[min(calc(var(--gz-editor-w,100vw)*0.94),800px)] max-w-none flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
-			<DialogHeader>
-				<DialogTitle>{busy ? "Exporting" : clipMode ? "Export clips" : "Export"}</DialogTitle>
+		<DialogContent inset="compact" className="@container/export left-[var(--gz-export-x)] flex max-h-[min(92vh,700px)] w-[var(--gz-export-w)] max-w-[calc(100vw-16px)] flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
+			<DialogHeader className="shrink-0">
+				<DialogTitle>{busy ? t("Exporting") : clipMode ? t("Export clips") : t("Export")}</DialogTitle>
 			</DialogHeader>
 			{!showSettings && exportResult && !exportResult.success && !exportResult.cancelled ? (
 				<ExportError error={exportErrorText(exportResult.error)} onRetry={handleExport} />
 			) : finished && job && !finishedEarlier ? (
 				<ExportFinished job={job} onExportAgain={exportAgain} />
 			) : busy ? (
-				<div className="space-y-4">
-					<div className="flex flex-col gap-2">
-						<div className="flex items-center justify-between gap-2">
-							<p className="text-sm tabular-nums" data-export-stage>
-								{job?.stage ?? "Rendering frames"}
-								{barProgress > 0 && ` · ${Math.round(barProgress * 100)}%`}
-							</p>
-							<p className="text-muted-foreground text-xs tabular-nums">
-								{job && etaSeconds(job) != null
-									? t(job.eta?.atLeast ? "at least {time} left" : "{time} left", { time: formatDuration(etaSeconds(job) ?? 0) })
-									: job?.progress != null
-										? "Estimating…"
-										: ""}
-							</p>
-						</div>
-						<Progress value={barProgress * 100} className="w-full" />
-						<p className="text-muted-foreground text-xs">
-							{t("Your export will continue in the background, so you can keep editing.")}
-							{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
-						</p>
-					</div>
-					<div className="flex gap-2">
-						<Button variant="outline" className="flex-1 rounded-md" onClick={() => job?.cancel?.()} data-testid="export-cancel">
-							Cancel
-						</Button>
-						<Button variant="outline" className="flex-1 rounded-md" onClick={() => setShowSettings(true)} data-testid="export-another">
-							Export another
-						</Button>
-					</div>
-				</div>
+				<ExportProgressCard
+					job={job}
+					stage={activeStage}
+					progress={barProgress}
+					estimatedBytes={!isEmpty && bytes > 0 ? bytes : undefined}
+					queued={queued}
+					roomNotice={roomNotice}
+					onCancel={handleCancelExport}
+					onExportAnother={() => setShowSettings(true)}
+				/>
 			) : (
 				<>
-					{finishedEarlier && job && (
-						<div className="bg-constructive/10 text-constructive flex items-center gap-2 rounded-md px-3 py-1 text-xs" data-export-done-bar>
-							<HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" />
-							<p className="text-foreground min-w-0 flex-1 truncate" title={job.messageTitle}>
-								<span className="font-medium">{t("Export done")}</span>
-								{job.message && ` · ${job.message}`}
-							</p>
-							{job.reveal && (
-								<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.reveal} data-testid="export-reveal">
-									{job.revealLabel ?? "Show"}
-								</Button>
-							)}
-							<button type="button" className="text-muted-foreground hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md" aria-label={t("Hide")} title={t("Hide")} onClick={exportAgain}>
-								<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
-							</button>
-						</div>
-					)}
-					<div className="flex min-h-0 flex-1 gap-5 overflow-hidden">
-						<div className="flex w-[11.5rem] shrink-0 flex-col items-center gap-2.5">
+					{finishedEarlier && job && <ExportDoneBar job={job} onDismiss={exportAgain} />}
+					{!finishedEarlier && cancelledNotice && <ExportCancelledBanner onDismiss={() => setCancelledNotice(false)} />}
+					<div className="scrollbar-thin flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-0.5 @min-[38rem]/export:flex-row @min-[38rem]/export:gap-5 @min-[38rem]/export:overflow-hidden @min-[38rem]/export:pr-0" data-export-layout>
+						<div className="flex w-full min-w-0 shrink-0 flex-row items-center gap-3 border-b border-[var(--gz-divider)] pb-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5 @min-[38rem]/export:border-b-0 @min-[38rem]/export:pb-0" data-export-preview-col>
 							<div
-								className="bg-foreground/[0.04] relative flex w-full items-center justify-center overflow-hidden rounded-lg"
+								className="relative flex max-h-28 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-well)] @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
 								style={{
 									aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
-									maxHeight: "17rem",
 									...(alphaCodec && { backgroundImage: "repeating-conic-gradient(rgb(127 127 127 / 22%) 0 25%, transparent 0 50%)", backgroundSize: "16px 16px" }),
 								}}
 							>
@@ -2332,73 +2616,80 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								) : (
 									<HugeiconsIcon icon={TransitionTopIcon} className="text-muted-foreground size-6" />
 								)}
-								{/* CapCut: «✎ Edit cover» on the picture's top-left corner opens «Select a cover». */}
+								{/* Crisp dark frosted-glass Edit cover pill that reads cleanly over any video frame without competing with the primary Export CTA. */}
 								{!clipMode && (
-									<button
+									<Button
 										type="button"
-										className="bg-primary text-primary-foreground absolute top-1.5 left-1.5 flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium shadow disabled:opacity-50"
+										variant="ghost"
+										size="sm"
+										className="absolute top-1.5 left-1.5 h-6 gap-1 rounded-lg border border-white/15 bg-black/65 px-2 text-[11px] font-medium text-white shadow-sm backdrop-blur-md hover:bg-black/80 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
 										onClick={() => setCoverOpen(true)}
 										disabled={isEmpty}
 										data-export-edit-cover
 									>
 										<HugeiconsIcon icon={Edit03Icon} className="size-3" />
-										Edit cover
-									</button>
+										{t("Edit cover")}
+									</Button>
 								)}
 							</div>
 							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
-							{!clipMode && cover && (
-								<div className="flex w-full items-start gap-1.5">
-									<Checkbox
-										id="export-cover-start"
-										data-testid="export-cover-start"
-										checked={cover.atStart}
-										onCheckedChange={(checked) => setCover({ ...cover, atStart: checked === true })}
-									/>
-									<Label htmlFor="export-cover-start" className="text-[11px] leading-tight font-normal">
-										Add video cover at the beginning
-										{/* unticked, the cover changes nothing in the file — said, not left to be found out (check-export) */}
-										{!cover.atStart && <span className="text-muted-foreground block text-[10px]">{t("Unticked: the cover is not in the file.")}</span>}
-									</Label>
-									<Hint label="Remove the cover">
-										<button
-											type="button"
-											className="text-muted-foreground hover:text-foreground ml-auto text-xs"
-											aria-label="Remove the cover"
-											data-export-cover-remove
-											onClick={() => {
-												URL.revokeObjectURL(cover.url);
-												setCover(null);
-											}}
-										>
-											×
-										</button>
-									</Hint>
+							{videoOn && (
+								<div className="text-muted-foreground hidden w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-2 py-1 text-[11px] tabular-nums @min-[38rem]/export:flex" data-export-spec>
+									<span>{`${width}×${height}`}</span>
+									<span aria-hidden="true">·</span>
+									<span>{`${fps} fps`}</span>
+									<span aria-hidden="true">·</span>
+									<span className="uppercase">{target.container}</span>
 								</div>
 							)}
-							{clips.length > 0 && (
-								<Button
-									variant="ghost"
-									size="sm"
-									className="h-7 w-full text-xs"
-									onClick={() => setMode(clipMode ? "video" : "clips")}
-									data-testid="export-clips-toggle"
-								>
-									{clipMode ? "Export the whole video" : `Export selected clips (${clips.length})`}
-								</Button>
+							{((!clipMode && cover) || clips.length > 0) && (
+								<div className="flex min-w-0 flex-1 flex-col items-start gap-2 @min-[38rem]/export:w-full @min-[38rem]/export:flex-none @min-[38rem]/export:items-stretch" data-export-preview-actions>
+									{!clipMode && cover && (
+										<div className="flex w-full min-w-0 items-start gap-1.5">
+											<Checkbox
+												id="export-cover-start"
+												data-testid="export-cover-start"
+												checked={cover.atStart}
+												onCheckedChange={(checked) => setCover({ ...cover, atStart: checked === true })}
+											/>
+											<Label htmlFor="export-cover-start" className="min-w-0 text-[11px] leading-tight font-normal">
+												{t("Add video cover at the beginning")}
+												{/* unticked, the cover changes nothing in the file — said, not left to be found out (check-export) */}
+												{!cover.atStart && <span className="text-muted-foreground block text-[10px]">{t("Unticked: the cover is not in the file.")}</span>}
+											</Label>
+											<Hint label={t("Remove the cover")}>
+												<button
+													type="button"
+													className="text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-ring ml-auto grid size-6 min-h-6 min-w-6 shrink-0 place-items-center rounded-md text-xs transition-colors outline-none focus-visible:ring-2"
+													aria-label={t("Remove the cover")}
+													data-export-cover-remove
+													onClick={() => {
+														disposeCover(cover);
+														setCover(null);
+													}}
+												>
+													<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" aria-hidden="true" />
+												</button>
+											</Hint>
+										</div>
+									)}
+									{clips.length > 0 && (
+										<Button
+											variant="ghost"
+											size="sm"
+											className="bg-foreground/[0.06] h-auto min-h-7 w-fit min-w-0 max-w-full justify-start px-2.5 py-1 text-left text-xs leading-snug whitespace-normal @min-[38rem]/export:w-full @min-[38rem]/export:justify-center @min-[38rem]/export:bg-transparent @min-[38rem]/export:text-center"
+											data-testid="export-clips-toggle"
+											onClick={() => setMode(clipMode ? "video" : "clips")}
+										>
+											{clipMode ? t("Export the whole video") : t("Export selected clips ({n})", { n: clips.length })}
+										</Button>
+									)}
+								</div>
 							)}
 						</div>
-						<div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-3.5">
-							{moreBelow && (
-								<div className="from-background pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-10 items-end justify-center bg-gradient-to-t to-transparent pb-0.5" data-export-more-below>
-									<span className="text-muted-foreground flex items-center gap-1 text-[11px]">
-										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
-										{t("More below")}
-									</span>
-								</div>
-							)}
-							<div className="flex shrink-0 flex-col gap-3">
-								<ExportField label={clipMode ? "Title" : "Name"}>
+						<div className="relative flex min-w-0 flex-1 flex-col gap-3 @min-[38rem]/export:min-h-0" data-export-controls-col>
+							<div className="flex min-w-0 shrink-0 flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-3" data-export-destination-card>
+								<ExportField label={clipMode ? t("Title") : t("Name")}>
 									<Input
 										size="sm"
 										value={fileBase}
@@ -2408,14 +2699,14 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											setFileBase(value);
 											keepName(value);
 										}}
-										aria-label="File name"
+										aria-label={t("File name")}
 										data-testid="export-name"
-										className="min-w-0 flex-1"
+										className="h-7 w-full min-w-0 flex-1 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs hover:border-[var(--gz-input-border-hover)]"
 									/>
 								</ExportField>
-								{clipMode && <p className="text-muted-foreground -mt-2 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
+								{clipMode && <p className="text-muted-foreground -mt-1.5 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
 								{fileBase.includes("{") && (
-									<p className="text-muted-foreground -mt-2 truncate text-right text-[11px]" data-export-resolved-name title={resolvedName}>
+									<p className="text-muted-foreground -mt-1.5 truncate text-right text-[11px]" data-export-resolved-name title={resolvedName}>
 										→ {resolvedName}
 									</p>
 								)}
@@ -2427,13 +2718,16 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										</Label>
 									</div>
 								)}
-								<ExportField label="Export to">
-									<div className="flex items-center gap-1" data-export-folder={folder ?? ""}>
+								<ExportField label={t("Export to")}>
+									<div className="flex min-w-0 items-center gap-1" data-export-folder={folder ?? ""}>
 										<p
-											className="bg-foreground/[0.05] text-muted-foreground h-7 min-w-0 flex-1 truncate rounded-md px-2 text-xs leading-7"
-											title={folder ?? "The Mac asks where to save when the file is ready"}
+											className={cn(
+												"h-7 min-w-0 flex-1 truncate rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs leading-[26px]",
+												folder ? "text-foreground/90" : "text-muted-foreground",
+											)}
+											title={folder ?? t("The Mac asks where to save when the file is ready")}
 										>
-											{folder ? shortFolder(folder) : "Asked when saving"}
+											{folder ? shortFolder(folder) : t("Asked when saving")}
 										</p>
 										{app?.pickFolder && (
 											<Hint label="Choose a folder">
@@ -2454,7 +2748,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</div>
 							{/* Sections keep their height in the scroller (as flex items they were squeezed and the last, Captions, came out
 							    cut at the bottom: design review 05.11), and the end has room below it. */}
-							<div ref={watchScroller} className="scrollbar-thin border-foreground/[0.07] flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t pt-3 pr-1 pb-4 [&>*]:shrink-0" data-export-sections>
+							<div ref={watchScroller} className="scrollbar-thin flex min-w-0 flex-col gap-2.5 pb-4 @min-[38rem]/export:min-h-0 @min-[38rem]/export:flex-1 @min-[38rem]/export:overflow-y-auto @min-[38rem]/export:pr-1 [&>*]:shrink-0" data-export-sections>
 							{clipMode && (
 								<div className="flex flex-col gap-2" data-export-clips>
 									<p className="text-xs">
@@ -2506,7 +2800,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									<ExportSelect
 										label="Bit rate"
 										value={bitrateValue}
-										items={BITRATES.map((b) => ({ value: b.value, label: b.label }))}
+										items={BITRATES.map((b) => ({ value: b.value, label: t(b.label) }))}
 										disabled={fixedBitrate}
 										onChange={(value) => {
 											if (value === "compact") {
@@ -2543,6 +2837,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											}}
 											aria-label="Bit rate in Mbit/s"
 											data-testid="export-custom-bitrate"
+											className="tabular-nums"
 										/>
 									</ExportField>
 								)}
@@ -2581,7 +2876,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<ExportSelect label="Color space" value={target.color} items={COLOR_SPACES} onChange={(value) => chooseColor(value as ExportColor)} />
 									) : (
 										// A fixed field, drawn like the selects above it (disabled) so the row lines up with theirs.
-										<p className="border-border bg-accent/50 text-muted-foreground flex h-7 items-center rounded-sm border px-2.5 text-sm opacity-70" data-export-color-space aria-disabled="true">
+										<p className="text-muted-foreground flex h-7 items-center rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2.5 text-xs opacity-75" data-export-color-space aria-disabled="true">
 											Rec. 709 SDR
 										</p>
 									)}
@@ -2592,7 +2887,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{!clipMode && (
 								<button
 									type="button"
-									className="text-muted-foreground hover:text-foreground border-foreground/[0.07] flex items-center justify-between border-t pt-3 text-left text-xs"
+									className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex items-center justify-between rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2 text-left text-xs font-medium transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-2 focus-visible:outline-hidden"
 									onClick={() => setMoreOpen((open) => !open)}
 									aria-expanded={moreOpen}
 									data-testid="export-more"
@@ -2615,7 +2910,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<ExportSelect
 											label="GIF resolution"
 											value={String(gifResolution)}
-											items={GIF_SIZES.map((value) => ({ value: String(value), label: `${value}P` }))}
+											items={GIF_SIZES.map((value) => ({ value: String(value), label: `${value}p` }))}
 											onChange={(value) => update({ gifResolution: Number(value) })}
 										/>
 									</ExportField>
@@ -2732,53 +3027,76 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</div>
 							)}
 						</div>
+							{moreBelow && (
+								<div className="-mt-1.5 hidden shrink-0 items-center justify-center border-t border-[var(--gz-divider)] pt-1.5 @min-[38rem]/export:flex" data-export-more-below>
+									<button
+										type="button"
+										onClick={() => scroller.current?.scrollBy({ top: 140, behavior: exportScrollBehavior() })}
+										className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors outline-none focus-visible:ring-2"
+									>
+										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
+										{t("More below")}
+									</button>
+								</div>
+							)}
 						</div>
 					</div>
 					{roomError && (
-						<div className="text-destructive bg-destructive/10 flex items-center gap-3 rounded-md px-3 py-1 text-xs" role="alert" data-testid="export-room">
-							<p className="min-w-0 flex-1">{roomError}</p>
+						<div className="text-destructive flex items-center gap-2.5 rounded-xl border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] px-3 py-2 text-xs" role="alert" data-testid="export-room">
+							<HugeiconsIcon icon={Alert02Icon} className="size-4 shrink-0" aria-hidden="true" />
+							<p className="min-w-0 flex-1 break-words">{roomError}</p>
 							<Button variant="outline" size="sm" className="h-7 shrink-0 text-xs" onClick={() => void handleExport()}>
 								<HugeiconsIcon icon={RefreshIcon} />
-								Try again
+								{t("Try again")}
 							</Button>
 						</div>
 					)}
-					<DialogFooter className="justify-between gap-3">
+					{!roomError && roomNotice && <ExportRoomNotice notice={roomNotice} />}
+					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--gz-divider)]" data-export-footer>
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
 						<p
-							className="text-muted-foreground flex items-center gap-1.5 text-xs tabular-nums"
+							className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1.5 text-xs tabular-nums"
 							data-export-summary
 							{...(compactPlan && filmFeatures ? { "data-compact-bytes": compactPlan.bytes, "data-compact-min": compactPlan.minBytes, "data-compact-too-small": compactPlan.tooSmall ? "1" : "0" } : {})}
 						>
-							<HugeiconsIcon icon={Video01Icon} className="size-3.5" />
+							<HugeiconsIcon icon={Video01Icon} className="size-3.5 shrink-0" />
 							{t("Duration: {d}", { d: durationText(seconds) })}
-							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatBytes(bytes) })}</>}
+							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatExportBytes(bytes, t) })}</>}
 							{!isEmpty && compactPlan && (
 								<>
 									{" "}
 									{videoOn && !filmFeatures
 										? t("| Size: estimating…")
 										: compactPlan.tooSmall
-											? t("| Size: about {size}, the least this video holds · ~{wait}", { size: formatBytes(bytes), wait: formatDuration(compactPlan.waitSeconds) })
-											: t("| Size: about {size} · {quality} · ~{wait}", { size: formatBytes(bytes), quality: t(COMPACT_WORDS[compactPlan.word]), wait: formatDuration(compactPlan.waitSeconds) })}
+											? t("| Size: about {size}, the least this video holds · ~{wait}", { size: formatExportBytes(bytes, t), wait: formatDuration(compactPlan.waitSeconds) })
+											: t("| Size: about {size} · {quality} · ~{wait}", { size: formatExportBytes(bytes, t), quality: t(COMPACT_WORDS[compactPlan.word]), wait: formatDuration(compactPlan.waitSeconds) })}
 								</>
 							)}
 						</p>
-						<div className="flex items-center gap-2">
-							{/* «Оптимизировать (Claude)»: each platform's texts and file (share/components/smm-panel.tsx) */}
-							{!clipMode && <SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />}
+						<div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+							{/* «Оптимизировать с ИИ»: calm Studio AI accent pill (--gz-ai-*) separate from the primary Export CTA. */}
+							{!clipMode && (
+								<span className="relative inline-flex items-center [&_button[data-smm-open-export]]:h-8 [&_button[data-smm-open-export]]:rounded-lg [&_button[data-smm-open-export]]:border [&_button[data-smm-open-export]]:border-[var(--gz-ai-border)] [&_button[data-smm-open-export]]:bg-[var(--gz-ai-soft)] [&_button[data-smm-open-export]]:pr-3 [&_button[data-smm-open-export]]:pl-7 [&_button[data-smm-open-export]]:text-xs [&_button[data-smm-open-export]]:font-medium [&_button[data-smm-open-export]]:text-[var(--gz-ai)] [&_button[data-smm-open-export]]:hover:opacity-90">
+									<HugeiconsIcon
+										icon={SparklesIcon}
+										aria-hidden="true"
+										className={cn("pointer-events-none absolute left-2.5 z-10 size-3.5 text-[var(--gz-ai)]", isEmpty && "opacity-50")}
+									/>
+									<SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />
+								</span>
+							)}
 							<Button variant="ghost" onClick={() => (showSettings ? setShowSettings(false) : onClose())}>
-								Cancel
+								{t("Cancel")}
 							</Button>
 							<Button
 								onClick={handleExport}
 								className="gap-2"
 								data-testid="export-start"
 								disabled={isEmpty || (adBlocked && !clipMode) || (!!compactPlan && videoOn && !filmFeatures)}
-								title={isEmpty ? "Add a clip to the timeline first" : adBlocked ? "Enter the ad's erid token" : undefined}
+								title={isEmpty ? t("Add a clip to the timeline first") : adBlocked ? t("Enter the ad's erid token") : undefined}
 							>
 								<HugeiconsIcon icon={TransitionTopIcon} className="size-4" />
-								Export
+								{t("Export")}
 							</Button>
 						</div>
 					</DialogFooter>
@@ -2788,11 +3106,275 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	);
 }
 
+const STAGE_CARD_TONE: Record<ExportStageInfo["tone"], string> = {
+	primary: "border-[var(--gz-line-in)] bg-[var(--gz-s4-card)]",
+	constructive: "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)]",
+	caution: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]",
+	destructive: "border-[var(--gz-err-border)] bg-[var(--gz-err-soft)]",
+};
+
+const STAGE_BADGE_TONE: Record<ExportStageInfo["tone"], string> = {
+	primary: "border border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+	constructive: "border border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive",
+	caution: "border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+	destructive: "border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive",
+};
+
+/** 4-milestone Export stage rail: Preparing → Writing → Checking → Done (explicit icons + labels, never color alone). */
+export function ExportStageRail({ stage }: { stage: ExportStageInfo }) {
+	const t = useT();
+	const steps = exportStepStates(stage);
+	return (
+		<ol
+			className="grid grid-cols-4 gap-1.5 @max-[24rem]/export:grid-cols-2"
+			aria-label={t("Export")}
+			data-export-stage-rail={stage.kind}
+		>
+			{steps.map((step: ExportStepItem, index: number) => {
+				const isDone = step.status === "done";
+				const isActive = step.status === "active";
+				const isWarn = step.status === "warning" || step.status === "cancelled";
+				const isErr = step.status === "error";
+				const isVerifyingActive = isActive && step.id === "verifying";
+				return (
+					<li
+						key={step.id}
+						data-export-step={step.id}
+						data-export-step-status={step.status}
+						aria-current={isActive ? "step" : undefined}
+						className={cn(
+							"flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors",
+							isDone && "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive",
+							isActive && !isVerifyingActive && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+							isVerifyingActive && "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+							isWarn && "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+							isErr && "border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive",
+							step.status === "pending" && "border-[var(--gz-line-in)] bg-[var(--gz-well)] text-muted-foreground",
+						)}
+					>
+						<span className="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+							{isDone ? (
+								<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+							) : isActive ? (
+								<Spinner className="size-3" />
+							) : isErr ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : step.status === "cancelled" ? (
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							) : isWarn ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : (
+								<span className="text-[10px] tabular-nums opacity-75">{index + 1}</span>
+							)}
+						</span>
+						<span className="min-w-0 truncate">{t(step.labelKey)}</span>
+					</li>
+				);
+			})}
+		</ol>
+	);
+}
+
+/** Active export progress card with stage rail, tabular-nums progress/ETA/size, and immediate Cancel control. */
+export function ExportProgressCard({
+	job,
+	stage,
+	progress,
+	estimatedBytes,
+	queued = 0,
+	roomNotice = null,
+	onCancel,
+	onExportAnother,
+}: {
+	job?: Job | null;
+	stage: ExportStageInfo;
+	progress?: number | null;
+	estimatedBytes?: number;
+	queued?: number;
+	roomNotice?: string | null;
+	onCancel: () => void;
+	onExportAnother: () => void;
+}) {
+	const t = useT();
+	const percent = exportProgressPercent(job, progress, stage);
+	const eta = job && stage.kind !== "verifying" ? etaSeconds(job) : null;
+	const isVerifying = stage.kind === "verifying";
+	const progressValue =
+		isVerifying || progress == null || !Number.isFinite(progress)
+			? null
+			: Math.min(99, Math.max(0, progress * 100));
+
+	return (
+		<div className="flex flex-col gap-3.5" data-export-progress-card data-export-stage-kind={stage.kind}>
+			<ExportStageRail stage={stage} />
+			<div className={cn("flex flex-col gap-2.5 rounded-xl border p-3.5", STAGE_CARD_TONE[stage.tone])}>
+				<div className="flex items-start justify-between gap-3">
+					<div className="flex min-w-0 items-center gap-2.5">
+						<span className={cn("grid size-7 shrink-0 place-items-center rounded-full", STAGE_BADGE_TONE[stage.tone])} aria-hidden="true">
+							{stage.waitingForSpace ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : (
+								<Spinner className="size-3.5" />
+							)}
+						</span>
+						<div className="flex min-w-0 flex-col gap-0.5">
+							<p className="text-sm font-medium break-words" data-export-stage>
+								{t(stage.labelKey)}
+							</p>
+							<p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums" data-export-eta>
+								{eta != null ? (
+									<span>{t(job?.eta?.atLeast ? "at least {time} left" : "{time} left", { time: formatDuration(eta) })}</span>
+								) : isVerifying ? (
+									<span>{t("Checking")}</span>
+								) : job?.progress != null ? (
+									<span>{t("Estimating…")}</span>
+								) : null}
+								{estimatedBytes != null && estimatedBytes > 0 && (
+									<span data-export-estimated-size>· {formatExportBytes(estimatedBytes, t)}</span>
+								)}
+							</p>
+						</div>
+					</div>
+					{percent != null && (
+						<span className="text-foreground shrink-0 text-sm font-semibold tabular-nums" data-export-percent>
+							{percent}%
+						</span>
+					)}
+				</div>
+				<Progress
+					value={progressValue}
+					className={cn(
+						"h-2 w-full",
+						(isVerifying || stage.waitingForSpace) && "[&>div]:from-caution/80 [&>div]:via-caution [&>div]:to-caution",
+					)}
+				/>
+				<p className="text-muted-foreground text-xs leading-relaxed">
+					{t("Your export will continue in the background, so you can keep editing.")}
+					{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
+				</p>
+				{roomNotice && <ExportRoomNotice notice={roomNotice} />}
+			</div>
+			<div className="flex flex-wrap gap-2">
+				<Button
+					variant="outline"
+					className="min-w-[8rem] flex-1 rounded-lg"
+					onClick={onCancel}
+					disabled={!stage.canCancel}
+					data-testid="export-cancel"
+					data-export-cancel-ready={stage.canCancel ? "1" : "0"}
+				>
+					<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+					{t("Cancel")}
+				</Button>
+				<Button variant="outline" className="min-w-[8rem] flex-1 rounded-lg" onClick={onExportAnother} data-testid="export-another">
+					{t("Export another")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** Truthful compact banner over Settings for an export that ended while the dialog was closed (never false green "Done"). */
+export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+	const t = useT();
+	const stage = resolveExportStage({ job });
+	const bannerKind = stage.kind === "done" ? "verified" : stage.kind;
+	const textTone =
+		stage.tone === "constructive"
+			? "text-constructive"
+			: stage.tone === "destructive"
+				? "text-destructive"
+				: stage.tone === "caution"
+					? "text-caution"
+					: "text-primary";
+
+	return (
+		<div
+			className={cn("mb-2 flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs", STAGE_CARD_TONE[stage.tone])}
+			role={stage.kind === "error" ? "alert" : "status"}
+			data-export-done-bar={bannerKind}
+			data-export-stage-kind={stage.kind}
+		>
+			<span className={cn("shrink-0", textTone)} aria-hidden="true">
+				{stage.kind === "done" ? (
+					<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+				) : stage.kind === "saving" || stage.kind === "download-started" ? (
+					<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+				) : stage.kind === "verifying" ? (
+					<Spinner className="size-3.5" />
+				) : stage.kind === "cancelled" ? (
+					<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+				) : (
+					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+				)}
+			</span>
+			<p className="text-foreground min-w-0 flex-1 truncate" title={job.messageTitle}>
+				<span className={cn("font-medium", textTone)}>{t(stage.labelKey)}</span>
+				{job.message && ` · ${job.message}`}
+			</p>
+			{stage.kind === "inconclusive" && job.retry && (
+				<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.retry} data-testid="export-retry-verify">
+					{job.retryLabel ?? t("Retry verification")}
+				</Button>
+			)}
+			{job.reveal && (
+				<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.reveal} data-testid="export-reveal">
+					{job.revealLabel ?? t("Show")}
+				</Button>
+			)}
+			<button
+				type="button"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
+				aria-label={t("Hide")}
+				title={t("Hide")}
+				onClick={onDismiss}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+			</button>
+		</div>
+	);
+}
+
+/** Explicit confirmation banner shown after the user cancels an active export (never silently swallows cancel). */
+export function ExportCancelledBanner({ onDismiss }: { onDismiss: () => void }) {
+	const t = useT();
+	return (
+		<div
+			className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-1.5 text-xs"
+			role="status"
+			data-export-cancelled-banner
+			data-export-stage-kind="cancelled"
+		>
+			<HugeiconsIcon icon={Cancel01Icon} className="text-caution size-3.5 shrink-0" aria-hidden="true" />
+			<p className="text-foreground min-w-0 flex-1 font-medium">{t("Cancelled")}</p>
+			<button
+				type="button"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
+				aria-label={t("Hide")}
+				title={t("Hide")}
+				onClick={onDismiss}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+			</button>
+		</div>
+	);
+}
+
+/** Non-blocking status notice shown when free disk space could not be measured before starting export (UX-FX-SVC-R04). */
+export function ExportRoomNotice({ notice }: { notice: string }) {
+	return (
+		<div className="text-foreground/90 flex items-center gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2 text-xs" role="status" data-testid="export-room-notice">
+			<HugeiconsIcon icon={Alert02Icon} className="text-caution size-3.5 shrink-0" aria-hidden="true" />
+			<p className="min-w-0 flex-1 break-words">{notice}</p>
+		</div>
+	);
+}
+
 /** Eight places don't fit one segmented row at 24rem: the same look as a 4 × 2 grid. */
 function PlatformGrid({ value, onChange }: { value: PlatformChoice; onChange: (value: PlatformChoice) => void }) {
 	const lang = useLang((s) => s.lang);
 	return (
-		<fieldset className="bg-muted m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-md border-0 p-0.5" aria-label="Platform">
+		<fieldset className="m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5 @max-[26rem]/export:grid-cols-2" aria-label="Platform">
 			{platformItems(lang, value).map((item) => {
 				const active = item.value === value;
 				return (
@@ -2800,12 +3382,12 @@ function PlatformGrid({ value, onChange }: { value: PlatformChoice; onChange: (v
 						key={item.value}
 						type="button"
 						aria-pressed={active}
-						title={item.title}
+						title={item.title ?? item.label}
 						data-export-platform={item.value}
 						onClick={() => onChange(item.value)}
 						className={cn(
-							"focus-visible:ring-ring h-7 min-w-0 cursor-pointer truncate rounded-[5px] px-1.5 text-[13px] font-medium transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
-							active ? "bg-background text-foreground shadow-sm" : "text-foreground/65 hover:text-foreground",
+							"focus-visible:ring-ring h-7 min-w-0 cursor-pointer truncate rounded-md px-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+							active ? "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-[var(--gz-accent-border)]" : "text-foreground/75 hover:bg-[var(--gz-hover)] hover:text-foreground",
 						)}
 					>
 						{item.label}
@@ -2832,11 +3414,14 @@ function PlatformWarnings({
 }) {
 	const t = useT();
 	return (
-		<div className="flex flex-col gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs" data-export-warning>
+		<div className="flex flex-col gap-1.5 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2 text-xs" data-export-warning>
 			{issues.aspect && (
-				<div className="flex items-center justify-between gap-2">
-					<span>
-						{t("{platform} plays {aspect}. This video shows with bars.", { platform: label, aspect: issues.aspect ?? "" })}
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<span className="flex min-w-0 flex-1 items-start gap-1.5">
+						<HugeiconsIcon icon={Alert02Icon} className="text-caution mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<span className="min-w-0 break-words">
+							{t("{platform} plays {aspect}. This video shows with bars.", { platform: label, aspect: issues.aspect ?? "" })}
+						</span>
 					</span>
 					<Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => issues.aspect && onFix(issues.aspect)}>
 						{t("Make {aspect}", { aspect: issues.aspect ?? "" })}
@@ -2844,9 +3429,12 @@ function PlatformWarnings({
 				</div>
 			)}
 			{issues.tooLong && (
-				<span>
-					{label} takes up to {formatLength(issues.tooLong * TICKS_PER_SECOND)}; this is {formatLength(length)}.
-					{hasInOut ? " Export only In→Out, or trim it." : " Trim it, or set In/Out (I, O)."}
+				<span className="flex items-start gap-1.5">
+					<HugeiconsIcon icon={Alert02Icon} className="text-caution mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span className="min-w-0 break-words">
+						{label} takes up to {formatLength(issues.tooLong * TICKS_PER_SECOND)}; this is {formatLength(length)}.
+						{hasInOut ? " Export only In→Out, or trim it." : " Trim it, or set In/Out (I, O)."}
+					</span>
 				</span>
 			)}
 			{issues.lowRes && <span className="text-muted-foreground">{t("Under 1080p: {platform} shows it soft.", { platform: label })}</span>}
@@ -2854,101 +3442,182 @@ function PlatformWarnings({
 	);
 }
 
-/** Done: where the file went, Show in Finder, Export again; a closed save dialog offers Save again (no re-render). */
-function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () => void }) {
-	const failed = job.status === "error";
-	// A render that failed is exported again; a made video that was not saved (a closed Save dialog, a folder gone) is
-	// saved again.
-	const renderFailed = failed && /^(Couldn't render|No captions|The disk is full)/.test(job.message ?? "");
-	// the Save dialog is still open: nothing to show yet and no size line (a saved file has one or the other)
-	const waiting = !failed && !job.reveal && !job.messageDetail;
+/** Done / Inconclusive / Saving / Error result card: truthful semantic status, stage rail, non-clipping filenames, clear CTAs. */
+export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () => void }) {
+	const t = useT();
+	const stage = resolveExportStage({ job });
+	const failed = stage.kind === "error";
+	const cancelled = stage.kind === "cancelled";
+	const verifying = stage.kind === "verifying";
+	const inconclusive = stage.kind === "inconclusive";
+	const renderFailed = failed && stage.errorKind !== "unsaved";
+	const waiting = stage.kind === "saving";
+	const downloadStarted = stage.kind === "download-started";
+	const verifiedDone = stage.verified;
+	const notes = fallbackSentences(job.id);
+	const detailLine = job.messageDetail
+		? job.messageDetail
+				.split(" · ")
+				.filter((part) => !notes.some((note) => note.text === part))
+				.join(" · ")
+		: "";
+	const doneAttr = failed ? "unsaved" : verifiedDone ? "saved" : stage.kind;
+	const headingTone =
+		stage.tone === "constructive"
+			? "text-constructive"
+			: stage.tone === "destructive"
+				? "text-destructive"
+				: stage.tone === "caution"
+					? "text-caution"
+					: "text-primary";
+
 	return (
-		<div className="flex flex-col gap-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : "saved"}>
-			<div className="flex items-start gap-2.5">
+		<div
+			className="flex flex-col gap-3.5"
+			data-export-done={doneAttr}
+			data-export-stage-kind={stage.kind}
+			data-export-verified={stage.verified ? "1" : "0"}
+		>
+			<ExportStageRail stage={stage} />
+			<div
+				className={cn(
+					"flex items-start gap-3 rounded-xl border p-3.5",
+					STAGE_CARD_TONE[stage.tone],
+					verifiedDone && "gz-confirm-flash",
+				)}
+				role={failed ? "alert" : "status"}
+			>
 				<span
-					className={cn(
-						"mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full",
-						failed ? "bg-amber-500/15 text-amber-500" : "bg-constructive/15 text-constructive",
-					)}
+					className={cn("mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full", STAGE_BADGE_TONE[stage.tone])}
+					aria-hidden="true"
 				>
-					{failed ? <HugeiconsIcon icon={RefreshIcon} className="size-3.5" /> : <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />}
+					{verifiedDone ? (
+						<HugeiconsIcon icon={Tick02Icon} className="size-4" />
+					) : waiting || downloadStarted ? (
+						<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+					) : verifying ? (
+						<Spinner className="size-3.5" />
+					) : cancelled ? (
+						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+					) : (
+						<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+					)}
 				</span>
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<p className="text-sm font-medium">{renderFailed ? "Export failed" : failed ? "Not saved yet" : waiting ? "Rendered" : "Export done"}</p>
-					<p className="text-muted-foreground truncate text-xs" title={job.messageTitle}>
-						{job.message}
-					</p>
-					{job.messageDetail && <p className="text-muted-foreground truncate text-xs tabular-nums">{job.messageDetail.split(" · ").filter((part) => !fallbackSentences(job.id).some((note) => note.text === part)).join(" · ")}</p>}
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					<p className={cn("text-sm font-medium", headingTone)}>{t(stage.labelKey)}</p>
+					{job.message && (
+						<p className="text-foreground/90 text-xs leading-snug break-words" title={job.messageTitle}>
+							{job.message}
+						</p>
+					)}
+					{downloadStarted && (
+						<p className="text-muted-foreground text-xs leading-snug break-words" data-export-download-hint>
+							{t("Check your browser's downloads to confirm the file was saved.")}
+						</p>
+					)}
+					{detailLine && (
+						<p className="text-muted-foreground text-xs leading-snug break-words tabular-nums" data-export-result-detail>
+							{detailLine}
+						</p>
+					)}
 					{!renderFailed &&
-						fallbackSentences(job.id).map((note) => (
-							<p key={note.step} className="text-xs text-amber-500" data-export-fallback={note.step}>
-								{note.text}
+						notes.map((note) => (
+							<p key={note.step} className="text-caution flex items-start gap-1.5 text-xs" data-export-fallback={note.step}>
+								<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+								<span className="min-w-0 break-words">{note.text}</span>
 							</p>
 						))}
 				</div>
 			</div>
-			<div className="flex gap-2">
+			<div className="flex flex-wrap gap-2">
 				{failed && job.retry ? (
-					<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.retry} data-testid="export-save-again">
-						{renderFailed ? <HugeiconsIcon icon={RefreshIcon} /> : <HugeiconsIcon icon={Download04Icon} />}
-						{renderFailed ? "Try again" : "Save again"}
+					<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.retry} data-testid="export-save-again">
+						{renderFailed || job.retryLabel ? <HugeiconsIcon icon={RefreshIcon} /> : <HugeiconsIcon icon={Download04Icon} />}
+						{job.retryLabel ?? (renderFailed ? t("Try again") : t("Save again"))}
 					</Button>
 				) : (
-					job.reveal && (
-						<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
-							{job.revealLabel ?? "Show"}
-						</Button>
-					)
+					<>
+						{inconclusive && job.retry && (
+							<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.retry} data-testid="export-retry-verify">
+								<HugeiconsIcon icon={RefreshIcon} />
+								{job.retryLabel ?? t("Retry verification")}
+							</Button>
+						)}
+						{job.reveal && (
+							<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
+								{job.revealLabel ?? t("Show")}
+							</Button>
+						)}
+					</>
 				)}
-				<Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={onExportAgain} data-testid="export-again">
+				<Button variant="outline" size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={onExportAgain} data-testid="export-again">
 					<HugeiconsIcon icon={RefreshIcon} />
-					Export again
+					{t("Export again")}
 				</Button>
 			</div>
 		</div>
 	);
 }
 
-function ExportError({
+export function ExportError({
 	error,
 	onRetry,
 }: {
 	error: string;
 	onRetry: () => void;
 }) {
+	const t = useT();
 	const [copied, setCopied] = useState(false);
+	const copyTimerRef = useRef<number | null>(null);
+	useEffect(
+		() => () => {
+			if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+		},
+		[],
+	);
 
 	const handleCopy = async () => {
-		await navigator.clipboard.writeText(error);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1000);
+		try {
+			await navigator.clipboard.writeText(error);
+			setCopied(true);
+			if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = window.setTimeout(() => setCopied(false), 1000);
+		} catch {}
 	};
 
+	const stage = resolveExportStage({ errorText: error });
+
 	return (
-		<div className="space-y-4">
-			<div className="flex flex-col gap-1.5">
-				<p className="text-destructive text-sm font-medium">Export failed</p>
-				<p className="text-muted-foreground text-xs">{error}</p>
+		<div className="flex flex-col gap-3.5" data-export-stage-kind="error">
+			<ExportStageRail stage={stage} />
+			<div className="flex items-start gap-3 rounded-xl border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] p-3.5" role="alert">
+				<span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive" aria-hidden="true">
+					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+				</span>
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					<p className="text-destructive text-sm font-medium">{t("Export failed")}</p>
+					<p className="text-foreground/90 text-xs leading-relaxed break-words">{error}</p>
+				</div>
 			</div>
 
-			<div className="flex gap-2">
+			<div className="flex flex-wrap gap-2">
 				<Button
 					variant="outline"
 					size="sm"
-					className="h-8 flex-1 text-xs"
-					onClick={handleCopy}
+					className="h-8 min-w-[8rem] flex-1 text-xs"
+					onClick={() => void handleCopy()}
 				>
 					{copied ? <HugeiconsIcon icon={Tick02Icon} className="text-constructive" /> : <HugeiconsIcon icon={Copy01Icon} />}
-					Copy
+					{t("Copy")}
 				</Button>
 				<Button
 					variant="outline"
 					size="sm"
-					className="h-8 flex-1 text-xs"
+					className="h-8 min-w-[8rem] flex-1 text-xs"
 					onClick={onRetry}
 				>
 					<HugeiconsIcon icon={RefreshIcon} />
-					Retry
+					{t("Retry")}
 				</Button>
 			</div>
 		</div>

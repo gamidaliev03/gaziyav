@@ -21,6 +21,44 @@ test("project text keeps Request.text UTF-8 decoding and its UTF-16 unit limit a
 	expect(await readLimitedText(parts([new Uint8Array([0xe2])]), 1)).toBe("\uFFFD");
 });
 
+test("project text handles empty chunks, partial BOM, stream errors, and reader cancellation on limit", async () => {
+	const raw = new TextEncoder().encode("\uFEFFПривет🌍");
+	const interleaved = [...raw].flatMap(value => [new Uint8Array(0), new Uint8Array([value])]);
+	expect(await readLimitedText(parts(interleaved), 8)).toBe("Привет🌍");
+	await expect(readLimitedText(parts(interleaved), 7)).rejects.toBeInstanceOf(RequestBodyTooLarge);
+
+	// Partial BOM prefix without final byte decodes to replacement character
+	expect(await readLimitedText(parts([new Uint8Array([0xef]), new Uint8Array([0xbb])]), 1)).toBe("\uFFFD");
+
+	// Stream error propagates cleanly
+	const failing = new Request("http://localhost", {
+		method: "POST",
+		body: new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode("ok"));
+				controller.error(new Error("boom-stream"));
+			},
+		}),
+	});
+	await expect(readLimitedText(failing, 10)).rejects.toThrow("boom-stream");
+
+	// Limit breach cancels the underlying stream
+	let cancelled = false;
+	const oversized = new Request("http://localhost", {
+		method: "POST",
+		body: new ReadableStream({
+			pull(controller) {
+				controller.enqueue(new TextEncoder().encode("abcdef"));
+			},
+			cancel() {
+				cancelled = true;
+			},
+		}),
+	});
+	await expect(readLimitedText(oversized, 3)).rejects.toBeInstanceOf(RequestBodyTooLarge);
+	expect(cancelled).toBe(true);
+});
+
 test("binary input accepts the limit exactly and rejects extra bytes without a declared length", async () => {
 	const data = [new Uint8Array([1, 2]), new Uint8Array([3])];
 	expect(await readLimitedBytes(parts(data), 3)).toEqual(new Uint8Array([1, 2, 3]));

@@ -115,7 +115,7 @@ export async function putMedia(bytes: Buffer): Promise<MediaInput> {
 
 /** Up to 3 dominant opaque colours (8×8 average grid, quantized). */
 async function dominantColors(file: string): Promise<string[]> {
-	const out = `${file}.${process.pid}.rgba`;
+	const out = `${file}.${process.pid}-${crypto.randomUUID()}.rgba`;
 	let raw: Buffer;
 	try {
 		await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", file, "-frames:v", "1", "-vf", "scale=8:8:flags=area,format=rgba", "-f", "rawvideo", out], { timeout: 20 });
@@ -147,9 +147,15 @@ function put(bytes: Buffer, ext: string): string {
 	const name = `${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 24)}.${ext}`;
 	const file = path.join(storeDir(), name);
 	if (!fs.existsSync(file)) {
-		const tmp = `${file}.${process.pid}.tmp`;
-		fs.writeFileSync(tmp, bytes);
-		fs.renameSync(tmp, file);
+		const tmp = `${file}.${process.pid}-${crypto.randomUUID()}.tmp`;
+		let renamed = false;
+		try {
+			fs.writeFileSync(tmp, bytes);
+			fs.renameSync(tmp, file);
+			renamed = true;
+		} finally {
+			if (!renamed) fs.rmSync(tmp, { force: true });
+		}
 	}
 	return name;
 }
@@ -245,9 +251,12 @@ export function searchGraphics(query: string, limit = 4): Candidate[] {
 
 function storeGraphic(file: string): StoredAsset | null {
 	const g = graphics().find((x) => x.file === file);
-	if (!g || file.includes("..")) return null;
+	if (!g || !file || path.isAbsolute(file) || file.includes("..")) return null;
 	try {
-		const bytes = fs.readFileSync(path.join(kadrLibrary(), "Graphics", file));
+		const dir = path.resolve(kadrLibrary(), "Graphics");
+		const target = path.resolve(dir, file);
+		if (!target.startsWith(`${dir}${path.sep}`)) return null;
+		const bytes = fs.readFileSync(target);
 		JSON.parse(bytes.toString("utf8"));
 		return { type: "lottie", name: put(bytes, "json"), title: g.name, w: g.w, h: g.h, duration: g.duration, fps: g.fps };
 	} catch {

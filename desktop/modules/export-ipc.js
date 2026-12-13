@@ -17,6 +17,10 @@ function register(deps) {
 	const { test, fromApp, log } = deps;
 	/** id → { dir | null, file, handle, beside, target } : `dir` is a temp folder of this export, null when the file grows beside its place. */
 	const files = new Map();
+	/** event.sender.id → Set<exportId> of active exports owned by that renderer. */
+	const ownerIds = new Map();
+	/** event.sender.id → { sender, cleanup, onDestroyed } lifecycle listeners for renderer crash/reload/close. */
+	const watchedSenders = new Map();
 	let count = 0;
 	let journal = null;
 	const theJournal = () => (journal ??= save.openJournal(path.join(app.getPath("userData"), "export-journal.json")));
@@ -62,13 +66,61 @@ function register(deps) {
 		}
 	}
 
+	function detachSender(owner) {
+		const watched = watchedSenders.get(owner);
+		if (!watched) return;
+		watchedSenders.delete(owner);
+		ownerIds.delete(owner);
+		try {
+			watched.sender.removeListener?.("destroyed", watched.onDestroyed);
+			watched.sender.removeListener?.("render-process-gone", watched.cleanup);
+			watched.sender.removeListener?.("did-start-loading", watched.cleanup);
+		} catch {}
+	}
+
+	function cleanupOwner(owner) {
+		const ids = [...(ownerIds.get(owner) ?? [])];
+		for (const exportId of ids) void remove(exportId);
+	}
+
+	function trackEntry(sender, id, entry) {
+		const owner = sender.id;
+		files.set(id, entry);
+		let set = ownerIds.get(owner);
+		if (!set) {
+			set = new Set();
+			ownerIds.set(owner, set);
+		}
+		set.add(id);
+		if (!watchedSenders.has(owner) && typeof sender?.on === "function") {
+			const cleanup = () => cleanupOwner(owner);
+			const onDestroyed = () => {
+				cleanupOwner(owner);
+				detachSender(owner);
+			};
+			sender.on("destroyed", onDestroyed);
+			sender.on("render-process-gone", cleanup);
+			sender.on("did-start-loading", cleanup);
+			watchedSenders.set(owner, { sender, cleanup, onDestroyed });
+		}
+	}
+
 	async function remove(id) {
 		const entry = files.get(id);
 		if (!entry) return;
 		files.delete(id);
 		lastTarget.delete(id);
-		await entry.encoder?.cancel();
-		await entry.handle?.close().catch(() => {});
+		const set = ownerIds.get(entry.owner);
+		if (set) {
+			set.delete(id);
+			if (set.size === 0) ownerIds.delete(entry.owner);
+		}
+		const encoder = entry.encoder;
+		entry.encoder = null;
+		const handle = entry.handle;
+		entry.handle = null;
+		await encoder?.cancel?.();
+		await handle?.close().catch(() => {});
 		if (entry.dir) await fs.promises.rm(entry.dir, { recursive: true, force: true }).catch(() => {});
 		else if (!entry.external) await fs.promises.rm(entry.file, { force: true }).catch(() => {});
 	}
@@ -159,7 +211,7 @@ function register(deps) {
 					theJournal().rememberFolder(folder);
 					const file = save.partPath(path.join(folder, save.cleanName(where.filename)));
 					const handle = await fs.promises.open(file, "wx+");
-					files.set(id, { owner: event.sender.id, dir: null, file, handle, beside: folder });
+					trackEntry(event.sender, id, { owner: event.sender.id, dir: null, file, handle, beside: folder });
 					return id;
 				}
 			} catch {
@@ -169,7 +221,7 @@ function register(deps) {
 		const dir = await fs.promises.mkdtemp(path.join(app.getPath("temp"), `Gaziyav-export-${process.pid}-`));
 		const file = path.join(dir, "export");
 		const handle = await fs.promises.open(file, "w+");
-		files.set(id, { owner: event.sender.id, dir, file, handle });
+		trackEntry(event.sender, id, { owner: event.sender.id, dir, file, handle });
 		return id;
 	});
 	const owned = (event, id) => {
@@ -359,13 +411,21 @@ function register(deps) {
 		},
 		/** At a normal quit: whatever is unfinished or unsaved goes. */
 		quit() {
+			for (const owner of [...watchedSenders.keys()]) detachSender(owner);
 			for (const entry of files.values()) {
 				try {
-					entry.encoder?.cancel();
+					const encoder = entry.encoder;
+					entry.encoder = null;
+					encoder?.cancel();
+					const handle = entry.handle;
+					entry.handle = null;
+					void handle?.close().catch(() => {});
 					if (entry.dir) fs.rmSync(entry.dir, { recursive: true, force: true });
 					else if (!entry.external) fs.rmSync(entry.file, { force: true });
 				} catch {}
 			}
+			files.clear();
+			ownerIds.clear();
 		},
 	};
 }

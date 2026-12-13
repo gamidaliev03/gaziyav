@@ -20,7 +20,7 @@
 // A timeline that never met the mixer and has no master keeps the key it had.
 
 /** Bumped when the way keys are made or stretches are stored changes: every kept stretch is then made again. */
-export const KEY_VERSION = 1;
+export const KEY_VERSION = 2;
 
 import { isEmptyMix, mixOf, mixStateKey } from "@/sound/console/model";
 import { isTrackSilent, ownTrackOf, silencedBySolo } from "@/sound/solo";
@@ -46,9 +46,7 @@ export function canonical(value: unknown, drop?: ReadonlySet<string>): string {
 	if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(",")}]`;
 	if (ArrayBuffer.isView(value)) {
 		const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-		let hash = 2166136261;
-		for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i], 16777619);
-		return `"bytes:${bytes.length}:${hash >>> 0}"`;
+		return `"bytes:${bytes.length}:${sha256(bytes)}"`;
 	}
 	if (isBlob(value)) return `{"blob":${value.size},"type":${JSON.stringify(value.type)}}`;
 	if (typeof AudioBuffer !== "undefined" && value instanceof AudioBuffer) return "null";
@@ -73,27 +71,49 @@ export interface AssetLike {
 	file?: Blob;
 }
 
-const HEAD_BYTES = 64 * 1024;
-/** What a file holds, by its first and last 64 KB (and its size): the same for the same file on every start. */
-const contentMarks = new Map<Blob, Promise<string>>();
-function contentMark(file: Blob): Promise<string> {
-	let mark = contentMarks.get(file);
-	if (!mark) {
-		mark = (async () => {
-			const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
-			const tail = file.size > HEAD_BYTES ? new Uint8Array(await file.slice(Math.max(HEAD_BYTES, file.size - HEAD_BYTES)).arrayBuffer()) : new Uint8Array(0);
-			const both = new Uint8Array(head.length + tail.length);
-			both.set(head);
-			both.set(tail, head.length);
-			// (the browser's own digest: these are the only large inputs, a few per file)
-			const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", both as unknown as ArrayBuffer));
-			let hex = "";
-			for (const byte of digest) hex += byte.toString(16).padStart(2, "0");
-			return `${file.size}:${hex}`;
-		})();
-		contentMarks.set(file, mark);
-		// (a mark is remembered for as long as the page holds the file object)
-		if (contentMarks.size > 2000) contentMarks.delete(contentMarks.keys().next().value as Blob);
+const DIGEST_CHUNK_BYTES = 1024 * 1024;
+const DEFAULT_HASH_CONCURRENCY = 4;
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (!signal?.aborted) return;
+	throw new DOMException("Cache identity hashing cancelled", "AbortError");
+}
+
+async function digestChunk(chunk: ArrayBuffer): Promise<string> {
+	if (typeof crypto !== "undefined" && crypto.subtle?.digest) {
+		const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", chunk));
+		let hex = "";
+		for (const byte of digest) hex += byte.toString(16).padStart(2, "0");
+		return hex;
+	}
+	return sha256(new Uint8Array(chunk));
+}
+
+/**
+ * Full streaming content digest across every byte of `file` (chunked SHA-256 Merkle root).
+ * Changes anywhere in the interior of a file invalidate the identity. Respects `signal` and
+ * never caches partial, failed, or cancelled digests.
+ */
+const completedContentMarks = new Map<Blob, string>();
+async function contentMark(file: Blob, signal?: AbortSignal): Promise<string> {
+	throwIfAborted(signal);
+	const cached = completedContentMarks.get(file);
+	if (cached) return cached;
+
+	const chunkHashes: string[] = [];
+	for (let offset = 0; offset < file.size; offset += DIGEST_CHUNK_BYTES) {
+		throwIfAborted(signal);
+		const end = Math.min(file.size, offset + DIGEST_CHUNK_BYTES);
+		const slice = await file.slice(offset, end).arrayBuffer();
+		throwIfAborted(signal);
+		chunkHashes.push(await digestChunk(slice));
+	}
+	throwIfAborted(signal);
+	const root = sha256(`v${KEY_VERSION}:${file.size}:${chunkHashes.join(",")}`);
+	const mark = `v${KEY_VERSION}:${file.size}:${root}`;
+	completedContentMarks.set(file, mark);
+	if (completedContentMarks.size > 2000) {
+		completedContentMarks.delete(completedContentMarks.keys().next().value as Blob);
 	}
 	return mark;
 }
@@ -101,15 +121,47 @@ function contentMark(file: Blob): Promise<string> {
 /** Fields of a media record that say nothing about its picture or sound, or change from start to start. */
 const ASSET_DROP = new Set(["file", "url", "thumbnailUrl", "name", "lastModified", "attribution", "origin", "ephemeral"]);
 
-/** Each media file as what it is and what it holds: id → text. A file that can't be read gives a mark of its own. */
-export async function assetIdentities(assets: readonly AssetLike[]): Promise<Map<string, string>> {
+export interface AssetIdentityOptions {
+	signal?: AbortSignal;
+	concurrency?: number;
+}
+
+/**
+ * Each media file as what it is and a full verified content digest of what it holds: id → text.
+ * Rejects unreadable files and respects cancellation without admitting partial keys.
+ */
+export async function assetIdentities(
+	assets: readonly AssetLike[],
+	options: AssetIdentityOptions = {},
+): Promise<Map<string, string>> {
+	const { signal, concurrency = DEFAULT_HASH_CONCURRENCY } = options;
+	throwIfAborted(signal);
+
 	const out = new Map<string, string>();
-	await Promise.all(
-		assets.map(async (asset) => {
-			const mark = asset.file ? await contentMark(asset.file).catch(() => `unreadable:${Math.random()}`) : "no-file";
+	const inFlightByBlob = new Map<Blob, Promise<string>>();
+	const getMark = (blob: Blob): Promise<string> => {
+		let pending = inFlightByBlob.get(blob);
+		if (!pending) {
+			pending = contentMark(blob, signal);
+			inFlightByBlob.set(blob, pending);
+		}
+		return pending;
+	};
+
+	const limit = Math.max(1, Math.floor(concurrency));
+	let nextIndex = 0;
+	const worker = async (): Promise<void> => {
+		while (nextIndex < assets.length) {
+			throwIfAborted(signal);
+			const asset = assets[nextIndex++];
+			const mark = asset.file ? await getMark(asset.file) : "no-file";
+			throwIfAborted(signal);
 			out.set(asset.id, `${canonical(asset, ASSET_DROP)}#${mark}`);
-		}),
-	);
+		}
+	};
+
+	await Promise.all(Array.from({ length: Math.min(limit, assets.length) }, () => worker()));
+	throwIfAborted(signal);
 	return out;
 }
 
@@ -167,6 +219,8 @@ export interface VideoKeyInput {
 	ticksPerSecond: number;
 	/** everything that is the same for every stretch of this export (build, encoder, canvas, size, rate …) */
 	global: unknown;
+	/** cancels streaming content hashing without admitting partial keys */
+	signal?: AbortSignal;
 }
 
 /** The longest reach of a transition (ticks): a stretch's key takes in the elements this far before and after it. */
@@ -183,8 +237,10 @@ export function transitionReach(tracks: TracksLike, ticksPerSecond: number): num
 }
 
 /** One key per stretch (hex). */
-export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPerSecond, global }: VideoKeyInput): Promise<string[]> {
-	const identities = new Map([...(await assetIdentities(assets))].map(([id, text]) => [id, sha256(text)]));
+export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPerSecond, global, signal }: VideoKeyInput): Promise<string[]> {
+	throwIfAborted(signal);
+	const identities = new Map([...(await assetIdentities(assets, { signal }))].map(([id, text]) => [id, sha256(text)]));
+	throwIfAborted(signal);
 	const assetIds = [...identities.keys()];
 	// media made from other media (smooth-motion pictures, an editing copy's original, AI results) go with what they are made from
 	const assetText = new Map(assets.map((asset) => [asset.id, canonical(asset, ASSET_DROP)]));
@@ -255,8 +311,10 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
  * The whole mix's key: every element that makes sound (whole, at its own time), its files, the mix settings, and the
  * mixer — each sounding track's strip, the buses, the master (inserts, fader, limiter).
  */
-export async function audioKey({ elements, tracks, assets, global }: { elements: readonly ElementLike[]; tracks: TracksLike; assets: readonly AssetLike[]; global: unknown }): Promise<string> {
-	const identities = await assetIdentities(assets);
+export async function audioKey({ elements, tracks, assets, global, signal }: { elements: readonly ElementLike[]; tracks: TracksLike; assets: readonly AssetLike[]; global: unknown; signal?: AbortSignal }): Promise<string> {
+	throwIfAborted(signal);
+	const identities = await assetIdentities(assets, { signal });
+	throwIfAborted(signal);
 	const ids = [...identities.keys()];
 	const lines: string[] = [canonical({ v: KEY_VERSION, global })];
 	const named = new Set<string>();

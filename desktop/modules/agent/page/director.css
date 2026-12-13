@@ -1,0 +1,64 @@
+/* Native chat follows the editor palette delivered by the host. */
+.gz-briefs:not([hidden]) {
+	display: flex;
+	max-width: 100%;
+	gap: 5px;
+	overflow-x: auto;
+	padding: 2px;
+	scrollbar-width: thin;
+}
+.gz-briefs button {
+	flex: 1 0 auto;
+	min-height: 28px;
+	padding: 0 8px;
+	border-radius: 9px;
+	border: 1px solid var(--border);
+	background: var(--bg-raised);
+	color: var(--text-muted);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+.gz-briefs button:first-child {
+	color: var(--text);
+	background: var(--accent-soft);
+}
+.gz-briefs button:is(:hover, :focus-visible) {
+	color: var(--text);
+	background: var(--bg-hover);
+	border-color: var(--accent);
+}
+.gz-briefs button:focus-visible {
+	outline: 1px solid var(--accent);
+	outline-offset: 1px;
+}
+#of-chat [data-prompt-shell]:focus-within {
+	border-color: color-mix(in srgb, var(--accent) 68%, var(--border));
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+#of-chat [data-activity-header] {
+	min-height: 28px;
+	border-radius: 7px;
+	color: var(--text-muted);
+	transition: color 150ms ease, background 150ms ease;
+}
+#of-chat [data-activity-header]:is(:hover, :focus-visible) {
+	background: var(--bg-hover);
+	color: var(--text);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.gz-briefs:not([hidden]) { animation: gz-chat-enter 160ms ease-out; }
+	#of-chat [data-activity-header] { animation: gz-chat-enter 180ms ease-out; }
+	@keyframes gz-chat-enter {
+		from { opacity: 0; transform: translateY(3px); }
+		to { opacity: 1; transform: translateY(0); }
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.gz-briefs button, #of-chat [data-activity-header] { transition: none; }
+	#of-chat :is(.status-breathe, .openfilm-loading-bar, .animate-spin, .animate-pulse),
+	#of-chat .openfilm-tool-step.is-running .openfilm-tool-step-head::after,
+	#of-chat .openfilm-tool-step-icon.is-running { animation: none; }
+}

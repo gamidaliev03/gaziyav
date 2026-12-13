@@ -31,6 +31,7 @@ export async function generateLyrics({
 	signal?: AbortSignal;
 	onStep?: (step: string) => void;
 }): Promise<CaptionChunk[]> {
+	if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	if (!hasMusic(editor)) throw new Error("Add a song to the timeline first (Audio or Media).");
 	onStep?.("Mixing the music…");
 	const totalDuration = editor.timeline.getTotalDuration();
@@ -46,8 +47,9 @@ export async function generateLyrics({
 		language,
 		signal,
 		title: "Lyrics from the music",
-		onProgress: (stage, progress) => onStep?.(progress != null && progress > 0 && progress < 1 ? `${stage} ${Math.round(progress * 100)}%` : `${stage}…`),
+		onProgress: (stage, progress) => !signal?.aborted && onStep?.(progress != null && progress > 0 && progress < 1 ? `${stage} ${Math.round(progress * 100)}%` : `${stage}…`),
 	});
+	if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	const lines = wordsToLyricLines(result.words);
 	if (lines.length === 0) throw new Error("No lyrics heard. Auto lyrics works on songs with vocals.");
 	return lines;

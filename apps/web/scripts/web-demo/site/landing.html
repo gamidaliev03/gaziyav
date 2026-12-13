@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
-<meta name="theme-color" content="#0e0f12">
+<meta name="theme-color" content="#0e1012">
 <link rel="icon" href="{{base}}icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="{{base}}icons/icon-180.png">
 <link rel="alternate" hreflang="en" href="https://{{OWNER}}.github.io/{{REPO}}/">
@@ -30,53 +30,87 @@
 <script src="{{base}}site.js" defer></script>
 </head>
 <body>
-<header class="bar">
-	<a class="brand" href="{{base}}{{homePath}}"><img src="{{base}}icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
-	<nav>
-		{{tourLink}}
-		<a href="https://github.com/{{OWNER}}/{{REPO}}">{{t_source}}</a>
-		<a class="lang" href="{{otherHref}}" data-lang="{{otherLang}}" hreflang="{{otherLang}}">{{otherName}}</a>
+<header class="bar wrap">
+	<a class="brand" href="{{base}}{{homePath}}"><img src="{{base}}icons/icon-180.png" width="40" height="40" alt="">Gaziyav</a>
+	<nav aria-label="{{t_nav}}">
+		<a href="#studio">{{t_features}}</a>
+		<a href="#download">{{t_mac_nav}}</a>
+		<a href="https://github.com/{{OWNER}}/{{REPO}}">GitHub <span aria-hidden="true">↗</span></a>
 	</nav>
+	<div class="bar-actions">
+		<a class="lang" href="{{otherHref}}" data-lang="{{otherLang}}" hreflang="{{otherLang}}" aria-label="{{otherName}}" title="{{otherName}}"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></svg>{{otherLang}}</a>
+		<a class="launch" href="{{base}}editor/?start" data-open-editor>{{t_open}}</a>
+	</div>
 </header>
 <main>
-	<section class="hero">
-		<h1>{{t_h1}}</h1>
-		<p class="lead">{{t_lead}}</p>
-		<p class="cta"><a class="primary" href="{{base}}editor/" data-open-editor>{{t_open}}</a> <a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac_hero}}</a>{{tourHero}}</p>
-		<p class="privacy">{{t_privacy}}</p>
-		<p class="browser" data-browser-note hidden></p>
-		{{banner}}
+	<section class="hero" data-grade="warm">
+		<div class="film" aria-hidden="true">
+			<div class="sky">
+				<span class="sun"></span>
+				<svg class="shore" viewBox="0 0 1200 120" preserveAspectRatio="none">
+					<path opacity=".42" d="M0 50 200 45l135 30 91-17 87 12 23 8 22 2 54 23 42-7 25 1 24 4 19-3 42 12 25 1 42 7 39-3 19-4 27-2 19-5 26-1 18-7 49-4 33-8 28-11 16 1 65-21 40 8 60-15v85H0Z"/>
+					<path opacity=".75" d="M0 70l168-7 84 11 50-8 47 10 55 4 49 2 29 5 32 10 17-1 33 8 33 1 26 4 48 8 53 3h195l35-4 44-9 28-1 54-13 47-19 27 2 36-14 42 4 38-9v68H0Z"/>
+					<path d="M970 120l33-3 38-3 21-7 10 1 24-9 19 2 7-5 16 1 39-17 23-2v44Z"/>
+				</svg>
+			</div>
+			<div class="water">
+				<video muted playsinline preload="none" poster="{{base}}h3-sample-poster.webp" data-video="{{base}}h3-sample.mp4"></video>
+				<svg class="wake" viewBox="0 0 240 240" preserveAspectRatio="none"></svg>
+			</div>
+		</div>
+		<div class="copy wrap">
+			<p class="eyebrow">{{t_release}} <span>1.1</span></p>
+			<h1>{{t_first}} <em>{{t_last}}</em></h1>
+			<p class="lead">{{t_lead}}</p>
+			<div class="actions">
+				<a class="primary" href="{{base}}editor/?start">{{t_start}}<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="{{base}}editor/?sample"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>{{t_sample}}</a>
+			</div>
+			<p class="privacy">{{t_privacy}}</p>
+			<p class="browser" data-browser-note hidden></p>
+		</div>
+		<div class="transport wrap" hidden>
+			<button type="button" class="play" data-play="{{t_play}}" data-pause="{{t_pause}}" data-unavailable="{{t_unavailable}}" aria-label="{{t_play}}" title="{{t_play}}">
+				<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="start" d="M6 4Q6 2 8 3l13 8q1.4 1 0 2L8 21Q6 22 6 20Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+			</button>
+			<span class="clock"><span class="position">00:00:00</span><span class="total"> / 00:05:04</span></span>
+			<div class="track">
+				<div class="stills" aria-hidden="true"></div>
+				<span class="needle" aria-hidden="true"></span>
+				<input type="range" min="0" max="124" step="1" value="0" aria-label="{{t_seek}}">
+			</div>
+			<div class="grades" role="group" aria-label="{{t_looks}}">
+				<button type="button" data-look="warm" aria-pressed="true" title="{{t_warm}}" aria-label="{{t_warm}}"></button>
+				<button type="button" data-look="cool" aria-pressed="false" title="{{t_cool}}" aria-label="{{t_cool}}"></button>
+				<button type="button" data-look="mono" aria-pressed="false" title="{{t_mono}}" aria-label="{{t_mono}}"></button>
+			</div>
+		</div>
 	</section>
-	<section class="hooks">
-		<div><h2>{{t_h_edit}}</h2><p>{{t_p_edit}}</p></div>
-		<div><h2>{{t_h_lip}}</h2><p>{{t_p_lip}}</p></div>
-		<div><h2>{{t_h_own}}</h2><p>{{t_p_own}}</p></div>
+	<section class="wrap studio" id="studio">
+		<p class="eyebrow">{{t_browser}}</p>
+		<h2>{{t_edit}}</h2>
+		<div class="steps">
+			<div><h3>{{t_h_edit}}</h3><p>{{t_p_edit}}</p></div>
+			<div><h3>{{t_h_tune}}</h3><p>{{t_p_tune}}</p></div>
+			<div><h3>{{t_h_save}}</h3><p>{{t_p_save}}</p></div>
+		</div>
+		<p class="compat">{{t_compat}}</p>
 	</section>
-	<section class="download" id="download">
-		<h2>{{t_get}}</h2>
-		<p>{{t_get_p}}</p>
-		<p class="other">{{t_other}}</p>
-		<p class="buttons">
-			<a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac}}</a>
-			<a class="plain" href="https://github.com/{{OWNER}}/{{REPO}}">{{t_repo}}</a>
-		</p>
-	</section>
-	<section class="limits">
-		<h2>{{t_extras}}</h2>
-		<ul>
-			<li>{{t_x1}}</li>
-			<li>{{t_x2}}</li>
-		</ul>
-		<h2>{{t_in_browser}}</h2>
-		<ul>
-			<li>{{t_l1}}</li>
-			<li>{{t_l2}}</li>
-			<li>{{t_l3}}</li>
-		</ul>
+	<section class="wrap download" id="download">
+		<div>
+			<p class="eyebrow">{{t_mac_label}}</p>
+			<h2>{{t_get}}</h2>
+			<p>{{t_get_p}}</p>
+			<p>{{t_mac_more}}</p>
+			<a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac}} <span aria-hidden="true">↗</span></a>
+			<small>{{t_req}}</small>
+		</div>
+		<img width="1440" height="900" loading="lazy" src="{{base}}gaziyav-desktop-88.webp" alt="{{bannerAlt}}">
 	</section>
 </main>
-<footer>
+<footer class="wrap">
 	<p>{{t_footer}} <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<div>{{tourLink}} <a href="https://github.com/{{OWNER}}/{{REPO}}">GitHub</a></div>
 </footer>
 </body>
 </html>

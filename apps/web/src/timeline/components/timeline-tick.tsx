@@ -34,7 +34,8 @@ export const TimelineTick = memo(function TimelineTick({
 					style={{ left: `${leftPosition}px` }}
 				/>
 				<span
-					className="text-muted-foreground/85 absolute top-1 select-none text-[10px] leading-none"
+					data-timecode=""
+					className="text-muted-foreground/85 absolute top-1 text-[10px] leading-none tabular-nums select-none"
 					// «00:00» clears the playhead's cap (10 px wide, centred on 0) when the playhead rests at the start.
 					style={{ left: `${leftPosition + (timeInSeconds === 0 ? 8 : 3)}px` }}
 				>

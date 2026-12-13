@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import type { CreateTextElement, TextElement } from "@/timeline";
 import { type MediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { isCaptionElement } from "../apply-style";
@@ -117,6 +118,7 @@ export function replaceInCaptions(editor: EditorCore, trackId: string, captions:
 }
 
 export function CaptionEditor({ element, trackId }: { element: TextElement; trackId: string }) {
+	const t = useT();
 	const editor = useEditor();
 	const captions = useEditor(
 		(e) =>
@@ -154,14 +156,14 @@ export function CaptionEditor({ element, trackId }: { element: TextElement; trac
 	};
 
 	return (
-		<div className="flex flex-col gap-2" data-caption-editor>
-			<div className="flex items-center gap-1.5">
-				<Input size="sm" containerClassName="min-w-0 flex-1" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find" aria-label="Find in captions" data-caption-find />
-				<Input size="sm" containerClassName="min-w-0 flex-1" value={replacement} onChange={(e) => setReplacement(e.target.value)} placeholder="Replace with" aria-label="Replace with" data-caption-replace />
+		<div className="flex min-w-0 flex-col gap-2" data-caption-editor>
+			<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 @max-[19rem]/insp:grid-cols-2" data-caption-find-row>
+				<Input size="sm" containerClassName="min-w-0 w-full" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t("Find")} aria-label={t("Find in captions")} data-caption-find />
+				<Input size="sm" containerClassName="min-w-0 w-full" value={replacement} onChange={(e) => setReplacement(e.target.value)} placeholder={t("Replace with")} aria-label={t("Replace with")} data-caption-replace />
 				<Button
 					size="sm"
 					variant="outline"
-					className="h-7 shrink-0 px-2 text-xs"
+					className="h-7 shrink-0 px-2.5 text-xs @max-[19rem]/insp:col-span-2 @max-[19rem]/insp:w-full"
 					disabled={!find.trim()}
 					data-caption-replace-all
 					onClick={() => {
@@ -169,36 +171,36 @@ export function CaptionEditor({ element, trackId }: { element: TextElement; trac
 						toast(changed ? `Replaced in ${changed} ${changed === 1 ? "caption" : "captions"}` : "Nothing found");
 					}}
 				>
-					Replace
+					{t("Replace")}
 				</Button>
 			</div>
-			<div className="flex items-center gap-1.5">
+			<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,7.5rem)_auto] items-center gap-1.5 @max-[19rem]/insp:grid-cols-2" data-caption-translate-row>
 				<Select value={language} onValueChange={setLanguage}>
-					<SelectTrigger size="sm" className="min-w-0 flex-1" aria-label="Translate to" data-caption-translate-language>
+					<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translate to")} data-caption-translate-language>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
 						{TRANSLATE_LANGUAGES.map((item) => (
 							<SelectItem key={item} value={item}>
-								{item}
+								{t(item)}
 							</SelectItem>
 						))}
 					</SelectContent>
 				</Select>
 				<Select value={mode} onValueChange={(value) => setMode(value as TranslateMode)}>
-					<SelectTrigger size="sm" className="w-[7.5rem] shrink-0" aria-label="Translation" data-caption-translate-mode>
+					<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translation")} data-caption-translate-mode>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value="bilingual">Bilingual</SelectItem>
-						<SelectItem value="only">Translation only</SelectItem>
+						<SelectItem value="bilingual">{t("Bilingual")}</SelectItem>
+						<SelectItem value="only">{t("Translation only")}</SelectItem>
 					</SelectContent>
 				</Select>
-				<Button size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={translating} onClick={() => void translate()} data-caption-translate>
-					{translating ? "Translating..." : "Translate"}
+				<Button size="sm" className="h-7 shrink-0 px-2.5 text-xs @max-[19rem]/insp:col-span-2 @max-[19rem]/insp:w-full" disabled={translating} onClick={() => void translate()} data-caption-translate>
+					{translating ? t("Translating...") : t("Translate")}
 				</Button>
 			</div>
-			<div ref={list} className="flex max-h-[22rem] flex-col gap-0.5 overflow-y-auto pr-0.5" data-caption-list>
+			<div ref={list} className="scrollbar-thin flex max-h-[22rem] flex-col gap-0.5 overflow-y-auto pr-0.5" data-caption-list>
 				{captions.map((caption, index) => (
 					<CaptionLine
 						key={`${caption.id}:${String(caption.params.content)}`}
@@ -224,7 +226,7 @@ export function CaptionEditor({ element, trackId }: { element: TextElement; trac
 					/>
 				))}
 			</div>
-			<p className="text-muted-foreground text-[11px] leading-tight">Return splits a caption at the cursor · ⌘Return new line · ⌫ at the start merges</p>
+			<p className="text-muted-foreground text-[11px] leading-snug">{t("Return splits a caption at the cursor · ⌘Return new line · ⌫ at the start merges")}</p>
 		</div>
 	);
 }
@@ -248,19 +250,27 @@ function CaptionLine({
 	onMerge: (text: string) => void;
 	onDelete: () => void;
 }) {
+	const t = useT();
 	const done = useRef(false);
 	return (
 		<div
-			className={`group flex items-start gap-1.5 rounded px-1 py-0.5 ${active ? "bg-primary/10" : "hover:bg-foreground/[0.04]"} ${dimmed ? "opacity-40" : ""}`}
+			className={`group relative flex items-start gap-1.5 rounded-md px-1.5 py-0.5 transition-colors ${
+				active
+					? "bg-[var(--gz-accent-soft)] ring-1 ring-inset ring-[var(--gz-accent-border)]"
+					: "hover:bg-[var(--gz-hover)]"
+			} ${dimmed ? "opacity-40" : ""}`}
 			data-caption-line={caption.id}
+			data-active={active ? "true" : undefined}
+			aria-current={active ? "true" : undefined}
 		>
-			<span className="text-muted-foreground w-[3.6rem] shrink-0 pt-1 font-mono text-[10px] tabular-nums">{clock(caption.startTime)}</span>
+			{active && <span aria-hidden="true" data-applied-badge="" className="bg-primary absolute top-1 bottom-1 left-0.5 w-[2px] rounded-full" />}
+			<span className={`w-[3.6rem] shrink-0 pt-1 font-mono text-[10px] tabular-nums ${active ? "text-foreground/85 font-medium" : "text-muted-foreground"}`}>{clock(caption.startTime)}</span>
 			<textarea
 				defaultValue={String(caption.params.content ?? "")}
 				rows={1}
 				spellCheck={false}
 				aria-label={`Caption at ${clock(caption.startTime)}`}
-				className="field-sizing-content min-h-6 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-snug outline-none focus:bg-foreground/[0.06]"
+				className="field-sizing-content focus-visible:ring-[var(--ring)] min-h-6 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-snug outline-none focus:bg-[var(--gz-well)] focus-visible:ring-1"
 				onFocus={onFocus}
 				onBlur={(event) => {
 					if (done.current) return;
@@ -297,10 +307,10 @@ function CaptionLine({
 			/>
 			<button
 				type="button"
-				aria-label="Delete caption"
-				title="Delete caption"
+				aria-label={t("Delete caption")}
+				title={t("Delete caption")}
 				onClick={onDelete}
-				className="text-muted-foreground hover:text-foreground shrink-0 px-1 pt-0.5 text-xs opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] shrink-0 rounded-sm px-1 pt-0.5 text-xs opacity-0 outline-none group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
 			>
 				×
 			</button>

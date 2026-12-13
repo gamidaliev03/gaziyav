@@ -9,6 +9,8 @@ export interface VideoNodeParams extends VisualNodeParams {
 	url: string;
 	file: File;
 	mediaId: string;
+	/** Source frame rate (fps), when known, for exact last-frame clamping (e.g. 120 fps sources). */
+	sourceFps?: number;
 	/** Timeline element id (keys the tracker-action surfaces). */
 	elementId?: string;
 	/** Trackers with actions (blur, pixelate, spotlight, colour pop) drawn into the picture. */

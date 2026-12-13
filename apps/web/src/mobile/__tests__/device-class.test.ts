@@ -1,4 +1,3 @@
-// The layout switch (mobile, 14.11). NOT RUN YET: written before the release, run after it.
 import { describe, expect, test } from "bun:test";
 import { classify, readChoice } from "../device-class";
 import { PHONE_TOOLS } from "../shell/tools";
@@ -35,17 +34,14 @@ describe("phone / tablet / desktop from the pointer and the short side", () => {
 	});
 });
 
-describe("the bottom bar follows the creator's path", () => {
-	test("import first, export last, in the path's order", () => {
-		const ids: string[] = PHONE_TOOLS.map((t) => t.id);
-		expect(ids[0]).toBe("import");
-		// (Export is the top bar's button, not a seventh tool: it was cut off on a 375-px phone)
-		expect(ids.at(-1)).toBe("format");
-		const order = ["import", "edit", "text", "audio", "filters", "format"];
-		expect(ids.filter((id) => order.includes(id))).toEqual(order);
+describe("the phone dock", () => {
+	test("all six thumb targets fit at 320px and Auto edit follows import", () => {
+		expect(PHONE_TOOLS.map((tool) => tool.id)).toEqual(["import", "director", "edit", "text", "audio", "filters"]);
+		expect(320 / PHONE_TOOLS.length).toBeGreaterThanOrEqual(44);
 	});
-	test("every tool ends in an existing action or a sheet (no dead buttons)", () => {
-		for (const t of PHONE_TOOLS) expect(t.action !== undefined || t.sheet !== undefined).toBe(true);
+	test("each tool has its own sheet", () => {
+		expect(new Set(PHONE_TOOLS.map((tool) => tool.sheet)).size).toBe(PHONE_TOOLS.length);
+		expect(PHONE_TOOLS[0].sheet).toBe("media");
 	});
 });
 

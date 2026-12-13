@@ -293,6 +293,22 @@ impl Compositor {
         self.textures.remove(id);
     }
 
+    pub fn notify_resize(&mut self, width: u32, height: u32) {
+        self.texture_pool.notify_resize(width, height);
+    }
+
+    pub fn set_idle_budget_bytes(&mut self, budget: u64) {
+        self.texture_pool.set_idle_budget_bytes(budget);
+    }
+
+    pub fn trim_pool(&mut self, max_idle_bytes: u64) {
+        self.texture_pool.trim_idle(max_idle_bytes);
+    }
+
+    pub fn pool_stats(&self) -> crate::texture_pool::TexturePoolStats {
+        self.texture_pool.stats()
+    }
+
     /// Composites all frame items into a texture and returns it.
     /// Used on backends that cannot surface-render to an arbitrary canvas (e.g. WebGL).
     pub fn render_frame_to_texture(
@@ -391,6 +407,7 @@ impl Compositor {
                         frame.width,
                         frame.height,
                         effect_pass_groups,
+                        frame.strict,
                     )?;
                 }
                 FrameItemDescriptor::Transition {
@@ -432,6 +449,7 @@ impl Compositor {
                         frame.width,
                         frame.height,
                         effect_pass_groups,
+                        frame.strict,
                     )?;
                     let base = self.create_cleared_texture(
                         context,
@@ -490,6 +508,7 @@ impl Compositor {
                 frame.width,
                 frame.height,
                 &layer.effect_pass_groups,
+                frame.strict,
             )?;
         }
 
@@ -540,6 +559,7 @@ impl Compositor {
                 frame.width,
                 frame.height,
                 &layer.after_mask_pass_groups,
+                frame.strict,
             )?;
         }
 
@@ -555,6 +575,7 @@ impl Compositor {
         width: u32,
         height: u32,
         effect_pass_groups: &[Vec<EffectPassDescriptor>],
+        strict: bool,
     ) -> Result<wgpu::Texture, CompositorError> {
         let mut current = source.clone();
         let textures = &self.textures;
@@ -572,6 +593,7 @@ impl Compositor {
                     height,
                     passes: &passes,
                     textures: &resolve,
+                    strict,
                 },
             )?;
             if let Some(output) = output {
@@ -606,6 +628,7 @@ impl Compositor {
             frame.width,
             frame.height,
             effect_pass_groups,
+            frame.strict,
         )
     }
 

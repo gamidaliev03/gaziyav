@@ -14,6 +14,8 @@ export interface Answer {
 	usd?: number;
 	/** The remote job this answer came from: the ledger counts one generation once, however often it is handed back. */
 	job?: string;
+	/** Immutable account identity captured at original submission time for spend attribution. */
+	account?: string;
 }
 
 export interface Provider {
@@ -23,7 +25,7 @@ export interface Provider {
 	upload: (file: string, signal?: AbortSignal) => Promise<string>;
 	run: (endpoint: string, input: Record<string, unknown>, output: Output, o?: RunOptions) => Promise<Answer>;
 	save: (url: unknown, dest: string, signal?: AbortSignal) => Promise<string>;
-	spend: (task: FalTask, usd: number, job?: string) => void;
+	spend: (task: FalTask, usd: number, job?: string, account?: string) => void;
 }
 
 export const SPEECH_LIMIT = 300;
@@ -36,7 +38,11 @@ const wavespeedProvider: Provider = {
 	run: async (endpoint, input, output, options) => {
 		const result = await runWavespeed(endpoint, input, options);
 		const media = result.urls.map((url) => ({ url }));
-		const meta = { job: result.job, ...(result.usd === undefined ? {} : { usd: result.usd }) };
+		const meta = {
+			job: result.job,
+			...(result.account ? { account: result.account } : {}),
+			...(result.usd === undefined ? {} : { usd: result.usd }),
+		};
 		if (output === "image") return { ...meta, images: media };
 		if (output === "audio") return { ...meta, audio: media[0] };
 		return { ...meta, video: media[0] };

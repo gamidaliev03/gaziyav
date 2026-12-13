@@ -38,8 +38,52 @@ function hasLocalStorage(): boolean {
 // synchronous (works during unload) but Chromium persists it lazily, so a
 // force-quit of the whole app could lose it; the server copy survives that.
 const SERVER_JOURNAL = "/api/studio/journal";
+const MAX_KEEPALIVE_BYTES = 60_000;
 const serverJournalTimes = new Map<string, number>();
+
+export interface RecoveryJournalState {
+	localSavedAt: number;
+	queuedMirrorAt: number;
+	acknowledgedMirrorAt: number;
+}
+
+export interface RecoveryJournalMirrorResult {
+	ok: boolean;
+	savedAt: number;
+	status?: number;
+	stale?: boolean;
+}
+
+export interface RecoveryJournalReceipt {
+	projectId: string;
+	savedAt: number;
+	localSaved: boolean;
+	mirrorQueued: boolean;
+	keepalive: boolean;
+	mirrorConfirmed: Promise<RecoveryJournalMirrorResult>;
+}
+
+const journalStates = new Map<string, RecoveryJournalState>();
 let recoveryTime = 0;
+
+function stateOf(projectId: string): RecoveryJournalState {
+	let state = journalStates.get(projectId);
+	if (!state) {
+		state = { localSavedAt: 0, queuedMirrorAt: 0, acknowledgedMirrorAt: 0 };
+		journalStates.set(projectId, state);
+	}
+	return state;
+}
+
+/** Per-project recovery journal persistence state (local write, queued mirror, acknowledged mirror). */
+export function getRecoveryJournalState(projectId: string): RecoveryJournalState {
+	return { ...stateOf(projectId) };
+}
+
+/** Calculate UTF-8 byte length (Chromium's fetch keepalive limit is measured in UTF-8 bytes, not UTF-16 code units). */
+export function utf8ByteLength(value: string): number {
+	return new TextEncoder().encode(value).byteLength;
+}
 
 /** Order two snapshots taken in the same millisecond. */
 export function recoverySnapshotTime(): number {
@@ -51,18 +95,79 @@ function canUseServer(): boolean {
 	return typeof window !== "undefined" && typeof fetch === "function";
 }
 
-function mirrorToServer(entry: RecoveryJournalEntry, raw: string) {
-	if (!canUseServer()) return;
+function mirrorToServer(
+	entry: RecoveryJournalEntry,
+	raw: string,
+): { queued: boolean; keepalive: boolean; confirmed: Promise<RecoveryJournalMirrorResult> } {
 	const { projectId, savedAt } = entry;
-	if ((serverJournalTimes.get(projectId) ?? 0) > savedAt) return;
+	if (!canUseServer()) {
+		return { queued: false, keepalive: false, confirmed: Promise.resolve({ ok: false, savedAt }) };
+	}
+	if ((serverJournalTimes.get(projectId) ?? 0) > savedAt) {
+		return { queued: false, keepalive: false, confirmed: Promise.resolve({ ok: false, savedAt, stale: true }) };
+	}
+	const state = stateOf(projectId);
 	serverJournalTimes.set(projectId, savedAt);
-	void fetch(`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`, {
-		method: "POST",
-		headers: { "X-Studio": "1", "Content-Type": "text/plain" },
-		body: raw,
-		// Small journals still arrive while the page unloads.
-		keepalive: raw.length < 60_000,
-	}).catch(() => {});
+	state.queuedMirrorAt = Math.max(state.queuedMirrorAt, savedAt);
+	const keepalive = utf8ByteLength(raw) < MAX_KEEPALIVE_BYTES;
+
+	const rollbackQueued = () => {
+		if (serverJournalTimes.get(projectId) === savedAt) {
+			if (state.acknowledgedMirrorAt > 0) serverJournalTimes.set(projectId, state.acknowledgedMirrorAt);
+			else serverJournalTimes.delete(projectId);
+		}
+	};
+
+	const confirmed: Promise<RecoveryJournalMirrorResult> = fetch(
+		`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`,
+		{
+			method: "POST",
+			headers: { "X-Studio": "1", "Content-Type": "text/plain" },
+			body: raw,
+			// Small journals still arrive while the page unloads (measured in UTF-8 bytes).
+			keepalive,
+		},
+	)
+		.then(async (response): Promise<RecoveryJournalMirrorResult> => {
+			if (!response.ok) {
+				rollbackQueued();
+				return { ok: false, savedAt, status: response.status };
+			}
+			// If the server returns JSON metadata, verify it didn't report an error or older revision.
+			const contentType = response.headers?.get?.("content-type") ?? "";
+			if (contentType.includes("application/json")) {
+				try {
+					const body = (await response.json()) as { ok?: unknown; savedAt?: unknown; revision?: unknown } | null;
+					if (body && body.ok === false) {
+						rollbackQueued();
+						return { ok: false, savedAt, status: response.status };
+					}
+					const ackRevision =
+						typeof body?.savedAt === "number"
+							? body.savedAt
+							: typeof body?.revision === "number"
+								? body.revision
+								: undefined;
+					if (ackRevision !== undefined && ackRevision !== savedAt) {
+						rollbackQueued();
+						return { ok: false, savedAt, status: response.status, stale: true };
+					}
+				} catch {
+					// Malformed JSON on a 2xx response cannot confirm persistence.
+					rollbackQueued();
+					return { ok: false, savedAt, status: response.status };
+				}
+			}
+			state.acknowledgedMirrorAt = Math.max(state.acknowledgedMirrorAt, savedAt);
+			const stale = savedAt < state.queuedMirrorAt;
+			return { ok: true, savedAt, status: response.status, ...(stale ? { stale: true } : {}) };
+		})
+		.catch((): RecoveryJournalMirrorResult => {
+			rollbackQueued();
+			return { ok: false, savedAt };
+		});
+
+	return { queued: true, keepalive, confirmed };
 }
 
 function parseEntry(raw: string | null, projectId: string): RecoveryJournalEntry | null {
@@ -79,6 +184,60 @@ function parseEntry(raw: string | null, projectId: string): RecoveryJournalEntry
 	}
 }
 
+/**
+ * Writes the recovery journal locally (synchronously) and queues a server mirror with an async receipt.
+ * Never equates an available `fetch` function with confirmed persistence.
+ */
+export function writeRecoveryJournalWithReceipt({
+	serialized,
+	reason,
+	savedAt = recoverySnapshotTime(),
+}: {
+	serialized: SerializedProject;
+	reason: RecoveryJournalEntry["reason"];
+	savedAt?: number;
+}): RecoveryJournalReceipt {
+	const projectId = serialized.metadata.id;
+	const local = readRecoveryJournal({ projectId });
+	if (local && local.savedAt > savedAt) {
+		return {
+			projectId,
+			savedAt,
+			localSaved: false,
+			mirrorQueued: false,
+			keepalive: false,
+			mirrorConfirmed: Promise.resolve({ ok: false, savedAt, stale: true }),
+		};
+	}
+	const entry: RecoveryJournalEntry = {
+		projectId,
+		savedAt,
+		reason,
+		project: serialized,
+	};
+	const raw = JSON.stringify(entry);
+	const mirror = mirrorToServer(entry, raw);
+	let localSaved = false;
+	if (hasLocalStorage()) {
+		try {
+			localStorage.setItem(JOURNAL_PREFIX + projectId, raw);
+			localSaved = true;
+			const state = stateOf(projectId);
+			state.localSavedAt = Math.max(state.localSavedAt, savedAt);
+		} catch (error) {
+			console.error("[recovery] Could not write the recovery journal:", error);
+		}
+	}
+	return {
+		projectId,
+		savedAt,
+		localSaved,
+		mirrorQueued: mirror.queued,
+		keepalive: mirror.keepalive,
+		mirrorConfirmed: mirror.confirmed,
+	};
+}
+
 export function writeRecoveryJournal({
 	serialized,
 	reason,
@@ -88,25 +247,7 @@ export function writeRecoveryJournal({
 	reason: RecoveryJournalEntry["reason"];
 	savedAt?: number;
 }): boolean {
-	const projectId = serialized.metadata.id;
-	const local = readRecoveryJournal({ projectId });
-	if (local && local.savedAt > savedAt) return true;
-	const entry: RecoveryJournalEntry = {
-		projectId,
-		savedAt,
-		reason,
-		project: serialized,
-	};
-	const raw = JSON.stringify(entry);
-	mirrorToServer(entry, raw);
-	if (!hasLocalStorage()) return canUseServer();
-	try {
-		localStorage.setItem(JOURNAL_PREFIX + serialized.metadata.id, raw);
-		return true;
-	} catch (error) {
-		console.error("[recovery] Could not write the recovery journal:", error);
-		return canUseServer();
-	}
+	return writeRecoveryJournalWithReceipt({ serialized, reason, savedAt }).localSaved;
 }
 
 /** The newest journal from localStorage or the server copy. */
@@ -127,6 +268,8 @@ export async function readRecoveryJournalAnywhere({
 				remote = parseEntry(await res.text(), projectId);
 				if (remote) {
 					serverJournalTimes.set(projectId, Math.max(serverJournalTimes.get(projectId) ?? 0, remote.savedAt));
+					const state = stateOf(projectId);
+					state.acknowledgedMirrorAt = Math.max(state.acknowledgedMirrorAt, remote.savedAt);
 				}
 			}
 		} catch {}
@@ -150,23 +293,56 @@ export function readRecoveryJournal({
 	}
 }
 
-export function clearRecoveryJournal({ projectId, through }: { projectId: string; through: number }): void {
+export async function clearRecoveryJournalAsync({
+	projectId,
+	through,
+	force = false,
+}: {
+	projectId: string;
+	through: number;
+	force?: boolean;
+}): Promise<boolean> {
 	const local = readRecoveryJournal({ projectId });
-	if (local && local.savedAt > through) return;
-	const remote = serverJournalTimes.get(projectId);
-	if (canUseServer() && remote !== undefined && remote <= through) {
-		const base = `${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`;
-		void fetch(`${base}?through=${through}`, {
-			method: "DELETE",
-			headers: { "X-Studio": "1" },
-		}).then((response) => {
-			if (response.ok && serverJournalTimes.get(projectId) === remote) serverJournalTimes.delete(projectId);
-		}).catch(() => {});
+	if (!force && local && local.savedAt > through) return true;
+	const state = journalStates.get(projectId);
+	if (hasLocalStorage()) {
+		try {
+			localStorage.removeItem(JOURNAL_PREFIX + projectId);
+			if (state && (force || state.localSavedAt <= through)) state.localSavedAt = 0;
+		} catch {}
 	}
-	if (!hasLocalStorage()) return;
-	try {
-		localStorage.removeItem(JOURNAL_PREFIX + projectId);
-	} catch {}
+	const remote = serverJournalTimes.get(projectId);
+	let remoteOk = true;
+	if (canUseServer() && (force || (remote !== undefined && remote <= through))) {
+		const base = `${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`;
+		try {
+			const response = await fetch(`${base}?through=${through}`, {
+				method: "DELETE",
+				headers: { "X-Studio": "1" },
+			});
+			remoteOk = response.ok;
+			if (response.ok) {
+				if (force || serverJournalTimes.get(projectId) === remote) serverJournalTimes.delete(projectId);
+				if (state && (force || state.acknowledgedMirrorAt <= through)) state.acknowledgedMirrorAt = 0;
+				if (state && (force || state.queuedMirrorAt <= through)) state.queuedMirrorAt = 0;
+			}
+		} catch {
+			remoteOk = false;
+		}
+	}
+	return remoteOk;
+}
+
+export function clearRecoveryJournal({
+	projectId,
+	through,
+	force = false,
+}: {
+	projectId: string;
+	through: number;
+	force?: boolean;
+}): void {
+	void clearRecoveryJournalAsync({ projectId, through, force });
 }
 
 export interface ProjectBackup {
@@ -187,16 +363,46 @@ export function byTime(a: string, b: string): number {
 	return Number(a.slice(a.lastIndexOf(":") + 1)) - Number(b.slice(b.lastIndexOf(":") + 1));
 }
 
+function isValidTrackForOpen(track: unknown): boolean {
+	if (!track || typeof track !== "object" || Array.isArray(track)) return false;
+	const elements = (track as { elements?: unknown }).elements;
+	if (!Array.isArray(elements)) return false;
+	const seenIds = new Set<string>();
+	for (const element of elements) {
+		if (!element || typeof element !== "object" || Array.isArray(element)) return false;
+		const el = element as Record<string, unknown>;
+		if (typeof el.id === "string") {
+			if (!el.id || seenIds.has(el.id)) return false;
+			seenIds.add(el.id);
+		}
+		if (el.type !== undefined && typeof el.type !== "string") return false;
+		if (el.startTime !== undefined && (typeof el.startTime !== "number" || !Number.isFinite(el.startTime) || el.startTime < 0)) {
+			return false;
+		}
+		if (el.duration !== undefined && (typeof el.duration !== "number" || !Number.isFinite(el.duration) || el.duration <= 0)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /** Whether a saved project can be opened: its scenes and tracks have the shape the editor needs. */
 export function isOpenableProject(serialized: unknown): serialized is SerializedProject {
 	const p = serialized as SerializedProject | null;
-	if (!p || typeof p !== "object" || !p.metadata || typeof p.metadata.id !== "string") return false;
+	if (!p || typeof p !== "object" || !p.metadata || typeof p.metadata.id !== "string" || p.metadata.id.length === 0) return false;
 	// no scenes yet is a project the editor starts (a new one); scenes it has must be whole
 	if (p.scenes === undefined || p.scenes === null) return true;
 	if (!Array.isArray(p.scenes)) return false;
 	return p.scenes.every((scene) => {
-		const t = scene?.tracks as { main?: { elements?: unknown }; overlay?: unknown; audio?: unknown } | undefined;
-		return !!t && !!t.main && Array.isArray(t.main.elements) && Array.isArray(t.overlay) && Array.isArray(t.audio);
+		const t = scene?.tracks as { main?: unknown; overlay?: unknown; audio?: unknown } | undefined;
+		return (
+			!!t &&
+			isValidTrackForOpen(t.main) &&
+			Array.isArray(t.overlay) &&
+			t.overlay.every(isValidTrackForOpen) &&
+			Array.isArray(t.audio) &&
+			t.audio.every(isValidTrackForOpen)
+		);
 	});
 }
 
@@ -232,6 +438,36 @@ class ProjectBackupStore {
 			value: { projectId, createdAt, reason, project: serialized },
 		});
 		await this.prune({ projectId });
+	}
+
+	/**
+	 * Persists a backup and verifies that an openable copy matching the project ID and revision
+	 * is retrievable from the backup store (DATA-02).
+	 */
+	async addVerified({
+		serialized,
+		reason,
+	}: {
+		serialized: SerializedProject;
+		reason: ProjectBackup["reason"];
+	}): Promise<ProjectBackup> {
+		const projectId = serialized.metadata.id;
+		const beforeMax = this.lastCreatedAt;
+		await this.add({ serialized, reason });
+		const backups = await this.list({ projectId });
+		const match = backups.find(
+			(backup) =>
+				backup.projectId === projectId &&
+				backup.reason === reason &&
+				backup.createdAt > beforeMax &&
+				backup.project?.metadata?.id === projectId &&
+				backup.project?.metadata?.updatedAt === serialized.metadata.updatedAt &&
+				isOpenableProject(backup.project),
+		);
+		if (!match) {
+			throw new Error("Safety checkpoint could not be verified after writing");
+		}
+		return match;
 	}
 
 	async list({ projectId }: { projectId: string }): Promise<ProjectBackup[]> {

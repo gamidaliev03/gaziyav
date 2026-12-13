@@ -9,6 +9,9 @@ import { BaseNode } from "./base-node";
  * and collected by the frame builder into one two-input "transition" item.
  */
 export type TransitionNodeParams = {
+	transitionId?: string;
+	fromElementId?: string;
+	toElementId?: string;
 	transitionType: string;
 	transitionParams: ParamValues;
 	start: number;

@@ -11,7 +11,7 @@ import { Slider } from "@/components/ui/slider";
 import { useT } from "@/i18n";
 import { DEMO } from "@/demo/flag";
 import { cn } from "@/utils/ui";
-import { familyOf, type Mode } from "./engine";
+import { familyOf, type Mode, type MotionPreference } from "./engine";
 import { ACCENT_SWATCHES, FAMILIES } from "./families";
 import { useThemeStore } from "./store";
 
@@ -59,10 +59,11 @@ export function AppearanceSection({ onPreview }: { onPreview: () => void }) {
 	const ownAccent = look[mode].accent;
 	const accentNow = state.accent ?? ownAccent;
 	const custom = state.accent && !ACCENT_SWATCHES.some((s) => s.hex === state.accent) ? state.accent : null;
+	const motionChoice: MotionPreference = state.motion === "reduced" ? "reduced" : "system";
 
 	return (
 		<div data-settings-appearance className="flex flex-col gap-6">
-			<section data-appearance-group="look" className="flex items-center justify-between gap-3">
+			<section data-appearance-group="look" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<h3 className="text-[0.95rem] font-medium">{t("Window look")}</h3>
 				<Segmented<string>
 					aria-label={t("Window look")}
@@ -77,7 +78,7 @@ export function AppearanceSection({ onPreview }: { onPreview: () => void }) {
 				/>
 			</section>
 
-			<section data-appearance-group="variant" className="flex items-center justify-between gap-3">
+			<section data-appearance-group="variant" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<h3 className="text-[0.95rem] font-medium">{t("Light or dark")}</h3>
 				<Segmented<ModeChoice>
 					aria-label={t("Light or dark")}
@@ -91,6 +92,26 @@ export function AppearanceSection({ onPreview }: { onPreview: () => void }) {
 					]}
 					itemProps={(v) => ({ "data-theme-mode": v })}
 				/>
+			</section>
+
+			<section data-appearance-group="motion" className="flex flex-col gap-1.5">
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+					<h3 className="text-[0.95rem] font-medium">{t("Interface animations")}</h3>
+					<Segmented<MotionPreference>
+						aria-label={t("Interface animations")}
+						size="sm"
+						value={motionChoice}
+						onValueChange={(motion) => set({ motion })}
+						items={[
+							{ value: "system", label: t(DEMO ? "As on this computer" : "As on this Mac") },
+							{ value: "reduced", label: t("Reduced motion") },
+						]}
+						itemProps={(v) => ({ "data-theme-motion": v })}
+					/>
+				</div>
+				<p className="text-muted-foreground text-xs leading-relaxed">
+					{t("Reduces transitions and hover motion while keeping states, progress, and controls visible.")}
+				</p>
 			</section>
 
 			<section data-appearance-group="accent" className="flex flex-col gap-2.5">
@@ -115,7 +136,7 @@ export function AppearanceSection({ onPreview }: { onPreview: () => void }) {
 			{glass && (
 				<section data-appearance-group="glass" className="flex flex-col gap-3">
 					<h3 className="text-[0.95rem] font-medium">{t("Liquid glass")}</h3>
-					<div className="grid grid-cols-[13rem_1fr] items-center gap-3">
+					<div className="grid grid-cols-[minmax(8.5rem,13rem)_1fr] items-center gap-3">
 						<span className="text-muted-foreground text-sm">{t("Tint of the surfaces")}</span>
 						<div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t("Tint of the surfaces")}>
 							<Swatch hex="" label={t("No tint")} on={state.tint === null} data={{ "data-tint-swatch": "none" }} onClick={() => set({ tint: null })} />
@@ -200,7 +221,7 @@ function Swatch({ hex, label, on, onClick, data, ring }: { hex: string; label: s
 
 function SliderRow({ id, label, value, disabled, onDraft, onCommit }: { id: string; label: string; value: number; disabled?: boolean; onDraft: (v: number) => void; onCommit: (v: number) => void }) {
 	return (
-		<div className="grid grid-cols-[13rem_1fr_2.5rem] items-center gap-3">
+		<div className="grid grid-cols-[minmax(8.5rem,13rem)_1fr_2.5rem] items-center gap-3">
 			<span className="text-muted-foreground text-sm">{label}</span>
 			<Slider
 				data-theme-slider={id}

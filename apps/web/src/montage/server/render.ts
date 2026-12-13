@@ -201,7 +201,7 @@ export function startLayerRender(body: { input: MontageInput }) {
 				try {
 					const out = path.join(dir, "overlay.mov");
 					const args = path.join(dir, "args.json");
-					const script = path.join(dataDir(), "montage-render.mjs");
+					const script = path.join(dir, "montage-render.mjs");
 					fs.writeFileSync(script, RENDER_SCRIPT);
 					// Measured on M1 Pro (Untitled.mp4, 430 frames): 4 tabs 6.7–7.5 s, 8 tabs 9.9 s — more tabs only fight for cores.
 					const concurrency = Math.max(2, Math.min(6, Math.round(os.cpus().length / 2)));

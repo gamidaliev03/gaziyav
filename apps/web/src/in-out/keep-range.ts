@@ -1,4 +1,5 @@
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
+import { dropOrphanTransitions } from "@/timeline/orphan-transitions";
 import type { MediaTime } from "@/wasm";
 import type { InOutRange } from "./store";
 
@@ -28,17 +29,19 @@ export function keepRange({
 	tracks: SceneTracks;
 	range: InOutRange;
 }): SceneTracks {
-	return mapTracks(tracks, (elements) =>
-		elements
-			.filter(
-				(element) =>
-					element.startTime >= range.start &&
-					element.startTime + element.duration <= range.end,
-			)
-			.map((element) => ({
-				...element,
-				startTime: (element.startTime - range.start) as MediaTime,
-			})),
+	return dropOrphanTransitions(
+		mapTracks(tracks, (elements) =>
+			elements
+				.filter(
+					(element) =>
+						element.startTime >= range.start &&
+						element.startTime + element.duration <= range.end,
+				)
+				.map((element) => ({
+					...element,
+					startTime: (element.startTime - range.start) as MediaTime,
+				})),
+		),
 	);
 }
 
@@ -57,16 +60,18 @@ export function removeRange({
 	closeGap: boolean;
 }): SceneTracks {
 	const length = range.end - range.start;
-	return mapTracks(tracks, (elements) =>
-		elements
-			.filter(
-				(element) =>
-					!(element.startTime >= range.start && element.startTime + element.duration <= range.end),
-			)
-			.map((element) =>
-				closeGap && element.startTime >= range.end
-					? { ...element, startTime: (element.startTime - length) as MediaTime }
-					: element,
-			),
+	return dropOrphanTransitions(
+		mapTracks(tracks, (elements) =>
+			elements
+				.filter(
+					(element) =>
+						!(element.startTime >= range.start && element.startTime + element.duration <= range.end),
+				)
+				.map((element) =>
+					closeGap && element.startTime >= range.end
+						? { ...element, startTime: (element.startTime - length) as MediaTime }
+						: element,
+				),
+		),
 	);
 }

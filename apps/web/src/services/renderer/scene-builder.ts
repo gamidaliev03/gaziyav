@@ -187,10 +187,13 @@ function wrapInLayerTransition({
 	build: TrackBuild;
 }) {
 	const transition = element.transition;
-	if (!transition || !getTransitionDefinition(transition.type) || element.duration <= 0) return;
+	if (!transition || transition.enabled === false || element.duration <= 0) return;
+	const hasDefinition = Boolean(getTransitionDefinition(transition.type));
 	const window = layerTransitionWindow({ layer: element, tracksBelow: below });
-	const mode = layerTransitionMode(transition.type);
+	const mode = hasDefinition ? layerTransitionMode(transition.type) : "single";
 	const node = new LayerTransitionNode({
+		transitionId: transition.id,
+		elementId: element.id,
 		transitionType: transition.type,
 		transitionParams: transition.params ?? {},
 		start: window.start,
@@ -201,7 +204,7 @@ function wrapInLayerTransition({
 	const live = new RootNode({ duration: 0 });
 	live.children = nodes.splice(0, nodes.length);
 	node.add(live);
-	if (mode === "pair" && window.cut !== null) {
+	if (hasDefinition && mode === "pair" && window.cut !== null) {
 		for (const side of ["A", "B"] as const) {
 			const group = new RootNode({ duration: 0 });
 			group.children = buildTrackNodes({ ...build, tracks: below, side: { window, side } });
@@ -221,12 +224,25 @@ function extendNode(node: AnyBaseNode, extension: { before: number; after: numbe
 	}
 	if (node instanceof TextNode) {
 		const p = node.params;
+		p.authoredStartTime = p.authoredStartTime ?? p.startTime;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
 		p.startTime = mediaTime({ ticks: p.startTime - extension.before });
 		p.duration = mediaTime({ ticks: p.duration + extension.before + extension.after });
 		return;
 	}
+	if (node instanceof EffectLayerNode) {
+		const p = node.params;
+		p.authoredTimeOffset = p.authoredTimeOffset ?? p.timeOffset;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
+		p.timeOffset -= extension.before;
+		p.duration += extension.before + extension.after;
+		return;
+	}
 	const p = node.params as Partial<VisualNodeParams> | undefined;
 	if (p && typeof p.timeOffset === "number" && typeof p.duration === "number") {
+		p.authoredTimeOffset = p.authoredTimeOffset ?? p.timeOffset;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
+		if (typeof p.trimStart === "number") p.authoredTrimStart = p.authoredTrimStart ?? p.trimStart;
 		p.timeOffset -= extension.before;
 		p.duration += extension.before + extension.after;
 		p.excludeRanges = undefined;
@@ -255,6 +271,8 @@ function buildElementNode({
 						effectParams: element.params,
 						timeOffset: element.startTime,
 						duration: element.duration,
+						elementId: element.id,
+						effectId: element.id,
 						animation: element.animations ? { effectId: element.id, channels: element.animations } : undefined,
 					}));
 				}
@@ -267,6 +285,8 @@ function buildElementNode({
 							effectParams: node.params,
 							timeOffset: element.startTime,
 							duration: element.duration,
+							elementId: element.id,
+							effectId: node.id,
 							animation: element.animations ? { effectId: node.id, channels: element.animations } : undefined,
 						}),
 					);
@@ -286,9 +306,11 @@ function buildElementNode({
 				if (element.type === "video" && mediaAsset.type === "video") {
 					nodes.push(
 						new VideoNode({
+							elementId: element.id,
 							mediaId: mediaAsset.id,
 							url: mediaAsset.url,
 							file: mediaAsset.file,
+							sourceFps: mediaAsset.fps,
 							duration: element.duration,
 							timeOffset: element.startTime,
 							trimStart: element.trimStart,
@@ -309,6 +331,7 @@ function buildElementNode({
 				if (element.type === "image" && mediaAsset.type === "image") {
 					nodes.push(
 						new ImageNode({
+							elementId: element.id,
 							url: mediaAsset.url,
 							duration: element.duration,
 							timeOffset: element.startTime,
@@ -349,6 +372,7 @@ function buildElementNode({
 			if (element.type === "sticker") {
 				nodes.push(
 					new StickerNode({
+						elementId: element.id,
 						stickerId: element.stickerId,
 						intrinsicWidth: element.intrinsicWidth,
 						intrinsicHeight: element.intrinsicHeight,
@@ -370,6 +394,7 @@ function buildElementNode({
 			if (element.type === "graphic") {
 				nodes.push(
 					new GraphicNode({
+						elementId: element.id,
 						definitionId: effectiveGraphicDefinitionId(element),
 						params: element.params,
 						canvasSize,

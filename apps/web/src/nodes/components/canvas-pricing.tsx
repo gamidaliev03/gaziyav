@@ -7,6 +7,7 @@ import { useStudioStore } from "@/studio/client/studio-store";
 import type { Board } from "../model";
 import { type BoardPreview, previewBoard } from "../run";
 import { shownBoard, useNodesStore } from "../store";
+import { requestPrice } from "./price-request";
 import type { PreviewQuoteCache } from "../types";
 
 function samePricingGraph(previous: Board | undefined, current: Board | undefined): boolean {
@@ -71,6 +72,7 @@ function usePricingSession(): [QuoteSession, () => void] {
 interface CanvasPricing {
 	session: QuoteSession;
 	preview: BoardPreview | null;
+	failed: boolean;
 	refresh: () => void;
 }
 
@@ -84,19 +86,14 @@ export function CanvasPricingProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		const { board, quotes } = session;
 		if (!board) return;
-		let current = true;
-		const timer = window.setTimeout(() => {
-			void previewBoard(board, quotes).then(
-				(preview) => { if (current) setResult({ session, preview }); },
-				() => { if (current) setResult({ session, preview: null }); },
-			);
-		}, 300);
-		return () => {
-			current = false;
-			window.clearTimeout(timer);
-		};
+		return requestPrice(
+			() => previewBoard(board, quotes),
+			(preview) => setResult({ session, preview }),
+			300,
+		);
 	}, [session]);
 	const preview = result?.session === session ? result.preview : null;
-	const value = useMemo(() => ({ session, preview, refresh }), [session, preview, refresh]);
+	const failed = result?.session === session && result.preview === null;
+	const value = useMemo(() => ({ session, preview, failed, refresh }), [session, preview, failed, refresh]);
 	return <PricingContext.Provider value={value}>{children}</PricingContext.Provider>;
 }

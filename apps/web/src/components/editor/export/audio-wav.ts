@@ -100,15 +100,20 @@ export async function renderTimelineWav({
 	range,
 	normalize,
 	targetLufs,
+	signal,
 }: {
 	editor: EditorCore;
 	range?: { start: number; end: number };
 	normalize: boolean;
 	targetLufs?: number;
+	signal?: AbortSignal;
 }): Promise<ArrayBuffer | null> {
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 	const tracks = playbackTracks(editor, range ? sliceActiveSceneToRange({ editor, range }) : null);
 	const duration = range ? range.end - range.start : editor.timeline.getTotalDuration();
 	const mediaAssets = await editor.media.withExportOriginals(editor.media.getAssets());
-	const mix = await createTimelineAudioBuffer({ tracks, mediaAssets, duration, normalize, targetLufs });
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+	const mix = await createTimelineAudioBuffer({ tracks, mediaAssets, duration, normalize, targetLufs, signal });
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 	return mix ? encodeWav(mix) : null;
 }

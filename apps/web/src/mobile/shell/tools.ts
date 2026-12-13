@@ -1,31 +1,23 @@
-// The phone's bottom bar (mobile, 14.11): the creator's path, left to right — import → edit (trim / split / reorder)
-// → text → audio → filters → format (9:16) → export. Each tool is an existing action of the editor or a sheet that
-// shows an existing panel; nothing here edits the project itself. Data only (tested in __tests__/device-class.test.ts).
+// File switching and export live in the header. Aspect ratio stays beside playback.
 import type { TActionWithOptionalArgs } from "@/actions";
 import { DEMO } from "@/demo/flag";
 
-export type SheetId = "media" | "edit" | "text" | "audio" | "filters" | "format" | "export";
+export type SheetId = "media" | "director" | "edit" | "text" | "audio" | "filters" | "format";
 
-export interface PhoneTool {
-	id: "import" | "edit" | "text" | "audio" | "filters" | "format" | "export";
-	/** The English label (Russian in i18n/ru-mobile.ts). */
+interface PhoneTool {
+	id: "import" | Exclude<SheetId, "media" | "format">;
 	label: string;
-	/** hugeicons name the bar draws (the editor's icon set). */
 	icon: string;
-	/** A tap runs this action… */
-	action?: TActionWithOptionalArgs;
-	/** …or opens this sheet. */
-	sheet?: SheetId;
+	sheet: SheetId;
 }
 
 export const PHONE_TOOLS: readonly PhoneTool[] = [
-	{ id: "import", label: "Add", icon: "Add01Icon", sheet: "media" },
+	{ id: "import", label: "Media", icon: "Add01Icon", sheet: "media" },
+	{ id: "director", label: "Auto", icon: "SparklesIcon", sheet: "director" },
 	{ id: "edit", label: "Edit", icon: "ScissorIcon", sheet: "edit" },
 	{ id: "text", label: "Text", icon: "TextFontIcon", sheet: "text" },
 	{ id: "audio", label: "Audio", icon: "MusicNote01Icon", sheet: "audio" },
-	{ id: "filters", label: "Filters", icon: "ColorsIcon", sheet: "filters" },
-	{ id: "format", label: "Format", icon: "CropIcon", sheet: "format" },
-	// (Export is the top bar's own button: a seventh tool was cut off on a 375-px phone)
+	{ id: "filters", label: "Effects", icon: "ColorsIcon", sheet: "filters" },
 ];
 
 /** The «Edit» sheet's row when a clip is selected — the actions the desktop's keys run (one undo step each). The browser

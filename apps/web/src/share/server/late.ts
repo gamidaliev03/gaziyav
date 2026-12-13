@@ -88,9 +88,25 @@ export class LateError extends StudioError {
 		readonly status: number,
 		readonly detail?: string,
 		readonly code?: string,
+		readonly ambiguous = false,
 	) {
 		super(message);
 	}
+}
+
+export type CreateErrorClass = "definitive_rejection" | "ambiguous_commit";
+
+/**
+ * Distinguishes a definitive provider rejection (safe to start a new attempt after audit recording)
+ * from an ambiguous commit (2xx broken JSON, dropped response, 408, 409 idempotency conflict, 5xx)
+ * where the provider may have already committed and the exact same idempotency key/body must be preserved.
+ */
+export function classifyCreateError(error: unknown): CreateErrorClass {
+	if (!(error instanceof LateError)) return "ambiguous_commit";
+	if (error.ambiguous) return "ambiguous_commit";
+	if (error.status >= 500 || error.status === 408) return "ambiguous_commit";
+	if (error.status === 409 && /idempotency/i.test(error.code ?? "")) return "ambiguous_commit";
+	return "definitive_rejection";
 }
 
 async function api<T = Record<string, unknown>>(
@@ -129,16 +145,27 @@ async function api<T = Record<string, unknown>>(
 	} catch (error) {
 		throw networkError(SERVICE, error, timeout);
 	}
-	const text = await res.text().catch(() => "");
+	let text = "";
+	try {
+		text = await res.text();
+	} catch {
+		if (res.ok) throw new LateError("Late's reply was cut off before Gaziyav could read it. Press Retry.", res.status, undefined, "truncated_success", true);
+	}
 	let data: Record<string, unknown> = {};
 	try {
 		data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
 	} catch {
-		if (res.ok) throw new LateError("Late sent an answer Gaziyav can't read. Press Retry.", res.status);
+		if (res.ok) throw new LateError("Late sent an answer Gaziyav can't read. Press Retry.", res.status, undefined, "unreadable_success", true);
 	}
 	if (!res.ok) {
 		const detail = typeof data.error === "string" ? data.error : typeof data.message === "string" ? data.message : text.replace(/\s+/g, " ").slice(0, 300);
-		throw new LateError(lateHttpError(res.status, data), res.status, detail ? `HTTP ${res.status}${data.code ? ` ${String(data.code)}` : ""} — ${String(detail).slice(0, 500)}` : `HTTP ${res.status}`, typeof data.code === "string" ? data.code : undefined);
+		throw new LateError(
+			lateHttpError(res.status, data),
+			res.status,
+			detail ? `HTTP ${res.status}${data.code ? ` ${String(data.code)}` : ""} — ${String(detail).slice(0, 500)}` : `HTTP ${res.status}`,
+			typeof data.code === "string" ? data.code : undefined,
+			res.status >= 500 || res.status === 408 || (res.status === 409 && /idempotency/i.test(String(data.code ?? ""))),
+		);
 	}
 	return { status: res.status, data: data as T };
 }
@@ -282,6 +309,7 @@ export async function uploadFile(file: string, contentType: string, filename: st
 	if (!data.uploadUrl || !data.publicUrl) throw new LateError("Late didn't give a place to upload the video. Press Retry.", 500);
 	const target = new URL(routed(data.uploadUrl));
 	await new Promise<void>((resolve, reject) => {
+		if (signal?.aborted) return reject(new Cancelled());
 		const lib = target.protocol === "http:" ? http : https;
 		// Storage, not the API: no Authorization; the same Content-Type as asked for in the presign.
 		const req = lib.request(
@@ -296,15 +324,24 @@ export async function uploadFile(file: string, contentType: string, filename: st
 				res.on("end", () => ((res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300 ? resolve() : reject(new LateError("Late's storage refused the video. Press Retry.", res.statusCode ?? 500, `HTTP ${res.statusCode}`))));
 			},
 		);
-		req.on("timeout", () => req.destroy(Object.assign(new Error("upload stalled"), { code: "ETIMEDOUT" })));
-		req.on("error", (error) => reject(error instanceof StudioError ? error : networkError(SERVICE, error, 120)));
+		let sent = 0;
+		const stream = fs.createReadStream(file);
+		req.on("timeout", () => {
+			stream.destroy();
+			req.destroy(Object.assign(new Error("upload stalled"), { code: "ETIMEDOUT" }));
+		});
+		req.on("error", (error) => {
+			stream.destroy();
+			reject(error instanceof StudioError ? error : networkError(SERVICE, error, 120));
+		});
 		// Cancel in the sheet: the upload stops here, before any post is made.
-		const stop = () => req.destroy(new Cancelled());
+		const stop = () => {
+			stream.destroy();
+			req.destroy(new Cancelled());
+		};
 		if (signal?.aborted) stop();
 		signal?.addEventListener("abort", stop, { once: true });
 		req.on("close", () => signal?.removeEventListener("abort", stop));
-		let sent = 0;
-		const stream = fs.createReadStream(file);
 		stream.on("data", (chunk) => {
 			sent += chunk.length;
 			onProgress(size ? sent / size : 1);

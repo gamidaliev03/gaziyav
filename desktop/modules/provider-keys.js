@@ -25,7 +25,11 @@ let server = null;
 let options = { fromApp: () => false, test: false };
 let registered = false;
 
-const keyFile = (id) => path.join(app.getPath("userData"), `${PROVIDERS[id].file}${options.test ? ".test.txt" : ".bin"}`);
+const hasProvider = (id) => typeof id === "string" && Object.hasOwn(PROVIDERS, id);
+const keyFile = (id) => {
+	if (!hasProvider(id)) throw new Error("Unknown provider");
+	return path.join(app.getPath("userData"), `${PROVIDERS[id].file}${options.test ? ".test.txt" : ".bin"}`);
+};
 
 // Sealed with modules/seal.js (not the Mac's Keychain): no password prompt on launch, and the keys survive updates.
 function read(id) {
@@ -39,8 +43,18 @@ function read(id) {
 }
 
 const pairingFile = () => path.join(app.getPath("userData"), options.test ? "modal-pairing.test.bin" : "modal-pairing.bin");
-const validDailyLimit = (value) => typeof value === "number" && Number.isFinite(value * 100) &&
-	(value === 0 || value >= 0.01) && Math.round(value * 100) / 100 === value;
+const MAX_DAILY_LIMIT_CENTS = 100_000_000;
+const validDailyLimit = (value) => {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || Object.is(value, -0)) return false;
+	if (value === 0) return true;
+	if (value < 0.01) return false;
+	const cents = Math.round(value * 100);
+	return Number.isSafeInteger(cents) && cents >= 1 && cents <= MAX_DAILY_LIMIT_CENTS && cents / 100 === value;
+};
+const parseDailyLimit = (value) => {
+	if (typeof value === "object" && value !== null && !Array.isArray(value) && value.unlimited === true) return 0;
+	return validDailyLimit(value) ? value : null;
+};
 
 function pairingData() {
 	const file = pairingFile();
@@ -60,20 +74,22 @@ function register() {
 	if (registered) return;
 	registered = true;
 	ipcMain.handle("gz:modal:stage", (event, id, secret, dailyLimit) => {
-		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value)) || !validDailyLimit(dailyLimit)) return { ok: false };
+		const normalizedLimit = parseDailyLimit(dailyLimit);
+		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value)) || normalizedLimit === null) return { ok: false };
 		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
 		const pending = randomUUID();
-		store.pairs[pending] = { id, secret, dailyLimit };
+		store.pairs[pending] = { id, secret, dailyLimit: normalizedLimit };
 		store.pending = pending;
 		sealed.write(pairingFile(), JSON.stringify(store));
 		send("modal-pairing");
 		return { ok: true, pending };
 	});
 	ipcMain.handle("gz:modal:stage-limit", (event, pending, dailyLimit) => {
-		if (!options.fromApp(event) || typeof pending !== "string" || !validDailyLimit(dailyLimit)) return { ok: false };
+		const normalizedLimit = parseDailyLimit(dailyLimit);
+		if (!options.fromApp(event) || typeof pending !== "string" || normalizedLimit === null) return { ok: false };
 		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
 		if (store.pending !== pending || !Object.hasOwn(store.pairs, pending)) return { ok: false };
-		store.pairs[pending].dailyLimit = dailyLimit;
+		store.pairs[pending].dailyLimit = normalizedLimit;
 		sealed.write(pairingFile(), JSON.stringify(store));
 		send("modal-pairing");
 		return { ok: true };
@@ -85,7 +101,7 @@ function register() {
 		return { ok: true };
 	});
 	ipcMain.handle("gz:keys:set", (event, id, value) => {
-		if (!options.fromApp(event) || !PROVIDERS[id]) return { ok: false, error: "Refused" };
+		if (!options.fromApp(event) || !hasProvider(id)) return { ok: false, error: "Refused" };
 		const key = String(value ?? "").trim().replace(/^Bearer\s+/i, "");
 		if (!key || /\s/.test(key) || key.length < (PROVIDERS[id].min ?? 16) || key.length > 400) return { ok: false, error: `That doesn't look like a whole ${PROVIDERS[id].name} key. Copy it again.` };
 		try {
@@ -99,7 +115,7 @@ function register() {
 		return { ok: true };
 	});
 	ipcMain.handle("gz:keys:clear", (event, id) => {
-		if (!options.fromApp(event) || !PROVIDERS[id]) return { ok: false };
+		if (!options.fromApp(event) || !hasProvider(id)) return { ok: false };
 		fs.rmSync(keyFile(id), { force: true });
 		send(id);
 		return { ok: true };
@@ -115,7 +131,7 @@ function attachServer(next, opts) {
 		if (m?.type === "modal-pair-promoted" && typeof m.pending === "string") {
 			try {
 				const store = JSON.parse(pairingData() ?? "{}");
-				if (store.pending === m.pending && store.pairs?.[m.pending]) {
+				if (store.pending === m.pending && store.pairs && Object.hasOwn(store.pairs, m.pending)) {
 					store.pairs = { [m.pending]: store.pairs[m.pending] };
 					delete store.pending;
 					sealed.write(pairingFile(), JSON.stringify(store));
@@ -127,9 +143,9 @@ function attachServer(next, opts) {
 				}
 			} catch { /* The committed pointer already selects the correct pair. */ }
 		}
-		if (m?.type === "provider-key-request" && (PROVIDERS[m.provider] || m.provider === "modal-pairing")) send(m.provider);
+		if (m?.type === "provider-key-request" && (hasProvider(m.provider) || m.provider === "modal-pairing")) send(m.provider);
 	});
 	for (const id of [...Object.keys(PROVIDERS), "modal-pairing"]) send(id);
 }
 
-module.exports = { attachServer };
+module.exports = { attachServer, validDailyLimit, parseDailyLimit };

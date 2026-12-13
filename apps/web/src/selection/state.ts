@@ -3,6 +3,15 @@ import type {
 	SelectionState,
 } from "@/selection/types";
 
+/** One display-ordered snapshot shared by all consumers of a selection.
+ * A filter or fold can hide items before the pruning effect has run.
+ * Single clicks and panels without stack dragging never request the list.
+ */
+export function orderedSelection(orderedIds: readonly string[], isSelected: (id: string) => boolean) {
+	let snapshot: readonly string[] | undefined;
+	return () => (snapshot ??= orderedIds.filter(isSelected));
+}
+
 function dedupeIds({ ids }: { ids: string[] }) {
 	return [...new Set(ids)];
 }

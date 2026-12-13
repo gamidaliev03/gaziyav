@@ -22,7 +22,7 @@ import { lipOptions, lipOptionsKey } from "@/fal/wire";
 import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, runPieces } from "./lip-run";
 import { lipsyncPlanPrice, PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { judgeFaces, ladder, recommendedModel } from "./lip-ladder";
-import { voiceQuote } from "@/fal/voice";
+import { speechModel, voiceQuote } from "@/fal/voice";
 import { modalPairingMark } from "@/modal/connection";
 import { wavespeedAccountMark } from "@/wavespeed/server";
 
@@ -144,11 +144,18 @@ export function startVoiceover({
 
 // MARK: Pre-flight check before the lipsync
 
+export interface PreflightI18n {
+	key: string;
+	params?: Record<string, string>;
+}
+
 export interface Check {
 	level: "ok" | "warn" | "fail";
 	text: string;
 	/** A stable name of the check for the page's own words. */
 	key?: string;
+	/** Structured translation key + params for messages containing dynamic provider/model values. */
+	i18n?: PreflightI18n;
 }
 
 export interface Preflight {
@@ -156,6 +163,8 @@ export interface Preflight {
 	seconds: number;
 	typical: string;
 	blocking?: string;
+	/** Structured translation descriptor for `blocking` when the message contains dynamic values (e.g. provider/model names). */
+	blockingI18n?: PreflightI18n;
 	/** The same lipsync was made before — it is reused at once. */
 	cached?: boolean;
 	/** The pieces plan for this clip and model (what the run sends and what it costs: the button's price). */
@@ -184,15 +193,20 @@ export interface Preflight {
 	total?: number;
 	/** The voice is not made yet: the lipsync is priced on its estimated length, spoken all along (the run plans the real one). */
 	estimated?: boolean;
+	/** True when this response is an estimate (not a committed reservation quote). */
+	estimate?: boolean;
+	/** True when remote reservation quoting failed in estimate mode and local estimate pricing was returned. */
+	quoteUnavailable?: boolean;
 }
 
 /** What a lipsync result is cached under besides its files (":fal": made on fal.ai; ":tail": with room after the last
  * word, the older ones lost it). The pre-flight must ask for the same name: it asked for ":fal" and never found one. */
 const lipsyncVariant = (modelId: string, fit: LengthFit, kie?: VolcengineOptions) => `${fit === "loop" ? `${modelId}:fal:tail` : `${modelId}:fal:tail:${fit}`}${kie?.mode === "basic" ? ":basic" : ""}${kie?.vocals ? ":vocals" : ""}`;
 
-function blocked(out: Preflight, message: string): Preflight {
+function blocked(out: Preflight, message: string, i18n?: PreflightI18n): Preflight {
 	out.blocking = message;
-	out.checks.push({ level: "fail", text: message });
+	if (i18n) out.blockingI18n = i18n;
+	out.checks.push({ level: "fail", text: message, ...(i18n ? { i18n } : {}) });
 	out.total = out.voiceUsd ?? 0;
 	return out;
 }
@@ -236,15 +250,28 @@ export async function preflight({
 	const count = Number(voice?.chars);
 	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
 	const voiceModel = typeof voice?.model === "string" ? voice.model : undefined;
+	const isEstimateMode = Boolean(estimate && !video && !audioFileId && voiceOnly !== true);
+	const modalEstimateVoice = isEstimateMode && speechModel(voiceModel).api === "modal";
+	let speechQuoteUnavailable = false;
 	const speechQuote: Awaited<ReturnType<typeof quoteVoiceoverJob>> | undefined = voice && chars > 0
 		? (typeof voice.text === "string" && voice.text.trim()
-			? await quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal })
+			? await (modalEstimateVoice
+				? quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal }).catch((error) => {
+					if (signal?.aborted) throw error;
+					speechQuoteUnavailable = true;
+					return voiceQuote(chars, voiceModel);
+				})
+				: quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal }))
 			: voiceQuote(chars, voiceModel))
 		: undefined;
 	const voiceUsd = speechQuote?.usd ?? 0;
 	if (voice) out.voiceUsd = voiceUsd;
 	if (speechQuote?.account) out.voiceAccount = speechQuote.account;
 	if (speechQuote?.estimated) out.voiceEstimated = true;
+	if (speechQuoteUnavailable) {
+		out.estimate = true;
+		out.quoteUnavailable = true;
+	}
 	if (voiceOnly === true) {
 		out.total = voiceUsd;
 		return out;
@@ -260,17 +287,41 @@ export async function preflight({
 	const length = Math.max(0, video.length ?? src.duration - video.start);
 	const side = Math.min(src.width, src.height);
 	const api = provider(fal.api);
-	if (!api.hasKey()) return blocked(out, "Connect " + api.label + " in Settings → Services");
-	if (fal.api === "kie" && side < 360) return blocked(out, `${fal.title} takes 360p or better — this clip is ${side}p. Pick another model`);
-	if (fal.id.includes("kling") && side < 720) return blocked(out, `${fal.title} takes 720p or 1080p video — this clip is ${side}p. Pick another model`);
-	if (fal.maxSeconds && length > fal.maxSeconds + 0.05) return blocked(out, `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`);
+	if (!api.hasKey()) {
+		return blocked(out, `Connect ${api.label} in Settings → Services`, {
+			key: "Connect {api} in Settings → Services",
+			params: { api: api.label },
+		});
+	}
+	if (fal.api === "kie" && side < 360) {
+		return blocked(out, `${fal.title} takes 360p or better — this clip is ${side}p. Pick another model`, {
+			key: "{model} takes {a}p or better — this clip is {b}p. Pick another model",
+			params: { model: fal.title, a: "360", b: String(side) },
+		});
+	}
+	if (fal.id.includes("kling") && side < 720) {
+		return blocked(out, `${fal.title} takes 720p or 1080p video — this clip is ${side}p. Pick another model`, {
+			key: "{model} takes 720p or 1080p video — this clip is {b}p. Pick another model",
+			params: { model: fal.title, b: String(side) },
+		});
+	}
+	if (fal.maxSeconds && length > fal.maxSeconds + 0.05) {
+		return blocked(out, `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`, {
+			key: "{model} takes pieces up to {n} s — pick another model",
+			params: { model: fal.title, n: String(fal.maxSeconds) },
+		});
+	}
 	out.seconds = speech;
 	out.checks.push({ level: "ok", text: `The result will be ≈ ${speech.toFixed(1)} s (speech length)` });
 	const note = fitNote(speech, length, model);
 	out.checks.push({ level: note.warn ? "warn" : "ok", text: note.text });
 
 	if (side > 0 && side < 480) {
-		out.checks.push({ level: "warn", text: `Low-quality source (${side}p) — the result will look blurry` });
+		out.checks.push({
+			level: "warn",
+			text: `Low-quality source (${side}p) — the result will look blurry`,
+			i18n: { key: "Low-quality source ({p}p) — the result will look blurry", params: { p: String(side) } },
+		});
 	}
 	const pieces = lipSettings().pieces;
 	// Match the whole-clip preparation below; the pieces planner knows its own fitted range.
@@ -311,7 +362,15 @@ export async function preflight({
 			out.checks.push({ level: "ok", key: "lipsync.pieces", text: `Only the speech goes out: ${x.plan.requests} piece(s), ${x.plan.secondsSent.toFixed(1)} s of ${x.plan.wholeSeconds.toFixed(1)} s` });
 		} catch (error) {
 			// the plan is a saving, never a blocker: the run plans again (and falls back to the whole piece)
-			out.checks.push({ level: "warn", key: "lipsync.plan_failed", text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent` });
+			out.checks.push({
+				level: "warn",
+				key: "lipsync.plan_failed",
+				text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent`,
+				i18n: {
+					key: "Couldn't plan the pieces ({reason}) — the whole piece will be sent",
+					params: { reason: (error as Error).message },
+				},
+			});
 		} finally {
 			work.dispose();
 		}
@@ -383,6 +442,7 @@ export async function preflight({
  */
 async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number; signal?: AbortSignal }): Promise<Preflight> {
 	out.estimated = true;
+	out.estimate = true;
 	let fal = lipsyncModel(o.model);
 	const api = provider(fal.api);
 	const length = Math.max(0, o.length);
@@ -391,10 +451,12 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 	const wanted = o.fit === "pad" ? Math.max(voiced, length) : o.fit === "cut" || o.fit === "speed" ? length || voiced : voiced;
 	out.seconds = voiced;
 	if (!api.hasKey()) {
-		out.blocking = "Connect " + api.label + " in Settings → Services";
-		out.checks.push({ level: "fail", text: out.blocking });
-		out.total = o.voiceUsd;
-		return out;
+		const res = blocked(out, `Connect ${api.label} in Settings → Services`, {
+			key: "Connect {api} in Settings → Services",
+			params: { api: api.label },
+		});
+		res.total = o.voiceUsd;
+		return res;
 	}
 	if (fal.api === "wavespeed") {
 		const quote = await quoteWavespeedLipsyncRate(fal, o.signal);
@@ -404,7 +466,15 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 	const s = lipSettings();
 	const input = { duration: wanted, fps: Math.min(120, Math.max(1, o.fps)), speech: [{ start: 0, end: voiced }], cuts: [], model: fal, rules: { pack: s.pack, tail: TAIL_SECONDS } };
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
-	const budget = fal.api === "modal" ? await quoteModalLipsyncPlan(plan, fal, o.signal) : null;
+	let budget: Awaited<ReturnType<typeof quoteModalLipsyncPlan>> | null = null;
+	if (fal.api === "modal") {
+		try {
+			budget = await quoteModalLipsyncPlan(plan, fal, o.signal);
+		} catch (error) {
+			if (o.signal?.aborted) throw error;
+			out.quoteUnavailable = true;
+		}
+	}
 	out.usd = budget?.usd ?? plan.usd;
 	if (budget) out.lipsyncAccount = budget.pieces.find(Boolean)?.account;
 	// every fal model's price for the same estimate (the model list compares them; lipb's ladder, the same plan)

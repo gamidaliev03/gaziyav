@@ -109,3 +109,17 @@ describe("↺ of a row with several clips chosen", () => {
 		for (const id of ids) expect(Number(element(id).params["transform.scaleX"])).toBe(-1);
 	});
 });
+
+test("a reused parameter row keys against the current clip placement after a move or trim", async () => {
+	const { editor, ids, element } = setup();
+	const { createElement } = await import("react");
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { useElementPlayhead } = await import("../hooks/use-element-playhead");
+	const current = element(ids[1]);
+	editor.playback.seek({ time: wasm.mediaTime({ ticks: current.startTime + sec(1) }) });
+	function ReusedRow() {
+		const live = useElementPlayhead({ elementId: current.id, startTime: sec(15), duration: sec(2) });
+		return `${live.isPlayheadWithinElementRange}|${live.localTime}`;
+	}
+	expect(renderToStaticMarkup(createElement(ReusedRow))).toBe(`true|${sec(1)}`);
+});

@@ -110,6 +110,8 @@ export function formatTimecode(arg0: FormatTimecodeOptions): string | undefined;
 
 export function getCompositorCanvas(background?: boolean | null): HTMLCanvasElement;
 
+export function getCompositorPoolStats(background?: boolean | null): any;
+
 export function getLastFrameProfile(): Array<any>;
 
 export function guessTimecodeFormat(arg0: GuessTimecodeFormatOptions): TimeCodeFormat | undefined;
@@ -168,6 +170,10 @@ export function resizeCompositor(width: number, height: number, background?: boo
 
 export function roundToFrame(arg0: RoundToFrameOptions): MediaTime | undefined;
 
+export function setCompositorIdleBudget(budget_bytes: number, background?: boolean | null): void;
+
 export function snappedSeekTime(arg0: SnappedSeekTimeOptions): MediaTime | undefined;
+
+export function trimCompositorPool(max_idle_bytes: number, background?: boolean | null): void;
 
 export function uploadTexture(options: any, background?: boolean | null): void;

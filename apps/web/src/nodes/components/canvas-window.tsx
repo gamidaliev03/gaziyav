@@ -26,8 +26,10 @@ import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
 import { usd } from "@/fal/models";
 import { toast } from "sonner";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { useT } from "@/i18n";
 import { isTypableDOMElement } from "@/utils/browser";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { nodeById, OUT_TYPE } from "../model";
 import { kindOfMedia } from "../params";
@@ -52,19 +54,20 @@ import { duplicateNodes } from "./node-card";
  * the rest is a scroll away — the board pans by the wheel or the trackpad.
  */
 function fitReadable(rf: ReactFlowInstance, o: { padding: number; duration?: number }) {
+	const duration = o.duration && !prefersReducedMotion() ? o.duration : 0;
 	const nodes = rf.getNodes();
 	const box = document.querySelector("[data-canvas-board]")?.getBoundingClientRect();
-	if (!nodes.length || !box?.width) return void rf.fitView({ padding: o.padding, duration: o.duration, maxZoom: 1 });
+	if (!nodes.length || !box?.width) return void rf.fitView({ padding: o.padding, duration, maxZoom: 1 });
 	const b = getNodesBounds(nodes);
 	const fit = Math.min(1, box.width / (b.width * (1 + 2 * o.padding)), box.height / (b.height * (1 + 2 * o.padding)));
 	// readable = the cards at their own size (every control its own 24 px and more)
 	const zoom = READABLE_ZOOM;
-	if (fit >= zoom) return void rf.fitView({ padding: o.padding, duration: o.duration, maxZoom: 1 });
+	if (fit >= zoom) return void rf.fitView({ padding: o.padding, duration, maxZoom: 1 });
 	const margin = 32;
 	const x = margin - b.x * zoom;
 	const tall = b.height * zoom + 2 * margin > box.height;
 	const y = tall ? margin - b.y * zoom : (box.height - b.height * zoom) / 2 - b.y * zoom;
-	void rf.setViewport({ x, y, zoom }, { duration: o.duration });
+	void rf.setViewport({ x, y, zoom }, { duration });
 }
 
 function IconButton({ icon, label, onClick, disabled, on, data }: { icon: IconSvgElement; label: string; onClick: () => void; disabled?: boolean; on?: boolean; data?: string }) {
@@ -76,7 +79,10 @@ function IconButton({ icon, label, onClick, disabled, on, data }: { icon: IconSv
 			disabled={disabled}
 			onClick={onClick}
 			aria-pressed={on}
-			className={cn("text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-40", on && "bg-foreground/[0.08] text-foreground")}
+			className={cn(
+				"text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-35",
+				on && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary",
+			)}
 			{...(data ? { [`data-${data}`]: "" } : {})}
 		>
 			<HugeiconsIcon icon={icon} className="size-4" />
@@ -98,7 +104,7 @@ function BoardSwitch() {
 	const [asking, setAsking] = useState(false);
 	if (!doc || !board) return null;
 	return (
-		<div className="flex min-w-0 items-center gap-0.5" data-canvas-boards={doc.list.length}>
+		<div className="border-border/70 bg-background/60 flex min-w-0 items-center gap-0.5 rounded-lg border p-0.5" data-canvas-boards={doc.list.length}>
 			{renaming ? (
 				<input
 					// biome-ignore lint/a11y/noAutofocus: renaming starts in the field
@@ -118,7 +124,7 @@ function BoardSwitch() {
 							setRenaming(false);
 						}
 					}}
-					className="bg-background h-7 w-40 rounded-md border px-2 text-[13px] outline-none"
+					className="bg-background h-6.5 w-40 rounded-md border px-2 text-[12.5px] font-medium outline-none"
 					data-canvas-board-name-field
 					data-keep-enter
 					data-handles-escape
@@ -133,7 +139,7 @@ function BoardSwitch() {
 						startRename();
 					}}
 					title={t("Rename board")}
-					className="hover:bg-accent h-7 max-w-52 truncate rounded-md px-2 text-[13px] font-medium transition-colors"
+					className="hover:bg-accent h-6.5 max-w-52 truncate rounded-md px-2 text-[12.5px] font-semibold transition-colors"
 					data-canvas-board-name
 				>
 					{t(board.name)}
@@ -141,7 +147,7 @@ function BoardSwitch() {
 			)}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<button type="button" aria-label={t("Boards")} className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 place-items-center rounded-md transition-colors" data-canvas-boards-menu>
+					<button type="button" aria-label={t("Boards")} className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6.5 place-items-center rounded-md transition-colors" data-canvas-boards-menu>
 						<HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5" />
 					</button>
 				</DropdownMenuTrigger>
@@ -358,18 +364,45 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
  */
 function RunButton() {
 	const t = useT();
-	const preview = useCanvasPricing()?.preview;
+	const pricing = useCanvasPricing();
+	const preview = pricing?.preview;
 	const board = useNodesStore(shownBoard);
+	const runningNow = useNodesStore((s) => Object.values(s.runs).some((r) => r.status === "running"));
 	const busy = useNodesStore((s) => Object.values(s.runs).some((r) => r.status === "running" || r.status === "waiting"));
+	const steps = preview?.plan.steps.length ?? 0;
+	const price = preview?.price;
+	const pricePill = steps > 0 && price && price.usd > 0 ? (price.estimated ? t("up to {price}", { price: usd(price.usd) }) : usd(price.usd)) : null;
+	const pricePulse = useChangePulse(pricePill ? `${steps}|${pricePill}` : "");
 	if (busy)
 		return (
-			<button type="button" onClick={() => cancelNode()} className="bg-muted hover:bg-muted/80 ml-1 flex h-7 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium transition-colors" data-canvas-run="busy">
+			<button
+				type="button"
+				onClick={() => cancelNode()}
+				className={cn(
+					"flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+					runningNow
+						? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground hover:brightness-105"
+						: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-foreground hover:brightness-105",
+				)}
+				data-canvas-run="busy"
+			>
+				{runningNow ? (
+					<span className="bg-[var(--gz-ai)] size-1.5 rounded-full motion-safe:animate-pulse [[data-gz-motion=reduced]_&]:animate-none" aria-hidden="true" />
+				) : (
+					<span className="bg-caution size-1.5 rounded-full" aria-hidden="true" />
+				)}
 				<HugeiconsIcon icon={StopIcon} className="size-3.5" />
 				{t("Stop")}
 			</button>
 		);
-	const steps = preview?.plan.steps.length ?? 0;
-	const price = preview?.price;
+	if (pricing?.failed && board?.nodes.length) {
+		return (
+			<button type="button" className="border-border/80 hover:bg-accent h-8 rounded-lg border px-3 text-xs font-medium transition-colors" data-canvas-retry-price onClick={pricing.refresh}>
+				{t("Check the price again")}
+			</button>
+		);
+	}
+	const checking = !!board?.nodes.length && !preview;
 	const firstNeed = (() => {
 		if (!board || !preview) return "";
 		for (const id of [...preview.blocked, ...Object.keys(preview.held)]) {
@@ -380,7 +413,6 @@ function RunButton() {
 		}
 		return "";
 	})();
-	const label = !steps ? t("Run") : price && price.usd > 0 ? t(price.estimated ? "Run · up to {price}" : "Run · {price}", { price: usd(price.usd) }) : t("Run");
 	const why = steps ? "" : firstNeed || (!board?.nodes.length
 		? t("Add a step first")
 		: preview ? t("Everything on the board is made") : t("Checking the price…"));
@@ -388,6 +420,7 @@ function RunButton() {
 		<button
 			type="button"
 			disabled={!steps}
+			aria-busy={checking}
 			title={why || undefined}
 			onClick={() => {
 				if (!preview) return;
@@ -395,13 +428,25 @@ function RunButton() {
 					if (r?.failed && !useNodesStore.getState().runs[r.failed.nodeId]) toast.error(t(r.failed.error));
 				});
 			}}
-			className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground ml-1 flex h-7 items-center gap-1 rounded-md pr-2.5 pl-2 text-[12px] font-medium tabular-nums transition-colors"
+			className="relative overflow-hidden bg-primary text-primary-foreground hover:bg-primary/90 disabled:border-border/60 disabled:bg-muted/60 disabled:text-muted-foreground/80 flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-sm transition-colors disabled:border disabled:shadow-none"
 			data-canvas-run={steps ? "ready" : "off"}
 			data-canvas-run-price={price?.usd ?? ""}
 			data-canvas-run-steps={steps}
 		>
-			<HugeiconsIcon icon={PlayIcon} className="size-3.5" />
-			{label}
+			{checking && <span aria-hidden="true" className="gaziyav-progress-wait absolute bottom-0 h-0.5 w-1/3 rounded-full bg-[var(--gz-ai)]" />}
+			<HugeiconsIcon icon={PlayIcon} className="size-3.5 shrink-0" />
+			<span>{t("Run chain")}</span>
+			{pricePill && (
+				<span
+					key={pricePulse}
+					className={cn(
+						"bg-primary-foreground/15 rounded-md px-1.5 py-0.5 text-[10.5px] leading-none font-semibold tabular-nums",
+						pricePulse > 0 && "gz-value-pulse",
+					)}
+				>
+					{pricePill}
+				</span>
+			)}
 		</button>
 	);
 }
@@ -420,33 +465,36 @@ function CanvasContent() {
 	return (
 		<ReactFlowProvider>
 			<div className="flex size-full min-h-0 flex-col" data-node-canvas>
-				<header className="studio-titlebar pc-header flex h-9 shrink-0 items-center gap-1 pr-1 pl-[73px]">
+				<header className="studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5 pl-[73px]">
 					<button
 						type="button"
 						onClick={() => useNodesStore.getState().close()}
-						className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors"
+						className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors"
 						data-canvas-close
 					>
 						<HugeiconsIcon icon={ArrowLeft01Icon} className="size-3.5" />
 						{t("Back to the editor")}
 					</button>
-					<span className="bg-border mx-1 h-4 w-px" />
+					<span className="bg-border/80 h-4 w-px" />
 					<BoardSwitch />
 					<span className="flex-1" />
-					<IconButton icon={Folder01Icon} label={t("Media")} on={drawer} onClick={() => setDrawer((v) => !v)} data="canvas-media-toggle" />
-					<IconButton icon={Undo02Icon} label={t("Undo")} disabled={!undoable} onClick={() => useNodesStore.getState().undo()} data="canvas-undo" />
-					<IconButton icon={Redo02Icon} label={t("Redo")} disabled={!redoable} onClick={() => useNodesStore.getState().redo()} data="canvas-redo" />
-					<IconButton icon={FitToScreenIcon} label={t("Show all")} onClick={() => window.dispatchEvent(new Event("gz-canvas-fit"))} data="canvas-fit" />
-					<IconButton icon={MagicWand01Icon} label={t("Tidy: lay the chains out left to right")} onClick={() => window.dispatchEvent(new Event("gz-canvas-tidy"))} data="canvas-tidy" />
+					<div className="border-border/70 bg-background/60 flex items-center gap-0.5 rounded-lg border p-0.5">
+						<IconButton icon={Folder01Icon} label={t("Media")} on={drawer} onClick={() => setDrawer((v) => !v)} data="canvas-media-toggle" />
+						<span className="bg-border/70 mx-0.5 h-4 w-px" />
+						<IconButton icon={Undo02Icon} label={t("Undo")} disabled={!undoable} onClick={() => useNodesStore.getState().undo()} data="canvas-undo" />
+						<IconButton icon={Redo02Icon} label={t("Redo")} disabled={!redoable} onClick={() => useNodesStore.getState().redo()} data="canvas-redo" />
+						<span className="bg-border/70 mx-0.5 h-4 w-px" />
+						<IconButton icon={FitToScreenIcon} label={t("Show all")} onClick={() => window.dispatchEvent(new Event("gz-canvas-fit"))} data="canvas-fit" />
+						<IconButton icon={MagicWand01Icon} label={t("Tidy: lay the chains out left to right")} onClick={() => window.dispatchEvent(new Event("gz-canvas-tidy"))} data="canvas-tidy" />
+					</div>
 					<button
 						type="button"
 						onClick={(e) => window.dispatchEvent(new CustomEvent("gz-canvas-add", { detail: e.currentTarget.getBoundingClientRect() }))}
-						// not the accent: the one accent on the canvas is a node's «Make»
-						className="hover:bg-accent ml-1 flex h-7 items-center gap-1 rounded-md border pr-2.5 pl-2 text-[12px] font-medium transition-colors"
+						className="border-border/80 bg-background/70 hover:bg-accent flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
 						data-canvas-add
 					>
 						<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
-						{t("Node")}
+						{t("Add step")}
 					</button>
 					<RunButton />
 				</header>

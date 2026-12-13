@@ -5,6 +5,7 @@ import type { ExportOptions, ExportResult } from "@/export";
 import { renderStillFrame } from "@/export/still-frame";
 import { SceneExporter } from "@/services/renderer/scene-exporter";
 import { type BuildAudio, BuildExporter, BuildFallback } from "@/export/build/exporter";
+import { KEY_VERSION } from "@/export/build/key";
 import { planBuild } from "@/export/build/plan";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { waitForNeuralExportQuality } from "@/neural/pending";
@@ -12,7 +13,7 @@ import { cloudPause } from "@/content/client/pause";
 import { waitForLibraryFiles } from "@/library/export-wait";
 import { requireFonts } from "@/fonts/bundled";
 import { getElementFontFamilies } from "@/timeline/element-utils";
-import { createTimelineAudioBuffer, timelineExpectsExportAudio } from "@/media/audio";
+import { createTimelineAudioBuffer, isAudioAbortError, timelineExpectsExportAudio } from "@/media/audio";
 import { formatTimecode } from "opencut-wasm";
 import { downloadBlob } from "@/utils/browser";
 import { calculateTotalDuration, type SceneTracks, type TimelineElement } from "@/timeline";
@@ -191,23 +192,39 @@ export class RendererManager {
 
 			// Export as a build (export/build): the film's stretches, each with a key of everything that can change its
 			// pixels, and what the app's work folder already holds of them. Null: this export is made the old way.
-			const plan = alpha ? null : await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps }).catch(() => null);
+			let plan: Awaited<ReturnType<typeof planBuild>> = null;
+			if (!alpha) {
+				const planAbort = new AbortController();
+				const planWatch = onCancel
+					? setInterval(() => {
+							if (onCancel()) planAbort.abort();
+						}, 100)
+					: undefined;
+				try {
+					plan = await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps, signal: planAbort.signal }).catch(() => null);
+				} finally {
+					clearInterval(planWatch);
+				}
+			}
 
 			// (held in an object: it is set from inside mixSound and let go of by the build exporter)
 			if (onCancel?.()) return stopped;
 			const mix: { buffer: AudioBuffer | null } = { buffer: null };
 			/** Mixes the soundtrack; false when the export was cancelled meanwhile. */
 			const mixSound = async (): Promise<boolean> => {
+				if (onCancel?.()) return false;
 				// The soundtrack of a long timeline takes a while to decode and mix: the bar keeps moving (5 → 14 %)
-				// and Cancel works during it too (the unfinished mix is dropped).
+				// and Cancel works during it too (the unfinished mix is aborted and its contexts/decoders disposed).
 				// (no time left is said while the sound is mixed: its speed is not measured)
 				onProgress?.({ progress: 0.05, etaSeconds: null });
+				const mixAbort = new AbortController();
 				const mixing = createTimelineAudioBuffer({
 					tracks,
 					mediaAssets,
 					duration,
 					normalize: options.normalizeLoudness ?? false,
 					targetLufs: options.targetLufs,
+					signal: mixAbort.signal,
 				});
 				void mixing.catch(() => {});
 				let cancelledWhileMixing = false;
@@ -217,15 +234,31 @@ export class RendererManager {
 					watch = setInterval(() => {
 						if (onCancel?.()) {
 							cancelledWhileMixing = true;
+							mixAbort.abort();
 							resolve(null);
 							return;
 						}
+						if (mixAbort.signal.aborted) return;
 						const seconds = (performance.now() - started) / 1000;
 						onProgress?.({ progress: 0.05 + 0.09 * (1 - Math.exp(-seconds / 20)), etaSeconds: null });
 					}, 200);
 				});
 				try {
-					mix.buffer = await Promise.race([mixing, cancelled]);
+					const result = await Promise.race([mixing, cancelled]);
+					if (cancelledWhileMixing || mixAbort.signal.aborted || onCancel?.()) {
+						cancelledWhileMixing = true;
+						mixAbort.abort();
+						mix.buffer = null;
+						await mixing.catch(() => null);
+						return false;
+					}
+					mix.buffer = result;
+				} catch (error) {
+					if (cancelledWhileMixing || mixAbort.signal.aborted || isAudioAbortError(error) || onCancel?.()) {
+						mix.buffer = null;
+						return false;
+					}
+					throw error;
 				} finally {
 					clearInterval(watch);
 				}
@@ -236,7 +269,9 @@ export class RendererManager {
 			if (includeAudio) {
 				if (plan?.audioKey && plan.kept.has(plan.audioKey)) {
 					const entry = await plan.cache.get(plan.audioKey);
-					if (entry?.head.kind === "audio" && entry.packets.length > 0) keptSound = { key: plan.audioKey, head: entry.head, packets: entry.packets };
+					if (entry?.head.v === KEY_VERSION && entry.head.kind === "audio" && entry.head.key === plan.audioKey && entry.packets.length > 0) {
+						keptSound = { key: plan.audioKey, head: entry.head, packets: entry.packets };
+					}
 				}
 				if (!keptSound && !(await mixSound())) return stopped;
 			}

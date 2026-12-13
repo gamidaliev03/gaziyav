@@ -6,11 +6,18 @@
 //   where the header row ends (the column starts under it); leaving the editor gives the room back.
 // - `ChatButton`: the header's last button at the top right — the one header button (WsIconButton: 28 px, 16 px glyph),
 //   pressed while the column is open, ⌃⌘K (View → Claude Chat stays the second way).
-import { AiChat02Icon } from "@hugeicons/core-free-icons";
-import { useEffect, useSyncExternalStore } from "react";
+import { AiChat02Icon, AiMagicIcon } from "@hugeicons/core-free-icons";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { setChatInset, useChatInset } from "@/components/ui/chat-inset";
 import { WsIconButton } from "@/components/ui/workspace-window";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { HugeiconsIcon } from "@/components/ui/icon";
+import { Progress } from "@/components/ui/progress";
+import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
+import { getCutDirectorLabel, onOpenCutDirector, selectedCutSources } from "@/agent/director/open";
+
+const Director = lazy(() => import("@/agent/director/cut-director").then(({ CutDirector }) => ({ default: CutDirector })));
 
 type Column = { open: boolean; width: number; full?: boolean };
 let full = false;
@@ -67,19 +74,48 @@ export function ChatColumnBridge() {
 
 export function ChatButton() {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
 	const inset = useChatInset();
 	const full = useFullChat();
 	const open = full || inset > 0;
-	if (!chatApi()) return null;
+	const label = getCutDirectorLabel(lang);
+	const [director, show] = useState<{ ids?: readonly string[]; brief?: string } | null>(null);
+	useEffect(() => onOpenCutDirector((ids, brief) => show({ ids: ids ?? selectedCutSources(), brief })), []);
 	return (
-		<WsIconButton
-			icon={AiChat02Icon}
-			label={t(full ? "Back" : "Editing assistant")}
-			shortcut="⌃⌘K"
-			active={open}
-			aria-pressed={open}
-			data-chat-toggle={open ? "open" : "closed"}
-			onClick={() => void chatApi()?.toggle(!open)}
-		/>
+		<>
+			<button
+				type="button"
+				data-cut-toggle=""
+				aria-label={label}
+				aria-haspopup="dialog"
+				title={label}
+				onClick={() => show({ ids: selectedCutSources() })}
+				className="bg-primary/10 text-primary hover:bg-primary/20 focus-visible:ring-ring flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 min-[1200px]:px-2.5"
+			>
+				<HugeiconsIcon icon={AiMagicIcon} className="size-4" />
+				<span className="hidden min-[1200px]:inline" data-no-translate="">{label}</span>
+			</button>
+			{chatApi() && (
+				<WsIconButton
+					icon={AiChat02Icon}
+					label={t(full ? "Back" : "Editing assistant")}
+					shortcut="⌃⌘K"
+					active={open}
+					aria-pressed={open}
+					data-chat-toggle={open ? "open" : "closed"}
+					onClick={() => void chatApi()?.toggle(!open)}
+				/>
+			)}
+			<Dialog open={!!director} onOpenChange={(next) => { if (!next) show(null); }}>
+				<DialogContent layout="custom" className="max-w-[480px] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl py-1" aria-describedby={undefined}>
+					<DialogTitle className="sr-only">{label}</DialogTitle>
+					<PanelErrorBoundary name={label}>
+						<Suspense fallback={<div className="p-8"><Progress aria-label={label} /></div>}>
+							{director && <Director sourceIds={director.ids} initialBrief={director.brief} onDone={() => show(null)} />}
+						</Suspense>
+					</PanelErrorBoundary>
+				</DialogContent>
+			</Dialog>
+		</>
 	);
 }

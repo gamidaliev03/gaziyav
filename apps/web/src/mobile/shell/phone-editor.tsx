@@ -1,202 +1,354 @@
 "use client";
-// The phone and tablet editor (mobile, 14.11 — round 1 sketch, UNBUILT). The same editor: the same EditorProvider,
-// the same PreviewPanel, Timeline, AssetsPanel and PropertiesPanel, the same actions and commands; only the
-// arrangement is for a hand. Chosen by device-switch.tsx (device-class.ts decides), never by a second code base.
-//
-//  phone (portrait)                      tablet (portrait / landscape)
-//  ┌──────────────────────────┐          ┌──────────────────────────────┬──────────────┐
-//  │ ‹ Projects   ⋯   Export ▸│ top bar  │ ‹ Projects        ⋯  Export ▸│              │
-//  │                          │          │                              │  sheet as a  │
-//  │        PLAYER            │  ~45 %   │           PLAYER             │  side panel  │
-//  │                          │          │                              │  (Properties │
-//  │ 0:04 / 0:15   ↶  ▶  ↷   │ transport│ 0:04 / 0:15        ↶  ▶  ↷  │   or a tab   │
-//  ├──────────────────────────┤          ├──────────────────────────────┤   of Media)  │
-//  │   TIMELINE (fat clips)   │  flex    │   TIMELINE                   │              │
-//  ├──────────────────────────┤          ├──────────────────────────────┴──────────────┤
-//  │ Add Edit Text Audio Filt…│ bar      │ Add  Edit  Text  Audio  Filters  Format  Export│
-//  └──────────────────────────┘ + safe   └───────────────────────────────────────────────┘
-//  a tool opens a bottom SHEET over the timeline (half height, drag down to close); the player stays visible.
-import { useEffect, useRef, useState } from "react";
+
+import { lazy, memo, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { invokeAction } from "@/actions";
-import { HugeiconsIcon } from "@/components/ui/icon";
-import { ExportButton } from "@/components/editor/export-button";
+import { onOpenCutDirector } from "@/agent/director/open";
+import { canvasIsChosen } from "@/canvas/first-clip";
 import { AssetsPanel } from "@/components/editor/panels/assets";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
+import { useSourceStore } from "@/components/editor/panels/assets/source/source-store";
 import { PropertiesPanel } from "@/components/editor/panels/properties";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
+import { usePasteMedia } from "@/media/use-paste-media";
+import { applyBudgetCeilings } from "@/platform/memory-budget";
+import { formatOf } from "@/preview/canvas-format";
 import { PreviewPanel } from "@/preview/components";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
 import { Timeline } from "@/timeline/components";
-import { TICKS_PER_SECOND } from "@/wasm";
+import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { attachPlayerTouch } from "../gestures/player-gestures";
 import { attachTimelineTouch } from "../gestures/timeline-bridge";
+import { phoneBudget } from "../memory-tier";
 import { BottomBar, ICONS } from "./bottom-bar";
 import { FormatSheet } from "./format-sheet";
-import { PhotosButton } from "./photos-button";
+import { MovieExport } from "./movie-export";
+import { PhotosButton, usePhoneImport } from "./photos-button";
 import { Sheet } from "./sheet";
 import { EDIT_ACTIONS, type SheetId, TOP_ACTIONS } from "./tools";
 import "./mobile.css";
 
-export function PhoneEditor({ tablet = false }: { tablet?: boolean }) {
+const CutDirector = lazy(() => import("@/agent/director/cut-director").then(({ CutDirector }) => ({ default: CutDirector })));
+const PhoneTimeline = memo(Timeline);
+const Player = memo(function Player() {
+	return <PreviewPanel overlayControls={[]} overlayInstances={[]} onOverlayVisibilityChange={() => {}} />;
+});
+const TITLES: Record<SheetId, string> = {
+	media: "Media",
+	director: "Auto edit",
+	edit: "Edit",
+	text: "Text",
+	audio: "Audio",
+	filters: "Effects",
+	format: "Format",
+};
+const PANEL_TABS = { media: "media", text: "text", audio: "sounds", filters: "effects" } as const;
+type Props = { tablet: boolean; projectMenu: ReactNode };
+
+export function PhoneEditor(props: Props) {
+	const id = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
+	useEffect(() => applyBudgetCeilings(phoneBudget()), []);
+	// A new project clears the previous sheet, export file and director selection.
+	return id ? <ProjectEditor key={id} {...props} /> : null;
+}
+
+function ProjectEditor({ tablet, projectMenu }: Props) {
 	const t = useT();
 	const editor = useEditor();
+	usePasteMedia();
+	const { progress, pick, picker } = usePhoneImport();
 	const [sheet, setSheet] = useState<SheetId | null>(null);
+	const [director, setDirector] = useState<{ ids?: readonly string[]; brief?: string }>({});
+	const [exportOpen, setExportOpen] = useState(false);
 	const timelineRef = useRef<HTMLDivElement>(null);
 	const playerRef = useRef<HTMLDivElement>(null);
-	const hasSelection = useEditor((e) => e.selection.getSelectedElements().length > 0);
-	const [playing, setPlaying] = useState(() => editor.playback.getIsPlaying());
-	useEffect(() => editor.playback.subscribe(() => setPlaying(editor.playback.getIsPlaying())), [editor.playback]);
+	const root = useRef<HTMLDivElement>(null);
+	const projectName = useEditor((e) => e.project.getActiveOrNull()?.metadata.name, ["project"]);
+	const hasSelection = useEditor((e) => e.selection.getSelectedElements().length > 0, ["selection"]);
+	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0, ["timeline", "scenes"]);
+	const poolEmpty = useEditor((e) => e.media.getAssets().length === 0, ["media"]);
+	const source = useSourceStore((s) => s.assetId);
+	const [speed, setSpeed] = useState(false);
+
+	useEffect(() => onOpenCutDirector((ids, brief) => {
+		useSourceStore.getState().close();
+		setDirector({ ids, brief });
+		setSheet("director");
+	}), []);
+
+	useEffect(() => {
+		if (!speed || sheet !== "edit") return;
+		// Open the inspector first. Never fire into another project or selection.
+		const id = requestAnimationFrame(() => {
+			if (hasSelection) invokeAction("speed-duration");
+			setSpeed(false);
+		});
+		return () => cancelAnimationFrame(id);
+	}, [speed, sheet, hasSelection]);
 
 	useEffect(() => {
 		const tl = timelineRef.current;
 		const pl = playerRef.current;
-		const detach: Array<() => void> = [];
-		if (tl)
-			detach.push(
-				attachTimelineTouch(tl, {
-					isSelected: (id) => editor.selection.getSelectedElements().some((r) => r.elementId === id),
-					tick: () => navigator.vibrate?.(8),
-				}),
-			);
-		if (pl) detach.push(attachPlayerTouch(pl, { isOnSelectedBox: (el) => !!el.closest("[data-preview-handle], [data-preview-selection]") }));
+		if (!tl || !pl) return;
+		const offTimeline = attachTimelineTouch(tl, {
+			isSelected: (id) => editor.selection.getSelectedElements().some((item) => item.elementId === id),
+			isLocked: (trackId) => !!editor.timeline.getTrackById({ trackId })?.locked,
+			tick: () => navigator.vibrate?.(8),
+		});
+		const offPlayer = attachPlayerTouch(pl, {
+			hasSelection: () => editor.selection.getSelectedElements().length > 0,
+			scrub: (frames) => {
+				const fps = editor.project.getActiveOrNull()?.settings.fps;
+				if (!fps) return;
+				if (editor.playback.getIsPlaying()) editor.playback.pause();
+				const delta = Math.round((frames * TICKS_PER_SECOND * fps.denominator) / fps.numerator);
+				editor.playback.seek({ time: mediaTime({ ticks: Math.max(0, editor.playback.getCurrentTime() + delta) }) });
+			},
+		});
 		return () => {
-			for (const d of detach) d();
+			offTimeline();
+			offPlayer();
 		};
 	}, [editor]);
 
-	// Speed shows the clip's Speed section of the inspector, which on a phone lives in the Edit sheet: open it first
-	// (the action alone lit a section that was not on screen — nothing seemed to happen)
-	const runQuick = (action: (typeof EDIT_ACTIONS)[number]["action"]) => {
-		if (action !== "speed-duration") return invokeAction(action);
-		setSheet("edit");
-		setTimeout(() => invokeAction(action), 120);
-	};
-
-	// a sheet showing a materials tab: the tab is the desktop panel's own (one panel, two arrangements)
+	// Safari's keyboard covers the layout viewport. Resize the active sheet to
+	// the visible space, leaving pinch-zoom alone.
 	useEffect(() => {
-		const tab = sheet === "media" ? "media" : sheet === "text" ? "text" : sheet === "audio" ? "sounds" : sheet === "filters" ? "filters" : null;
-		if (tab) useAssetsPanelStore.getState().setActiveTab(tab);
-	}, [sheet]);
+		const viewport = window.visualViewport;
+		const container = root.current;
+		if (!viewport || !container) return;
+		const resize = () => {
+			if (viewport.scale !== 1) return;
+			container.style.setProperty("--phone-height", viewport.height + "px");
+			container.style.setProperty("--phone-top", viewport.offsetTop + "px");
+			container.toggleAttribute("data-keyboard", window.innerHeight - viewport.height > 100);
+		};
+		resize();
+		viewport.addEventListener("resize", resize);
+		viewport.addEventListener("scroll", resize);
+		return () => {
+			viewport.removeEventListener("resize", resize);
+			viewport.removeEventListener("scroll", resize);
+		};
+	}, []);
 
+	const select = (next: SheetId | null) => {
+		setSpeed(false);
+		if (next === "director") setDirector({ ids: sheet === "media" && source ? [source] : undefined });
+		if (next && next in PANEL_TABS) useAssetsPanelStore.getState().setActiveTab(PANEL_TABS[next as keyof typeof PANEL_TABS]);
+		if (source && next !== "media") useSourceStore.getState().close();
+		setSheet(next);
+	};
+	const toggle = (next: SheetId) => select(next === sheet ? null : next);
+	const quick = (action: (typeof EDIT_ACTIONS)[number]["action"]) => {
+		if (action === "speed-duration" && sheet !== "edit") {
+			select("edit");
+			setSpeed(true);
+		} else invokeAction(action);
+	};
+	const add = <PhotosButton pick={pick} busy={!!progress} />;
+	const welcome = empty && poolEmpty && !sheet && !source;
 	return (
-		<div className="gz-mobile bg-background text-foreground flex h-[100dvh] w-screen flex-col overflow-hidden" data-device={tablet ? "tablet" : "phone"}>
-			<header className="gz-safe-top flex h-12 shrink-0 items-center justify-between px-3">
-				<a href="../" className="gz-hit text-sm font-medium" aria-label="Gaziyav" data-no-translate>
-					‹ Gaziyav
-				</a>
-				<ExportButton />
-			</header>
-
-			<div className={tablet ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 flex-col"}>
-				<div className={tablet ? "flex min-h-0 min-w-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col"}>
-					<div ref={playerRef} className={tablet ? "min-h-0 flex-[3]" : "min-h-0 basis-[45%] shrink-0"}>
-						<PanelErrorBoundary name="Preview">
-							<PreviewPanel overlayControls={[]} overlayInstances={[]} onOverlayVisibilityChange={() => {}} />
-						</PanelErrorBoundary>
-					</div>
-					<div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3" data-phone-transport>
-						<PhoneTime />
-						<div className="flex items-center gap-4">
-							{TOP_ACTIONS.map((a) => (
-								<button key={a.action} type="button" className="gz-hit" aria-label={t(a.label)} onClick={() => invokeAction(a.action)} data-phone-action={a.action}>
-									<HugeiconsIcon icon={a.action === "toggle-play" && playing ? ICONS.PauseIcon : ICONS[a.icon]} className={a.action === "toggle-play" ? "size-7" : "size-6"} />
-								</button>
-							))}
-						</div>
-						<span />
-					</div>
-					<div ref={timelineRef} className="gz-timeline relative min-h-0 flex-[2]">
-						<PanelErrorBoundary name="Timeline">
-							<Timeline />
-						</PanelErrorBoundary>
-						{sheet && !tablet && (
-							<Sheet onClose={() => setSheet(null)}>
-								<SheetBody sheet={sheet} hasSelection={hasSelection} />
-							</Sheet>
-						)}
-					</div>
+		<div
+			ref={root}
+			className="gz-mobile bg-background text-foreground"
+			data-editor-root=""
+			data-device={tablet ? "tablet" : "phone"}
+			data-sheet={sheet ?? undefined}
+			data-empty={empty || undefined}
+		>
+			{picker}
+			<header className="gz-top gz-safe-top">
+				{projectMenu}
+				<div className="gz-project">
+					<span data-no-translate="">Gaziyav</span>
+					<strong translate="no" title={projectName}>{projectName}</strong>
 				</div>
-				{tablet && sheet && (
-					<aside className="border-border w-[min(380px,40vw)] shrink-0 overflow-y-auto border-l">
-						<SheetBody sheet={sheet} hasSelection={hasSelection} />
-					</aside>
-				)}
-			</div>
-
-			{hasSelection && !sheet && (
-				<div className="gz-quick border-border bg-background shrink-0 border-t" data-phone-quick>
-					{EDIT_ACTIONS.map((a) => (
-						<button key={a.action} type="button" className="gz-tool" onClick={() => runQuick(a.action)} data-phone-action={a.action}>
-							<HugeiconsIcon icon={ICONS[a.icon]} className="size-6" />
-							<span>{t(a.label)}</span>
-						</button>
-					))}
+				<button
+					type="button"
+					className="gz-hit gz-export"
+					disabled={!!progress || empty}
+					data-demo-export=""
+					onClick={() => {
+						if (source) useSourceStore.getState().close();
+						editor.playback.pause();
+						setExportOpen(true);
+					}}
+				>
+					{t("Export")}
+				</button>
+			</header>
+			{progress && (
+				<div className="gz-import-progress" role="status">
+					<span>{t("Adding media…")} {progress.completed + 1}/{progress.count}</span>
+					<span className="truncate" translate="no">{progress.name}</span>
+					<progress max={progress.count} value={progress.completed || undefined} aria-label={t("Adding media…")} />
 				</div>
 			)}
-			<BottomBar active={sheet} onPick={(next) => setSheet((cur) => (cur === next ? null : next))} />
+			<div className="gz-workspace">
+				<div className="gz-viewer-stage">
+					<div className="gz-player" ref={playerRef}>
+						<PanelErrorBoundary name="Preview">
+							<Player />
+						</PanelErrorBoundary>
+					</div>
+					{welcome && (
+						<div className="gz-welcome">
+							{add}
+							<button type="button" className="gz-hit gz-auto" onClick={() => select("director")}>
+								<HugeiconsIcon icon={ICONS.SparklesIcon} className="size-5" aria-hidden="true" />
+								{t("Auto edit")}
+							</button>
+							<p>{t("Your originals stay on this device.")}</p>
+						</div>
+					)}
+				</div>
+				<Transport empty={empty} formatActive={sheet === "format"} onFormat={() => toggle("format")} />
+				<div className="gz-timeline" ref={timelineRef} inert={welcome || (!!sheet && !tablet)}>
+					<PanelErrorBoundary name="Timeline">
+						<PhoneTimeline />
+					</PanelErrorBoundary>
+				</div>
+				{welcome && (
+					<div className="gz-start-formats">
+						<h2>{t("Choose a frame")}</h2>
+						<FormatSheet />
+					</div>
+				)}
+				{sheet && (
+					<Sheet key={sheet} title={t(TITLES[sheet])} onClose={() => select(null)}>
+						<PanelErrorBoundary name={TITLES[sheet]}>
+							{sheet === "director" ? (
+								<Suspense fallback={<div className="gz-busy" role="status">{t("Opening auto edit…")}</div>}>
+									<CutDirector sourceIds={director.ids} initialBrief={director.brief} onDone={() => select(null)} />
+								</Suspense>
+							) : sheet === "format" ? (
+								<FormatSheet />
+							) : sheet === "edit" ? (
+								<>
+									{hasSelection ? <QuickActions onAction={quick} /> : (
+										<button type="button" className="gz-help" onClick={() => select(null)}>{t("Tap a clip to edit it")}</button>
+									)}
+									<div className="min-h-0 flex-1"><PropertiesPanel /></div>
+								</>
+							) : (
+								<>
+									{sheet === "media" && add}
+									<div className="min-h-0 flex-1"><AssetsPanel /></div>
+								</>
+							)}
+						</PanelErrorBoundary>
+					</Sheet>
+				)}
+			</div>
+			{hasSelection && !sheet && <QuickActions onAction={quick} />}
+			<BottomBar active={sheet} onPick={toggle} />
+			{exportOpen && <MovieExport onClose={() => setExportOpen(false)} />}
 		</div>
 	);
 }
 
-/** Where the playhead is and how long the film is: «0:04 / 0:15». */
+function QuickActions({ onAction }: { onAction: (id: (typeof EDIT_ACTIONS)[number]["action"]) => void }) {
+	const t = useT();
+	const types = useEditor((e) => e.timeline.getElementsWithTracks({ elements: e.selection.getSelectedElements() }).map(({ element }) => element.type), ["timeline", "selection", "scenes"]);
+	const video = types.includes("video");
+	const sound = types.includes("audio");
+	return (
+		<div className="gz-quick" data-phone-quick="">
+			{EDIT_ACTIONS.map(({ action, label, icon }) => {
+				if (!video && (action === "freeze-frame" || action === "reverse-selected")) return null;
+				if (!(video || sound) && (action === "speed-duration" || action === "toggle-elements-muted-selected")) return null;
+				return (
+					<button key={action} type="button" className="gz-tool" aria-label={t(label)} onClick={() => onAction(action)} data-phone-action={action}>
+						<HugeiconsIcon icon={ICONS[icon]} className="size-5" aria-hidden="true" />
+						<span>{t(label)}</span>
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+function Transport({ empty, formatActive, onFormat }: { empty: boolean; formatActive: boolean; onFormat: () => void }) {
+	const t = useT();
+	const playing = useEditor((e) => e.playback.getIsPlaying(), ["playback"]);
+	const settings = useEditor((e) => e.project.getActiveOrNull()?.settings, ["project"]);
+	const ratio = settings && (!empty || canvasIsChosen(settings)) ? formatOf(settings.canvasSize) : null;
+	return (
+		<div className="gz-transport" data-phone-transport="">
+			<PhoneTime />
+			<div className="flex items-center justify-center">
+				{TOP_ACTIONS.map(({ action, label, icon }) => {
+					const play = action === "toggle-play";
+					return (
+						<button
+							key={action}
+							type="button"
+							className="gz-hit"
+							aria-label={t(play && playing ? "Pause" : label)}
+							disabled={play && empty}
+							data-phone-action={action}
+							onClick={() => {
+								if (useSourceStore.getState().assetId) useSourceStore.getState().close();
+								invokeAction(action);
+							}}
+						>
+							<HugeiconsIcon icon={play && playing ? ICONS.PauseIcon : ICONS[icon]} className="size-5" aria-hidden="true" />
+						</button>
+					);
+				})}
+			</div>
+			<button type="button" className="gz-hit gz-ratio" aria-label={t("Format")} aria-expanded={formatActive} onClick={onFormat}>
+				<HugeiconsIcon icon={ICONS.CropIcon} className="size-4" aria-hidden="true" />
+				{ratio ?? (empty ? t("Auto") : null)}
+			</button>
+		</div>
+	);
+}
+
+const clock = (seconds: number) => Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+
 function PhoneTime() {
 	const editor = useEditor();
-	const total = useEditor((e) => e.timeline.getTotalDuration());
-	const [time, setTime] = useState<number>(() => editor.playback.getCurrentTime());
+	const t = useT();
+	const slider = useRef<HTMLInputElement>(null);
+	const total = useEditor((e) => e.timeline.getTotalDuration(), ["timeline", "scenes"]);
+	const fps = useEditor((e) => e.project.getActiveOrNull()?.settings.fps, ["project"]);
+	const frame = fps ? Math.max(1, Math.round(TICKS_PER_SECOND * fps.denominator / fps.numerator)) : 1;
+	const [seconds, setSeconds] = useState(() => Math.floor(editor.playback.getCurrentTime() / TICKS_PER_SECOND));
 	useEffect(() => {
-		const offUpdate = editor.playback.onUpdate(setTime);
-		const offSeek = editor.playback.onSeek(setTime);
+		const update = (ticks: number) => {
+			if (slider.current) slider.current.value = String(ticks);
+			setSeconds(Math.floor(ticks / TICKS_PER_SECOND));
+		};
+		update(editor.playback.getCurrentTime());
+		const offUpdate = editor.playback.onUpdate(update);
+		const offSeek = editor.playback.onSeek(update);
 		return () => {
 			offUpdate();
 			offSeek();
 		};
 	}, [editor.playback]);
-	const clock = (ticks: number) => {
-		const seconds = Math.max(0, Math.floor(ticks / TICKS_PER_SECOND));
-		return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-	};
 	return (
-		<span className="text-muted-foreground font-mono text-xs tabular-nums" data-phone-time>
-			{clock(time)} / {clock(total)}
+		<span data-phone-time="">
+			<strong>{clock(seconds)}</strong>
+			<span>{clock(Math.floor(total / TICKS_PER_SECOND))}</span>
+			<input
+				ref={slider}
+				type="range"
+				min={0}
+				max={Math.max(frame, total)}
+				step={frame}
+				disabled={!total}
+				aria-label={t("Seek through video")}
+				aria-valuetext={clock(seconds)}
+				onInput={(event) => {
+					if (useSourceStore.getState().assetId) useSourceStore.getState().close();
+					if (editor.playback.getIsPlaying()) editor.playback.pause();
+					editor.playback.seek({ time: mediaTime({ ticks: event.currentTarget.valueAsNumber }) });
+				}}
+			/>
 		</span>
-	);
-}
-
-function SheetBody({ sheet, hasSelection }: { sheet: SheetId; hasSelection: boolean }) {
-	const t = useT();
-	if (sheet === "edit")
-		return (
-			<div className="flex flex-col gap-2">
-				{!hasSelection && <p className="text-muted-foreground px-4 py-2 text-sm">{t("Tap a clip to edit it")}</p>}
-				<div className="flex gap-1 overflow-x-auto px-2 pb-2">
-					{EDIT_ACTIONS.map((a) => (
-						<button key={a.action} type="button" disabled={!hasSelection} className="gz-tool" onClick={() => invokeAction(a.action)}>
-							<HugeiconsIcon icon={ICONS[a.icon]} className="size-6" />
-							<span>{t(a.label)}</span>
-						</button>
-					))}
-				</div>
-				{hasSelection && (
-					<PanelErrorBoundary name="Properties">
-						<PropertiesPanel />
-					</PanelErrorBoundary>
-				)}
-			</div>
-		);
-	if (sheet === "format") return <FormatSheet />;
-	if (sheet === "export")
-		return (
-			<p className="text-muted-foreground px-4 py-3 text-sm">
-				{t("Export makes the video on this phone, then Share → Save Video puts it in Photos.")}
-			</p>
-		);
-	return (
-		<div className="flex h-full flex-col">
-			{sheet === "media" && <PhotosButton />}
-			<PanelErrorBoundary name="Media">
-				<AssetsPanel />
-			</PanelErrorBoundary>
-		</div>
 	);
 }

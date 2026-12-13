@@ -73,7 +73,9 @@ export function useElementPlayhead({
 	const editor = useEditor();
 	const placeOf = (e: typeof editor): { startTime: MediaTime; duration: MediaTime } => {
 		if (!elementId) return { startTime, duration };
-		const tracks = e.timeline.getPreviewTracks() ? null : e.scenes.getActiveSceneOrNull()?.tracks;
+		// A reused row may still have the previous trim in its props. Read the
+		// committed placement, so dragging stays cheap and release updates the ◆.
+		const tracks = e.scenes.getActiveSceneOrNull()?.tracks;
 		if (!tracks) return { startTime, duration };
 		return findElementById({ tracks, elementId })?.element ?? { startTime, duration };
 	};

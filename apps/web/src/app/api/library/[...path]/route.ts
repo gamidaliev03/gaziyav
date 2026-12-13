@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { getLibraryIndex, libraryRemote, remoteRows, resolveLibraryFile } from "@/library/server/index-store";
-import { downloading, isOffline, keyOf, progressOf, queueState } from "@/content/server/cloud";
+import { cacheGeneration, downloading, isOffline, keyOf, progressOf, queueState } from "@/content/server/cloud";
 import { keepWebPeaks, peaksFor, withKeptPeaks } from "@/library/server/peaks";
 import { ensureCached, isCached, prefetchRows, prefetchTop } from "@/library/server/remote";
 import { addRecent, getUserState, setFavourite } from "@/library/server/user-state";
@@ -86,9 +86,21 @@ export async function GET(req: Request, ctx: Ctx) {
 			case "state":
 				return json(getUserState());
 			case "progress": {
-				// The rows in view: how far each download is, and which ones are on this Mac now.
+				// The rows in view: how far each download is, which ones are on this Mac now, and cache generation (DATA-12).
 				const ids = (new URL(req.url).searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 200);
-				const out: { downloading: Record<string, number>; cached: string[]; offline: boolean; queue: ReturnType<typeof queueState> } = { downloading: {}, cached: [], offline: isOffline(), queue: queueState() };
+				const out: {
+					downloading: Record<string, number>;
+					cached: string[];
+					offline: boolean;
+					generation: number;
+					queue: ReturnType<typeof queueState>;
+				} = {
+					downloading: {},
+					cached: [],
+					offline: isOffline(),
+					generation: cacheGeneration(),
+					queue: queueState(),
+				};
 				for (const id of ids) {
 					const remote = libraryRemote(id);
 					if (!remote) continue;

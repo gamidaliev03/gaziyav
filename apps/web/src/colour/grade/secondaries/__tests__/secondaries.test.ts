@@ -132,7 +132,7 @@ describe("node passes with secondaries", () => {
 		const u = list[0].uniforms.u_params as number[];
 		expect(u[22] & FLAG_HUE_CURVES).toBe(FLAG_HUE_CURVES);
 		expect(u[22] & 1).toBe(0);
-		expect(list[0].textures?.[0].startsWith("grade:curves:")).toBe(true);
+		expect(list[0].textures?.[0]?.startsWith("grade:curves:")).toBe(true);
 	});
 	test("the matte view makes passes even on a neutral grade, and is the view number in P5.w", () => {
 		const list = passes({ qOn: true, view: VIEW_MATTE });
@@ -168,7 +168,7 @@ describe("windows", () => {
 	test("a windowed node keys through the matte pass with the window texture on aux0", () => {
 		const list = passes({ windows: formatWindows([circle]), saturation: 0 });
 		expect(list.length).toBe(2);
-		expect(list[0].textures?.[0].startsWith("grade:win:")).toBe(true);
+		expect(list[0].textures?.[0]?.startsWith("grade:win:")).toBe(true);
 		expect((list[0].uniforms.u_params as number[])[11]).toBe(1);
 	});
 });

@@ -55,9 +55,9 @@ export async function falLipsync(
 ): Promise<{ cost: number; model: FalModel }> {
 	const model = lipsyncModel(o.model);
 	const api = provider(model.api);
-	const save = async (result: Answer, billed: number, quoted?: number) => {
+	const save = async (result: Answer, billed: number, quoted?: number, account?: string) => {
 		const cost = result.usd ?? quoted ?? price(model, billed);
-		api.spend("lipsync", cost, result.job);
+		api.spend("lipsync", cost, result.job, result.account ?? account ?? o.expectedAccount);
 		await api.save(result.video?.url, o.out, o.signal);
 		return { cost, model };
 	};
@@ -67,11 +67,11 @@ export async function falLipsync(
 		const result = await api.run(model.id, {}, "video", {
 			...o, resumeJobId: accepted.id, expectedAccount: accepted.account, separateAttempt: true, approvedMaxUsd: undefined,
 		});
-		return save(result, o.billSeconds ?? 1);
+		return save(result, o.billSeconds ?? 1, undefined, accepted.account);
 	}
 	if (model.api === "wavespeed" && (o.resumeJobId || (o.resumeKey && wavespeedHasAttempt(model.id, o.resumeKey)))) {
 		o.onStatus?.("Recovering the accepted WaveSpeed lipsync");
-		return save(await api.run(model.id, {}, "video", { ...o, resumeOnly: true }), o.billSeconds ?? 1);
+		return save(await api.run(model.id, {}, "video", { ...o, resumeOnly: true }), o.billSeconds ?? 1, undefined, o.expectedAccount);
 	}
 	if (o.recoverOnly) throw new StudioError("No accepted lipsync could be recovered. Check the price before starting the remaining work.");
 	const raw = model.api === "modal" ? modalRawModel(modalBaseId(model.id)) : undefined;
@@ -113,7 +113,7 @@ export async function falLipsync(
 		...o, approvedMaxUsd, expectedAccount, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)),
 	});
 	// The job's id comes with the answer: a result handed back again (a retry, a joined call) is the same generation.
-	return save(r, billed, quoted);
+	return save(r, billed, quoted, expectedAccount);
 }
 
 function checkBudget(usd: number, max: number) {

@@ -70,12 +70,25 @@ function viaPattern(key: string): string | null {
 	return null;
 }
 
+const CONNECT_SETTINGS_RE = /^Connect (.+?) in Settings → Services(\.?)$/;
+
+/** Dynamic fallback for raw backend strings whose service/brand name must remain untranslated. */
+export function dynamicWord(en: string): string | undefined {
+	if (code === "en") return undefined;
+	const connect = en.match(CONNECT_SETTINGS_RE);
+	if (connect) {
+		const template = word("Connect {api} in Settings → Services");
+		if (template) return `${template.replace("{api}", connect[1])}${connect[2]}`;
+	}
+	return undefined;
+}
+
 /** The window-wide translation of one text node or attribute (null: leave it). Spaces around the text are kept. */
 export function translateText(text: string): string | null {
 	if (code === "en") return null;
 	const key = text.trim();
 	if (!key || key.length > 400) return null;
-	const direct = word(key);
+	const direct = word(key) ?? dynamicWord(key);
 	if (direct !== undefined) return direct === key ? null : text.replace(key, direct);
 	const out = viaPattern(key);
 	return out === null || out === key ? null : text.replace(key, out);

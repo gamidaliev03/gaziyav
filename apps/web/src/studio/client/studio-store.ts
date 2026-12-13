@@ -19,6 +19,8 @@ export interface Speech {
 	seconds: number;
 	text: string;
 	voiceId: string;
+	/** Original timeline source of a materialized recording; mediaId above points to the trimmed WAV. */
+	recordingSource?: { elementId: string; mediaId: string; name: string; from: number; length: number };
 	/** Set for generated speech. Older audio and recordings can still be used as they are. */
 	modelId?: string;
 	/** Word timings from the TTS, for captions. */

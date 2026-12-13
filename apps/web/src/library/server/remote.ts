@@ -4,7 +4,7 @@
 // A catalog row is the cloud's file of its part folder (Music/…, Sound Effects/…).
 import { type CloudFile, cachedPath, ensureCached as ensureCloud, isCached as isCloud, prefetchFiles, prefetchTop as prefetchCloud, resetPrefetch as resetCloud, sourcesOf as cloudSources } from "@/content/server/cloud";
 
-export { downloadStats } from "@/content/server/cloud";
+export { cacheGeneration, downloadStats } from "@/content/server/cloud";
 
 /** A catalog row's download facts (the extra fields of a library.json row). */
 export type RemoteRow = Omit<CloudFile, "part">;

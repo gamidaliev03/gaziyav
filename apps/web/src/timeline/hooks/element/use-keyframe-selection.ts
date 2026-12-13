@@ -40,10 +40,12 @@ export function useKeyframeSelection({ active = true }: { active?: boolean } = {
 		active ? subscribe : subscribeNone,
 		() =>
 			active ? editor.selection.getSelectedKeyframes() : NO_SELECTED_KEYFRAMES,
+		() => NO_SELECTED_KEYFRAMES,
 	);
 	const keyframeSelectionAnchor = useSyncExternalStore(
 		active ? subscribe : subscribeNone,
 		() => (active ? editor.selection.getKeyframeSelectionAnchor() : null),
+		() => null,
 	);
 
 	const isKeyframeSelected = useCallback(

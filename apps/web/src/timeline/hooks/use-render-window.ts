@@ -2,6 +2,10 @@ import { useMemo, useRef } from "react";
 import type { TimelineRenderWindow } from "@/timeline/components/timeline-track";
 import { getScrollBucketSize } from "@/timeline/hooks/use-scroll-position";
 import { speedOff } from "@/timeline/speed-flags";
+export {
+	renderWindowToTimeRange,
+	type TimelineTimeWindow,
+} from "@/timeline/windowing";
 
 /**
  * The timeline's virtualization window: the screen plus half a screen on each side, snapped to quarter-screen

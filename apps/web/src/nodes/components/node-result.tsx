@@ -18,7 +18,7 @@ import { addToTimeline, replaceSourceClip, sourceClipOf } from "../run";
 import { shownBoard, useNodesStore } from "../store";
 import { FIELD } from "./node-body";
 
-const SMALL = cn(FIELD, "border-input hover:bg-accent h-7 shrink-0 rounded-md border px-2 text-[11px] font-medium transition-colors");
+const SMALL = cn(FIELD, "border-border/80 bg-accent/40 hover:bg-accent h-7 shrink-0 rounded-lg border px-2.5 text-[11px] font-medium transition-colors");
 
 /**
  * What a result carries when it is dragged out of the canvas (also into another window or onto the second display):
@@ -60,11 +60,15 @@ function TakeButton({ take, n, onPick }: { take: NodeOutput; n: number; onPick: 
 			}}
 			onDragEnd={() => EditorCore.getInstance().timeline.dragSource.end()}
 			title={take.name}
-			className={cn(FIELD, "text-muted-foreground hover:bg-accent hover:text-foreground relative grid place-items-center overflow-hidden rounded text-[11px] tabular-nums transition-colors", still ? "size-10 border" : "size-6 px-1")}
+			className={cn(
+				FIELD,
+				"border-border/70 bg-background/60 text-muted-foreground hover:border-primary/50 hover:bg-accent hover:text-foreground relative grid place-items-center overflow-hidden rounded-lg border text-[11px] tabular-nums transition-colors",
+				still ? "size-10" : "size-6.5 px-1",
+			)}
 			data-node-take={n}
 		>
 			{still ? <img src={still} alt="" className="size-full object-cover" draggable={false} /> : n}
-			{still && <span className="bg-background/80 absolute right-0 bottom-0 rounded-tl px-0.5 text-[10px] leading-3">{n}</span>}
+			{still && <span className="bg-background/85 text-foreground absolute right-0 bottom-0 rounded-tl px-1 text-[10px] leading-3.5 font-medium">{n}</span>}
 		</button>
 	);
 }
@@ -93,8 +97,8 @@ export function NodeResult({ node }: { node: BoardNode }) {
 		);
 		if (mode === "typed") return button;
 		return (
-			<div className="flex flex-col gap-1.5" data-node-result="text">
-				<p className={cn(FIELD, "bg-muted/40 max-h-40 overflow-y-auto rounded-md px-2 py-1.5 text-xs whitespace-pre-wrap select-text")} data-node-text-out>
+			<div className="flex flex-col gap-2" data-node-result="text">
+				<p className={cn(FIELD, "border-border/70 bg-muted/30 max-h-40 overflow-y-auto rounded-xl border px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap select-text")} data-node-text-out>
 					{out.text}
 				</p>
 				{button}
@@ -109,26 +113,28 @@ export function NodeResult({ node }: { node: BoardNode }) {
 	// the one result card of every generator (generate/components/gen-card.tsx); a piece taken from the timeline is on
 	// the timeline already (no «Add to timeline»); made of a timeline clip, it can take that clip's place in ⋯
 	return (
-		<div className="flex flex-col gap-1.5" data-node-result={asset.id} onDragStartCapture={(e) => dragOut(e, out, asset)}>
-			<GenCard
-				className={cn(FIELD, "bg-transparent border-0 p-0")}
-				kind={asset.type === "audio" ? "audio" : asset.type === "image" ? "image" : "video"}
-				state="done"
-				name={asset.name}
-				// a piece of a clip plays only that piece (a media fragment)
-				url={url && out.trim && asset.type !== "image" ? `${url}#t=${out.trim.from.toFixed(2)},${(out.trim.from + out.trim.length).toFixed(2)}` : url}
-				mediaAttrs={asset.type === "image" ? { "data-node-picture": "" } : asset.type === "video" ? { "data-node-video": "" } : undefined}
-				onAdd={mode !== "timeline" ? add : undefined}
-				addAttrs={{ "data-node-add-timeline": "" }}
-				onReveal={() => useAssetsPanelStore.getState().requestRevealMedia(asset.id)}
-				moreItems={canReplace ? [{ label: "Replace the clip", onSelect: replace, attrs: { "data-node-replace-clip": "" } }] : []}
-				download={url ? { url, name: asset.name } : undefined}
-				dragData={mediaDrag(asset)}
-			/>
+		<div className="flex flex-col gap-2" data-node-result={asset.id} onDragStartCapture={(e) => dragOut(e, out, asset)}>
+			<div className="border-border/75 bg-background/55 overflow-hidden rounded-xl border p-1.5 shadow-xs">
+				<GenCard
+					className={cn(FIELD, "border-0 bg-transparent p-0")}
+					kind={asset.type === "audio" ? "audio" : asset.type === "image" ? "image" : "video"}
+					state="done"
+					name={asset.name}
+					// a piece of a clip plays only that piece (a media fragment)
+					url={url && out.trim && asset.type !== "image" ? `${url}#t=${out.trim.from.toFixed(2)},${(out.trim.from + out.trim.length).toFixed(2)}` : url}
+					mediaAttrs={asset.type === "image" ? { "data-node-picture": "" } : asset.type === "video" ? { "data-node-video": "" } : undefined}
+					onAdd={mode !== "timeline" ? add : undefined}
+					addAttrs={{ "data-node-add-timeline": "" }}
+					onReveal={() => useAssetsPanelStore.getState().requestRevealMedia(asset.id)}
+					moreItems={canReplace ? [{ label: "Replace the clip", onSelect: replace, attrs: { "data-node-replace-clip": "" } }] : []}
+					download={url ? { url, name: asset.name } : undefined}
+					dragData={mediaDrag(asset)}
+				/>
+			</div>
 			{takes.length > 0 && (
-				<div className="flex flex-wrap items-center gap-1" data-node-takes={takes.length}>
-					<span className="text-muted-foreground mr-0.5 text-[11px]">{t("Takes")}</span>
-					<span className="bg-foreground/[0.08] text-foreground grid size-6 place-items-center rounded px-1 text-[11px] tabular-nums" aria-current="true">
+				<div className="flex flex-wrap items-center gap-1.5 px-0.5" data-node-takes={takes.length}>
+					<span className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">{t("Takes")}</span>
+					<span className="bg-primary/15 text-primary ring-primary/40 grid size-6.5 place-items-center rounded-lg px-1 text-[11px] font-semibold tabular-nums ring-1" aria-current="true">
 						{takes.length + 1}
 					</span>
 					{takes.map((take, i) => (

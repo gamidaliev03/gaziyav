@@ -4,8 +4,7 @@ import { createContext, useContext } from "react";
 
 interface SelectionContextValue {
 	selectedIds: string[];
-	/** Every item of the list, in display order (a drag of several selected items keeps this order). */
-	orderedIds: readonly string[];
+	getOrderedSelection: () => readonly string[];
 	anchorId: string | null;
 	highlightedId: string | null;
 	isBoxSelecting: boolean;
@@ -41,12 +40,12 @@ export function useSelectionContext() {
 }
 
 export function useSelection() {
-	const { selectedIds, orderedIds, anchorId, highlightedId, isSelected, clearSelection } =
+	const { selectedIds, getOrderedSelection, anchorId, highlightedId, isSelected, clearSelection } =
 		useSelectionContext();
 
 	return {
 		selectedIds,
-		orderedIds,
+		getOrderedSelection,
 		anchorId,
 		highlightedId,
 		isSelected,

@@ -22,6 +22,10 @@ import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-sele
 import { selectAllKeyframesStep } from "./keyframe-scope";
 import { getElementsAtTime, hasMediaId } from "@/timeline";
 import { cancelInteraction } from "@/editor/cancel-interaction";
+import {
+	getActivePasteOverwriteMeta,
+	getActivePasteOverwritePreview,
+} from "@/commands/timeline/clipboard/paste";
 import { splitTargets } from "@/timeline/split-targets";
 import { invokeAction } from "@/actions";
 import { canToggleSourceAudio } from "@/timeline/audio-separation";
@@ -401,6 +405,10 @@ export function useEditorActions() {
 	useActionHandler(
 		"cancel-interaction",
 		() => {
+			if (getActivePasteOverwritePreview()) {
+				editor.clipboard.clearOverwritePreview();
+				return;
+			}
 			if (!cancelInteraction()) {
 				invokeAction("deselect-all");
 			}
@@ -476,8 +484,47 @@ export function useEditorActions() {
 
 	useActionHandler(
 		"paste-over",
-		() => {
-			editor.clipboard.paste({ mode: "over" });
+		(args) => {
+			const argObj =
+				args && typeof args === "object"
+					? (args as { replaceRange?: boolean; immediate?: boolean })
+					: {};
+			const hasExplicitReplaceRange = typeof argObj.replaceRange === "boolean";
+			const requestedReplaceRange = Boolean(argObj.replaceRange);
+			const entry = editor.clipboard.getEntry();
+			if (!entry) return;
+			if (entry.type !== "elements") {
+				editor.clipboard.paste({ mode: "over" });
+				return;
+			}
+			if (argObj.immediate) {
+				editor.clipboard.paste({
+					mode: requestedReplaceRange ? "replace-range" : "over",
+					replaceRange: requestedReplaceRange,
+				});
+				return;
+			}
+
+			const activePreview = getActivePasteOverwritePreview();
+			const activeMeta = getActivePasteOverwriteMeta();
+			if (activePreview && activeMeta) {
+				const requestedMode = requestedReplaceRange ? "replace-range" : "over";
+				if (hasExplicitReplaceRange && requestedMode !== activeMeta.mode) {
+					editor.clipboard.previewOverwrite({
+						time: activeMeta.time,
+						replaceRange: requestedReplaceRange,
+						notifyLocked: true,
+					});
+					return;
+				}
+				editor.clipboard.commitActiveOverwritePreview();
+				return;
+			}
+
+			editor.clipboard.previewOverwrite({
+				replaceRange: requestedReplaceRange,
+				notifyLocked: true,
+			});
 		},
 		undefined,
 	);

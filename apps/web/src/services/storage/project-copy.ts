@@ -5,6 +5,12 @@ import { mediaIdsIn } from "@/media/references";
 export interface ProjectDiskCopy {
 	v: 1;
 	savedAt: number;
+	/** Monotonic per-project write generation (fences stale/late mirror writes). */
+	generation?: number;
+	/** Ephemeral renderer session identifier for cross-restart coordination. */
+	sessionId?: string;
+	/** Unique write attempt identifier echoed back in the server receipt. */
+	writeId?: string;
 	project: SerializedProject;
 	media: MediaAssetData[];
 }
@@ -45,6 +51,9 @@ function isMediaRow(value: unknown): value is MediaAssetData {
 
 export function isProjectDiskCopy(value: unknown, id: string): value is ProjectDiskCopy {
 	return record(value) && value.v === 1 && positive(value.savedAt)
+		&& (value.generation === undefined || (typeof value.generation === "number" && Number.isSafeInteger(value.generation) && value.generation >= 0))
+		&& (value.sessionId === undefined || (typeof value.sessionId === "string" && value.sessionId.length > 0 && value.sessionId.length <= 128))
+		&& (value.writeId === undefined || (typeof value.writeId === "string" && value.writeId.length > 0 && value.writeId.length <= 128))
 		&& isProjectSnapshot(value.project, id)
 		&& Array.isArray(value.media) && value.media.every(isMediaRow);
 }

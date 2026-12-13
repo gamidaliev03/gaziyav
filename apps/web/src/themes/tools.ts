@@ -6,7 +6,7 @@ export const THEME_TOOLS: Tool[] = [
 		id: "appearance",
 		title: "Themes",
 		where: "Settings · Themes",
-		words: ["theme", "themes", "look", "accent", "colour", "color", "glass", "minimal", "dark", "light", "тема", "темы", "оформление", "цвет", "акцент", "стекло", "минимал", "тёмная", "светлая"],
+		words: ["theme", "themes", "look", "accent", "colour", "color", "glass", "minimal", "dark", "light", "animation", "animations", "motion", "reduce motion", "тема", "темы", "оформление", "цвет", "акцент", "стекло", "минимал", "тёмная", "светлая", "анимация", "анимации", "движение"],
 		target: {
 			kind: "run",
 			run: () => {

@@ -11,7 +11,7 @@ export const ENTRY_MAGIC = "GZXB1\n";
 const PACKET_ROW = 1 + 4 + 8 + 8;
 
 export interface EntryHead {
-	v: 1;
+	v: 1 | 2;
 	kind: "video" | "audio";
 	key: string;
 	/** WebCodecs codec string of the packets ("avc1.640028", "mp4a.40.2") */

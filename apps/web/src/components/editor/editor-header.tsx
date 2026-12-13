@@ -26,7 +26,6 @@ import {
 	Home01Icon,
 	Tick02Icon,
 	CommandIcon,
-	KeyboardIcon,
 	LayoutTwoColumnIcon,
 	Delete02Icon,
 	Edit03Icon,
@@ -83,7 +82,9 @@ export function EditorHeader() {
 	if (fullChat) return (
 		<header ref={ref} className="studio-titlebar pc-header flex h-9 shrink-0 items-center justify-between pr-2 pl-[78px]" data-chat-full-header>
 			<span className="text-sm font-medium">{t("Editing assistant")}</span>
-			<button type="button" className="hover:bg-accent rounded-md px-3 py-1 text-sm" data-chat-toggle="open" onClick={closeChat}>{t("Back")}</button>
+			<Button variant="ghost" size="sm" className="h-7 rounded-md px-2.5 text-xs" data-chat-toggle="open" onClick={closeChat}>
+				{t("Back")}
+			</Button>
 		</header>
 	);
 
@@ -172,9 +173,9 @@ function SaveStatus() {
 			aria-live="polite"
 			data-save-status={saving ? "saving" : "saved"}
 			title={saving ? t("Saving…") : time ? t("Auto saved: {time}", { time }) : undefined}
-			className="text-muted-foreground flex size-3 shrink-0 items-center justify-center"
+			className="text-muted-foreground flex size-3 shrink-0 items-center justify-center tabular-nums"
 		>
-			{saving && <span className="bg-muted-foreground/70 size-1.5 rounded-full" aria-label={t("Saving…")} />}
+			{saving && <span className="bg-primary/80 size-1.5 rounded-full" aria-label={t("Saving…")} />}
 		</span>
 	);
 }
@@ -260,14 +261,15 @@ function ProjectMenu() {
 				<Button
 					variant="ghost"
 					size="sm"
-					className="h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold"
+					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
+					title={projectName}
 					onDoubleClick={() => setRenaming(true)}
 					data-testid="project-menu"
 				>
 					<span className="truncate" data-no-translate>
 						{projectName}
 					</span>
-					<HugeiconsIcon icon={ArrowDown01Icon} className="text-muted-foreground size-3" />
+					<HugeiconsIcon icon={ArrowDown01Icon} className="text-muted-foreground group-hover:text-foreground size-3 shrink-0" />
 				</Button>
 			</DropdownMenuTrigger>
 			{/* This video first, then the app under its own label: «Project settings» right next to a bare «Settings…»
@@ -398,7 +400,7 @@ function ProjectNameInput({ name, onDone }: { name: string; onDone: (name: strin
 				}
 			}}
 			style={{ fieldSizing: "content" }}
-			className={cn("h-8 min-w-24 rounded-sm bg-transparent px-2 py-1 text-[0.9rem] outline-none ring-1 ring-ring")}
+			className={cn("h-7 min-w-24 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 py-0.5 text-[0.9rem] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40")}
 		/>
 	);
 }
@@ -456,24 +458,5 @@ function ProjectDialogs() {
 			/>
 			<OndeviceDialogs />
 		</>
-	);
-}
-
-/** The keyboard icon of CapCut's top bar: opens the Shortcuts window (also ⌘/ and Help › Keyboard Shortcuts). */
-function ShortcutsButton() {
-	const t = useT();
-	const setDialog = useShellStore((s) => s.setDialog);
-	return (
-		<Button
-			variant="ghost"
-			size="icon"
-			className="text-foreground/85 hover:text-foreground size-6 rounded-[5px]"
-			onClick={() => setDialog("shortcuts")}
-			aria-label={t("Keyboard shortcuts")}
-			title={t("Keyboard shortcuts (⌘/)")}
-			data-testid="header-shortcuts"
-		>
-			<HugeiconsIcon icon={KeyboardIcon} className="size-[17px]" />
-		</Button>
 	);
 }

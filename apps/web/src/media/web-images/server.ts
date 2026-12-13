@@ -2,6 +2,7 @@
 // (Wikimedia Commons, Openverse, NASA) as the fallback — the order and the source switch are media-search.ts's (principle 1).
 // Results are cached per (source, query, page); downloads are proxied (no CORS issues) and size-checked.
 import { routed } from "@/studio/server/http";
+import { fetchPublicWithRedirects, readResponseBytesLimited, ResponseTooLargeError } from "@/studio/server/safe-fetch";
 import type { WebImage, WebImageSearchResult } from "./types";
 import { chosen, serviceKey } from "@/studio/server/providers/services";
 import { foundUrl, freePictures, pexelsPictures, pixabayPictures } from "@/studio/server/providers/search";
@@ -160,6 +161,8 @@ export async function searchWebImages(query: string, page: number, pick?: Source
 	};
 }
 
+const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
+
 /** Downloads one image (only from the two providers' CDNs), 1 kB … 60 MB. */
 export async function downloadWebImage(url: string): Promise<{ bytes: ArrayBuffer; type: string }> {
 	let parsed: URL;
@@ -169,11 +172,24 @@ export async function downloadWebImage(url: string): Promise<{ bytes: ArrayBuffe
 		throw new WebImageError("Not an image link.");
 	}
 	if (parsed.protocol !== "https:" || !(ALLOWED_HOSTS.has(parsed.hostname) || foundUrl(parsed.href) || foundUrl(url))) throw new WebImageError("Only pictures a search found can be added.");
-	const res = await fetch(routed(parsed.href), { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30000) }).catch(() => null);
+	const res = await fetchPublicWithRedirects(
+		parsed.href,
+		{ headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30000) },
+		{ maxHops: 5, useRouted: true },
+	).catch(() => null);
 	if (!res?.ok) throw new WebImageError("The image could not be downloaded — check the internet connection.");
 	const type = res.headers.get("content-type") ?? "image/jpeg";
-	if (!/^image\/(jpeg|png|webp|gif)/.test(type)) throw new WebImageError("That file is not a supported image.");
-	const bytes = await res.arrayBuffer();
-	if (bytes.byteLength < 1024 || bytes.byteLength > 60 * 1024 * 1024) throw new WebImageError("The image is empty or too large (over 60 MB).");
+	if (!/^image\/(jpeg|png|webp|gif)/.test(type)) {
+		void res.body?.cancel().catch(() => {});
+		throw new WebImageError("That file is not a supported image.");
+	}
+	let bytes: ArrayBuffer;
+	try {
+		bytes = await readResponseBytesLimited(res, MAX_IMAGE_BYTES);
+	} catch (error) {
+		if (error instanceof ResponseTooLargeError) throw new WebImageError("The image is empty or too large (over 60 MB).");
+		throw new WebImageError("The image could not be downloaded — check the internet connection.");
+	}
+	if (bytes.byteLength < 1024 || bytes.byteLength > MAX_IMAGE_BYTES) throw new WebImageError("The image is empty or too large (over 60 MB).");
 	return { bytes, type };
 }

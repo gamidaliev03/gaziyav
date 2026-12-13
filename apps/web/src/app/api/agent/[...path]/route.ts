@@ -1,7 +1,7 @@
 // Gaziyav AI's AI (the chooser at the prompt and Settings → Services → API keys): which provider, its key (checked with a
 // test call that also lists its models, kept in the Keychain, shown only as a mask) and the model. The app's own
 // window only.
-import { agentSetup, modelsFor, removeKey, setKey, setModel, setProvider } from "@/studio/server/agent-keys";
+import { agentSetup, KeychainDeleteError, modelsFor, removeKey, setKey, setModel, setProvider } from "@/studio/server/agent-keys";
 import { type AgentProvider, isProvider } from "@/studio/server/agent-providers";
 import { explain, StudioError } from "@/studio/server/errors";
 
@@ -26,7 +26,12 @@ const provider = (v: unknown): AgentProvider => {
 	return v;
 };
 
-const fail = (error: unknown) => json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
+const fail = (error: unknown) => {
+	if (error instanceof KeychainDeleteError) {
+		return json({ error: error.message, code: `keychain_${error.status}`, status: error.status, retryable: error.retryable }, error.httpStatus);
+	}
+	return json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
+};
 
 export async function GET(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);

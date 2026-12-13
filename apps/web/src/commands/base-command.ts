@@ -1,8 +1,11 @@
 import type { EditorSelectionPatch } from "@/selection/editor-selection";
 import type { ElementRef } from "@/timeline/types";
 
+export type CommandCommitStatus = "committed" | "unchanged" | "rejected";
+
 export interface CommandResult {
 	selection?: EditorSelectionPatch;
+	status?: CommandCommitStatus;
 }
 
 export function createElementSelectionResult(

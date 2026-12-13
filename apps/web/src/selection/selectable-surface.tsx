@@ -9,6 +9,7 @@ import {
 	applyBoxSelection,
 	clearSelection,
 	isSelected as getIsSelected,
+	orderedSelection,
 	pruneSelection,
 	replaceSelection,
 	selectRange,
@@ -94,6 +95,11 @@ export function SelectableSurface({
 	const isSelected = useCallback(
 		(id: string) => selectedIdSet.has(id),
 		[selectedIdSet],
+	);
+
+	const getOrderedSelection = useMemo(
+		() => orderedSelection(orderedIds, isSelected),
+		[orderedIds, isSelected],
 	);
 
 	const handleItemClick = useCallback(
@@ -303,7 +309,7 @@ export function SelectableSurface({
 	const contextValue = useMemo(() => {
 		return {
 			selectedIds: selectionState.selectedIds,
-			orderedIds,
+			getOrderedSelection,
 			anchorId: selectionState.anchorId,
 			highlightedId,
 			isBoxSelecting,
@@ -315,7 +321,7 @@ export function SelectableSurface({
 		};
 	}, [
 		clearSelectionState,
-		orderedIds,
+		getOrderedSelection,
 		handleItemClick,
 		handleItemMouseDown,
 		highlightedId,

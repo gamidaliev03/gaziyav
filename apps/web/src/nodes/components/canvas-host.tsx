@@ -8,12 +8,30 @@ import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useDisplayHost } from "@/displays/host";
+import { useT } from "@/i18n";
 import { useEditor } from "@/editor/use-editor";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
 import { useNodesStore } from "../store";
 
+function OpeningCanvas() {
+	const t = useT();
+	return (
+		<div className="flex size-full flex-col items-center justify-center gap-4" data-canvas-loading="">
+			<div role="status" className="flex flex-col items-center gap-2 text-sm font-medium">
+				{t("Node canvas")} · {t("Loading…")}
+				<div className="bg-muted relative h-1 w-48 overflow-hidden rounded-full" aria-hidden="true">
+					<span className="gaziyav-progress-wait absolute inset-y-0 w-1/3 rounded-full bg-[var(--gz-ai)]" />
+				</div>
+			</div>
+			<button type="button" onClick={() => useNodesStore.getState().close()} className="text-muted-foreground hover:text-foreground hover:bg-accent h-9 rounded-lg px-3 text-xs">
+				{t("Back to the editor")}
+			</button>
+		</div>
+	);
+}
+
 const loadWindow = () => import("./canvas-window");
-const CanvasWindow = dynamic(() => loadWindow().then((m) => m.CanvasWindow), { ssr: false, loading: () => null });
+const CanvasWindow = dynamic(() => loadWindow().then((m) => m.CanvasWindow), { ssr: false, loading: OpeningCanvas });
 
 /** A menu, a list or another dialog is open over the canvas: Esc is theirs. */
 function overlayAbove(root: Element | null): boolean {
@@ -75,7 +93,9 @@ export function CanvasHost() {
 
 	// the chunk comes while the editor is idle, so the first «Canvas» opens at once
 	useEffect(() => {
-		const timer = window.setTimeout(() => void loadWindow(), 5000);
+		// Prefetch is optional. A temporary network failure must not be
+		// reported as a crash while the user edits elsewhere.
+		const timer = window.setTimeout(() => void loadWindow().catch(() => {}), 5000);
 		return () => window.clearTimeout(timer);
 	}, []);
 

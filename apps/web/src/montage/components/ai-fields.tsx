@@ -1,22 +1,24 @@
 "use client";
-import { isMediaPoolAsset } from "@/media/visibility";
 // Properties of a Gaziyav AI layer with its own code: the fields its component declared (texts, colours, sizes,
 // key timings, pictures) plus every text inside its lists. Edits are instant (no new AI call), one ⌘Z each, and
 // stay when Gaziyav AI is asked for a follow-up (it gets the edited values). Pictures show their credit and can
-// be replaced from the project's Media.
+// be replaced via the unified `+` picker (Timeline frame / Media pool / Computer).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Add01Icon, Image01Icon, Refresh01Icon } from "@hugeicons/core-free-icons";
+import type { AttachmentRoleSpec } from "@/cloud/components/attachment-roles";
+import { resolveSourceUpload, type Source } from "@/cloud/components/source-pick";
+import { SourcePickerPopover } from "@/cloud/components/source-picker-popover";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Section, SectionContent, SectionFields, SectionHeader, SectionTitle } from "@/components/section";
 import { EditorCore } from "@/core";
-import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import type { GraphicElement } from "@/timeline/types";
+import { joinColor, splitColor } from "../color-value";
 import { patchAiLayer } from "../compositions";
 import { JSON_PREFIX, type PropValue } from "../types";
-import { joinColor, splitColor } from "../color-value";
-import { useT } from "@/i18n";
 
 export interface AiField {
 	key: string;
@@ -129,12 +131,18 @@ export function AiCustomFields({ element }: { element: GraphicElement; trackId: 
 
 function FieldRow({ field, element, onSet }: { field: AiField; element: GraphicElement; onSet: (v: PropValue) => void }) {
 	const value = field.type === "image" ? undefined : fieldValue(element.params, field);
+	if (field.type === "image") {
+		return (
+			<div className="flex flex-col gap-1" data-ai-field={field.key}>
+				<span className="text-muted-foreground text-[11px]">{field.label}</span>
+				<ImageField element={element} assetKey={field.key} />
+			</div>
+		);
+	}
 	return (
 		<label className="flex flex-col gap-1" data-ai-field={field.key}>
 			<span className="text-muted-foreground text-[11px]">{field.label}</span>
-			{field.type === "image" ? (
-				<ImageField element={element} assetKey={field.key} />
-			) : field.type === "color" ? (
+			{field.type === "color" ? (
 				<ColorField value={typeof value === "string" ? value : "#ffffff"} onSet={onSet} />
 			) : field.type === "number" || field.type === "time" ? (
 				<NumberField value={typeof value === "number" ? value : Number(value) || 0} field={field} onSet={onSet} />
@@ -219,63 +227,169 @@ function NumberField({ value, field, onSet }: { value: number; field: AiField; o
 	);
 }
 
-/** The picture of an AI layer: what it is, its credit, and Replace from the project's Media. */
+const MONTAGE_IMAGE_ROLES: AttachmentRoleSpec[] = [
+	{ id: "montage_image", label: "Photo", accept: ["image"], max: 1, allowPlayheadFrame: true },
+];
+
+/** The picture of an AI layer: compact thumbnail chip with unified `+` picker (Timeline frame / Media pool / Computer). */
 export function ImageField({ element, assetKey, onDone }: { element: GraphicElement; assetKey: string; onDone?: () => void }) {
+	const t = useT();
 	const assets = parse<Record<string, AssetEntry>>(element.params.assets, {});
 	const current = assets[assetKey];
-	const images = useEditor((e) => e.media.getAssets().filter((a) => a.type === "image" && isMediaPoolAsset(a)), ["media"]);
 	const [busy, setBusy] = useState("");
-	const replace = async (mediaId: string) => {
+	const [error, setError] = useState<string | null>(null);
+	const [thumbFailed, setThumbFailed] = useState<string | null>(null);
+
+	const replaceFromSource = async (picked: Source) => {
 		const editor = EditorCore.getInstance();
-		const asset = editor.media.getAssets().find((a) => a.id === mediaId);
-		if (!asset?.file) return;
-		setBusy(asset.name);
+		setError(null);
+		setBusy(t("Replacing…"));
 		try {
-			const res = await fetch("/api/montage/media", { method: "POST", headers: { "X-Studio": "1" }, body: await asset.file.arrayBuffer() });
+			const fallback = t("The picture couldn't be used.");
+			const { file } = await resolveSourceUpload(editor, picked, fallback);
+			const res = await fetch("/api/montage/media", {
+				method: "POST",
+				headers: { "X-Studio": "1" },
+				body: await file.arrayBuffer(),
+			});
 			const info = (await res.json()) as { name?: string; w?: number; h?: number; error?: string };
-			if (!res.ok || !info.name) throw new Error(info.error || "The picture couldn't be used.");
-			const attribution = (asset as { attribution?: { title: string; author: string; license: string } }).attribution;
+			if (!res.ok || !info.name) throw new Error(info.error || fallback);
+			const sourceMediaId = picked.from === "media" ? picked.id : picked.from === "clip" ? picked.mediaId : undefined;
+			const asset = sourceMediaId ? editor.media.getAssets().find((a) => a.id === sourceMediaId) : undefined;
+			const attribution = (asset as { attribution?: { title: string; author: string; license: string } } | undefined)?.attribution;
 			const credit = attribution ? [attribution.title, attribution.author, attribution.license].filter(Boolean).join(" · ") : "";
+			const title = asset?.name ?? (picked.from === "frame" ? picked.name : file.name);
 			patchAiLayer({
 				elementId: element.id,
 				patch: (p) => {
 					const next = { ...parse<Record<string, AssetEntry>>(p.assets, {}) };
-					next[assetKey] = { type: "image", name: info.name!, title: asset.name, credit, mediaId: asset.id, w: info.w, h: info.h };
+					next[assetKey] = {
+						type: "image",
+						name: info.name!,
+						title,
+						credit,
+						...(asset?.id ? { mediaId: asset.id } : {}),
+						w: info.w,
+						h: info.h,
+					};
 					return { ...p, assets: JSON.stringify(next) };
 				},
 			});
+			setThumbFailed(null);
 			onDone?.();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : t("The picture couldn't be used."));
 		} finally {
 			setBusy("");
 		}
 	};
+
+	const thumbUrl = current?.name ? `/api/montage/asset/${encodeURIComponent(current.name)}` : undefined;
+
 	return (
 		<div className="flex flex-col gap-1.5" data-ai-image={assetKey}>
-			<div className="flex items-center gap-2">
-				{current?.name && <img src={`/api/montage/asset/${encodeURIComponent(current.name)}`} alt="" className="size-10 rounded object-cover" />}
-				<div className="min-w-0 flex-1">
-					<div className="truncate text-xs">{current?.title || "No picture"}</div>
-					{current?.credit && <div className="text-muted-foreground truncate text-[10px]" title={current.credit}>{current.credit}</div>}
-				</div>
-				<Popover>
-					<PopoverTrigger asChild>
-						<Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" data-replace-image>
-							{busy ? "Replacing…" : "Replace…"}
-						</Button>
-					</PopoverTrigger>
-					<PopoverContent align="end" className="w-72 p-2">
-						<div className="text-muted-foreground mb-1.5 text-[11px]">Pick a picture from Media</div>
-						{images.length === 0 && <div className="text-muted-foreground text-xs">No pictures in Media yet. Import one (⌘I) or search the web in Media.</div>}
-						<div className="grid max-h-64 grid-cols-3 gap-1.5 overflow-y-auto">
-							{images.map((a) => (
-								<button key={a.id} type="button" title={a.name} data-media-pick={a.name} className="hover:ring-foreground/50 aspect-square overflow-hidden rounded ring-1 ring-transparent" onClick={() => void replace(a.id)}>
-									{a.thumbnailUrl || a.url ? <img src={a.thumbnailUrl || a.url} alt="" className="size-full object-cover" /> : <span className="text-[10px]">{a.name}</span>}
-								</button>
-							))}
+			{current?.name ? (
+				<div
+					className="border-[var(--gz-panel-edge,var(--border))] bg-[var(--gz-well,var(--card))] flex min-h-[46px] min-w-0 items-center gap-2 rounded-lg border px-1.5 py-1"
+					data-ai-image-chip={assetKey}
+				>
+					<span
+						aria-hidden="true"
+						className="border-border/60 bg-muted/40 grid size-9 shrink-0 place-items-center overflow-hidden rounded-md border"
+					>
+						{thumbUrl && thumbUrl !== thumbFailed ? (
+							// eslint-disable-next-line @next/next/no-img-element
+							<img
+								src={thumbUrl}
+								alt=""
+								className="size-full object-cover"
+								draggable={false}
+								onError={() => setThumbFailed(thumbUrl)}
+							/>
+						) : (
+							<HugeiconsIcon icon={Image01Icon} className="size-4 text-[var(--gz-ai)]" />
+						)}
+					</span>
+					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<div className="flex min-w-0 items-center gap-1">
+							<span className="text-foreground truncate text-xs font-medium" title={current.title || current.name}>
+								{current.title || current.name}
+							</span>
+							<span className="bg-accent/85 text-muted-foreground shrink-0 rounded px-1 py-px text-[10px] font-medium">
+								{t("Photo")}
+							</span>
 						</div>
-					</PopoverContent>
-				</Popover>
-			</div>
+						{current.credit ? (
+							<span className="text-muted-foreground truncate text-[10px]" title={current.credit}>
+								{current.credit}
+							</span>
+						) : (
+							<span className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] w-fit rounded border px-1.5 py-px text-[10px] font-medium text-[var(--gz-ai)]">
+								{t("Image")}
+							</span>
+						)}
+					</div>
+					<SourcePickerPopover
+						roles={MONTAGE_IMAGE_ROLES}
+						allowBatch={false}
+						remainingSlots={1}
+						allowPlayheadFrame
+						disabled={!!busy}
+						align="end"
+						onPick={(picked) => {
+							if (picked[0]) void replaceFromSource(picked[0]);
+						}}
+						onError={(msg) => setError(msg)}
+						trigger={
+							<button
+								type="button"
+								disabled={!!busy}
+								data-replace-image=""
+								data-attachment-replace={assetKey}
+								aria-label={t("Replace")}
+								title={t("Replace")}
+								className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+							>
+								{busy ? <Spinner className="size-3.5" /> : <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" />}
+							</button>
+						}
+					/>
+				</div>
+			) : (
+				<SourcePickerPopover
+					roles={MONTAGE_IMAGE_ROLES}
+					allowBatch={false}
+					remainingSlots={1}
+					allowPlayheadFrame
+					disabled={!!busy}
+					align="start"
+					onPick={(picked) => {
+						if (picked[0]) void replaceFromSource(picked[0]);
+					}}
+					onError={(msg) => setError(msg)}
+					trigger={
+						<button
+							type="button"
+							disabled={!!busy}
+							data-replace-image=""
+							data-attachment-add=""
+							className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] text-foreground hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)] hover:text-[var(--gz-ai)] inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+						>
+							{busy ? (
+								<Spinner className="size-3.5" />
+							) : (
+								<HugeiconsIcon icon={Add01Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
+							)}
+							<span>{busy || t("Add media")}</span>
+						</button>
+					}
+				/>
+			)}
+			{error && (
+				<p role="alert" className="text-destructive text-[11px] leading-snug" data-ai-image-error="">
+					{error}
+				</p>
+			)}
 		</div>
 	);
 }

@@ -17,7 +17,9 @@ import { useT } from "@/i18n";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
 import { openAiWindow, AiWindowKey, switchAiWindow, useAiWindows } from "./ai-windows-store";
 import { hintOfSection, openCanvas } from "@/nodes/components/open-canvas";
+import { toolAccentStyle } from "./ai-hub";
 import { AI_TOOLS, renderAiTool } from "./capcut-tabs";
+import { cn } from "@/utils/ui";
 
 bindAction("ai-window-image", () => openAiWindow("ai-image"));
 bindAction("ai-window-video", () => openAiWindow("ai-video"));
@@ -58,13 +60,19 @@ function ChangeAiTool({ current }: { current: string }) {
 					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5" aria-hidden />
 				</button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-44">
-				{AI_TOOLS.map((tool) => (
-					<DropdownMenuItem key={tool.key} disabled={tool.key === current} aria-current={tool.key === current ? "true" : undefined} data-ai-window-switch={tool.key} onSelect={() => switchAiWindow(current, tool.key)}>
-						<HugeiconsIcon icon={tool.icon} />
-						{t(tool.label)}
-					</DropdownMenuItem>
-				))}
+			<DropdownMenuContent align="end" className="min-w-48">
+				{AI_TOOLS.map((tool) => {
+					const accent = toolAccentStyle(tool.accent);
+					return (
+						<DropdownMenuItem key={tool.key} disabled={tool.key === current} aria-current={tool.key === current ? "true" : undefined} data-ai-window-switch={tool.key} onSelect={() => switchAiWindow(current, tool.key)}>
+							<span className={cn("grid size-5 shrink-0 place-items-center rounded border", accent.icon)}>
+								<HugeiconsIcon icon={tool.icon} className="size-3" />
+							</span>
+							<span className="min-w-0 flex-1 truncate">{t(tool.label)}</span>
+							{tool.chip && <span className="text-muted-foreground shrink-0 text-[10px]">{t(tool.chip)}</span>}
+						</DropdownMenuItem>
+					);
+				})}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem data-ai-window-canvas onSelect={() => openCanvas(hintOfSection(current))}>
 					<HugeiconsIcon icon={WorkflowSquare03Icon} />
@@ -93,8 +101,7 @@ export function AiToolWindows() {
 						<AiWindowKey.Provider value={key}>
 						<PanelErrorBoundary name={tool.label}>
 							<div className="flex min-h-0 flex-1 flex-col" data-ai-window={key} data-materials-section={key}>
-								{/* a tool with no results of its own (the Translator) keeps a reading width in the middle, never stretched */}
-								{key === "translator" ? <div className="mx-auto flex min-h-0 w-full max-w-[34rem] flex-1 flex-col">{renderAiTool(key)}</div> : renderAiTool(key)}
+								{renderAiTool(key)}
 							</div>
 						</PanelErrorBoundary>
 						</AiWindowKey.Provider>

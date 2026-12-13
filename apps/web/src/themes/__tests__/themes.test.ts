@@ -49,7 +49,8 @@ describe("two looks: Minimal (the default) and Liquid glass, each dark and light
 		expect(FAMILIES.map((f) => f.material)).toEqual(["minimal", "glass"]);
 		expect(DEFAULT_FAMILY).toBe("minimal");
 		expect(DEFAULT_STATE.family).toBe("minimal");
-		expect(ENGINE_VERSION).toBe(5);
+		expect(DEFAULT_STATE.motion).toBe("system");
+		expect(ENGINE_VERSION).toBe(6);
 		for (const family of FAMILIES) {
 			const record = makeRecord({ ...DEFAULT_STATE, family: family.id });
 			expect(record.modes).toEqual(["dark", "light"]);
@@ -69,28 +70,32 @@ describe("two looks: Minimal (the default) and Liquid glass, each dark and light
 			expect(a).toBe(themeCss({ ...st, accent: "#ff375f" }));
 		}
 	});
-	test("Minimal is as it was before 27.11: its colours, flat and opaque, 10 px panels, no edge, sheen, glow or blur", () => {
+	test("Minimal uses D1 Studio Obsidian / Alabaster opaque surfaces, recessed wells, structural edge, primary & AI accents", () => {
 		const d = resolve(minimal, "dark", DEFAULT_STATE).vars;
 		const l = resolve(minimal, "light", DEFAULT_STATE).vars;
-		// the palette's own values (snap-1127/web-src/themes/families.ts)
-		expect([d["--gz-room"], d["--card"], d["--gz-stage"], d["--secondary"], d["--input"], d["--gz-key"], d["--border"]]).toEqual(["#161618", "#1f1f22", "#0b0b0c", "#2a2a2e", "#2a2a2e", "#3d3d42", "#2c2c30"]);
-		expect([l["--gz-room"], l["--card"], l["--gz-stage"], l["--gz-timeline"], l["--secondary"], l["--border"]]).toEqual(["#e8e8ea", "#ffffff", "#f2f2f4", "#fbfbfc", "#f0f0f2", "#e2e2e5"]);
-		expect(d["--foreground"]).toBe("#f5f5f7");
-		expect(l["--foreground"]).toBe("#1d1d1f");
+		expect([d["--gz-room"], d["--card"], d["--gz-stage"], d["--secondary"], d["--input"], d["--gz-key"], d["--border"]]).toEqual(["#0d0f14", "#161922", "#08090c", "#212633", "#0e1118", "#2b3142", "#2a3040"]);
+		expect([l["--gz-room"], l["--card"], l["--gz-stage"], l["--gz-timeline"], l["--secondary"], l["--border"]]).toEqual(["#e6eaf2", "#ffffff", "#eef1f6", "#f7f9fc", "#ebeff7", "#d3dae6"]);
+		expect(d["--foreground"]).toBe("#f4f6fb");
+		expect(l["--foreground"]).toBe("#141821");
+		// Recessed input well is genuinely darker than elevated panel in dark mode and distinct from raised cards
+		expect(labL(d["--input"])).toBeLessThan(labL(d["--card"]));
+		expect(d["--input"]).not.toBe(d["--secondary"]);
 		for (const v of [d, l]) {
-			// opaque panels: the fill is the panel's own colour, no glow in the room, no rim, no sheen, no glow on the accent
+			// Opaque panels, calm neutral room (no room glows), crisp structural edge, subtle shadow, dedicated AI tokens
 			expect(v["--gz-panel-fill"]).toBe(v["--gz-panel-matte"]);
 			expect(v["--gz-panel-fill"]).toMatch(/^#[0-9a-f]{6}$/);
 			expect(v["--gz-room-image"]).toBe("none");
-			expect(v["--gz-panel-edge"]).toBe("transparent");
-			expect(v["--gz-panel-sheen"]).toBe("none");
-			expect(v["--gz-panel-shadow"]).toBe("none");
-			expect(v["--gz-accent-glow"]).toBe("none");
-			expect([v["--gz-r-panel"], v["--gz-r-dialog"], v["--gz-r-menu"]]).toEqual(["10px", "12px", "8px"]);
+			expect(v["--gz-panel-edge"]).not.toBe("transparent");
+			expect(v["--gz-panel-shadow"]).not.toBe("none");
+			expect(v["--gz-accent-glow"]).not.toBe("none");
+			expect(v["--gz-key-shadow"]).not.toBe("none");
+			expect(v["--gz-ai"]).toMatch(/^#[0-9a-f]{6}$/);
+			expect(v["--gz-ai"]).not.toBe(v["--primary"]);
+			expect(v["--gz-ai"]).not.toBe(v["--destructive"]);
+			expect([v["--gz-r-panel"], v["--gz-r-dialog"], v["--gz-r-menu"]]).toEqual(["12px", "14px", "10px"]);
 		}
-		expect(d["--gz-key-shadow"]).toBe("none");
-		expect(d["--gz-float"]).toBe("rgb(42 42 45 / 0.94)");
-		expect(l["--gz-float"]).toBe("rgb(246 246 247 / 0.95)");
+		expect(d["--gz-float"]).toBe("rgb(26 30 41 / 0.96)");
+		expect(l["--gz-float"]).toBe("rgb(255 255 255 / 0.97)");
 	});
 	test("Minimal's sliders and tint belong to the glass: they change nothing in Minimal (and are kept for glass)", () => {
 		const base = themeCss(DEFAULT_STATE);
@@ -131,33 +136,35 @@ describe("a stored state is made safe", () => {
 	});
 	test("a good state is kept", () => {
 		for (const family of ["minimal", "glass"]) {
-			const s = { v: 1 as const, family, accent: "#5e5ce6", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 };
+			const s = { v: 1 as const, family, accent: "#5e5ce6", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "reduced" as const };
 			expect(normalizeState(s)).toEqual(s);
 		}
 	});
 	test("a look that is gone becomes Minimal (not glass); the accent, the tint and the sliders are kept", () => {
 		for (const family of REMOVED) {
 			const s = normalizeState({ v: 1, family, accent: "#FF375F", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 });
-			expect(s).toEqual({ v: 1, family: "minimal", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 });
+			expect(s).toEqual({ v: 1, family: "minimal", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" });
 			const record = makeRecord({ ...DEFAULT_STATE, family });
 			expect(record.state.family).toBe("minimal");
 			expect(record.material).toBe("minimal");
 			expect(record.css).toBe(makeRecord(DEFAULT_STATE).css);
 		}
 	});
-	test("the one-time move: every record of an older engine opens as Minimal, its accent, tint and sliders kept", () => {
-		const kept = { accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10 };
+	test("the one-time move: legacy records (ev <= 4) open as Minimal; ev 5 & 6 preserve explicit family choice", () => {
+		const kept = { accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" as const };
 		// 1.0.74 (version 4) stored «glass» for everyone; versions 2–3 any look, Minimal and glass among them
 		for (const ev of [undefined, 1, 2, 3, 4])
 			for (const family of ["glass", "minimal", ...REMOVED])
 				expect(stateOfRecord({ state: { v: 1, family, ...kept }, ev })).toEqual({ v: 1, family: "minimal", ...kept });
-		// a record of this engine is the person's own choice: glass picked after the update stays glass
-		expect(stateOfRecord({ state: { v: 1, family: "glass", ...kept }, ev: ENGINE_VERSION })).toEqual({ v: 1, family: "glass", ...kept });
-		expect(stateOfRecord({ state: { v: 1, family: "minimal", ...kept }, ev: ENGINE_VERSION })).toEqual({ v: 1, family: "minimal", ...kept });
+		// ev 5 & 6 hold the person's own explicit choice between Minimal and Liquid glass
+		for (const ev of [5, ENGINE_VERSION]) {
+			expect(stateOfRecord({ state: { v: 1, family: "glass", ...kept }, ev })).toEqual({ v: 1, family: "glass", ...kept });
+			expect(stateOfRecord({ state: { v: 1, family: "minimal", ...kept }, ev })).toEqual({ v: 1, family: "minimal", ...kept });
+		}
 		expect(stateOfRecord(makeRecord({ ...DEFAULT_STATE, family: "glass" })).family).toBe("glass");
 		// a removed id in a record of this version (never written by the engine) is still Minimal; nothing → the default
 		expect(stateOfRecord({ state: { v: 1, family: "retro95" }, ev: ENGINE_VERSION }).family).toBe("minimal");
-		for (const junk of [null, undefined, {}, { ev: 5 }, { state: "x", ev: 5 }]) expect(stateOfRecord(junk as never)).toEqual(DEFAULT_STATE);
+		for (const junk of [null, undefined, {}, { ev: ENGINE_VERSION }, { state: "x", ev: ENGINE_VERSION }]) expect(stateOfRecord(junk as never)).toEqual(DEFAULT_STATE);
 	});
 });
 

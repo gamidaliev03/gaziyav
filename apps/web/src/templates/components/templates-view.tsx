@@ -8,8 +8,6 @@
 import { MyTemplates } from "@/presets/components/text-presets-section";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-import { InsertElementCommand } from "@/commands";
-import { TracksSnapshotCommand } from "@/commands/timeline";
 import { useWhenStill } from "@/components/editor/panels/assets/list-scroll";
 import { TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
@@ -20,14 +18,12 @@ import { useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
 import { MographBrowser } from "@/montage/components/mograph-browser";
 import { MOGRAPH_BY_KIND, themeName } from "@/montage/mograph";
-import { mographElement } from "@/montage/mograph-insert";
-import { buildPresetElement } from "@/text/insert-preset";
 import { TEXT_PRESETS } from "@/text/presets";
-import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
-import { layerParams, placeTemplate, TEMPLATE_CATEGORIES, TEMPLATES, type Template, templateSeconds } from "../catalog";
+import { applyTemplate } from "../apply-template";
+import { TEMPLATE_CATEGORIES, TEMPLATES, type Template, templateSeconds } from "../catalog";
 import { coverData, presetSeconds } from "../cover";
 
-export { TEMPLATES };
+export { applyTemplate, TEMPLATES };
 
 const TemplatePreview = dynamic(() => import("./template-preview"), { ssr: false });
 
@@ -89,38 +85,6 @@ function TemplateCover({ template, selected = false, playing = false }: { templa
 		</span>
 	);
 }
-/** Every layer of the template onto the timeline, each at its moment of the video; one ⌘Z for all of them. */
-export async function applyTemplate(template: Template) {
-	const editor = EditorCore.getInstance();
-	if (!editor.project.getActiveOrNull()) return;
-	const before = editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
-	const video = editor.timeline.getTotalDuration() / TICKS_PER_SECOND;
-	let steps = 0;
-	for (const { part, start, dur } of placeTemplate(template, video, presetSeconds)) {
-		if ("mg" in part) {
-			const kind = MOGRAPH_BY_KIND.get(part.mg);
-			if (!kind || start == null) continue;
-			const element = mographElement(kind, start);
-			element.params = layerParams(template, part);
-			if (dur != null) element.duration = mediaTime({ ticks: Math.round(dur * TICKS_PER_SECOND) });
-			editor.command.execute({ command: new InsertElementCommand({ element, placement: { mode: "auto" } }) });
-			steps++;
-			continue;
-		}
-		const preset = TEXT_PRESETS.find((p) => p.id === part.text);
-		if (!preset) continue;
-		const { element } = await buildPresetElement({ editor, preset, ...(start != null ? { at: start } : {}), ...(part.content ? { content: part.content } : {}) });
-		editor.timeline.insertElement({ element, placement: { mode: "auto" } });
-		steps++;
-	}
-	// one ⌘Z for the whole template: the steps above are folded into one snapshot
-	const after = editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
-	if (before && after && before !== after) {
-		for (let i = 0; i < steps; i++) editor.command.undo();
-		editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
-	}
-}
-
 function TemplateCard({ item, selected, onSelect }: { item: Template; selected: boolean; onSelect: () => void }) {
 	const t = useT();
 	const [hover, setHover] = useState(false);
@@ -141,7 +105,7 @@ function TemplateCard({ item, selected, onSelect }: { item: Template; selected: 
 					EditorCore.getInstance().timeline.dragSource.begin({
 						dataTransfer: event.dataTransfer,
 						// a template is laid out over the video (its layers sit at its start, end or across it), wherever it is dropped
-						dragData: { id: item.id, type: "deferred", name: item.name, elementType: "graphic", dur: templateSeconds(item, presetSeconds), place: () => applyTemplate(item) },
+						dragData: { id: item.id, type: "deferred", name: item.name, elementType: "graphic", dur: templateSeconds(item, presetSeconds), place: async () => { await applyTemplate(item); } },
 					})
 				}
 				onDragEnd={() => EditorCore.getInstance().timeline.dragSource.end()}

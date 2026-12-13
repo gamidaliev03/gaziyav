@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { saveGenerationBackend } from "@/ai/backend-settings";
+import { setLanguage, t } from "@/i18n";
+import { translateText } from "@/i18n/lookup";
 import { modalAccountMark, modalPairingMark } from "@/modal/connection";
 import { MODAL_TBDUB } from "@/wavespeed/catalog";
 import { PAID_SYNC_2 } from "@/wavespeed/paid-speech";
@@ -216,6 +218,65 @@ exercised("missing video, missing audio, and a disconnected service stop before 
 	try {
 		expect((await preflight(request)).blocking).toMatch(/Connect WaveSpeed/);
 	} finally {
+		setServiceKeysForTests({ wavespeed: "fixture-wave" });
+	}
+	expect(calls()).toEqual([]);
+	expect(quotes).toEqual([]);
+	expect(rejected).toEqual([]);
+});
+
+exercised("UIST-111-06: disconnected Modal and WaveSpeed return structured blockingI18n in both estimate and full preflight with RU/EN localization and zero paid calls", async () => {
+	reset("fast", true);
+	const prevModalUrl = process.env.MODAL_TEST_URL;
+	const prevModalKey = process.env.MODAL_TEST_KEY;
+	delete process.env.MODAL_TEST_URL;
+	delete process.env.MODAL_TEST_KEY;
+	setServiceKeysForTests({});
+
+	try {
+		const disconnectedCases = [
+			{ model: MODAL_TBDUB, label: "Modal" },
+			{ model: PAID_SYNC_2, label: "WaveSpeed" },
+		] as const;
+
+		for (const { model, label } of disconnectedCases) {
+			const estimatePf = await preflight({
+				model,
+				estimate: { seconds: 6, length: 6, side: 720, fps: 25 },
+			});
+			const fullPf = await preflight({
+				model,
+				video: { fileId: video.id, start: 1, length: 5 },
+				audioFileId: audio.id,
+			});
+
+			for (const pf of [estimatePf, fullPf]) {
+				const expectedEn = `Connect ${label} in Settings → Services`;
+				const expectedRu = `Подключите ${label} в Настройки → Сервисы`;
+				expect(pf.blocking).toBe(expectedEn);
+				expect(pf.blockingI18n).toEqual({
+					key: "Connect {api} in Settings → Services",
+					params: { api: label },
+				});
+				expect(pf.checks[0]?.i18n).toEqual(pf.blockingI18n);
+
+				setLanguage("ru");
+				expect(t(pf.blockingI18n!.key, pf.blockingI18n!.params)).toBe(expectedRu);
+				expect(t(pf.blocking!)).toBe(expectedRu);
+				expect(translateText(pf.blocking!)).toBe(expectedRu);
+
+				setLanguage("en");
+				expect(t(pf.blockingI18n!.key, pf.blockingI18n!.params)).toBe(expectedEn);
+				expect(t(pf.blocking!)).toBe(expectedEn);
+				expect(translateText(pf.blocking!)).toBeNull();
+			}
+		}
+	} finally {
+		setLanguage("en");
+		if (prevModalUrl === undefined) delete process.env.MODAL_TEST_URL;
+		else process.env.MODAL_TEST_URL = prevModalUrl;
+		if (prevModalKey === undefined) delete process.env.MODAL_TEST_KEY;
+		else process.env.MODAL_TEST_KEY = prevModalKey;
 		setServiceKeysForTests({ wavespeed: "fixture-wave" });
 	}
 	expect(calls()).toEqual([]);

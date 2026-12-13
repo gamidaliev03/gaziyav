@@ -2,10 +2,10 @@ import type {
 	AnimationPath,
 	ElementAnimations,
 } from "@/animation/types";
-import type { TimelineTrack } from "@/timeline";
+import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { getElementKeyframes } from "@/animation";
 import { KEYFRAME_LANE_HEIGHT_PX } from "./layout";
-import { getExtraLanes } from "@/timeline/keyframes/lanes-store";
+import { getExtraLanes, useKeyframeLanesStore } from "@/timeline/keyframes/lanes-store";
 
 export interface ExpandedRow {
 	propertyPath: AnimationPath;
@@ -95,29 +95,89 @@ export function getExpansionHeight({ rows }: { rows: ExpandedRow[] }): number {
 	return (rows.length + 1) * KEYFRAME_LANE_HEIGHT_PX;
 }
 
+type ExtraLanesMap = Record<string, AnimationPath[]>;
+
+const expansionHeightCache = new WeakMap<
+	ReadonlySet<string>,
+	WeakMap<ExtraLanesMap, WeakMap<readonly TimelineElement[], number>>
+>();
+
+const expandedRowsCache = new WeakMap<
+	ReadonlySet<string>,
+	WeakMap<ExtraLanesMap, WeakMap<readonly TimelineElement[], ExpandedRow[]>>
+>();
+
+function getElementCache<V>(
+	root: WeakMap<
+		ReadonlySet<string>,
+		WeakMap<ExtraLanesMap, WeakMap<readonly TimelineElement[], V>>
+	>,
+	expandedElementIds: ReadonlySet<string>,
+	extraLanes: ExtraLanesMap,
+): WeakMap<readonly TimelineElement[], V> {
+	let byExtra = root.get(expandedElementIds);
+	if (!byExtra) {
+		byExtra = new WeakMap();
+		root.set(expandedElementIds, byExtra);
+	}
+	let byElements = byExtra.get(extraLanes);
+	if (!byElements) {
+		byElements = new WeakMap();
+		byExtra.set(extraLanes, byElements);
+	}
+	return byElements;
+}
+
 export function computeTrackExpansionHeight({
 	track,
 	expandedElementIds,
+	extraLanes,
 }: {
 	track: TimelineTrack;
-	expandedElementIds: Set<string>;
+	expandedElementIds: ReadonlySet<string>;
+	extraLanes?: ExtraLanesMap;
 }): number {
+	if (expandedElementIds.size === 0 || track.elements.length === 0) return 0;
+
+	const resolvedExtraLanes = extraLanes ?? useKeyframeLanesStore.getState().extra;
+	const byElements = getElementCache(
+		expansionHeightCache,
+		expandedElementIds,
+		resolvedExtraLanes,
+	);
+	const cached = byElements.get(track.elements);
+	if (cached !== undefined) return cached;
+
 	let maxHeight = 0;
 	for (const element of track.elements) {
 		if (!expandedElementIds.has(element.id)) continue;
 		const rows = getExpandedRows({ animations: element.animations, elementId: element.id });
 		maxHeight = Math.max(maxHeight, getExpansionHeight({ rows }));
 	}
+	byElements.set(track.elements, maxHeight);
 	return maxHeight;
 }
 
 export function getTrackExpandedRows({
 	track,
 	expandedElementIds,
+	extraLanes,
 }: {
 	track: TimelineTrack;
-	expandedElementIds: Set<string>;
+	expandedElementIds: ReadonlySet<string>;
+	extraLanes?: ExtraLanesMap;
 }): ExpandedRow[] {
+	if (expandedElementIds.size === 0 || track.elements.length === 0) return [];
+
+	const resolvedExtraLanes = extraLanes ?? useKeyframeLanesStore.getState().extra;
+	const byElements = getElementCache(
+		expandedRowsCache,
+		expandedElementIds,
+		resolvedExtraLanes,
+	);
+	const cached = byElements.get(track.elements);
+	if (cached !== undefined) return cached;
+
 	let maxHeight = 0;
 	let maxRows: ExpandedRow[] = [];
 
@@ -131,5 +191,6 @@ export function getTrackExpandedRows({
 		}
 	}
 
+	byElements.set(track.elements, maxRows);
 	return maxRows;
 }

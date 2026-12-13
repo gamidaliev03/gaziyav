@@ -2,7 +2,9 @@
 // read where it applies: export, new projects, the media import. Kept in this Mac's app storage.
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { scopedStorageKey } from "@/demo/flag";
 import { setStillSeconds } from "@/timeline/creation";
+import { normalizeNumericSettingValue, SETTING_NUMBER_SPECS } from "./setting-number";
 
 export interface AppPrefs {
 	/** Performance → Encode: VideoToolbox for H.264 / HEVC / ProRes when exporting. */
@@ -61,15 +63,37 @@ interface AppPrefsState extends AppPrefs {
 	reset: () => void;
 }
 
+function sanitizePrefsPatch(patch: Partial<AppPrefs>): Partial<AppPrefs> {
+	const next: Partial<AppPrefs> = { ...patch };
+	if ("stepFrames" in next) {
+		const valid = typeof next.stepFrames === "number"
+			? normalizeNumericSettingValue(SETTING_NUMBER_SPECS["step-frames"], next.stepFrames)
+			: null;
+		if (valid === null) delete next.stepFrames;
+		else next.stepFrames = valid;
+	}
+	if ("imageSeconds" in next) {
+		const valid = typeof next.imageSeconds === "number"
+			? normalizeNumericSettingValue(SETTING_NUMBER_SPECS["image-duration"], next.imageSeconds)
+			: null;
+		if (valid === null) delete next.imageSeconds;
+		else next.imageSeconds = valid;
+	}
+	return next;
+}
+
 export const useAppPrefs = create<AppPrefsState>()(
 	persist(
 		(set) => ({
 			...DEFAULT_APP_PREFS,
-			setPrefs: (patch) => set(patch),
+			setPrefs: (patch) => {
+				const clean = sanitizePrefsPatch(patch);
+				if (Object.keys(clean).length > 0) set(clean);
+			},
 			reset: () => set(DEFAULT_APP_PREFS),
 		}),
 		{
-			name: "gaziyav.app-prefs",
+			name: scopedStorageKey("gaziyav.app-prefs"),
 			version: 1,
 			partialize: ({ setPrefs: _set, reset: _reset, ...prefs }) => prefs,
 		},

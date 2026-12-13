@@ -114,6 +114,8 @@ export interface NodesState {
 	setParams(id: string, patch: Record<string, unknown>): void;
 	setMode(id: string, mode: NodeMode): void;
 	setSource(id: string, source: SourceRef | undefined): void;
+	/** Atomically updates mode + source (+ settled output) in one single undo step. */
+	setSourceWithMode(id: string, mode: NodeMode, source: SourceRef): void;
 	connect(from: PortRef, to: PortRef): ConnectCheck;
 	disconnect(edgeIds: string[]): void;
 
@@ -481,12 +483,21 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 		setMode(id, mode) {
 			edit((b) => {
 				const n = b.nodes.find((x) => x.id === id);
-				if (!n || n.mode === mode || !MODES[n.kind].includes(mode)) return b;
+				if (!n || modeOf(n) === mode || !MODES[n.kind].includes(mode)) return b;
+				const prevMode = modeOf(n);
+				const wasSourceMode = isPicked(n) || prevMode === "timeline";
+				const nextIsSourceMode = mode === "file" || mode === "media" || mode === "timeline";
 				// ports change with the mode: wires into ports the new mode has not are dropped
-				// a picked or taken value belongs to its mode; the made output stays (it becomes stale)
+				// a picked or taken value belongs to its mode; a generated output is preserved in takes when switching to an empty source mode
 				const changed = mapNode(b, id, (x) => {
 					const next: BoardNode = { ...x, mode };
 					delete next.source;
+					if (wasSourceMode) {
+						delete next.output;
+					} else if (nextIsSourceMode && x.output) {
+						if (prevMode === "generate") next.takes = [x.output, ...(x.takes ?? [])].slice(0, MAX_TAKES);
+						delete next.output;
+					}
 					return next;
 				});
 				const edges = changed.edges.filter((e) => e.to.node !== id || canConnect({ ...changed, edges: changed.edges.filter((o) => o.id !== e.id) }, e.from, e.to).ok);
@@ -505,6 +516,16 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 					if (!source && (isPicked(x) || modeOf(x) === "timeline")) delete next.output;
 					return next;
 				});
+			});
+		},
+		setSourceWithMode(id, mode, source) {
+			edit((b) => {
+				const n = b.nodes.find((x) => x.id === id);
+				if (!n || !MODES[n.kind].includes(mode)) return b;
+				if (modeOf(n) === mode && stableJson(n.source) === stableJson(source)) return b;
+				const changed = mapNode(b, id, (x) => ({ ...x, mode, source }));
+				const edges = changed.edges.filter((e) => e.to.node !== id || canConnect({ ...changed, edges: changed.edges.filter((o) => o.id !== e.id) }, e.from, e.to).ok);
+				return { ...changed, edges };
 			});
 		},
 		connect(from, to) {
