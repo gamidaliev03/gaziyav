@@ -23,6 +23,7 @@ const strings = {
 	longHint: ["Разделите реплику или сократите текст.", "Split the cue or shorten the text."],
 	fastHint: ["Сократите текст или продлите показ.", "Trim the text or allow more reading time."],
 	invalidHint: ["Проверьте UTF-8 и порядок реплик.", "Check UTF-8 encoding and cue order."],
+	byOrder: ["по порядку", "in file order"],
 	shortened: ["Реплика №{cue} заканчивается раньше.", "Cue #{cue} now ends earlier."],
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
@@ -49,12 +50,28 @@ function translate() {
 	text("lang", en ? "RU" : "EN");
 	render();
 }
-function locationOf(issue) {
+// The corrected SRT keeps the original block headers. Delivery issues use file order.
+function srtNumbers(output) {
+	const numbers = [];
+	let first = true;
+	for (const line of output.split(/\r\n?|\n/)) {
+		const value = line.trim();
+		if (first && value) numbers.push(/^\d+$/.test(value) ? value : null);
+		first = !value;
+	}
+	return numbers;
+}
+function cueNumber(row, position) {
+	if (row.format !== "srt") return position;
+	if (row.output && !row.srtNumbers) row.srtNumbers = srtNumbers(row.output);
+	return row.srtNumbers?.[position - 1] ?? position + " " + t("byOrder");
+}
+function locationOf(issue, row) {
 	if (!issue.cue) return "—";
-	if (issue.kind === "invalid") return "#" + issue.cue;
+	if (issue.kind === "invalid") return "#" + cueNumber(row, issue.cue);
 	const ms = issue.atMs;
 	const pad = n => String(n).padStart(2,"0");
-	return "#" + issue.cue + " · " + pad(Math.floor(ms / 3600000)) + ":" + pad(Math.floor(ms / 60000) % 60) + ":" + pad(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3,"0");
+	return "#" + cueNumber(row, issue.cue) + " · " + pad(Math.floor(ms / 3600000)) + ":" + pad(Math.floor(ms / 60000) % 60) + ":" + pad(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3,"0");
 }
 function info(row) {
 	return t("count") + " " + row.count + " · " + (row.issues.length ? t("issues") + " " + row.issues.length : t("clean"));
@@ -64,11 +81,11 @@ function copyNote(row) {
 	const fixed = row.issues.reduce((count, issue) => count + (issue.fixed ? 1 : 0), 0);
 	return `${t("fixed")} — ${fixed}. ${t("remaining")} — ${row.issues.length - fixed}. ${t("note")}`;
 }
-function issueHint(issue) {
+function issueHint(issue, row) {
 	if (!issue.fixed) return t(issue.kind + "Hint");
 	// The overlap is reported on the later cue, but the previous one ends earlier.
 	const cue = issue.kind === "overlap" ? issue.cue - 1 : issue.cue;
-	return t("shortened").replace("{cue}", cue);
+	return t("shortened").replace("{cue}", cueNumber(row, cue));
 }
 function render() {
 	const ready = results.length && !pending && !message;
@@ -105,7 +122,7 @@ function render() {
 	id("rows").replaceChildren(...row.issues.slice(0, visible).map(issue => {
 		const li = document.createElement("li");
 		const time = document.createElement("time");
-		time.textContent = locationOf(issue);
+		time.textContent = locationOf(issue, row);
 		const where = document.createElement("div");
 		where.className = "where";
 		const state = document.createElement("small");
@@ -115,7 +132,7 @@ function render() {
 		const title = document.createElement("strong");
 		title.textContent = t(issue.kind);
 		const hint = document.createElement("p");
-		hint.textContent = issueHint(issue);
+		hint.textContent = issueHint(issue, row);
 		what.append(title, hint);
 		li.append(where, what);
 		if (issue.fixed) li.className = "fixed";
@@ -245,8 +262,11 @@ id("copy").onclick = () => {
 	if (row?.output) save(files[index].name.replace(/\.(srt|vtt)$/i, ".checked." + row.format), row.output);
 };
 id("report").onclick = () => save("Gaziyav.txt",results.map((row,i) =>
-	[files[i].name.replace(/[\r\n\t]/g," "),info(row),...row.issues.map(issue =>
-		[locationOf(issue), t(issue.kind), t(issue.fixed ? "fixed" : "manual")].join(" · "))].join("\n")).join("\n\n"));
+	[files[i].name.replace(/[\r\n\t]/g," "),info(row),...row.issues.map(issue => {
+		const fields = [locationOf(issue, row), t(issue.kind), t(issue.fixed ? "fixed" : "manual")];
+		if (issue.fixed && row.format === "srt") fields.push(issueHint(issue, row));
+		return fields.join(" · ");
+	})].join("\n")).join("\n\n"));
 document.ondragover = e => { e.preventDefault(); id("drop").classList.add("over"); };
 document.ondragleave = () => id("drop").classList.remove("over");
 document.ondrop = e => { e.preventDefault(); id("drop").classList.remove("over"); if (e.dataTransfer.files.length) start([...e.dataTransfer.files]); };

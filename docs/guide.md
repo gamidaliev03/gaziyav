@@ -7,8 +7,8 @@
 [Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start). Editing, saving projects and exporting on your device are free and require no account. Projects stay in this browser profile.
 
 - **Narrated edit.** End your brief with “Voice-over:” followed by up to eight Russian sentences of up to 72 characters each. Select footage, generate the voice and listen before committing. Leave the duration out to fit the cut to the voice. For short footage, add material or shorten the script.
-- **Cartoon → Preview cartoon**. Edit a line and choose **Add to timeline** for a version without narration. For narration, write the lines in Russian and spell out numbers. Turn on **RU voice**, choose a speaker for each scene and select **Add voice**.
-- **By speech → Choose a recording**. Set the language and choose **Recognize speech**. Audio stays on your device. The first model download is about 144 MB on a phone or 300 MB on a computer. To skip the download, choose **Open subtitles · SRT or VTT** (UTF-8, up to 2 MB). Mark a line to remove, choose **Review selected → Play join** and check the affected tracks before cutting.
+- **Cartoon → Preview scenes**. Edit a line and choose **Add to timeline** for a version without narration. For narration, write the lines in Russian and spell out numbers. Turn on **RU voice**, choose a speaker for each scene and select **Add voice**.
+- **By speech → Choose a recording**. Set the language and choose **Recognize speech**. Audio stays on your device. The first model download is about 144 MB on a phone or 300 MB on a tablet or computer. To skip the download, choose **Open subtitles · SRT or VTT** (UTF-8, up to 2 MB). Mark a line to remove, choose **Review selected → Play join** and check the affected tracks before cutting.
 
 In a project, open **AI** on a computer or **AI → Create** on a phone. Tools under **On this device** need no API key.
 
@@ -64,7 +64,7 @@ The settings below are for the Mac app.
 
 | Action | Where to do it |
 | --- | --- |
-| Deploy to Modal | Under **Settings → Services**, enter the **Token ID** and **Token Secret** for your Modal workspace and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
+| Deploy to Modal | Under **Settings → Services**, enter your workspace credentials in **Modal token ID** and **Modal token secret** and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
 | Use WaveSpeed | Save your own API key under **Settings → Services → WaveSpeed**. On a fresh installation with WaveSpeed as the first connected service, saving the verified key selects it. Change providers under **AI generation**. |
 | Review costs | The Modal section shows Gaziyav job spend, a daily limit and the workspace usage data the account can read. See the Modal dashboard for credits and invoices. WaveSpeed settings display available credit. The WaveSpeed dashboard lists payments and bills. |
 
@@ -72,7 +72,7 @@ On a second Mac, enter the workspace tokens in **Settings → Services → Modal
 
 Settings show four stages from starting the bundled runtime through checking the new deployment. When the indicator turns green, open **Available models** for the GPU and cache state of each model's default configuration. In the voice presets, bundled and previously saved samples play immediately.
 
-In **Media → AI image** or **AI video**, the button shows an estimate. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
+Open **AI → AI image** or **AI → AI video** to see the estimate on the button. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
 
 The same price check runs for a new cloud voice-over in Audio, Inspector, Media and the clip tools. Choose **Don't spend** to keep your draft and close the quote. **New variant** gets a fresh quote for the selected account.
 
@@ -115,7 +115,7 @@ Each row is a completed request in Gaziyav 1.0.95. Time to file includes the GPU
 
 ## Reference media, voices and lip sync
 
-- In **AI → AI video**, choose a mode. Pick an image, video or frame from the **Media Pool**, **Timeline** or a **File**. Set the playhead to the frame you want and check the thumbnail before generating.
+- On Mac, open **AI → AI video** and choose a mode. In the attachment menu, choose **Media pool**, **Timeline** or **From computer…**. Set the playhead to the frame you want and check the thumbnail before generating.
 - For cloud narration on Mac, open **Audio → Voice** and select a voice and language. Use Play to hear a sample. Creating speech from your own text uses the selected service.
 - To sync a face, select a clip and provide speech or text. Open the tool from the clip menu or assemble a job on the node canvas. Check which audio the job will use.
 
@@ -127,7 +127,7 @@ Submit the same inputs to reopen the saved result. A different model, reference 
 
 ## Grade and export
 
-On Mac, export a title, overlay, or keyed clip with its transparency intact. In **Export → More options**, choose **Apple ProRes 4444**, **Apple ProRes 4444 XQ**, or **RLE** in SDR and enable **Transparent background**. Gaziyav saves a MOV file and includes any timeline audio as 24-bit PCM. Transparent export uses regular frame scaling and the selected frame rate.
+On Mac, export a title, overlay, or keyed clip with its transparency intact. In **Export → More options**, choose **Apple ProRes 4444**, **Apple ProRes 4444XQ**, or **RLE** in SDR and enable **Transparent background**. Gaziyav saves a MOV file and includes any timeline audio as 24-bit PCM. Transparent export uses regular frame scaling and the selected frame rate.
 
 Open color grading with a clip selected. Use **Color Mask** to pick a color and limit the area, then select **Track Color Mask**. Check the mask as the subject moves. Toggle the mask off briefly to compare the grade.
 

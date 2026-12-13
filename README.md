@@ -1,6 +1,6 @@
 # Gaziyav
 
-**Gaziyav 1.6 · Last Ferry**
+**Gaziyav 1.6.1 · Last Ferry**
 
 [Open the seaside film](https://gamidaliev03.github.io/gaziyav/editor/?sample). Cut from the lighthouse to the sailboat, give the gulls a little more screen time, or add captions to the narration. Export your own version.
 
@@ -8,13 +8,13 @@ Want us to edit it for you? [Gaziyav Studio samples and pricing](https://gaziyav
 
 **Give your cartoon a voice**
 
-[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and choose Cartoon. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
+[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and choose **Cartoon → Preview scenes**. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
 
 **Working with footage?** Try “Vertical reel with music. Voice-over: Иногда нужен один вечер. Чтобы снова заметить море. И никуда не спешить.” Choose clips and a music file, then generate the Russian voice and listen before applying the cut. Every sentence, caption and shot remains editable.
 
 Four character families and Russian voices run on your device. On Mac, a connected Codex or Claude Code session can place scenes directly into a blank project. In the browser, exchange scripts with a chat by hand. External generators need a separate connection or a manual handoff. Provider fees may apply.
 
-**Prepare your assets.** Use the AI tab to narrate Russian text or remove the background from up to eight photos at once. The first run downloads up to 44 MB for speech or about 4.6 MB for photo cutouts. These two operations keep the text and photos on your device.
+**Prepare your assets.** Use the AI tab to narrate Russian text or remove the background from up to eight photos at once. On first use, the browser downloads up to 44 MB for voice-over or 27 MB for photo cutouts, including the runtime. These two operations keep the text and photos on your device.
 
 **[Check subtitles](https://gamidaliev03.github.io/gaziyav/subtitles/?lang=en).** Drop up to 50 SRT or VTT files to find overlapping cues and lines that go by too fast. Save a report or download a corrected copy. Your originals stay untouched.
 
@@ -22,7 +22,7 @@ Four character families and Russian voices run on your device. On Mac, a connect
 
 [Choose “By speech”](https://gamidaliev03.github.io/gaziyav/editor/?start) and open a video or audio file. Select a language and start transcription. Find a line, mark a take to remove and listen to the join. Check which tracks will move before you apply. One undo restores the full edit.
 
-Browser transcription runs on your device after a model download of about 143 or 300 MB. Accuracy depends on the recording. You can copy selected lines into an external chat for suggestions. That service will receive the text you paste.
+Browser transcription runs on your device after a model download of about 144 MB on a phone or 300 MB on a tablet or computer. Accuracy depends on the recording. You can copy selected lines into an external chat for suggestions. That service will receive the text you paste.
 
 **One brief, multiple cuts.** Compare Original, Pulse and Story when the footage allows different edits. Select a shot to see its source range. Change the aspect ratio before applying to an empty timeline or replacing the current cut.
 

@@ -148,7 +148,8 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			onClick={stop}
 			className={cn(
 				"pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-['']",
-				seconds > 0 || near === side ? "opacity-90" : "opacity-0",
+				// A hidden dot must let a swipe on an unselected clip reach the touch scroller.
+				seconds > 0 || near === side ? "opacity-90" : "opacity-0 pointer-coarse:group-not-data-[selected]/clip:pointer-events-none",
 			)}
 			// 16 px in from the corner at least: clear of the 12 px trim handle on the clip's edge (a trim started at the top
 			// corner set a fade instead — blind test 05.11). Below the 14 px name bar: on it the dot hid the clip's name.

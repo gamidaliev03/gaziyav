@@ -22,6 +22,7 @@ function getEmptyDragImage(): HTMLImageElement {
 
 export interface DraggableItemProps {
 	name: string;
+	compactLabel?: ReactNode;
 	preview: ReactNode;
 	dragData: TimelineDragData;
 	onDragStart?: ({ e }: { e: React.DragEvent }) => void;
@@ -48,6 +49,7 @@ export interface DraggableItemProps {
 
 export function DraggableItem({
 	name,
+	compactLabel,
 	preview,
 	dragData,
 	onDragStart,
@@ -187,7 +189,7 @@ export function DraggableItem({
 							{preview}
 						</div>
 						<span className="w-full flex-1 truncate text-sm text-left">
-							{name}
+							{compactLabel ?? name}
 						</span>
 					</button>
 				</div>

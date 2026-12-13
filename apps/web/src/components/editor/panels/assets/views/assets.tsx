@@ -702,10 +702,26 @@ function MediaAssetDraggable({
 		editor,
 		assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item],
 	});
+	// Keep the take number and extension visible even with a long shared prefix.
+	const characters = Array.from(item.name);
+	const tail = characters.length > 16
+		? characters.slice(-9).join("").replace(/^.*[ _-](?=[^ _-]+\.)/u, "")
+		: "";
+	const label = (
+		<span aria-hidden="true" className={variant === "compact" && tail ? "flex" : undefined}>
+			{tail ? (
+				<>
+					<span className="block truncate">{item.name.slice(0, -tail.length)}</span>
+					<span className={variant === "card" ? "block truncate font-medium tabular-nums" : "shrink-0 tabular-nums"}>{tail}</span>
+				</>
+			) : item.name}
+		</span>
+	);
 	// In list mode the row itself is a button. Its playback control must be a sibling.
 	const tile = (
 		<DraggableItem
 			name={item.name}
+			compactLabel={label}
 			stackCount={stackIds?.length ?? 1}
 			preview={variant === "card" ? (
 				<div className="relative size-full">
@@ -739,11 +755,6 @@ function MediaAssetDraggable({
 		/>
 	);
 	if (variant === "card") {
-		// Keep the take number and extension visible even with a long shared prefix.
-		const characters = Array.from(item.name);
-		const tail = characters.length > 16
-			? characters.slice(-9).join("").replace(/^.*[ _-](?=[^ _-]+\.)/u, "")
-			: "";
 		return (
 			<>
 				{tile}
@@ -756,14 +767,7 @@ function MediaAssetDraggable({
 					)}
 				>
 					<span className="sr-only">{item.name}</span>
-					<span aria-hidden="true">
-						{tail ? (
-							<>
-								<span className="block truncate">{item.name.slice(0, -tail.length)}</span>
-								<span className="block truncate font-medium tabular-nums">{tail}</span>
-							</>
-						) : item.name}
-					</span>
+					{label}
 				</span>
 			</>
 		);

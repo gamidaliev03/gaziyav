@@ -67,6 +67,13 @@ function openingLabel(kind: Request["kind"], ru: boolean) {
 	}
 }
 
+function noteLibrary(available: boolean) {
+	try {
+		if (available) localStorage.setItem("gzdemo.hasProjects", "1");
+		else localStorage.removeItem("gzdemo.hasProjects");
+	} catch { /* Storage can be disabled. Keep the regular start link. */ }
+}
+
 export default function Studio() {
 	const [lang, language] = useState<"ru" | "en">("en");
 	const ru = lang === "ru";
@@ -87,6 +94,8 @@ export default function Studio() {
 	const [error, fail] = useState("");
 	const [notice, note] = useState("");
 	const [light, setLight] = useState(false);
+	const temporary = useRef(false);
+	const jumpToLibrary = useRef(false);
 	// Keep search available once used, even if a refresh leaves only five projects.
 	const [query, filter] = useState<string>();
 	const input = useRef<HTMLInputElement>(null);
@@ -103,17 +112,18 @@ export default function Studio() {
 	async function refresh() {
 		const revision = attempt.current;
 		if (!(await hasLocalProjects())) {
-			if (revision === attempt.current) library([]);
+			if (revision === attempt.current) {
+				library([]);
+				if (!temporary.current) noteLibrary(false);
+			}
 			return;
 		}
 		const { storageService } = await import("@/services/storage/service");
 		const all = await storageService.loadAllProjectsMetadata();
 		if (revision !== attempt.current) return;
-		library(
-			all
-				.filter((p) => !p.trashedAt)
-				.sort((a, b) => +b.updatedAt - +a.updatedAt),
-		);
+		const recent = all.filter(p => !p.trashedAt).sort((a, b) => +b.updatedAt - +a.updatedAt);
+		library(recent);
+		if (!temporary.current) noteLibrary(recent.length > 0);
 	}
 	async function run(request: Request, russian = ru) {
 		if (locked.current) return;
@@ -175,6 +185,7 @@ export default function Studio() {
 					if (!signal.aborted) progress({ done, count, name });
 				},
 			);
+			if (!temporary.current) noteLibrary(true);
 			if (warning) toast.warning(warning, { duration: 8500 });
 			document.documentElement.dataset.demoReady = "1";
 			boot("ready");
@@ -227,8 +238,13 @@ export default function Studio() {
 		args.delete("lang");
 		const saved = tabProject();
 		const draft = takeBrief();
+		if (entry.hash === "#projects") {
+			jumpToLibrary.current = args.has("start") && !draft;
+			entry.hash = "";
+		}
 		history.replaceState(history.state, "", withoutAction(entry.href));
 		void prepareBrowserFiles().then((limited) => {
+			temporary.current = limited;
 			setLight(limited);
 			if (limited && (saved || args.has("new") || args.has("sample")))
 				toast(
@@ -305,6 +321,16 @@ export default function Studio() {
 			?? document.querySelector<HTMLElement>("[data-start-projects]");
 		target?.focus();
 	}, [busy, state, reload, returnFocus]);
+	useEffect(() => {
+		if (!jumpToLibrary.current || !projects.length || state !== "home") return;
+		jumpToLibrary.current = false;
+		// A slow read must not interrupt a creator who has already started typing.
+		if (document.activeElement !== document.body || attempt.current !== 0) return;
+		const title = document.querySelector<HTMLElement>("[data-start-projects]");
+		title?.focus({ preventScroll: true });
+		title?.scrollIntoView({ block: "nearest" });
+		document.querySelector<HTMLElement>("[data-start-project]")?.scrollIntoView({ block: "nearest" });
+	}, [projects, state]);
 	if (ready) return <ready.Editor projectId={ready.id} />;
 	if (busy || state === "boot")
 		return (

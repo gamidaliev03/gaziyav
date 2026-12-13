@@ -209,6 +209,7 @@ for (const size of [32, 180, 192, 512]) {
 }
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
+fs.copyFileSync(path.join(webDir, "../../THIRD-PARTY-NOTICES.md"), path.join(site, "THIRD-PARTY-NOTICES.txt"));
 buildCheck(path.join(site, "subtitles", "index.html"));
 fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true });
 for (const name of ["h3-sample-poster.webp", "h3-sample.mp4", "h3-timeline.webp", "hero-coast.mp4", "hero-coast.webp"]) {

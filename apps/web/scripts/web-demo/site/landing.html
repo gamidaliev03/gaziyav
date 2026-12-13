@@ -58,12 +58,12 @@
 			</div>
 		</div>
 		<div class="copy wrap">
-			<p class="eyebrow">{{t_release}} <span>1.6</span></p>
+			<p class="eyebrow">{{t_release}} <span>1.6.1</span></p>
 			<h1>{{t_first}} <em>{{t_last}}</em></h1>
-			<p class="lead">{{t_lead}}</p>
+			<p class="lead" data-welcome="{{t_welcome}}">{{t_lead}}</p>
 			<div class="actions">
-				<a class="primary" href="{{base}}editor/?start">{{t_start}}<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-				<a class="secondary" href="{{base}}editor/?sample"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>{{t_sample}}</a>
+				<a class="primary" href="{{base}}editor/?start&amp;lang={{lang}}"><span data-library="{{t_return}}">{{t_start}}</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="{{base}}editor/?sample&amp;lang={{lang}}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>{{t_sample}}</a>
 			</div>
 			<p class="privacy">{{t_privacy}}</p>
 			<p class="browser" data-browser-note hidden></p>
@@ -113,7 +113,7 @@
 	</section>
 </main>
 <footer class="wrap">
-	<p>{{t_footer}} <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<p>{{t_footer}} <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). <a href="{{base}}THIRD-PARTY-NOTICES.txt">{{t_credits}}</a></p>
 	<div><a href="{{base}}subtitles/?lang={{lang}}">{{t_check}}</a> {{tourLink}} <a href="https://github.com/{{OWNER}}/{{REPO}}">GitHub</a></div>
 </footer>
 </body>

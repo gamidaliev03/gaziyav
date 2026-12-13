@@ -81,3 +81,14 @@ test("issue hints identify the shortened cue and keep unresolved overlaps manual
 	assert.match(ui.rows.children[0].textContent, /Review manually/);
 	assert.doesNotMatch(ui.rows.children[0].textContent, /ends earlier/);
 });
+
+test("preserve original SRT block numbers when a repair trims the previous cue", () => {
+	const overlap = { cue: 2, atMs: 2000, kind: "overlap", fixed: true };
+	const ui = openPage([{
+		count: 2, format: "srt", issues: [overlap],
+		output: "\uFEFF0020\r\n00:00:00,000 --> 00:00:02,000\r\nOne\r\n\r\n27\r\n00:00:02,000 --> 00:00:04,000\r\nTwo",
+	}]);
+	assert.match(ui.rows.children[0].textContent, /#27 .*реплика №0020/i);
+	ui.lang.onclick();
+	assert.match(ui.rows.children[0].textContent, /Cue #0020 now ends earlier/);
+});

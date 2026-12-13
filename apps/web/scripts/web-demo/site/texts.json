@@ -12,7 +12,7 @@
 		"t_mac_nav": "For Mac",
 		"t_tour": "Product tour",
 		"t_release": "Video studio",
-		"t_lead": "Describe the video you want or find a line in a recording. Listen to the cut before you keep it.",
+		"t_lead": "Cut a recording by editing the transcript. Or open the sample and try a different ending with three shots by the sea.",
 		"t_start": "Start editing",
 		"t_sample": "Open sample",
 		"t_privacy": "Free to use. No account or watermark.",
@@ -45,7 +45,10 @@
 		"t_mac_more": "Cloud generation runs through your own provider account in the Mac app. The browser editor does not include cloud generation.",
 		"t_mac": "Download for Mac",
 		"t_req": "Apple silicon · macOS 14+",
-		"t_footer": "Built on"
+		"t_footer": "Built on",
+		"t_return": "My projects",
+		"t_welcome": "Pick up a project saved in this browser or start a new cut. Each edit stays separate.",
+		"t_credits": "MIT and other licenses"
 	},
 	"ru": {
 		"title": "Gaziyav — видеомонтаж своими словами",
@@ -60,7 +63,7 @@
 		"t_mac_nav": "Для Mac",
 		"t_tour": "Обзор",
 		"t_release": "Видеостудия",
-		"t_lead": "Опишите ролик или найдите фразу в записи. Послушайте, как звучит склейка, и решите, что оставить.",
+		"t_lead": "Загрузите запись и вырежьте лишнее по тексту. Или откройте пример и соберите свой финал из трёх кадров у моря.",
 		"t_start": "Начать монтаж",
 		"t_sample": "Открыть пример",
 		"t_privacy": "Бесплатно, без регистрации и водяных знаков.",
@@ -93,6 +96,9 @@
 		"t_mac_more": "Для облачной генерации в приложении на Mac нужен свой аккаунт у провайдера. В браузере облачная генерация недоступна.",
 		"t_mac": "Скачать для Mac",
 		"t_req": "Apple silicon · macOS 14+",
-		"t_footer": "На основе"
+		"t_footer": "На основе",
+		"t_return": "Мои проекты",
+		"t_welcome": "Откройте проект из этого браузера или начните новый монтаж. Каждая работа хранится отдельно.",
+		"t_credits": "MIT и другие лицензии"
 	}
 }
