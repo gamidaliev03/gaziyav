@@ -49,7 +49,7 @@ export default function StudioPanel(props: Props) {
 	const { ru, localTasks } = props;
 	const menu = useRef<HTMLElement>(null);
 	const returnTo = useRef<Task | undefined>(undefined);
-	const [task, choose] = useState<Task>(props.startTask);
+	const [task, choose] = useState<Task | undefined>(props.startTask);
 	// BrowserDirector replaces AvatarTab in the static build. Consume the clip's one-shot
 	// avatar/photo request here without navigating away from a running workspace.
 	const requested = useAssetsPanelStore((s) => !!props.fromAssets && s.activeTab === "avatar" && s.sections.avatar === "photo");
