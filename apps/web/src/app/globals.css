@@ -27,7 +27,7 @@
   --popover: #ffffff;
   --popover-hover: #f2f2f5;
   --popover-foreground: #0b0b0d;
-  --primary: #b8741a;
+  --primary: #a53a1e;
   --primary-foreground: #ffffff;
   --secondary: #fdf4e4;
   --secondary-border: #f3dfba;
@@ -44,8 +44,8 @@
   --caution-foreground: #1a1a1a;
   --border: #e8e8ec;
   --input: #ffffff;
-  --ring: #c98a1e;
-  --brand-violet: #e8a33d;
+  --ring: #a53a1e;
+  --brand-violet: #ff744a;
   --brand-pink: #2bb3a6;
   --chart-1: #5b80f5;
   --chart-2: #2bb3a6;
@@ -59,13 +59,13 @@
   --sidebar-accent: #e4e4e8;
   --sidebar-accent-foreground: #0b0b0d;
   --sidebar-border: #e4e4e8;
-  --sidebar-ring: #c98a1e;
+  --sidebar-ring: #a53a1e;
   --sidebar: #fafafb;
-  --gz-ai: #6352d9;
-  --gz-ai-fill: #5a48cf;
+  --gz-ai: #903746;
+  --gz-ai-fill: #903746;
   --gz-ai-fg: #ffffff;
-  --gz-ai-soft: rgb(90 72 207 / 0.1);
-  --gz-ai-border: rgb(99 82 217 / 0.28);
+  --gz-ai-soft: rgb(144 55 70 / 0.1);
+  --gz-ai-border: rgb(144 55 70 / 0.28);
   --gz-ok-soft: rgb(21 128 61 / 0.1);
   --gz-ok-border: rgb(21 128 61 / 0.28);
   --gz-warn-soft: rgb(180 83 9 / 0.11);
@@ -91,7 +91,7 @@
   --constructive-foreground: #ffffff;
   --border: #e2e2e7;
   --input: #ececf0;
-  --ring: #e8a33d;
+  --ring: #ff744a;
 }
 
 .dark {
@@ -102,8 +102,8 @@
   --popover: #13171d;
   --popover-hover: #1f252e;
   --popover-foreground: #f7f8fa;
-  --primary: #e8a33d;
-  --primary-foreground: #1a1206;
+  --primary: #ff744a;
+  --primary-foreground: #231509;
   --secondary: #221a0e;
   --secondary-border: #3a2c14;
   --secondary-foreground: #f2c47a;
@@ -115,7 +115,7 @@
   --destructive-foreground: #ffffff;
   --border: #1a1f27;
   --input: #0e1116;
-  --ring: #e8a33d;
+  --ring: #ff744a;
   --caution: #fbbf24;
   --caution-foreground: #1a1a1a;
   --sidebar-background: #0e1116;
@@ -125,13 +125,13 @@
   --sidebar-accent: #1f252e;
   --sidebar-accent-foreground: #fafafa;
   --sidebar-border: #1f252e;
-  --sidebar-ring: #e8a33d;
+  --sidebar-ring: #ff744a;
   --sidebar: #0a0d11;
-  --gz-ai: #9b87f5;
-  --gz-ai-fill: #7058e6;
+  --gz-ai: #ffb38e;
+  --gz-ai-fill: #a53a1e;
   --gz-ai-fg: #ffffff;
-  --gz-ai-soft: rgb(112 88 230 / 0.16);
-  --gz-ai-border: rgb(155 135 245 / 0.36);
+  --gz-ai-soft: rgb(255 147 109 / 0.16);
+  --gz-ai-border: rgb(255 147 109 / 0.36);
   --gz-ok-soft: rgb(52 211 153 / 0.16);
   --gz-ok-border: rgb(52 211 153 / 0.36);
   --gz-warn-soft: rgb(251 191 36 / 0.16);
@@ -154,7 +154,7 @@
   --accent-foreground: #fafafa;
   --border: #1e242c;
   --input: #171c23;
-  --ring: #e8a33d;
+  --ring: #ff744a;
 }
 
 @layer base {

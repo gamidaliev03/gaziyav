@@ -377,9 +377,8 @@ function NextSteps({ node, board }: { node: BoardNode; board: Board }) {
 }
 
 function runPercent(value: number | undefined) {
-	return typeof value === "number" && Number.isFinite(value) && value > 0
-		? Math.min(100, Math.round(value * 100))
-		: null;
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+	return value >= 1 ? 100 : Math.min(99, Math.round(value * 100));
 }
 
 function RunLine({ nodeId }: { nodeId: string }) {

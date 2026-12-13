@@ -23,7 +23,7 @@ import { TRANSCRIPTION_LANGUAGES } from "@/transcription/supported-languages";
 import { TICKS_PER_SECOND } from "@/wasm";
 import {
 	applySpeechCut, captureSpeech, isSpeechCurrent, prepareSpeechCut, previewSpeechCut,
-	previewSpeechRange, type SpeechCut, type SpeechScope,
+	previewSpeechRange, type SpeechCut, type SpeechRange, type SpeechScope,
 } from "./speech-edit";
 import {
 	findSpeech, makeSpeechPrompt, readSpeechReply, speechCuts, speechPhrases,
@@ -34,9 +34,25 @@ import "./speech-panel.css";
 
 const defaultTracks = new Set([MAIN_TRACK_NAME, ...Object.values(DEFAULT_TRACK_NAMES)]);
 
-function clock(seconds: number) {
-	const tenths = Math.round(seconds * 10);
-	return Math.floor(tenths / 600) + ":" + String(Math.floor(tenths / 10) % 60).padStart(2, "0") + "." + tenths % 10;
+function clock(seconds: number, digits = 1) {
+	const scale = 10 ** digits;
+	const units = Math.round(seconds * scale);
+	const whole = Math.floor(units / scale);
+	return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0") + "." + String(units % scale).padStart(digits, "0");
+}
+
+// A single frame can round to 0.0 s. Keep its endpoints and the cut total visible.
+function shortRange({ start, end }: SpeechRange) {
+	return Math.round((end - start) * 1000) < 100;
+}
+
+function rangeClock(range: SpeechRange) {
+	const digits = shortRange(range) ? 3 : 1;
+	return clock(range.start, digits) + " – " + clock(range.end, digits);
+}
+
+function cutSeconds(plan: SpeechCut) {
+	return plan.seconds.toFixed(plan.ranges.some(shortRange) ? 3 : 1);
 }
 
 function problem(error: unknown) {
@@ -325,7 +341,7 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 			const session = editor.media.getSessionToken();
 			const project = editor.project.getSessionRevision();
 			const revision = editor.command.getRevision();
-			toast.success(t("Removed {seconds} s", { seconds: plan.seconds.toFixed(1) }), {
+			toast.success(t("Removed {seconds} s", { seconds: cutSeconds(plan) }), {
 				action: { label: directorWords[lang].undo, onClick() {
 					if (project === editor.project.getSessionRevision() && session === editor.media.getSessionToken()
 						&& revision === editor.command.getRevision() && isCutReviewCurrent(editor, review)) {
@@ -359,11 +375,11 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 					const stopLabel = t("Stop");
 					return <li key={id}>
 						<div className="gz-speech-text">
-							<small>{clock(range.start)} – {clock(range.end)}</small>
+							<small>{rangeClock(range)}</small>
 							<span>{removed?.[i]}</span>
 						</div>
 						<button type="button" className="gz-speech-play" data-speech-join={i} aria-pressed={active}
-							aria-label={(active ? stopLabel : playLabel) + " · " + clock(range.start)}
+							aria-label={(active ? stopLabel : playLabel) + " · " + clock(range.start, shortRange(range) ? 3 : 1)}
 							onClick={() => void listen({ id, play: signal => previewSpeechCut(editor, plan, signal, i) })}>
 							<HugeiconsIcon icon={active ? StopIcon : PlayIcon} />
 							<span aria-hidden={active}>{playLabel}</span>
@@ -392,8 +408,8 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 							stop(); setError("");
 							setChosen(e.currentTarget.checked ? [...ids, p.id] : ids.filter(id => id !== p.id));
 						}} />
-						<span className="gz-speech-text"><small>{clock(p.start)} – {clock(p.end)}</small>{p.text}</span>
-					</label> : <span className="gz-speech-text"><small>{clock(p.start)} – {clock(p.end)}</small>{p.text}</span>}
+						<span className="gz-speech-text"><small>{rangeClock(p)}</small>{p.text}</span>
+					</label> : <span className="gz-speech-text"><small>{rangeClock(p)}</small>{p.text}</span>}
 					<button type="button" className="gz-speech-play" data-speech-play={p.id} aria-pressed={playing === p.id}
 						aria-label={(playing === p.id ? t("Stop") : t("Listen")) + " · " + p.text}
 						onClick={() => void listen({ id: p.id, play: signal => previewSpeechRange(editor, scope, p, signal) })}>
@@ -409,7 +425,7 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 			{error && <p role="alert">{error}</p>}
 			{(plan || ids.length > 0) && <Button data-speech-action={plan ? "apply" : "review"}
 				onClick={() => plan ? commit() : review(ids)}>
-				{plan ? t("Cut {seconds} s", { seconds: plan.seconds.toFixed(1) }) : t("Review selected · {count}", { count: ids.length })}
+				{plan ? t("Cut {seconds} s", { seconds: cutSeconds(plan) }) : t("Review selected · {count}", { count: ids.length })}
 			</Button>}
 		</div>
 	</section>;

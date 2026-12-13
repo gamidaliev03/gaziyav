@@ -269,7 +269,7 @@ function ProjectMenu() {
 				<Button
 					variant="ghost"
 					size="sm"
-					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
+					className="group h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold"
 					title={projectName}
 					ref={attachTrigger}
 					onDoubleClick={() => setRenaming(true)}

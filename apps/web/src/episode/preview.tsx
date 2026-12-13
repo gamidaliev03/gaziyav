@@ -4,7 +4,7 @@ import { t } from "@/i18n";
 import { buildTextPaintFromElement, getTextMeasurementContext, measureTextElement } from "@/text/measure-element";
 import { drawStyledTextLayout } from "@/text/primitives";
 import { DEFAULTS } from "@/timeline/defaults";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { episodeCaption, episodeFormat } from "./caption";
 import type { Episode } from "./plan";
 import type { PlayingLine } from "./audition";
@@ -18,12 +18,9 @@ export function Preview({ film, index, ru, select, playback, play, stop }: {
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const subtitle = useRef<HTMLCanvasElement>(null);
-	const playing = playback === "story";
-	const [frame, show] = useState(index);
-	const active = playing ? frame : index;
 	const { portrait } = film;
 	const { width, height } = episodeFormat(portrait);
-	const line = film.scenes[active]?.line ?? "";
+	const line = film.scenes[index]?.line ?? "";
 	const { width: displayWidth } = useContainerSize({ containerRef: subtitle });
 	const scale = displayWidth ? Math.min(1, displayWidth * window.devicePixelRatio / width) : 0;
 
@@ -67,8 +64,7 @@ export function Preview({ film, index, ru, select, playback, play, stop }: {
 		}
 		let timer = 0;
 		let last = -100;
-		let current = index;
-		let start = performance.now();
+		const start = performance.now();
 		const tick = (now: number) => {
 			if (playback !== "story") {
 				if (now - last >= 1000 / 30 - 1) {
@@ -83,19 +79,18 @@ export function Preview({ film, index, ru, select, playback, play, stop }: {
 				return;
 			}
 			const elapsed = (now - start) / 1000;
-			const { seconds } = film.scenes[current];
+			const { seconds } = film.scenes[index];
 			if (elapsed >= seconds) {
-				if (current + 1 === film.scenes.length) {
+				if (index + 1 === film.scenes.length) {
 					stop();
 					select(0);
 					return;
 				}
-				show(++current);
-				start = now;
-				last = -100;
+				select(index + 1);
+				return;
 			}
 			if (now - last >= 1000 / 30 - 1) {
-				paint({ i: current, fraction: Math.max(0, (now - start) / 1000 / film.scenes[current].seconds) });
+				paint({ i: index, fraction: Math.max(0, elapsed / seconds) });
 				last = now;
 			}
 			timer = requestAnimationFrame(tick);
@@ -107,17 +102,17 @@ export function Preview({ film, index, ru, select, playback, play, stop }: {
 		<button type="button" className="ep-monitor" data-episode-preview="" data-tall={film.portrait}
 			aria-label={playback ? t("Stop preview") : t("Play from this scene")}
 			onClick={() => {
-				if (playback) { select(active); stop(); }
-				else { show(index); play("story"); }
+				if (playback) stop();
+				else play("story");
 			}}>
 			<canvas width={film.portrait ? 360 : 640} height={film.portrait ? 640 : 360} ref={canvas} />
 			<canvas ref={subtitle} className="ep-caption" width={Math.round(width * scale)}
 				height={Math.round(height * scale)}>{line}</canvas>
-			<span className="ep-play">{playback ? "Ⅱ" : "▶"} {active + 1} / {film.scenes.length}</span>
+			<span className="ep-play">{playback ? "Ⅱ" : "▶"} {index + 1} / {film.scenes.length}</span>
 		</button>
 		<div className="ep-sequence" role="group" aria-label={ru ? "Сцены" : "Scenes"}>
 			{film.scenes.map((scene, i) => (
-				<button type="button" key={i} aria-pressed={active === i} title={scene.line} aria-label={`${i + 1} · ${scene.line}`} data-scene={i}
+				<button type="button" key={i} aria-pressed={index === i} title={scene.line} aria-label={`${i + 1} · ${scene.line}`} data-scene={i}
 					onClick={() => { stop(); select(i); }}>{i + 1}</button>
 			))}
 		</div>

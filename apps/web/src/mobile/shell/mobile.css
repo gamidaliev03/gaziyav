@@ -267,6 +267,10 @@
 .gz-mobile .gz-tool[data-tool="director"] { color: var(--gz-ai); }
 .gz-mobile .gz-tool[data-active] { color: var(--foreground); background: var(--phone-well); font-weight: 600; }
 .gz-mobile .gz-tool[data-tool="director"][data-active] { background: var(--gz-ai-fill); color: var(--gz-ai-fg); }
+.gz-mobile[data-device="phone"] .gz-dock .gz-tool[data-tool="director"][data-active]:focus-visible {
+	outline-color: currentColor;
+	outline-offset: -4px;
+}
 /* Keep the full target under the finger, including the 44px landscape row. */
 .gz-mobile[data-device="phone"] .gz-dock .gz-tool[data-tool]:enabled:active {
 	transform: none;

@@ -92,3 +92,13 @@ test("preserve original SRT block numbers when a repair trims the previous cue",
 	ui.lang.onclick();
 	assert.match(ui.rows.children[0].textContent, /Cue #0020 now ends earlier/);
 });
+
+test("distinguish overlapping SRT blocks with the same number in both languages", () => {
+	const ui = openPage([{
+		count: 2, format: "srt", issues: [{ cue: 2, atMs: 2000, kind: "overlap", fixed: true }],
+		output: "27\n00:00:00,000 --> 00:00:02,000\nOne\n\n27\n00:00:02,000 --> 00:00:04,000\nTwo",
+	}]);
+	assert.match(ui.rows.children[0].textContent, /#27 \(блок 2\).*№27 \(блок 1\)/);
+	ui.lang.onclick();
+	assert.match(ui.rows.children[0].textContent, /#27 \(block 2\).*Cue #27 \(block 1\)/);
+});

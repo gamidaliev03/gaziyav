@@ -34,6 +34,8 @@ function Audition({ takes, ru }: { takes: Narration; ru: boolean }) {
 			cancel.current = null;
 			clearTimeout(next);
 			unregister();
+			document.removeEventListener("visibilitychange", hide);
+			window.removeEventListener("pagehide", stop);
 			audio.onended = null;
 			audio.onerror = null;
 			audio.pause();
@@ -43,7 +45,10 @@ function Audition({ takes, ru }: { takes: Narration; ru: boolean }) {
 			setState(result);
 		}
 		const stop = () => finish("idle");
+		const hide = () => { if (document.hidden) stop(); };
 		const unregister = registerAudioPreview(stop);
+		document.addEventListener("visibilitychange", hide);
+		window.addEventListener("pagehide", stop);
 		cancel.current = stop;
 		function start() {
 			if (cancel.current !== stop) return;

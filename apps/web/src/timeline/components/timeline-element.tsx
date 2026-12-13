@@ -653,8 +653,7 @@ export const LiteClip = memo(function LiteClip({
 	const shown = useElementPreviewOverride<TimelineElementType>({ trackId, elementId: element.id }) ?? element;
 	const isBeingDragged = dragStartTime !== undefined;
 	const isVideo = element.type === "video";
-	// Hidden or a drop target: the body is drawn at half strength (a narrow video clip never showed it).
-	const dimmed = !isVideo && ((canElementBeHidden(shown) && !!shown.hidden) || isDropTarget);
+	const dimmed = (canElementBeHidden(shown) && shown.hidden) || isDropTarget;
 	return (
 		<div
 			className="group/clip absolute top-0 select-none"
@@ -684,7 +683,7 @@ export const LiteClip = memo(function LiteClip({
 				className={cn(
 					"absolute inset-y-0 overflow-hidden rounded-[2px]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
-					isVideo && TIMELINE_TRACK_THEME.video.elementClassName,
+					dimmed && "bg-black",
 				)}
 				style={isSelected ? CLIP_BOX_SELECTED_STYLE : CLIP_BOX_STYLE}
 			>
@@ -693,8 +692,8 @@ export const LiteClip = memo(function LiteClip({
 					tabIndex={-1}
 					className={cn(
 						"flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2",
-						!isVideo && getTimelineElementClassName({ type: getTrackTypeForElementType({ elementType: element.type }) }),
-						dimmed && "opacity-50",
+						getTimelineElementClassName({ type: getTrackTypeForElementType({ elementType: element.type }) }),
+						dimmed && "opacity-75",
 					)}
 					onClick={(event) => onElementClick({ event, element })}
 					onMouseDown={(event) => onElementMouseDown({ event, element })}
@@ -1042,7 +1041,7 @@ function ElementInnerImpl({
 				data-clip-box=""
 				data-clip-selected={isSelected ? "true" : undefined}
 				className={cn(
-					"absolute inset-y-0 overflow-hidden rounded-[2px] group-data-[narrow]/clip:bg-[#394c61]",
+					"absolute inset-y-0 overflow-hidden rounded-[2px]",
 					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
 					isExpanded && "bg-background",
 					// Dim against black even on light tracks so the white labels remain readable.
@@ -1059,7 +1058,7 @@ function ElementInnerImpl({
 				>
 					<div
 						className={cn(
-							"flex shrink-0 items-center overflow-hidden group-data-[narrow]/clip:hidden",
+							"flex shrink-0 items-center overflow-hidden",
 							// Anchor the video's sound strip to the clip row above the expanded keyframe lanes.
 							isExpanded && element.type === "video" && "relative",
 							getTimelineElementClassName({
@@ -1071,7 +1070,7 @@ function ElementInnerImpl({
 						)}
 						style={{ height: `${baseTrackHeight}px` }}
 					>
-						<div className="flex flex-1 min-h-0 h-full items-center overflow-hidden">
+						<div className="flex flex-1 min-h-0 h-full items-center overflow-hidden group-data-[narrow]/clip:hidden">
 								<ElementContent
 									element={visibleElement}
 									track={track}

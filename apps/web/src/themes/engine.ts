@@ -101,6 +101,7 @@ const INK = "#0b0b0c";
 /** The label colour for a filled control: white when the fill allows it (darkening a deep colour a little), else ink. */
 function fillFor(accent: string): { fill: string; fg: string } {
 	if (contrast(accent, WHITE) >= 4.5) return { fill: accent, fg: WHITE };
+	if (contrast(accent, INK) >= 7) return { fill: accent, fg: INK };
 	const darker = ensureContrast(accent, [WHITE], 4.5, -1);
 	if (toOklch(accent).l - toOklch(darker).l <= 0.12) return { fill: darker, fg: WHITE };
 	return { fill: accent, fg: contrast(accent, INK) >= 4.5 ? INK : "#000000" };
@@ -563,17 +564,18 @@ export interface ThemeRecord {
 // 2: the surface levels (13.11 night, docs/DESIGN.md §1); 3: the looks pack's skins (14.11, WISHES 56);
 // 4: one look, Liquid glass, darker in the dark (27.11, WISHES 96 and 99); 5: Minimal back as the default beside Liquid
 // glass (28.11, WISHES 127); 6: D1 expressive Studio surfaces, dedicated AI accent, crisp wells/states & motion pref.
-export const ENGINE_VERSION = 6;
+// 7: Last Ferry coral and neutral panels. Rebuild cached CSS without changing custom colours.
+export const ENGINE_VERSION = 7;
 
 /**
- * The state a stored record stands for. A record of engine v5 or v6 keeps the person's explicit choice between Minimal
- * and Liquid glass (v5 records regenerate their v6 CSS on first start without losing the chosen look). Legacy records
+ * The state a stored record stands for. A record from v5 onward keeps the person's explicit choice between Minimal
+ * and Liquid glass on an engine update. Legacy records
  * (ev <= 4, including 1.0.74's forced glass) move to Minimal once while keeping accent, tint and sliders.
  */
 export function stateOfRecord(record: { state?: unknown; ev?: unknown } | null | undefined): ThemeState {
 	if (!record || typeof record !== "object") return { ...DEFAULT_STATE };
 	const state = normalizeState(record.state);
-	return record.ev === ENGINE_VERSION || record.ev === 5 ? state : { ...state, family: DEFAULT_FAMILY };
+	return record.ev === ENGINE_VERSION || record.ev === 6 || record.ev === 5 ? state : { ...state, family: DEFAULT_FAMILY };
 }
 
 export function makeRecord(raw: ThemeState): ThemeRecord {

@@ -29,8 +29,8 @@
 	--popover: rgb(27 25 22 / 0.97);
 	--popover-hover: #2a2723;
 	--popover-foreground: #f7f4ee;
-	--primary: #e8a33d;
-	--primary-foreground: #1a1206;
+	--primary: #ff744a;
+	--primary-foreground: #231509;
 	/* «secondary» was an amber tint (Share, pressed toolbar toggles, «Изменить»): now an ink key. Amber = the next step only. */
 	--secondary: #1d1b18;
 	--secondary-border: #322e29;
@@ -47,7 +47,7 @@
 	--caution-foreground: #1a1a1a;
 	--border: #211f1b;
 	--input: #151412;
-	--ring: #e8a33d;
+	--ring: #ff744a;
 	--sidebar-background: #151412;
 	--sidebar-foreground: #f2efe9;
 	--sidebar-primary: #f2efe9;
@@ -55,7 +55,7 @@
 	--sidebar-accent: #262320;
 	--sidebar-accent-foreground: #f2efe9;
 	--sidebar-border: #262320;
-	--sidebar-ring: #e8a33d;
+	--sidebar-ring: #ff744a;
 	--sidebar: #0f0e0c;
 	--pc-card-shadow: inset 0 1px 0 rgb(255 244 230 / 0.05), 0 14px 34px -18px rgb(0 0 0 / 0.85);
 	--pc-card-shadow-hover: inset 0 1px 0 rgb(255 244 230 / 0.08), 0 22px 44px -20px rgb(0 0 0 / 0.9);
@@ -82,7 +82,7 @@
 	--accent-foreground: #faf7f2;
 	--border: #26231f;
 	--input: #1c1a17;
-	--ring: #e8a33d;
+	--ring: #ff744a;
 }
 
 /* ───────────────────────── 2. The room: canvas and header ───────────────────────── */

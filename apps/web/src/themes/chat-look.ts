@@ -66,6 +66,9 @@ function tokens(state: ThemeState, mode: Mode): ChatTokens {
 	const text = v["--foreground"];
 	const muted = v["--muted-foreground"];
 	const fill = v["--gz-accent-fill"];
+	const onFill = v["--primary-foreground"];
+	const delta = dark ? 0.05 : -0.05;
+	const hover = shiftL(fill, delta);
 	const accent = ensureContrast(state.accent ?? palette.accent, on, 4.5);
 	return {
 		"--bg-app": pane,
@@ -89,8 +92,9 @@ function tokens(state: ThemeState, mode: Mode): ChatTokens {
 		"--border-strong": rgba(text, dark ? 0.17 : 0.18),
 		// the one filled button (send) is the editor's filled button; accent words and marks are the same accent as text
 		"--primary": fill,
-		"--primary-hover": shiftL(fill, dark ? 0.05 : -0.05),
-		"--on-primary": v["--primary-foreground"],
+		// A custom fill may already be at the contrast limit. Shift the other way in that case.
+		"--primary-hover": hover !== fill && contrast(hover, onFill) >= 4.5 ? hover : shiftL(fill, -delta),
+		"--on-primary": onFill,
 		"--accent": accent,
 		"--accent-soft": rgba(fill, dark ? 0.18 : 0.12),
 		"--on-accent": contrast(accent, "#ffffff") >= 4.5 ? "#ffffff" : "#0b0b0c",

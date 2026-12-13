@@ -8,9 +8,14 @@ export function looksLikeExpression({ input }: { input: string }): boolean {
 	return trimmed.indexOf("-", 1) > 0;
 }
 
+/** Mobile notes and calculators can copy the mathematical minus (U+2212). */
+function normalizeLeadingMinus(input: string): string {
+	return input.replace(/^\s*−/, "-");
+}
+
 /** A decimal comma reads as a point: a Russian keyboard types «1,5», which parseFloat read as 1. */
 export function normalizeDecimalInput(input: string): string {
-	return input.replace(/,/g, ".");
+	return normalizeLeadingMinus(input).replace(/,/g, ".");
 }
 
 /** A pasted measurement can include the suffix already drawn by this field. Keep bad drafts intact. */
@@ -18,7 +23,7 @@ export function stripPastedUnit(input: string, unit: string, localizedUnit: stri
 	const text = input.trim();
 	for (const suffix of [unit, localizedUnit]) {
 		if (!suffix || !text.endsWith(suffix)) continue;
-		const literal = text.slice(0, -suffix.length).trim().replace(/^−/, "-");
+		const literal = normalizeLeadingMinus(text.slice(0, -suffix.length).trim());
 		if (parseDecimal(normalizeDecimalInput(literal)) !== null) return literal.replace(/^\+/, "");
 	}
 	return input;

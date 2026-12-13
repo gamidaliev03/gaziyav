@@ -172,8 +172,8 @@ const editorHtml = path.join(editor, "index.html");
 	// (an export made before the icon moved named ../favicon.png; the site's icon is icons/icon-32.png)
 	html = html.split("../favicon.png").join("../icons/icon-32.png");
 	const head = `<meta http-equiv="Content-Security-Policy" content="${cspFor(html, { editorPage: true })}"><meta name="referrer" content="no-referrer"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="../icons/icon-180.png">`;
-	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-110-en.jpg");
-	const preview = `<meta property="og:type" content="website"><meta property="og:title" content="Gaziyav · Edit in your browser"><meta property="og:description" content="Bring your clips and music. Describe your cut and shape it on the timeline."><meta property="og:image" content="${cover}"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta property="og:image:alt" content="Gaziyav browser studio at sunset"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${cover}">`;
+	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-161-en.jpg");
+	const preview = `<meta property="og:type" content="website"><meta property="og:title" content="Gaziyav · Edit in your browser"><meta property="og:description" content="Bring your clips and music. Describe your cut and shape it on the timeline."><meta property="og:image" content="${cover}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="720"><meta property="og:image:alt" content="Gaziyav browser studio at sunset"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${cover}">`;
 	html = html.replace(/<head>/, `<head>${head}${preview}${renderer}`);
 	fs.writeFileSync(editorHtml, html);
 }
@@ -209,7 +209,10 @@ for (const size of [32, 180, 192, 512]) {
 }
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
-fs.copyFileSync(path.join(webDir, "../../THIRD-PARTY-NOTICES.md"), path.join(site, "THIRD-PARTY-NOTICES.txt"));
+const licenseBundle = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+	.map((file) => `=== ${file} ===\n\n${fs.readFileSync(path.join(webDir, "../..", file), "utf8")}`)
+	.join("\n");
+fs.writeFileSync(path.join(site, "THIRD-PARTY-NOTICES.txt"), licenseBundle);
 buildCheck(path.join(site, "subtitles", "index.html"));
 fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true });
 for (const name of ["h3-sample-poster.webp", "h3-sample.mp4", "h3-timeline.webp", "hero-coast.mp4", "hero-coast.webp"]) {
@@ -224,7 +227,7 @@ for (const lang of ["en", "ru"]) {
 	const t = TEXTS[lang];
 	const base = lang === "en" ? "./" : "../";
 	// Use the actual browser studio for shared links, including forks and localized pages.
-	fs.copyFileSync(path.join(docs, "showcase", `web-110-${lang}.jpg`), path.join(site, `og-110-${lang}.jpg`));
+	fs.copyFileSync(path.join(here, "coast", `share-${lang}.jpg`), path.join(site, `og-161-${lang}.jpg`));
 	const vars = {
 		lang,
 		base,

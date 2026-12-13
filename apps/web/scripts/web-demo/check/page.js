@@ -24,6 +24,7 @@ const strings = {
 	fastHint: ["Сократите текст или продлите показ.", "Trim the text or allow more reading time."],
 	invalidHint: ["Проверьте UTF-8 и порядок реплик.", "Check UTF-8 encoding and cue order."],
 	byOrder: ["по порядку", "in file order"],
+	block: ["блок", "block"],
 	shortened: ["Реплика №{cue} заканчивается раньше.", "Cue #{cue} now ends earlier."],
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
@@ -53,18 +54,27 @@ function translate() {
 // The corrected SRT keeps the original block headers. Delivery issues use file order.
 function srtNumbers(output) {
 	const numbers = [];
+	const seen = new Set();
+	const repeated = new Set();
 	let first = true;
 	for (const line of output.split(/\r\n?|\n/)) {
 		const value = line.trim();
-		if (first && value) numbers.push(/^\d+$/.test(value) ? value : null);
+		if (first && value) {
+			const number = /^\d+$/.test(value) ? value : null;
+			numbers.push(number);
+			if (number && seen.has(number)) repeated.add(number);
+			if (number) seen.add(number);
+		}
 		first = !value;
 	}
-	return numbers;
+	return { numbers, repeated };
 }
 function cueNumber(row, position) {
 	if (row.format !== "srt") return position;
 	if (row.output && !row.srtNumbers) row.srtNumbers = srtNumbers(row.output);
-	return row.srtNumbers?.[position - 1] ?? position + " " + t("byOrder");
+	const number = row.srtNumbers?.numbers[position - 1];
+	if (!number) return position + " " + t("byOrder");
+	return row.srtNumbers.repeated.has(number) ? `${number} (${t("block")} ${position})` : number;
 }
 function locationOf(issue, row) {
 	if (!issue.cue) return "—";

@@ -105,7 +105,7 @@
 	margin-top: 36px;
 }
 .gz-command:focus-within {
-	border-color: #ff9168;
+	border-color: #ff744a;
 }
 .gz-command textarea {
 	display: block;
@@ -146,8 +146,8 @@
 	color: #171516;
 }
 .gz-start button.gz-go {
-	background: #ff815d;
-	color: #191411;
+	background: var(--gz-accent-fill, var(--primary));
+	color: var(--primary-foreground);
 	font-weight: 650;
 	border-radius: 12px;
 	min-height: 46px;
@@ -160,7 +160,7 @@
 .gz-start button.gz-go:disabled { opacity: 0.55; cursor: default; }
 .gz-start button.gz-go:enabled:hover {
 	transform: translateY(-1px);
-	background: #ff9a76;
+	box-shadow: inset 0 0 0 1px currentColor;
 }
 .gz-links {
 	flex-wrap: wrap;
@@ -291,7 +291,7 @@
 .gz-track > div {
 	height: 100%;
 	transition: width 0.18s;
-	background: #ff815d;
+	background: #ff744a;
 }
 .gz-film {
 	display: flex;

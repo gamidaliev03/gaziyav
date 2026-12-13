@@ -89,7 +89,7 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 			expect(look?.mode).toBe(cls[0]);
 			expect(Object.keys(look?.dark ?? {})).toEqual([...CHAT_TOKENS]);
 			expect(Object.keys(look?.light ?? {})).toEqual([...CHAT_TOKENS]);
-			expect(look?.dark["--bg-panel"]).toBe("#0d0f14");
+			expect(look?.dark["--bg-panel"]).toBe("#0e1012");
 			// a second start changes nothing more
 			const before = p.store.get(STORAGE_KEY);
 			useThemeStore.getState().refresh();
@@ -106,7 +106,7 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		expect(stored.state).toEqual({ v: 1, family: "glass", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" });
 		expect(stored.ev).toBe(ENGINE_VERSION);
 		expect(p.attrs.get("data-gz-material")).toBe("glass");
-		expect(p.sent.at(-1)?.dark["--bg-panel"]).not.toBe("#0d0f14");
+		expect(p.sent.at(-1)?.dark["--bg-panel"]).not.toBe("#0e1012");
 		// the next start: the boot script paints glass from the first frame, the page leaves it as it is
 		const again = page(p.store.get(STORAGE_KEY) ?? null, ["dark"]);
 		expect(again.attrs.get("data-gz-theme")).toBe("glass");
@@ -125,7 +125,7 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		expect(p.attrs.get("data-gz-theme")).toBe("glass");
 		expect(p.css()).toBe(makeRecord({ ...DEFAULT_STATE, family: "glass" }).css);
 	});
-	test("ev: 5 profile keeps its chosen family (Minimal or Liquid glass) while regenerating v6 D1 CSS", async () => {
+	test("ev: 5 profile keeps its chosen family (Minimal or Liquid glass) while regenerating the current CSS", async () => {
 		const v5Glass = JSON.stringify({
 			...makeRecord({ v: 1, family: "glass", accent: "#ff375f", tint: "#30d158", tintAmount: 20, clarity: 80, blur: 10, motion: "system" }),
 			ev: 5,
@@ -151,7 +151,7 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		expect(useThemeStore.getState().state).toEqual(DEFAULT_STATE);
 		expect(JSON.parse(p.store.get(STORAGE_KEY) ?? "null").state.family).toBe("minimal");
 		expect(p.sent.at(-1)?.mode).toBe("light");
-		expect(p.sent.at(-1)?.light["--bg-panel"]).toBe("#e6eaf2");
+		expect(p.sent.at(-1)?.light["--bg-panel"]).toBe("#efeae4");
 	});
 	test("a change in Settings is on screen, stored and sent to the column at once", async () => {
 		const p = page(null, ["dark"]);
@@ -165,6 +165,6 @@ describe("a profile of an older engine opens as Minimal, once", () => {
 		useThemeStore.getState().reset();
 		expect(p.attrs.get("data-gz-motion")).toBe("system");
 		expect(p.css()).toBe(makeRecord(DEFAULT_STATE).css);
-		expect(p.sent.at(-1)?.dark["--accent"]).toBe("#2e8bff");
+		expect(p.sent.at(-1)?.dark["--accent"]).toBe("#ff744a");
 	});
 });

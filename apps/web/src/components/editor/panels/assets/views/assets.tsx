@@ -702,11 +702,12 @@ function MediaAssetDraggable({
 		editor,
 		assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item],
 	});
-	// Keep the take number and extension visible even with a long shared prefix.
+	// Keep numbered takes such as 01_v2.mp4 distinct even with a long shared prefix.
 	const characters = Array.from(item.name);
-	const tail = characters.length > 16
-		? characters.slice(-9).join("").replace(/^.*[ _-](?=[^ _-]+\.)/u, "")
-		: "";
+	const ending = characters.length > 16 ? characters.slice(-9).join("") : "";
+	const tail = /^\d+[ _-]/u.test(ending)
+		? ending
+		: ending.replace(/^.*[ _-](?=[^ _-]+\.)/u, "");
 	const label = (
 		<span aria-hidden="true" className={variant === "compact" && tail ? "flex" : undefined}>
 			{tail ? (

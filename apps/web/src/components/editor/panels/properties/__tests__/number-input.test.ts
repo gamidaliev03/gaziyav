@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	evaluateNumberInput,
+	parseDecimal,
 	mixedScrubValue,
 	normalizeDecimalInput,
 	nudgeNumberInput,
@@ -61,6 +62,16 @@ describe("number field text", () => {
 	test("a different unit or an unfinished value must not be silently converted", () => {
 		for (const input of ["90°", "50%", "2 ms", "3 сс", "1,2,3 с", "1+ с", "− с", "2*3"]) {
 			expect(stripPastedUnit(input, "s", "с")).toBe(input);
+		}
+	});
+
+	test("a pasted minus also works without a unit and keeps the decimal comma", () => {
+		const input = " −3,5";
+		expect(parseDecimal(normalizeDecimalInput(input))).toBe(-3.5);
+		expect(nudgeNumberInput({ input, direction: 1, step: 0.01, shiftKey: false })).toBe(-3.49);
+		expect(evaluateNumberInput({ input: "−,75" })).toBe(-0.75);
+		for (const invalid of ["−", "−3,5 с", "—3,5", "−3,5,0"]) {
+			expect(evaluateNumberInput({ input: invalid })).toBeNull();
 		}
 	});
 

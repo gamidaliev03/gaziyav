@@ -23,25 +23,25 @@ describe("the chat column's look is made from the editor's", () => {
 		const look = chatLook(DEFAULT_STATE);
 		expect(look.v).toBe(1);
 		expect(look.mode).toBeUndefined();
-		expect(look.dark["--bg-panel"]).toBe("#0d0f14");
-		expect(look.dark["--bg-raised"]).toBe("#161922");
-		expect(look.dark["--text"]).toBe("#f4f6fb");
-		expect(look.dark["--primary"]).toBe("#0d74e6");
-		expect(look.dark["--accent"]).toBe("#2e8bff");
-		expect(look.light["--bg-panel"]).toBe("#e6eaf2");
-		expect(look.light["--bg-raised"]).toBe("#f7f9fc");
-		expect(look.light["--text"]).toBe("#141821");
-		expect(look.light["--primary"]).toBe("#166ef0");
+		expect(look.dark["--bg-panel"]).toBe("#0e1012");
+		expect(look.dark["--bg-raised"]).toBe("#181a1d");
+		expect(look.dark["--text"]).toBe("#faf6f0");
+		expect(look.dark["--primary"]).toBe("#ff744a");
+		expect(look.dark["--accent"]).toBe("#ff744a");
+		expect(look.light["--bg-panel"]).toBe("#efeae4");
+		expect(look.light["--bg-raised"]).toBe("#fbf8f3");
+		expect(look.light["--text"]).toBe("#211c19");
+		expect(look.light["--primary"]).toBe("#a53a1e");
 	});
 	test("Liquid glass, by its values", () => {
 		const look = chatLook(GLASS);
 		expect(look.dark["--bg-panel"]).toBe("#07090d");
 		expect(look.dark["--bg-raised"]).toBe("#13161d");
-		expect(look.dark["--primary"]).toBe("#0d74e6");
-		expect(look.dark["--accent"]).toBe("#2e8bff");
+		expect(look.dark["--primary"]).toBe("#ff744a");
+		expect(look.dark["--accent"]).toBe("#ff744a");
 		expect(look.light["--bg-panel"]).toBe("#e9edf6");
 		expect(look.light["--bg-raised"]).toBe("#f8fafe");
-		expect(look.light["--primary"]).toBe("#166ef0");
+		expect(look.light["--primary"]).toBe("#a53a1e");
 		expect(chatLook(GLASS, "light").mode).toBe("light");
 		expect(chatLook(DEFAULT_STATE, "dark").mode).toBe("dark");
 	});
@@ -105,6 +105,7 @@ describe("the chat column's look is made from the editor's", () => {
 				need("--warn", 4.5);
 				need("--err", 4.5);
 				if (contrast(t["--on-primary"], t["--primary"]) < 4.5) bad.push(`${mode} label on the filled button ${contrast(t["--on-primary"], t["--primary"]).toFixed(2)} (accent ${state.accent})`);
+				if (contrast(t["--on-primary"], t["--primary-hover"]) < 4.5) bad.push(`${mode} label on hover (accent ${state.accent})`);
 				if (contrast(t["--on-accent"], t["--accent"]) < 4.5) bad.push(`${mode} label on the accent ${contrast(t["--on-accent"], t["--accent"]).toFixed(2)} (accent ${state.accent})`);
 				if (contrast(t["--dock-line"], t["--bg-panel"]) < 1.24) bad.push(`${mode} the seam ${contrast(t["--dock-line"], t["--bg-panel"]).toFixed(2)}`);
 			}

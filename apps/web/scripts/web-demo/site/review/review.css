@@ -1,6 +1,6 @@
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-:root { color-scheme: dark; --line: #ffffff20; --ink: #f7f3e9; --quiet: #b8babd; --accent: #ff9971 }
+:root { color-scheme: dark; --line: #ffffff20; --ink: #f7f3e9; --quiet: #b8babd; --accent: #ff744a }
 body {
 	margin: 0 auto;
 	max-width: 1580px;
@@ -46,7 +46,7 @@ video { width: 100%; height: 100%; object-fit: contain; display: block }
 	display: grid; grid-template-columns: auto minmax(0,1fr); text-align: left; gap: 2px 8px;
 	padding: 8px 12px; color: var(--quiet);
 }
-#versions [aria-pressed=true] { border-color: var(--accent); background: #ff997110; color: var(--ink) }
+#versions [aria-pressed=true] { border-color: var(--accent); background: #ff744a10; color: var(--ink) }
 #versions [aria-pressed=true] strong { color: var(--accent) }
 #versions [aria-pressed=true] strong::after { content: " ✓" / "" }
 #versions small { grid-column: 1 / -1; font: 12px/1.4 ui-monospace, "SFMono-Regular", Consolas, monospace }
@@ -54,7 +54,7 @@ video { width: 100%; height: 100%; object-fit: contain; display: block }
 h2 { font-size: 21px; font-weight: 570; letter-spacing: -.03em }
 small { font-weight: 400; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums }
 form { background: #1a1d20; border: 1px solid var(--line); padding: 14px; margin: 14px 0; border-radius: 14px }
-form:focus-within { border-color: #ff9971aa }
+form:focus-within { border-color: #ff744aaa }
 label { font-size: 13px; color: var(--quiet) }
 textarea { width: 100%; display: block; font: inherit; font-size: 16px; color: var(--ink); background: transparent; border: none; padding: 8px 0; resize: vertical; min-height: 64px; max-height: 28vh }
 textarea:focus { outline: 0 }
@@ -71,7 +71,7 @@ li label { display: grid; place-items: center; width: 44px; min-height: 44px; cu
 #empty, .explain,footer { font-size: 13px; color: var(--quiet); text-wrap: pretty }
 .tools { flex-wrap: wrap; gap: 5px; margin: 16px 0 12px }
 .tools button { flex: 1 1 auto; font-size: 13px; padding: 7px 9px }
-#save:enabled { color: var(--accent); border-color: #ff997170 }
+#save:enabled { color: var(--accent); border-color: #ff744a70 }
 footer { padding-top: 16px; border-top: 1px solid var(--line) }
 #status:not(:empty),#notice:not(:empty),#error:not(:empty) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; color: var(--accent); font-size: 14px }
 #busy { padding: 14vh 0; max-width: 32em; margin: auto; text-align: center }

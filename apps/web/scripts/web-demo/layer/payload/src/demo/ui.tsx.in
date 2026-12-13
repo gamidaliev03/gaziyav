@@ -408,6 +408,7 @@ function sizesFor(canvas: { width: number; height: number }) {
 async function diskWriter(
 	name: string,
 	format: "mp4" | "webm",
+	onWriteError: () => void,
 ): Promise<
 	| {
 			name: string;
@@ -436,11 +437,19 @@ async function diskWriter(
 	}
 	// Once a location was chosen, a write failure must not silently switch to an in-memory download.
 	const out = await handle.createWritable();
+	const write = async (command: unknown) => {
+		try {
+			await out.write(command);
+		} catch (error) {
+			onWriteError();
+			throw error;
+		}
+	};
 	return {
 		name: handle.name || name,
 		writer: {
-			write: (position, data) => out.write({ type: "write", position, data }),
-			reset: () => out.write({ type: "truncate", size: 0 }),
+			write: (position, data) => write({ type: "write", position, data }),
+			reset: () => write({ type: "truncate", size: 0 }),
 		},
 		close: () => out.close(),
 		abort: async () => {
@@ -499,7 +508,9 @@ export function DemoExportButton() {
 		try {
 			if (notice.current !== null) toast.dismiss(notice.current);
 			if (toDisk) setFileStep({ label: ru ? "Куда сохранить видео?" : "Choose where to save", name });
-			disk = await diskWriter(name, format);
+			disk = await diskWriter(name, format, () => {
+				failure = saveError;
+			});
 			if (disk === "cancelled") return;
 			if (
 				project.metadata.id !== editor.project.getActiveOrNull()?.metadata.id
@@ -526,7 +537,7 @@ export function DemoExportButton() {
 				if (disk) setFileStep({ label: tr("Stopping…"), name: disk.name });
 				await disk?.abort();
 				if (!result.cancelled)
-					notice.current = toast.error(retry, { description: result.error });
+					notice.current = toast.error(failure, { description: result.error });
 				return;
 			}
 			failure = saveError;

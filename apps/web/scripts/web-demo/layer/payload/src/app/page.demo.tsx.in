@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { wantsEpisode } from "@/episode/intent";
 import { isSpeechRequest } from "@/agent/director/speech-plan";
@@ -78,6 +78,17 @@ export default function Studio() {
 	const [lang, language] = useState<"ru" | "en">("en");
 	const ru = lang === "ru";
 	const [projects, library] = useState<TProjectMetadata[]>([]);
+	// Keep identical archive copies distinct when a save changes the recent order.
+	const copyNumbers = useMemo(() => {
+		const counts = new Map<string, number>();
+		const numbers = new Map<string, number>();
+		for (const p of [...projects].sort((a, b) => +a.createdAt - +b.createdAt || a.id.localeCompare(b.id))) {
+			const number = (counts.get(p.name) ?? 0) + 1;
+			counts.set(p.name, number);
+			if (number > 1) numbers.set(p.id, number);
+		}
+		return numbers;
+	}, [projects]);
 	const [customBrief, setCustomBrief] = useState("");
 	const [preset, setPreset] = useState<number | null>(null);
 	const presets = PRESETS[lang];
@@ -573,6 +584,8 @@ export default function Studio() {
 							{projects
 								.filter((p) => p.name.toLowerCase().includes(search))
 								.map((p) => {
+									const copy = copyNumbers.get(p.id);
+									const label = copy ? `${ru ? "№" : "#"}${copy} · ${p.name}` : p.name;
 									const updated = p.updatedAt.toLocaleString(lang, {
 										dateStyle: "medium",
 										timeStyle: "short",
@@ -582,8 +595,8 @@ export default function Studio() {
 											data-start-project={p.id}
 											key={p.id}
 											aria-label={ru
-												? `Открыть проект «${p.name}», изменён ${updated}`
-												: `Open project “${p.name}”, updated ${updated}`}
+												? `Открыть проект «${label}», изменён ${updated}`
+												: `Open project “${label}”, updated ${updated}`}
 											aria-describedby={error && !reload && returnFocus?.projectId === p.id
 												? "gz-start-message" : undefined}
 											onClick={() => run({ kind: "open", id: p.id })}
@@ -594,7 +607,7 @@ export default function Studio() {
 												<span className="gz-frame" aria-hidden="true">▶</span>
 											)}
 											<span>
-												<strong>{p.name}</strong>
+												<strong>{label}</strong>
 												<small>{updated}</small>
 											</span>
 										</button>

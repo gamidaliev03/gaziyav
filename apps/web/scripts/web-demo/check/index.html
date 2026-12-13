@@ -9,7 +9,7 @@
 <title>Gaziyav · SRT / VTT</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--ink:#f2f4f4;--muted:#abb5b9;--line:#343a3f;--a:#a9e8d2;--warn:#f5c27c}
+:root{color-scheme:dark;--ink:#f2f4f4;--muted:#abb5b9;--line:#343a3f;--a:#ff875e;--warn:#f5c27c}
 body{margin:0;background:#121517;color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 main,header{width:min(1060px,92%);margin:auto}
 header,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -25,9 +25,9 @@ button,input,select,.pick,summary{font:inherit;min-height:44px;max-width:100%;cu
 button,input,select,.pick{border:1px solid #464e53;color:inherit;background:#24292d;padding:9px 14px;font-weight:500}
 select,input{font-size:16px;background:#15191c;width:100%}
 input{cursor:text;margin-top:6px}
-.pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#0f3025;text-align:center;font-weight:600}
+.pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#231509;text-align:center;font-weight:600}
 .pick input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
-:focus-visible,.pick:focus-within{outline:3px solid #adcfff;outline-offset:3px}
+:focus-visible,.pick:focus-within{outline:3px solid #ff996f;outline-offset:3px}
 @media(hover:hover){button:hover,.pick:hover{filter:brightness(1.13)}summary:hover{color:var(--ink)}}
 @media(prefers-reduced-motion:no-preference){button,.pick{transition:filter .15s,transform .14s}button:active,.pick:active{transform:scale(.98)}}
 .grid{display:grid;grid-template-columns:minmax(248px,.7fr) minmax(0,1.4fr);gap:clamp(20px,4vw,52px)}
@@ -35,7 +35,7 @@ aside,section{min-width:0}
 aside{display:flex;flex-direction:column;gap:16px}
 #drop{border:1px dashed #526066;border-radius:14px;padding:20px;background:#191e21;text-align:center}
 #drop small{display:block;margin-top:10px}
-#drop.over{border-color:var(--a);background:#1c3531}
+#drop.over{border-color:var(--a);background:#39261f}
 #sample,#reset,#lang{background:none;border:none;padding:5px 9px;text-decoration:underline;text-underline-offset:4px}
 #sample{margin-top:2px;color:var(--a)}
 summary{padding-block:10px}
@@ -45,7 +45,7 @@ section{border-top:1px solid var(--line);padding-top:16px}
 #info{margin:6px 0 16px}
 #name{font-variant-numeric:tabular-nums}
 nav{gap:8px;margin:12px 0}
-#copy{color:var(--a);border-color:#457766}
+#copy{color:var(--a);border-color:#a64f34}
 ol{list-style:none;padding:0;border-bottom:1px solid var(--line)}
 li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px;padding:13px 0;border-top:1px solid var(--line);align-items:start;overflow-wrap:anywhere}
 li .where{display:flex;flex-direction:column;gap:3px}
@@ -83,8 +83,8 @@ li .where{flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content
 <div id="empty">
 <svg viewBox="0 0 560 120" fill="none" aria-hidden="true">
 <path d="M0 10h560m-560 97h560" stroke="#394349"/><path d="M0 17h560" stroke="#718088" stroke-dasharray="1 13" stroke-width="6"/>
-<rect y="37" width="181" height="24" rx="5" fill="#477164"/><rect x="162" y="67" width="206" height="24" rx="5" fill="#55736a"/><rect x="380" y="37" width="180" height="24" rx="5" fill="#477164"/>
-<path d="M162 28v70h19V28z" fill="#f8c680" opacity=".78"/><path d="M162 17v90" stroke="#f8c680" stroke-width="2"/><path stroke="#cae8df" stroke-width="3" opacity=".8" d="M12 49h75m6 0h41m100 30h58m8 0h48m45-30h69m7 0h60"/>
+<rect y="37" width="181" height="24" rx="5" fill="#995036"/><rect x="162" y="67" width="206" height="24" rx="5" fill="#55736a"/><rect x="380" y="37" width="180" height="24" rx="5" fill="#995036"/>
+<path d="M162 28v70h19V28z" fill="#f8c680" opacity=".78"/><path d="M162 17v90" stroke="#f8c680" stroke-width="2"/><path stroke="#ffddca" stroke-width="3" opacity=".8" d="M12 49h75m6 0h41m100 30h58m8 0h48m45-30h69m7 0h60"/>
 </svg>
 <p data-k="empty"></p>
 </div>
