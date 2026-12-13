@@ -301,8 +301,8 @@ export default function Studio() {
 										<span>＋</span>
 										{brief.trim()
 											? ru
-												? "Файлы для монтажа"
-												: "Choose footage"
+												? "Выбрать файлы и увидеть план"
+												: "Choose files to preview the cut"
 											: ru
 												? "Выбрать файлы"
 												: "Add media"}

@@ -1,5 +1,6 @@
 "use client";
 
+import { PublicationButton } from "@/publication/entry";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
@@ -2577,7 +2578,10 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	return (
 		<DialogContent inset="compact" className="@container/export left-[var(--gz-export-x)] flex max-h-[min(92vh,700px)] w-[var(--gz-export-w)] max-w-[calc(100vw-16px)] flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
 			<DialogHeader className="shrink-0">
-				<DialogTitle>{busy ? t("Exporting") : clipMode ? t("Export clips") : t("Export")}</DialogTitle>
+				<div className="flex w-full flex-wrap items-center justify-between gap-1 pr-7">
+					<DialogTitle>{busy ? t("Exporting") : clipMode ? t("Export clips") : t("Export")}</DialogTitle>
+					{!busy && !isEmpty && !clipMode && <PublicationButton />}
+				</div>
 			</DialogHeader>
 			{!showSettings && exportResult && !exportResult.success && !exportResult.cancelled ? (
 				<ExportError error={exportErrorText(exportResult.error)} onRetry={handleExport} />

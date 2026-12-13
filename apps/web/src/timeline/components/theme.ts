@@ -21,7 +21,7 @@ export const TIMELINE_TRACK_THEME: Record<
 	effect: { elementClassName: "bg-[#5d93ba]" },
 } as const;
 
-export const SELECTED_TRACK_ROW_CLASS = "bg-accent/50";
+export const SELECTED_TRACK_ROW_CLASS = "bg-primary/[0.08]";
 export const DEFAULT_TIMELINE_BOOKMARK_COLOR = "#009dff";
 
 export function getTimelineElementClassName({

@@ -154,7 +154,7 @@ export function BrainPicker({ setup, change, onDone, runLabel, only }: { setup: 
 					{busy ? t("Checking…") : runLabel}
 				</Button>
 			</div>
-			<p className="text-muted-foreground text-[11px]">{t("Only API keys work here: a Claude or ChatGPT subscription can't be used by other apps. Keys stay in this Mac's Keychain.")}</p>
+			<p className="text-muted-foreground text-[11px]">{t("This connection requires a separate API key, even with a Claude or ChatGPT subscription. Your key stays in this Mac’s Keychain.")}</p>
 		</div>
 	);
 }
@@ -173,7 +173,7 @@ export function BrainChooser({ open, onOpenChange, onReady, request, children }:
 		<Popover open={open} onOpenChange={onOpenChange}>
 			<PopoverAnchor asChild>{children}</PopoverAnchor>
 			<PopoverContent align="start" className="w-[340px] p-3" data-brain-chooser onOpenAutoFocus={(e) => e.preventDefault()}>
-				<div className="mb-2 text-sm font-medium">{request ? t("Choose the AI for this request") : t("Gaziyav AI's AI")}</div>
+				<div className="mb-2 text-sm font-medium">{request ? t("Choose the AI for this request") : t("Assistant provider")}</div>
 				{setup?.ready && !request && (
 					<p className="text-muted-foreground mb-2 text-xs" data-brain-now>
 						{t("Now: {name} · {model}", { name: t(setup.name ?? ""), model: setup.model ?? "" })}
@@ -193,7 +193,7 @@ export function BrainChooser({ open, onOpenChange, onReady, request, children }:
 					</Button>
 				) : (
 					<div className="flex flex-col gap-2 text-xs" data-brain-nokey>
-						<span className="text-muted-foreground">{t("Gaziyav AI thinks on your AI key. Add it once in Settings → Services.")}</span>
+						<span className="text-muted-foreground">{t("Add an API key in Settings → Services to connect the assistant.")}</span>
 						<Button
 							size="sm"
 							onClick={() => {
@@ -228,7 +228,7 @@ export function ApiKeysGroup() {
 	return (
 		<section className="flex flex-col gap-2.5 border-t pt-5 first:border-t-0 first:pt-0" data-settings-group="api-keys">
 			<h3 className="text-[0.95rem] font-medium">{t("API keys")}</h3>
-			<p className="text-muted-foreground text-sm">{t("Gaziyav AI and the AI text features run on your own key. Pick which AI Gaziyav AI thinks with.")}</p>
+			<p className="text-muted-foreground text-sm">{t("Choose a provider for the assistant and text tools. These tools use your API key.")}</p>
 			<RadioGroup
 				value={setup?.provider ?? ""}
 				onValueChange={(provider) => run("provider", { provider })}
@@ -246,7 +246,7 @@ export function ApiKeysGroup() {
 									id={radioId}
 									value={p.id}
 									disabled={!p.ready}
-									aria-label={t("Gaziyav AI thinks with {name}", { name: t(p.name) })}
+									aria-label={t("Use {name} for the assistant", { name: t(p.name) })}
 									data-api-key-use={p.id}
 								/>
 								<Label htmlFor={radioId} className={cn("truncate font-medium", !p.ready && "opacity-60")}>
@@ -263,7 +263,7 @@ export function ApiKeysGroup() {
 									t("Not set")
 								)}
 							</span>
-							{setup?.provider === p.id && <span className="bg-primary/10 text-primary rounded-md px-1.5 py-0.5 text-[11px] font-medium">{t("Gaziyav AI's AI")}</span>}
+							{setup?.provider === p.id && <span className="bg-primary/10 text-primary rounded-md px-1.5 py-0.5 text-[11px] font-medium">{t("Assistant provider")}</span>}
 							<div className="ml-auto flex gap-1.5">
 								<Button size="sm" variant="outline" className="h-7" onClick={() => setEditing(editing === p.id ? null : p.id)} data-api-key-edit={p.id}>
 									{p.ready ? t("Change") : t("Add")}

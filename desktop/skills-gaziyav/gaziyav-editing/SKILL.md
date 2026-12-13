@@ -28,7 +28,7 @@ post and when the balances can't cover the plan. Pictures pasted into the chat d
 them to the Desktop, then import them. **Talk while you work:** one line before each slow step, one line in answer
 to every message of the user; after an interruption say where things stand and go on.
 
-## Quick visual montage in Gaziyav 1.1
+## Quick visual montage in Gaziyav 1.2
 
 Codex and Claude share the same editor tools. Read `get_project` again whenever the project or selection changes.
 Use the active scene and the **Media selection in order** first. The selected timeline clips are a separate list.
@@ -38,6 +38,12 @@ or a quick visual draft, assemble it with one undoable call.
 ```json
 {"ops":[{"op":"rough_cut","sources":["picture-id","video-id","audio-id"],"brief":"Fast 15s 9:16 reel with music, title «Our trip»"}]}
 ```
+
+The optional `variant` field on the operation defaults to `original`. Pass `pulse` for a more energetic alternative
+or `story` for a relaxed alternative only when the creator asks for a different treatment. These versions may reorder
+the footage. With too little material, a requested variation may be unavailable. Never silently substitute another
+cut. For an explicit comparison before applying, use the Auto edit version picker. Check a requested first or last
+shot separately. Use precise source ranges for a named quote and keep speech intact.
 
 Replace the example ids with the selected Media ids and pass the object to `edit`. The first supplied audio id
 feeds the beat detector when the brief asks for music. Omit it for natural sound. Use "mute source with music" to

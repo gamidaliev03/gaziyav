@@ -11,6 +11,7 @@ interface TimelineTickProps {
 	zoomLevel: number;
 	fps: FrameRate;
 	showLabel: boolean;
+	isMidpoint?: boolean;
 }
 
 /** Memoized: the ruler re-renders on zoom and scroll; ticks that keep their place skip it. */
@@ -20,6 +21,7 @@ export const TimelineTick = memo(function TimelineTick({
 	zoomLevel,
 	fps,
 	showLabel,
+	isMidpoint = false,
 }: TimelineTickProps) {
 	const leftPosition = timelineTimeToSnappedPixels({ time, zoomLevel });
 
@@ -30,12 +32,12 @@ export const TimelineTick = memo(function TimelineTick({
 		return (
 			<>
 				<div
-					className="border-muted-foreground/45 absolute top-0.5 h-3 border-l"
+					className="border-muted-foreground/60 absolute bottom-px h-[17px] border-l"
 					style={{ left: `${leftPosition}px` }}
 				/>
 				<span
 					data-timecode=""
-					className="text-muted-foreground/85 absolute top-1 text-[10px] leading-none tabular-nums select-none"
+					className="text-muted-foreground absolute top-[3px] text-[11px] leading-[11px] font-medium tabular-nums select-none"
 					// «00:00» clears the playhead's cap (10 px wide, centred on 0) when the playhead rests at the start.
 					style={{ left: `${leftPosition + (timeInSeconds === 0 ? 8 : 3)}px` }}
 				>
@@ -47,7 +49,11 @@ export const TimelineTick = memo(function TimelineTick({
 
 	return (
 		<div
-			className="border-muted-foreground/25 absolute top-1.5 h-1.5 border-l"
+			className={
+				isMidpoint
+					? "border-muted-foreground/45 absolute bottom-px h-[7px] border-l"
+					: "border-muted-foreground/30 absolute bottom-px h-[4px] border-l"
+			}
 			style={{ left: `${leftPosition}px` }}
 		/>
 	);

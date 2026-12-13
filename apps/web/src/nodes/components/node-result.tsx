@@ -60,10 +60,11 @@ function TakeButton({ take, n, onPick }: { take: NodeOutput; n: number; onPick: 
 			}}
 			onDragEnd={() => EditorCore.getInstance().timeline.dragSource.end()}
 			title={take.name}
+			aria-label={`${n} · ${take.name}`}
 			className={cn(
 				FIELD,
-				"border-border/70 bg-background/60 text-muted-foreground hover:border-primary/50 hover:bg-accent hover:text-foreground relative grid place-items-center overflow-hidden rounded-lg border text-[11px] tabular-nums transition-colors",
-				still ? "size-10" : "size-6.5 px-1",
+				"border-border/70 bg-background/60 text-muted-foreground hover:border-primary/50 hover:bg-accent hover:text-foreground focus-visible:outline-primary relative grid focus-visible:outline-2 focus-visible:outline-offset-2 place-items-center overflow-hidden rounded-lg border text-[11px] tabular-nums transition-colors",
+				still ? "size-10 pointer-coarse:size-11" : "size-6.5 px-1 pointer-coarse:size-11",
 			)}
 			data-node-take={n}
 		>

@@ -1,3 +1,4 @@
+import { DEMO } from "@/demo/flag";
 import { Button } from "@/components/ui/button";
 import {
 	Select,
@@ -22,13 +23,12 @@ import { transcriptionService } from "@/services/transcription/service";
 import { decodeAudioToFloat32 } from "@/media/audio";
 import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
 import { spreadPhraseWords } from "@/subtitles/chunk";
-import { getCaptionStyle, useCaptionStyleStore } from "@/subtitles/styles";
 import { TRANSLATE_LANGUAGES, translateCaptionTrack } from "@/subtitles/translate";
 import { generateLocalCaptions } from "@/transcribe/captions";
 import { loadLanguage, loadWordsPerLine, MAX_WORDS_PER_LINE, saveLanguage, saveWordsPerLine } from "@/transcribe/prefs";
 import { selectedSpeechClip, speechTargetLabel } from "@/transcribe/timeline";
 import { RemovePauses } from "@/silence/components/remove-pauses";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { CaptionsField, CaptionsForm, FooterCheck } from "./captions-form";
 
 type ProcessingState =
@@ -72,7 +72,7 @@ function processingReducer(
 export function Captions() {
 	const t = useT();
 	const [selectedLanguage, setSelectedLanguageState] = useState<TranscriptionLanguage>(
-		() => loadLanguage() as TranscriptionLanguage,
+		() => loadLanguage(DEMO && useLang.getState().code === "ru" ? "ru" : "auto") as TranscriptionLanguage,
 	);
 	const setSelectedLanguage = (code: TranscriptionLanguage) => {
 		setSelectedLanguageState(code);
@@ -88,7 +88,6 @@ export function Captions() {
 		saveWordsPerLine(n);
 	};
 	const [replaceCurrent, setReplaceCurrent] = useState(false);
-	const templateName = useCaptionStyleStore((s) => getCaptionStyle(s.styleId).name);
 	const localRun = useRef<AbortController | null>(null);
 	const editor = useEditor();
 	const targetLabel = useEditor((e) => speechTargetLabel(e));
@@ -127,7 +126,7 @@ export function Captions() {
 		if (sceneId && !editor.scenes.returnTo({ sceneId })) return false;
 		const trackId = insertCaptions({ captions, replace: replaceCurrent, source });
 		if (!trackId) return false;
-		if (bilingual !== "none") {
+		if (!DEMO && bilingual !== "none") {
 			dispatch({ type: "update_step", step: "Translating..." });
 			try {
 				await translateCaptionTrack({ editor, trackId, to: bilingual, mode: "bilingual", signal });
@@ -149,7 +148,7 @@ export function Captions() {
 		captionRun = ac;
 		localRun.current = ac;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-		// Cancel can't stop a model download or the in-browser fallback mid-way: their result is dropped instead.
+		// Audio decoding can finish after cancellation. Discard its result.
 		const cancelled = () => {
 			if (!ac.signal.aborted) return false;
 			dispatch({ type: "succeed", warnings: [] });
@@ -189,6 +188,7 @@ export function Captions() {
 				audioData: samples,
 				language: selectedLanguage === "auto" ? undefined : selectedLanguage,
 				onProgress: handleProgress,
+				signal: ac.signal,
 			});
 
 			if (cancelled()) return;
@@ -268,7 +268,7 @@ export function Captions() {
 					</FooterCheck>
 					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
 						{isProcessing && localRun.current && (
-							<Button type="button" size="sm" variant="ghost" onClick={() => localRun.current?.abort()} data-captions-cancel>
+							<Button type="button" size="sm" variant="ghost" onClick={() => localRun.current?.abort()} className="pointer-coarse:min-h-11" data-captions-cancel>
 								{t("Cancel")}
 							</Button>
 						)}
@@ -278,6 +278,7 @@ export function Captions() {
 							onClick={handleGenerateTranscript}
 							disabled={isProcessing || activeDiagnostics.length > 0}
 							title={activeDiagnostics.length > 0 ? t("Add a clip with speech to the timeline") : targetLabel}
+							className="pointer-coarse:min-h-11"
 							data-captions-generate
 						>
 							{t("Generate")}
@@ -288,7 +289,7 @@ export function Captions() {
 		>
 			<CaptionsField label={t("Spoken language")}>
 				<Select value={selectedLanguage} onValueChange={(value) => handleLanguageChange({ value })}>
-					<SelectTrigger className="w-full min-w-0" data-captions-language>
+					<SelectTrigger className="w-full min-w-0 pointer-coarse:min-h-11" data-captions-language>
 						<SelectValue placeholder={t("Select a language")} />
 					</SelectTrigger>
 					<SelectContent>
@@ -315,21 +316,23 @@ export function Captions() {
 					</SelectContent>
 				</Select>
 			</CaptionsField>
-			<CaptionsField label={t("Bilingual captions")}>
-				<Select value={bilingual} onValueChange={setBilingual}>
-					<SelectTrigger className="w-full min-w-0" data-captions-bilingual title={t("The translation is written by Gaziyav AI")}>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						<SelectItem value="none">{t("None")}</SelectItem>
-						{TRANSLATE_LANGUAGES.map((language) => (
-							<SelectItem key={language} value={language} data-bilingual-option={language}>
-								{t(language)}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-			</CaptionsField>
+			{!DEMO && (
+				<CaptionsField label={t("Bilingual captions")}>
+					<Select value={bilingual} onValueChange={setBilingual}>
+						<SelectTrigger className="w-full min-w-0" data-captions-bilingual title={t("The translation is written by Gaziyav AI")}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="none">{t("None")}</SelectItem>
+							{TRANSLATE_LANGUAGES.map((language) => (
+								<SelectItem key={language} value={language} data-bilingual-option={language}>
+									{t(language)}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</CaptionsField>
+			)}
 			{/* craft B: the empty first state says what to do, in one line, with the gesture */}
 			{!isProcessing && activeDiagnostics.length > 0 && (
 				<p className="text-muted-foreground rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-2.5 py-2 text-xs leading-snug" data-empty-line>

@@ -167,24 +167,24 @@ const TRACK_LABELS: Record<TimelineTrack["type"], string> = {
 	effect: "Effect",
 };
 const TRACK_ICONS: Record<TimelineTrack["type"], ReactNode> = {
-	video: <OcVideoIcon className="text-muted-foreground size-4 shrink-0" />,
+	video: <OcVideoIcon className="size-4 shrink-0" />,
 	text: (
 		<HugeiconsIcon
 			icon={TextIcon}
-			className="text-muted-foreground size-4 shrink-0"
+			className="size-4 shrink-0"
 		/>
 	),
 	audio: (
 		<HugeiconsIcon
 			icon={MusicNote01Icon}
-			className="text-muted-foreground size-4 shrink-0"
+			className="size-4 shrink-0"
 		/>
 	),
-	graphic: <OcShapesIcon className="text-muted-foreground size-4 shrink-0" />,
+	graphic: <OcShapesIcon className="size-4 shrink-0" />,
 	effect: (
 		<HugeiconsIcon
 			icon={MagicWand05Icon}
-			className="text-muted-foreground size-4 shrink-0"
+			className="size-4 shrink-0"
 		/>
 	),
 };
@@ -1136,7 +1136,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 
 	return (
 		<div
-			className="flex shrink-0 flex-col border-r"
+			className="flex shrink-0 flex-col border-r border-[var(--gz-divider)] bg-foreground/[0.018]"
 			data-timeline-headers
 			style={{
 				width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM}rem`,
@@ -1186,7 +1186,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 										<div
 											data-track-header={track.id}
 											data-track-name={trackLabel(track) ?? undefined}
-											className="flex shrink-0 cursor-default items-center gap-1 px-2"
+											className="flex shrink-0 cursor-default items-center gap-1 px-2 hover:bg-foreground/[0.04]"
 											style={{ height: `${baseHeight}px` }}
 											title={`${trackLabels[index]} — click to select its clips, ⌘-click to add them`}
 											onClick={(event) => {
@@ -1194,8 +1194,14 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 												selectTrackClips(editor, track, event.metaKey || event.ctrlKey || event.shiftKey);
 											}}
 										>
-											{/* CapCut's track header: type, lock, eye, sound, ⋯ (and Cover on the main track). */}
-											<span className="text-muted-foreground flex size-5 shrink-0 items-center justify-center [&_svg]:size-4">
+											<span
+												className={cn(
+													"flex size-5 shrink-0 items-center justify-center rounded-[5px] [&_svg]:size-4",
+													tracksWithSelection.has(track.id)
+														? "bg-primary text-background"
+														: "bg-foreground/[0.07] text-foreground",
+												)}
+											>
 												<TrackIcon track={track} />
 											</span>
 											<TrackHeaderButton
@@ -1230,7 +1236,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 											{track.id === mainTrackId && <TrackOptionsMenu track={track} shown={trackLabels[index]} />}
 											{/* a name the person gave: in the room left after the buttons (the columns stay where they are), whole on hover */}
 											{trackLabel(track) && (
-												<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]" data-track-label-text="">
+												<span className="text-foreground min-w-0 flex-1 truncate text-[11px] font-medium" data-track-label-text="">
 													{trackLabel(track)}
 												</span>
 											)}
@@ -1574,7 +1580,7 @@ function TrackOptionsMenu({ track, shown }: { track: TimelineTrack; shown: strin
 					aria-label="Track options"
 					title="Track options"
 					data-track-button="Track options"
-					className="hover:bg-accent text-muted-foreground hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']"
+					className="hover:bg-accent active:bg-[var(--gz-pressed)] text-muted-foreground hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']"
 				>
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
 				</button>
@@ -1634,8 +1640,8 @@ function TrackHeaderButton({
 			title={label}
 			data-track-button={label}
 			className={cn(
-				"hover:bg-accent flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']",
-				isOff ? "text-destructive" : "text-muted-foreground hover:text-foreground",
+				"hover:bg-accent active:bg-[var(--gz-pressed)] flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']",
+				isOff ? "bg-destructive/10 text-destructive" : "text-muted-foreground hover:text-foreground",
 			)}
 			onClick={(event) => onClick?.(event)}
 		>

@@ -323,7 +323,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"{s} of speech on the AI service, usually {time}: ≈ {usd}.": "{s} речи в ИИ-сервисе, обычно {time}: ≈ {usd}.",
 	"The result replaces the piece in its exact place; ⌘Z brings the original back.": "Результат встанет точно на место отрезка; ⌘Z вернёт оригинал.",
 	"The result goes on top of the clip.": "Результат встанет поверх клипа.",
-	"Gaziyav AI thinks on your AI key. Add it once in Settings → Services.": "Gaziyav AI думает на вашем ключе ИИ-сервиса. Добавьте его один раз в Настройки → Сервисы.",
+	"Add an API key in Settings → Services to connect the assistant.": "Добавьте ключ API в разделе «Настройки → Сервисы», чтобы подключить ассистента.",
 	"Open Settings": "Открыть настройки",
 	"The model is chosen in Settings → Services → AI agent.": "Модель выбирается в Настройки → Сервисы → ИИ-агент.",
 	"Pictures and clips from text": "Картинки и клипы по тексту",

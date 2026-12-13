@@ -2,6 +2,8 @@
 
 // The browser workspace shares the native project model, editor and rendering engine.
 import { useEffect, useRef, useState } from "react";
+import { PublicationDialog } from "@/publication/entry";
+import { publication } from "@/i18n/publication";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -448,6 +450,7 @@ export function DemoExportButton() {
 	const tr = useT();
 	const editor = useEditor();
 	const rendering = useRef(false);
+	const [kit, setKit] = useState(false);
 	const ru = useLang((s) => s.lang === "ru");
 	const [format, setFormat] = useState<"mp4" | "webm">("mp4");
 	const [progress, setProgress] = useState<number | null>(null);
@@ -569,6 +572,7 @@ export function DemoExportButton() {
 				</button>
 			</div>
 		);
+	if (kit) return <PublicationDialog close={() => setKit(false)} />;
 	const toDisk = typeof window !== "undefined" && !!savePicker();
 	return (
 		<DropdownMenu>
@@ -616,6 +620,10 @@ export function DemoExportButton() {
 							: "WebM · " + item.label}
 					</DropdownMenuItem>
 				))}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem data-open-publication="" data-no-translate="" onSelect={() => setKit(true)}>
+					{publication[ru ? "ru" : "en"].label}
+				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

@@ -9,13 +9,17 @@ import {
 	useLayoutEffect,
 	useState,
 } from "react";
-import { MATERIAL_TILE } from "./material-grid";
+import { GRID_COLUMN_GAP, GRID_ROW_GAP, MATERIAL_TILE } from "./material-grid";
 
-export const GRID_COLUMN_GAP = 15;
-export const GRID_ROW_GAP = 11;
+export { GRID_COLUMN_GAP, GRID_ROW_GAP };
 /** A tile's label line under the square (text-[11px] leading-tight + the gap-1 of the tile). */
 const LABEL_HEIGHT = 18;
 const OVERSCAN = 480;
+
+/** A partial column never counts, even a pixel short of the next CSS auto-fill track. */
+export function gridColumns(width: number, tile = MATERIAL_TILE): number {
+	return Math.max(1, Math.floor((width + GRID_COLUMN_GAP) / (tile + GRID_COLUMN_GAP)));
+}
 
 export type GridWindow = {
 	from: number;
@@ -66,7 +70,7 @@ const scrollParent = (node: HTMLElement): HTMLElement | null => {
 };
 
 /**
- * The window of `count` tiles for the grid at `grid` (a materialGrid: `tile` px squares, 15 / 11 px gaps): render
+ * The window of `count` tiles for the grid at `grid` (a materialGrid of `tile` px squares): render
  * `items.slice(from, to)` and spread `style` over the grid. Measured before paint and on every scroll and resize.
  */
 export function useWindowedGrid(
@@ -96,12 +100,7 @@ export function useWindowedGrid(
 			frame = 0;
 			const child = node.firstElementChild as HTMLElement | null;
 			if (child?.offsetHeight) rowHeight = child.offsetHeight + GRID_ROW_GAP;
-			const cols = Math.max(
-				1,
-				Math.floor(
-					(node.clientWidth + GRID_COLUMN_GAP) / (tile + GRID_COLUMN_GAP),
-				),
-			);
+			const cols = gridColumns(node.clientWidth, tile);
 			const gridTop =
 				node.getBoundingClientRect().top -
 				parent.getBoundingClientRect().top +

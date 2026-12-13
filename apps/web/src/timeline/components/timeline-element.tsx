@@ -1712,13 +1712,13 @@ function MediaElementHeader({
 	return (
 		<div
 			data-clip-name-bar=""
-			className="@container/clipname absolute top-0 left-0 flex w-full items-center"
+			className="@container/clipname absolute top-0 left-0 flex w-full items-center bg-black/20"
 			style={{ height: CLIP_NAME_BAR_PX }}
 		>
 			{leading && <div className="flex pl-1">{leading}</div>}
-			{/* CapCut: the name and the length are two small tags on the bar. */}
+			{/* Give the name the entire bar until the duration is requested. */}
 			{name && (
-				<span className="ml-0.5 min-w-0 truncate rounded-[3px] bg-white/12 px-1 text-[0.6rem] leading-[12px] text-white/90">
+				<span className="min-w-0 truncate px-1.5 text-[clamp(10px,0.66rem,12px)] leading-[12px] font-medium text-white">
 					{name}
 				</span>
 			)}
@@ -1728,7 +1728,7 @@ function MediaElementHeader({
 				<span
 					data-clip-duration=""
 					data-timecode=""
-					className="ml-1 shrink-0 rounded-[3px] bg-white/12 px-1 text-[0.6rem] leading-[12px] tabular-nums text-white/80 opacity-0 [[data-timeline-element-id]:hover_&]:opacity-100"
+					className="mr-1 ml-auto hidden shrink-0 rounded-[3px] bg-black/30 px-1 text-[10px] leading-[12px] tabular-nums text-white @min-[82px]/clipname:group-hover/clip:block"
 				>
 					{formatFrameTimecode({ time: duration, fps })}
 				</span>

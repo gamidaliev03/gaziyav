@@ -29,6 +29,13 @@ export function fpsLabel(rate: number): string {
 /** The tab chosen when nothing is selected; kept while clips are selected and back. */
 const useDetailsTab = create<{ tab: "project" | "details"; setTab: (tab: "project" | "details") => void }>()((set) => ({ tab: "details", setTab: (tab) => set({ tab }) }));
 
+function tabStyle(active: boolean) {
+	return cn(
+		"relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+		active ? "bg-[var(--gz-accent-soft)] text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
+	);
+}
+
 export function DetailsView() {
 	const t = useT();
 	const project = useEditor((e) => e.project.getActiveOrNull(), ["project"]);
@@ -67,12 +74,7 @@ export function DetailsView() {
 						data-inspector-tab-project
 						aria-pressed={tab === "project"}
 						onClick={() => setTab("project")}
-						className={cn(
-							"focus-visible:ring-ring relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-							tab === "project"
-								? "bg-foreground/[0.1] text-foreground"
-								: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
-						)}
+						className={tabStyle(tab === "project")}
 					>
 						{t("Project")}
 						{tab === "project" && (
@@ -89,12 +91,7 @@ export function DetailsView() {
 					data-details-header
 					aria-pressed={tab === "details" || !hasClips}
 					onClick={() => setTab("details")}
-					className={cn(
-						"focus-visible:ring-ring relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-						tab === "details" || !hasClips
-							? "bg-foreground/[0.1] text-foreground"
-							: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
-					)}
+					className={tabStyle(tab === "details" || !hasClips)}
 				>
 					{t("Details")}
 					{(tab === "details" || !hasClips) && (
@@ -130,12 +127,12 @@ function Rows({ rows }: { rows: Row[] }) {
 	return (
 		<dl className="@container flex flex-col">
 			{rows.map((row) => (
-				<div key={row.label} className="grid grid-cols-1 items-baseline gap-x-3 gap-y-1 @min-[250px]:grid-cols-2 py-2 text-[13px] leading-4">
+				<div key={row.label} className="-mx-2 grid grid-cols-1 items-baseline gap-x-3 gap-y-1 rounded-md px-2 py-2 text-[13px] leading-4 hover:bg-[var(--gz-hover)] focus-within:bg-[var(--gz-hover)] @min-[250px]:grid-cols-2">
 					<dt className="text-muted-foreground flex min-w-0 items-center gap-1">
 						<span className="[overflow-wrap:anywhere]">{row.label}</span>
 						{row.hint && <HintIcon hint={row.hint} />}
 					</dt>
-					<dd className="min-w-0 tabular-nums [overflow-wrap:anywhere]" data-no-translate title={row.value}>
+					<dd className="text-foreground min-w-0 cursor-text font-medium tabular-nums select-text [overflow-wrap:anywhere]" data-no-translate title={row.value}>
 						{row.value}
 					</dd>
 				</div>
@@ -155,7 +152,7 @@ function HintIcon({ hint }: { hint: string }) {
 	return (
 		<Tooltip open={open} onOpenChange={setOpen}>
 			<TooltipTrigger asChild>
-				<button type="button" aria-label={hint} data-details-hint onPointerDown={show} onClick={show} className="text-muted-foreground/70 hover:text-foreground -m-1 inline-flex size-6 items-center justify-center">
+				<button type="button" aria-label={hint} data-details-hint onPointerDown={show} onClick={show} className="text-muted-foreground hover:text-foreground -m-1 inline-flex size-6 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden hover:bg-[var(--gz-hover)] focus-visible:ring-2 focus-visible:ring-ring">
 					{/* a 24 px target (G4) around a 16 px icon (I2); the negative margin keeps the row as it was */}
 					<HugeiconsIcon icon={HelpCircleIcon} className="size-4" />
 				</button>

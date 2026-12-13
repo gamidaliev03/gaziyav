@@ -185,6 +185,7 @@ export function InspectorGroup({
 				<button
 					type="button"
 					tabIndex={-1}
+					aria-expanded={hasBody ? open : undefined}
 					title={typeof title === "string" ? title : undefined}
 					onClick={toggle}
 					className={cn(
@@ -341,7 +342,7 @@ export function InspectorBlock({
 						aria-expanded={open}
 						onClick={toggle}
 						data-inspector-block-toggle={id}
-						className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-sm text-left text-xs font-semibold outline-none focus-visible:ring-2"
+						className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-sm text-left text-xs font-semibold outline-none focus-visible:ring-2"
 					>
 						{title}
 						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0 [[data-gz-motion=reduced]_&]:transition-none", fold(open))} />
@@ -487,8 +488,8 @@ export function InspectorRow({
 			className={cn(
 				// hyphens: a long Russian word in the narrow label column breaks at a syllable with a hyphen
 				// («Непрозрач-ность»), not anywhere without one («Непрозрач|ность», «Нарастани|е») — polish3, 11.11; feel B7 the same
-				"text-muted-foreground line-clamp-2 min-w-0 text-xs leading-tight break-words hyphens-auto",
-				onLabelPointerDown && "hover:text-foreground cursor-ew-resize touch-none select-none",
+				"text-muted-foreground line-clamp-2 min-w-0 text-xs leading-tight break-words hyphens-auto group-hover/parameter:text-foreground group-focus-within/parameter:text-foreground",
+				onLabelPointerDown && "cursor-ew-resize touch-none select-none",
 				!inline && "@max-[15rem]/insp:[grid-area:label]",
 				stackAtNarrow && "@max-[17.5rem]/insp:[grid-area:label]",
 			)}
@@ -504,7 +505,7 @@ export function InspectorRow({
 	if (stacked) {
 		return (
 			<RowValueMenu rowId={rowId} label={menuLabel} clipboard={valueClipboard}>
-				<div data-inspector-row={rowId} className={cn("flex flex-col gap-1.5", className)}>
+				<div data-inspector-row={rowId} className={cn("group/parameter flex flex-col gap-1.5", className)}>
 					<div className="flex min-h-5 items-center gap-2">
 						<div className="min-w-0 flex-1">{labelNode}</div>
 						{actions}
@@ -520,7 +521,7 @@ export function InspectorRow({
 			<div
 				data-inspector-row={rowId}
 				className={cn(
-					"grid min-h-7 items-center gap-x-2",
+					"group/parameter grid min-h-7 items-center gap-x-2",
 					inline ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[var(--insp-label)_minmax(0,1fr)_auto]",
 					// high-scale / narrow panel (e.g. 1280×800 @ 150%): stack label + actions over full-width control so numeric fields never clip
 					!inline &&

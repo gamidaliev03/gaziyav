@@ -149,7 +149,7 @@ export function DraggableItem({
 							<span
 								// Two lines before anything is cut: «Remove Background» and «Long whoosh 2» read whole at
 								// the narrowest tile. Very long file names keep their start and extension.
-								className="text-muted-foreground line-clamp-2 w-full text-left text-[11px] leading-tight break-words"
+								className="text-muted-foreground line-clamp-2 w-full text-left text-[11px] leading-tight [overflow-wrap:anywhere] group-hover:text-foreground group-focus-within:text-foreground group-aria-selected/media:text-foreground group-focus-visible/media:text-foreground"
 								title={name}
 								{...nameActivation}
 							>

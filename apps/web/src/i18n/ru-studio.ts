@@ -224,7 +224,7 @@ export const RU_STUDIO: Record<string, string> = {
 	"Play the video under this composition (picture and sound) while you edit inside it. Off: only the composition's own contents play. Never part of the export of the composition itself.": "Играть видео под композицией (картинку и звук), пока вы правите внутри неё. Выкл: играет только содержимое композиции. В экспорт самой композиции не попадает.",
 	"Show video underneath": "Показывать видео снизу",
 	"With alpha: the composition overlays the clips under it. Without: opaque black background.": "С прозрачностью: композиция ложится поверх клипов под ней. Без: непрозрачный чёрный фон.",
-	"Choose Gaziyav AI's AI": "Выбрать ИИ для Gaziyav AI",
+	"Choose Gaziyav AI's AI": "Выбрать сервис для ассистента",
 	"Ask Gaziyav AI": "Спросить Gaziyav AI",
 	"Design a different version for the same request. The current one stays in Versions.": "Сделать другую версию по тому же запросу. Текущая останется в «Версиях».",
 	"Regenerate": "Сгенерировать заново",

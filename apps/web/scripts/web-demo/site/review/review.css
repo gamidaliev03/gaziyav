@@ -1,0 +1,94 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root { color-scheme: dark; --line: #ffffff20; --ink: #f7f3e9; --quiet: #b8babd; --accent: #ff9971 }
+body {
+	margin: 0 auto;
+	max-width: 1580px;
+	background: #101113;
+	color: var(--ink);
+	font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+	padding: env(safe-area-inset-top) max(4vw,env(safe-area-inset-right)) max(30px,env(safe-area-inset-bottom)) max(4vw,env(safe-area-inset-left));
+}
+h1,h2,p,blockquote { margin: 0 }
+a { color: inherit; text-decoration: none }
+button,a { font: inherit; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; justify-content: center }
+button { padding: 8px 14px; border: 1px solid var(--line); color: inherit; background: #ffffff05; border-radius: 10px; font-size: 14px; font-weight: 550 }
+button:disabled { opacity: .45; cursor: default }
+button.primary { background: var(--accent); border-color: transparent; color: #211917; font-weight: 650 }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px }
+header,.bar,.actions,.tools { display: flex; align-items: center; gap: 10px }
+header { height: 80px; font-size: 14px; gap: 22px; border-bottom: 1px solid var(--line) }
+header span { border-left: 1px solid var(--line); color: var(--quiet); padding-left: 22px }
+#home { font-weight: 680; font-size: 19px; letter-spacing: -.04em; gap: 7px }
+#language { margin-left: auto; background: none; border: 0; color: var(--quiet) }
+#intro { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; align-items: center; padding: clamp(55px,11vh,135px) 0 }
+.story p { color: #cbcbcb; text-wrap: pretty; max-width: 43ch; font-size: clamp(16px,1.45vw,21px) }
+.story .overline { color: var(--accent); font-size: 13px; letter-spacing: .03em; font-weight: 550 }
+h1 { font: italic 400 clamp(48px,6.45vw,104px)/1.03 Georgia, serif; letter-spacing: -.055em; margin: 23px 0 28px; text-wrap: balance }
+.actions { flex-wrap: wrap; margin-top: 26px }
+.story button { min-height: 50px; padding: 0 20px; font-size: 15px }
+.still { background: #1d292d url(../h3-sample-poster.webp) center / cover; border-radius: 18px; min-height: 310px; aspect-ratio: 1.22; display: flex; align-items: flex-end; padding: 7%; box-shadow: inset 0 0 0 1px var(--line) }
+blockquote { padding: 13px 18px 15px; background: #151719f5; border-radius: 4px 14px 14px 14px; border-left: 2px solid var(--accent); box-shadow: 0 14px 34px #0004 }
+blockquote time { display: block; margin-bottom: 5px }
+time { font: 500 13px/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--accent) }
+#desk { display: grid; grid-template-columns: minmax(0,1fr) clamp(330px,30vw,450px); gap: 3vw; margin: 30px 0 }
+.viewer,.sidebar { min-width: 0 }
+.screen { height: clamp(280px,min(62vh,48vw),840px); border-radius: 12px; overflow: hidden; background: #050505 }
+video { width: 100%; height: 100%; object-fit: contain; display: block }
+.bar { margin-top: 10px; color: var(--quiet); font-size: 13px }
+#clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#switch { margin-left: auto; flex-shrink: 0; padding: 0 9px; font-size: 13px }
+h2 { font-size: 21px; font-weight: 570; letter-spacing: -.03em }
+small { font-weight: 400; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums }
+form { background: #1a1d20; border: 1px solid var(--line); padding: 14px; margin: 14px 0; border-radius: 14px }
+form:focus-within { border-color: #ff9971aa }
+label { font-size: 13px; color: var(--quiet) }
+textarea { width: 100%; display: block; font: inherit; font-size: 16px; color: var(--ink); background: transparent; border: none; padding: 8px 0; resize: vertical; min-height: 64px; max-height: 28vh }
+textarea:focus { outline: 0 }
+form .actions { margin-top: 5px; justify-content: space-between }
+#reset { border: none; background: transparent; color: var(--quiet); padding-left: 0 }
+#submit { margin-left: auto }
+#list { list-style: none; margin: 14px 0; padding: 0; max-height: 34vh; overflow-y: auto; scrollbar-width: thin }
+li { display: grid; grid-template-columns: 1fr auto; gap: 10px; border-top: 1px solid var(--line); padding: 6px }
+li button { text-align: left; justify-content: flex-start; display: block; background: transparent; border: none; padding: 6px 4px; overflow-wrap: anywhere; white-space: pre-wrap; font-weight: 400 }
+li time { display: block; margin-bottom: 2px }
+li:has(:checked) button { text-decoration: line-through; color: var(--quiet) }
+li input { width: 19px; height: 19px; accent-color: var(--accent) }
+li label { display: grid; place-items: center; width: 44px; min-height: 44px; cursor: pointer }
+#empty, .explain,footer { font-size: 13px; color: var(--quiet); text-wrap: pretty }
+.tools { flex-wrap: wrap; gap: 5px; margin: 16px 0 12px }
+.tools button { flex: 1 1 auto; font-size: 13px; padding: 7px 9px }
+#save:enabled { color: var(--accent); border-color: #ff997170 }
+footer { padding-top: 16px; border-top: 1px solid var(--line) }
+#status:not(:empty) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 20px 0; color: var(--accent) }
+#busy { padding: 14vh 0; max-width: 32em; margin: auto; text-align: center }
+progress { display: block; width: 100%; height: 6px; margin: 20px 0; accent-color: var(--accent) }
+@media (hover:hover) {
+	button:enabled:hover { border-color: #ffffff70; background: #ffffff0c }
+	button.primary:enabled:hover { background: #ffb08a }
+	a:hover { color: var(--accent) }
+}
+@media (prefers-reduced-motion:no-preference) {
+	button { transition: transform 115ms ease-out, background-color 125ms, border-color 125ms }
+	button:enabled:active { transform: scale(.976) }
+	#desk, #intro { animation: enter 180ms ease-out }
+	@keyframes enter { from { opacity: .5; transform: translateY(4px) } }
+}
+@media (max-width:860px) {
+	#intro,#desk { grid-template-columns: 1fr; gap: 24px }
+	#intro { padding: 32px 0 }
+	.still { aspect-ratio: auto; min-height: 215px }
+	header { height: 62px; gap: 8px }
+	header span { display: none }
+	#desk { margin-top: 14px; gap: 14px }
+	.screen { height: clamp(180px,56vw,40dvh) }
+	.story button { width: 100% }
+	.bar { margin-top: 5px }
+	#list { max-height: 50vh }
+	#editor,#language { font-size: 13px }
+}
+@media (max-height:480px) and (min-width:640px) {
+	#desk { grid-template-columns: minmax(0,1fr) 300px }
+	.screen { height: 58vh }
+	header { height: 50px }
+}

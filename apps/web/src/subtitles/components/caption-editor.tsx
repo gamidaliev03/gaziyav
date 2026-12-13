@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import type { CreateTextElement, TextElement } from "@/timeline";
@@ -174,32 +175,34 @@ export function CaptionEditor({ element, trackId }: { element: TextElement; trac
 					{t("Replace")}
 				</Button>
 			</div>
-			<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,7.5rem)_auto] items-center gap-1.5 @max-[19rem]/insp:grid-cols-2" data-caption-translate-row>
-				<Select value={language} onValueChange={setLanguage}>
-					<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translate to")} data-caption-translate-language>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						{TRANSLATE_LANGUAGES.map((item) => (
-							<SelectItem key={item} value={item}>
-								{t(item)}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Select value={mode} onValueChange={(value) => setMode(value as TranslateMode)}>
-					<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translation")} data-caption-translate-mode>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						<SelectItem value="bilingual">{t("Bilingual")}</SelectItem>
-						<SelectItem value="only">{t("Translation only")}</SelectItem>
-					</SelectContent>
-				</Select>
-				<Button size="sm" className="h-7 shrink-0 px-2.5 text-xs @max-[19rem]/insp:col-span-2 @max-[19rem]/insp:w-full" disabled={translating} onClick={() => void translate()} data-caption-translate>
-					{translating ? t("Translating...") : t("Translate")}
-				</Button>
-			</div>
+			{!DEMO && (
+				<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,7.5rem)_auto] items-center gap-1.5 @max-[19rem]/insp:grid-cols-2" data-caption-translate-row>
+					<Select value={language} onValueChange={setLanguage}>
+						<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translate to")} data-caption-translate-language>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{TRANSLATE_LANGUAGES.map((item) => (
+								<SelectItem key={item} value={item}>
+									{t(item)}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+					<Select value={mode} onValueChange={(value) => setMode(value as TranslateMode)}>
+						<SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Translation")} data-caption-translate-mode>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="bilingual">{t("Bilingual")}</SelectItem>
+							<SelectItem value="only">{t("Translation only")}</SelectItem>
+						</SelectContent>
+					</Select>
+					<Button size="sm" className="h-7 shrink-0 px-2.5 text-xs @max-[19rem]/insp:col-span-2 @max-[19rem]/insp:w-full" disabled={translating} onClick={() => void translate()} data-caption-translate>
+						{translating ? t("Translating...") : t("Translate")}
+					</Button>
+				</div>
+			)}
 			<div ref={list} className="scrollbar-thin flex max-h-[22rem] flex-col gap-0.5 overflow-y-auto pr-0.5" data-caption-list>
 				{captions.map((caption, index) => (
 					<CaptionLine

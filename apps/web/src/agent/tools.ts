@@ -2086,6 +2086,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 		parameters: obj({
 			brief: S("Length 1–180 s, aspect, fast/steady/slow, optional title in quotes, with music or silent"),
 			sources: { type: "array", items: { type: "string" }, description: "Ordered Media ids. First supplied audio file is the soundtrack when requested." },
+			variant: S("original for the requested order, pulse for a new energetic opening, story for a slower arrangement. Only vary order when requested."),
 			mode: S("append keeps the current frame and edit, replace recuts the timeline only when requested"),
 		}, ["brief", "sources"]),
 		run: async (a, signal) => {

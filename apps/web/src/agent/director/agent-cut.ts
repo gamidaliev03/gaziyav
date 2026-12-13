@@ -1,3 +1,4 @@
+import { buildVariations } from "./variations";
 import type { EditorCore } from "@/core";
 import { applyCut, inputs, prepareCut } from "./edit";
 
@@ -20,17 +21,24 @@ export async function roughCut(editor: EditorCore, args: Record<string, unknown>
 		if (matches.length !== 1) throw new Error("A Media id is ambiguous or unavailable. Check get_project.");
 		return matches[0].id;
 	});
-	const draft = await prepareCut(editor, { brief: brief.slice(0, 1000), ids, replace: args.mode === "replace", signal })
+	const variant = args.variant ?? "original";
+	if (variant !== "original" && variant !== "pulse" && variant !== "story")
+		throw new Error("Choose original, pulse or story.");
+	const base = await prepareCut(editor, { brief: brief.slice(0, 1000), ids, replace: args.mode === "replace", signal })
 		.catch((error: Error) => {
 			if (error.message === "locked") throw new Error("Cannot replace locked tracks.");
 			if (error.message === "picture") throw new Error("Include an available video or photo matching the brief.");
 			throw error;
 		});
 	signal.throwIfAborted();
+	const draft = variant === "original" ? base :
+		buildVariations(base).find(item => item.id === variant)?.draft;
+	if (!draft) throw new Error("This footage has no distinct cut in that style. Choose original or select more material.");
 	const result = applyCut(editor, draft);
 	const { format, plan, intent, music, bpm } = draft;
 	return [
 		`${plan.shots.length} shots, ${result.seconds.toFixed(2)} s, ${format.width}×${format.height}. One undo.`,
+		variant !== "original" ? "Cut version · " + variant : "",
 		plan.frames < plan.target ? "Shortened to available footage." : "",
 		intent.music && !music ? "No music file supplied." : music ? bpm ? `Music grid ≈ ${bpm} BPM.` : "Music placed without beat detection." : "",
 		intent.title ? "Opening title added." : "",

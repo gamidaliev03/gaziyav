@@ -62,15 +62,11 @@
 .gz-mobile .gz-sheet button.rounded-full.h-6 {
 	min-height: 40px;
 }
-.gz-mobile .gz-sheet [data-tile-add]:not(.absolute),
-.gz-mobile .gz-sheet [data-media-view-menu],
-.gz-mobile .gz-sheet [data-testid="media-add"] {
+.gz-mobile .gz-sheet [data-tile-add]:not(.absolute) {
 	position: relative;
 }
 .gz-mobile .gz-sheet [data-tile-add]::after,
-.gz-mobile .gz-sheet [data-source-open]::after,
-.gz-mobile .gz-sheet [data-media-view-menu]::after,
-.gz-mobile .gz-sheet [data-testid="media-add"]::after {
+.gz-mobile .gz-sheet [data-source-open]::after {
 	content: "";
 	position: absolute;
 	inset: -8px;
@@ -78,10 +74,23 @@
 .gz-mobile .gz-sheet [data-tile-add]::after {
 	inset: -11px;
 }
-/* (Media's «+» stands right beside «View and sort»: 6 px each way is the 40 px, and the two zones barely overlap) */
-.gz-mobile .gz-sheet [data-testid="media-add"]::after {
-	inset: -6px;
+/* Give adjacent media tools their own hit boxes. Overlapping pseudo-elements
+   made a tap in the gap open the wrong menu. Search has no explicit type. */
+.gz-mobile .gz-sheet [data-panel-header]:has([data-testid="media-search"]) {
+	height: 52px;
+	gap: 4px;
 }
+.gz-mobile .gz-sheet [data-testid="media-search"] {
+	height: 44px;
+	border-radius: 10px;
+	font-size: 16px;
+}
+.gz-mobile .gz-sheet [data-testid="media-search"]::placeholder { font-size: 13px; }
+.gz-mobile .gz-sheet :is([data-media-view-menu], [data-testid="media-add"], [data-media-search-close]) {
+	min-width: 44px;
+	min-height: 44px;
+}
+.gz-mobile .gz-sheet [data-testid="media-search"]:not(:placeholder-shown) { padding-inline-end: 44px; }
 
 /* The browser's touch workspace owns its visible height and the safe insets.
    The full editor stays mounted while the tray or keyboard is on screen. */
@@ -111,31 +120,38 @@
 	border-radius: 14px;
 }
 .gz-mobile :is(.gz-tool, .gz-hit):disabled { opacity: 0.45; }
-.gz-mobile :is(.gz-tool, .gz-hit):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.gz-mobile :is(.gz-tool, .gz-hit, .gz-formats button, [data-demo-file], [data-phone-time] input):focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+/* An immediate pressed state also works with reduced motion or a busy decoder. */
+.gz-mobile :is(.gz-tool, .gz-hit, .gz-formats button, [data-demo-file]):enabled:active {
+	box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 34%, transparent);
+}
 .gz-mobile .gz-top {
 	display: flex;
 	align-items: center;
 	flex: none;
 	gap: 10px;
-	padding: calc(4px + env(safe-area-inset-top)) 12px 4px 8px;
+	padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
 }
 .gz-mobile .gz-top [data-demo-bar] { padding: 0; }
 .gz-mobile .gz-top [data-demo-file] {
 	width: 44px;
 	height: 44px;
 	background: var(--phone-well);
-	border-radius: 50%;
+	border-radius: 13px;
 	color: var(--foreground);
 }
-.gz-mobile .gz-project { min-width: 0; flex: 1; line-height: 1.35; }
-.gz-mobile .gz-project span { display: block; color: var(--muted-foreground); font-size: 11px; }
+.gz-mobile .gz-project { min-width: 0; flex: 1; line-height: 1.3; }
+.gz-mobile .gz-project span { display: block; color: var(--muted-foreground); font-size: 12px; }
 .gz-mobile .gz-project strong {
 	display: block;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	font-weight: 600;
-	font-size: 14px;
+	font-size: 15px;
 }
 .gz-mobile .gz-export, .gz-mobile .gz-import, [data-phone-export-dialog] .gz-export-run {
 	background: var(--primary);
@@ -170,9 +186,9 @@
 	justify-content: center;
 	gap: 10px;
 	padding: 12px;
-	background: radial-gradient(ellipse at 50% 92%, var(--gz-ai-soft), transparent 70%), var(--card);
+	background: var(--background);
 }
-.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { width: min(100%, 265px); }
+.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { width: min(100%, 360px); min-height: 48px; font-size: 15px; }
 .gz-mobile .gz-auto {
 	background: var(--gz-ai-soft);
 	border: 1px solid var(--gz-ai-border);
@@ -180,7 +196,16 @@
 	font-weight: 600;
 }
 .gz-mobile .gz-auto svg { color: var(--gz-ai); }
-.gz-mobile .gz-welcome p { text-align: center; font-size: 12px; color: var(--muted-foreground); }
+.gz-mobile .gz-welcome p { text-align: center; font-size: 13px; color: var(--muted-foreground); }
+/* In a fresh project the format picker is already on screen. Leave playback
+   and its duplicate format shortcut out until media is available. */
+.gz-mobile .gz-workspace:has(> .gz-start-formats) .gz-transport { visibility: hidden; }
+@media (orientation: portrait) {
+	.gz-mobile .gz-workspace:has(> .gz-start-formats) {
+		grid-template-rows: minmax(0, 1fr) 0 minmax(0, 1fr);
+	}
+	.gz-mobile .gz-welcome { justify-content: flex-end; padding-bottom: clamp(10px, 2.5dvh, 24px); }
+}
 .gz-mobile .gz-transport {
 	grid-area: transport;
 	display: grid;
@@ -200,8 +225,16 @@
 .gz-mobile [data-phone-time] strong { font-weight: 600; color: var(--foreground); }
 .gz-mobile [data-phone-time] span::before { content: "/ "; }
 .gz-mobile [data-phone-action="toggle-play"] { background: var(--foreground); color: var(--background); border-radius: 50%; }
-.gz-mobile .gz-ratio { justify-self: end; font-size: 12px; font-weight: 600; padding-inline: 7px; }
-.gz-mobile .gz-ratio[aria-expanded="true"] { color: var(--primary); }
+.gz-mobile .gz-ratio {
+	justify-self: end;
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	padding-inline: 10px;
+	background: var(--phone-well);
+	border-radius: 12px;
+}
+.gz-mobile .gz-ratio[aria-expanded="true"] { color: var(--primary); box-shadow: inset 0 0 0 1px currentColor; }
 .gz-mobile .gz-timeline {
 	grid-area: timeline;
 	position: relative;
@@ -218,7 +251,7 @@
 	border-top: 1px solid var(--phone-edge);
 	background: var(--card);
 }
-.gz-mobile .gz-dock { padding-block: 4px calc(4px + env(safe-area-inset-bottom)); }
+.gz-mobile .gz-dock { padding-block: 5px calc(5px + env(safe-area-inset-bottom)); }
 .gz-mobile .gz-tool {
 	min-width: 0;
 	min-height: 54px;
@@ -227,20 +260,21 @@
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 3px;
+	gap: 4px;
 	border-radius: 12px;
-	font-size: 11px;
+	font-size: clamp(11px, 3.05vw, 13px);
+	line-height: 1.25;
 	font-weight: 500;
 	color: var(--muted-foreground);
 }
 .gz-mobile .gz-tool span { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.gz-mobile .gz-tool[data-tool="director"] { color: var(--gz-ai); background: var(--gz-ai-soft); }
-.gz-mobile .gz-tool[data-active] { color: var(--foreground); background: var(--phone-well); }
+.gz-mobile .gz-tool[data-tool="director"] { color: var(--gz-ai); }
+.gz-mobile .gz-tool[data-active] { color: var(--foreground); background: var(--phone-well); font-weight: 600; }
 .gz-mobile .gz-tool[data-tool="director"][data-active] { background: var(--gz-ai-fill); color: var(--gz-ai-fg); }
-.gz-mobile .gz-quick { overflow-x: auto; scrollbar-width: none; }
+.gz-mobile .gz-quick { overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; background: var(--background); }
 .gz-mobile .gz-quick::-webkit-scrollbar { display: none; }
 .gz-mobile .gz-quick .gz-tool { flex: 1 0 auto; min-width: 58px; min-height: 50px; padding-inline: 6px; color: var(--foreground); }
-.gz-mobile .gz-quick [data-phone-action="delete-selected"] svg { color: var(--destructive); }
+.gz-mobile .gz-quick [data-phone-action="delete-selected"] { color: var(--destructive); }
 
 .gz-mobile .gz-sheet {
 	grid-area: timeline;
@@ -268,7 +302,8 @@
 	opacity: 0.55;
 	border-radius: 4px;
 }
-.gz-mobile .gz-sheet-grip h2 { font-size: 14px; font-weight: 600; }
+.gz-mobile .gz-sheet-grip h2 { font-size: 16px; font-weight: 600; }
+.gz-mobile [data-phone-close] svg { box-sizing: content-box; background: var(--phone-well); border-radius: 50%; padding: 5px; }
 .gz-mobile .gz-sheet-body {
 	display: flex;
 	flex-direction: column;
@@ -277,19 +312,24 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-.gz-mobile .gz-sheet-body > .gz-import { margin: 0 12px 8px; }
+.gz-mobile .gz-sheet-body > .gz-import { flex: none; margin: 4px 12px 10px; }
+/* A short landscape viewport still needs room for a complete thumbnail
+   and its label. Let the import button scroll away with the outer tray. */
+.gz-mobile .gz-sheet-body > .gz-import + div { min-height: 184px; }
 .gz-mobile .gz-help { flex: none; font-size: 13px; min-height: 44px; color: var(--muted-foreground); padding: 0 12px; }
 .gz-mobile :is(input[type=text], input[type=search], textarea, [contenteditable=true]) { font-size: 16px; }
 .gz-mobile .gz-import-progress {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
-	gap: 5px 12px;
+	gap: 7px 12px;
 	align-items: center;
-	padding: 6px 12px;
-	font-size: 12px;
+	padding: 8px 12px;
+	font-size: 13px;
+	background: var(--card);
 	font-variant-numeric: tabular-nums;
 }
-.gz-mobile .gz-import-progress span:last-of-type { color: var(--muted-foreground); }
+.gz-mobile .gz-import-progress span:first-of-type { font-weight: 600; }
+.gz-mobile .gz-import-progress span:last-of-type { text-align: end; color: var(--muted-foreground); }
 .gz-mobile .gz-import-progress progress, [data-phone-export-dialog] progress {
 	accent-color: var(--primary);
 	grid-column: 1 / -1;
@@ -345,26 +385,43 @@
 	.gz-mobile[data-device="phone"][data-sheet] .gz-workspace {
 		grid-template: "player timeline" minmax(0, 1fr) "transport timeline" 46px / minmax(0, 46fr) minmax(0, 54fr);
 	}
+	.gz-mobile[data-device="phone"] .gz-workspace:has(> .gz-start-formats) {
+		grid-template-rows: minmax(0, 1fr) 0;
+	}
 	.gz-mobile .gz-welcome p, .gz-mobile .gz-tool span { display: none; }
+	.gz-mobile .gz-top { padding-block: calc(2px + env(safe-area-inset-top)) 2px; }
 	.gz-mobile .gz-dock { padding-block: 0 env(safe-area-inset-bottom); }
 	.gz-mobile .gz-tool, .gz-mobile .gz-quick .gz-tool { min-height: 44px; }
 	.gz-mobile .gz-transport { padding-inline: 2px; }
-	.gz-mobile [data-phone-time] { flex-direction: column; font-size: 10px; }
-	.gz-mobile .gz-ratio { padding: 0; }
+	.gz-mobile [data-phone-time] { font-size: 11px; }
+	.gz-mobile .gz-ratio { padding-inline: 4px; font-size: 12px; }
 }
 @media (max-width: 359px) {
-	.gz-mobile .gz-tool { font-size: 10px; }
+	.gz-mobile .gz-dock .gz-tool { font-size: 10px; }
 	.gz-mobile .gz-transport { padding-inline: 6px; }
+}
+@media (orientation: landscape) and (max-height: 600px) and (max-width: 700px) {
+	.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { padding-inline: 6px; font-size: 13px; }
+	.gz-mobile[data-device=phone] .gz-formats button small { font-size: 10px; }
 }
 .gz-mobile[data-keyboard][data-sheet] .gz-top { display: none; }
 .gz-mobile[data-keyboard][data-device=phone][data-sheet] .gz-workspace { grid-template: "player" 0 "transport" 0 "timeline" minmax(0, 1fr) / minmax(0, 1fr); }
 .gz-mobile[data-keyboard][data-device=phone][data-sheet] :is(.gz-viewer-stage, .gz-transport) { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) {
-	.gz-mobile :is(.gz-hit, .gz-tool) { transition: transform 100ms ease-out, background-color 120ms ease-out; }
-	.gz-mobile :is(.gz-hit, .gz-tool):active:not(:disabled) { transform: scale(0.94); }
-	.gz-mobile .gz-sheet { animation: gz-mobile-rise 160ms ease-out; }
-	.gz-mobile .gz-sheet:not([data-dragging]) { transition: transform 150ms ease-out; }
-	.gz-mobile .gz-busy::before { animation: gz-mobile-spin 800ms linear infinite; }
+	html:not([data-gz-motion="reduced"]) .gz-mobile :is(.gz-hit, .gz-tool, .gz-formats button, [data-demo-file]) {
+		transition: transform 120ms ease-out, background-color 120ms ease-out;
+	}
+	html:not([data-gz-motion="reduced"]) .gz-mobile :is(.gz-hit, .gz-tool, .gz-formats button, [data-demo-file]):enabled:active {
+		transform: scale(0.965);
+		transition-duration: 65ms;
+	}
+	html:not([data-gz-motion="reduced"]) .gz-mobile .gz-sheet {
+		animation: gz-mobile-rise 170ms cubic-bezier(.2, .7, .2, 1);
+	}
+	html:not([data-gz-motion="reduced"]) .gz-mobile .gz-sheet:not([data-dragging]) {
+		transition: transform 150ms ease-out;
+	}
+	html:not([data-gz-motion="reduced"]) .gz-mobile .gz-busy::before { animation: gz-mobile-spin 800ms linear infinite; }
 }
 @keyframes gz-mobile-rise { from { opacity: 0; transform: translateY(18px); } }
 @keyframes gz-mobile-spin { to { transform: rotate(1turn); } }
@@ -377,7 +434,11 @@
 	z-index: 1;
 	align-content: center;
 }
-.gz-mobile .gz-start-formats h2 { padding-inline: 12px; font-size: 14px; font-weight: 600; }
+@media (orientation: portrait) {
+	.gz-mobile .gz-start-formats { align-content: start; }
+}
+.gz-mobile .gz-start-formats h2 { width: min(100%, 384px); margin-inline: auto; padding-inline: 12px; font-size: 16px; font-weight: 600; }
+.gz-mobile .gz-start-formats .gz-formats { width: min(100%, 384px); margin-inline: auto; }
 .gz-mobile .gz-formats {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -390,7 +451,7 @@
 	align-items: center;
 	color: var(--muted-foreground);
 	gap: 3px;
-	font-size: 13px;
+	font-size: 14px;
 	padding-block: 10px;
 	border: 1px solid var(--phone-edge);
 	background: var(--card);
@@ -401,10 +462,11 @@
 	color: var(--primary);
 	background: color-mix(in srgb, var(--primary) 8%, transparent);
 }
+.gz-mobile .gz-formats button[aria-pressed=true] i { background: currentColor; }
 .gz-mobile .gz-formats button span { height: 34px; display: grid; place-items: center; }
 .gz-mobile .gz-formats button i { border: 2px solid currentColor; border-radius: 4px; }
-.gz-mobile .gz-formats button small { color: var(--muted-foreground); font-size: clamp(9px, 2.6vw, 11px); }
-.gz-mobile .gz-formats button strong { font-weight: 600; }
+.gz-mobile .gz-formats button small { color: var(--muted-foreground); font-size: clamp(10px, 2.85vw, 12px); }
+.gz-mobile .gz-formats button strong { font-weight: 600; color: var(--foreground); }
 .gz-mobile [data-timeline-empty-prompt] { display: none; }
 /* The clock doubles as a compact seek bar, usable while a clip is selected. */
 .gz-mobile [data-phone-time] {
@@ -440,6 +502,11 @@
 .gz-mobile [data-phone-time] input:disabled { opacity: 0.45; }
 .gz-mobile .gz-sheet :is([data-tile-add], [data-source-open]) { opacity: 1; }
 .gz-mobile[data-sheet=director] .gz-sheet-drag h2 { display: none; }
+.gz-mobile [data-cut-director] { font-size: 14px; }
+.gz-mobile [data-cut-director] > div:first-child { padding-top: 0; }
+.gz-mobile [data-cut-director] summary { min-height: 40px; align-content: center; font-size: 13px; }
+.gz-mobile [data-cut-director] [data-cut-action] { font-size: 15px; font-weight: 600; border-radius: 12px; }
+.gz-mobile [data-cut-brief] + div button { flex: 1 1 auto; }
 /* A blank project has no preview to compare against the shot plan. Give the
    plan the whole workspace. Keep the commit action in reach on short screens. */
 @media (orientation: portrait) {

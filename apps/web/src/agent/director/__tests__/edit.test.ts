@@ -144,6 +144,22 @@ describe("Local auto edit and chat", () => {
 		expect(() => director.applyCut(editor, first)).toThrow("stale");
 		await expect(director.prepareCut(editor, { ids: ["second"], brief: "with music", signal })).rejects.toThrow("picture");
 	});
+	test("the assistant requests a distinct cut by name and never applies a substitute", async () => {
+		const { editor, assets, signal } = setup();
+		const { roughCut } = await import("../agent-cut");
+		const options = { brief: "8s film 4:5", sources: [assets[0].id, assets[1].id] };
+		await expect(roughCut(editor, { ...options, variant: "unknown" }, signal)).rejects.toThrow("Choose original");
+		await expect(roughCut(editor, { ...options, sources: [assets[1].id], variant: "pulse" }, signal)).rejects.toThrow("no distinct cut");
+		expect(editor.command.canUndo()).toBe(false);
+		for (const variant of ["pulse", "story"]) {
+			const output = await roughCut(editor, { ...options, variant }, signal);
+			expect(output).toContain("Cut version · " + variant);
+			expect(Number(editor.timeline.getTotalDuration())).toBe(8 * ticks);
+			editor.command.undo();
+			expect(Number(editor.timeline.getTotalDuration())).toBe(0);
+		}
+	});
+
 	test("MCP exposes ordered media, guards project identity, and runs edit.ops on the active timeline", async () => {
 		const { editor, assets, signal } = setup();
 		const { runMcp } = await import("@/mcp/run");

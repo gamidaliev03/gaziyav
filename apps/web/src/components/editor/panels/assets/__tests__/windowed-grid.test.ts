@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { gridWindow } from "../windowed-grid";
+import { MATERIAL_TILE, materialGrid } from "../material-grid";
+import { GRID_ROW_GAP, gridColumns, gridWindow } from "../windowed-grid";
 
 // 879 animated stickers, 5 columns of 76 px tiles, rows of 105 px, a 600 px panel
 const base = {
@@ -12,6 +13,13 @@ const base = {
 };
 
 describe("windowed material grid", () => {
+	test("scroll math agrees with CSS at a column boundary", () => {
+		const grid = materialGrid();
+		const width = MATERIAL_TILE * 5 + Number(grid.columnGap) * 4;
+		expect(gridColumns(width - 1)).toBe(4);
+		expect(gridColumns(width)).toBe(5);
+		expect(GRID_ROW_GAP).toBe(Number(grid.rowGap));
+	});
 	test("at the top: the first screens only, the rest is bottom padding", () => {
 		const w = gridWindow({ ...base, scrollTop: 0 });
 		expect(w.from).toBe(0);

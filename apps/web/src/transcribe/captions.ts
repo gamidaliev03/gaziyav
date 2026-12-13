@@ -1,5 +1,6 @@
 // Captions from speech with the local recognizer (default engine of the Captions tab).
 // Returns null when whisper-cli or its model is not installed, so the panel can fall back to in-browser Whisper.
+import { t as translate } from "@/i18n";
 import type { EditorCore } from "@/core";
 import type { ElementRef } from "@/timeline";
 import type { CaptionChunk } from "@/transcription/types";
@@ -42,8 +43,10 @@ export async function generateLocalCaptions({
 		wholeTimeline: !source,
 		signal,
 		title: "Captions from speech",
-		onProgress: (stage, progress) =>
-			onStep?.(progress != null && progress > 0 && progress < 1 ? `${stage} ${Math.round(progress * 100)}%` : `${stage}…`),
+		onProgress: (stage, progress) => {
+			const label = translate(stage).replace(/(?:\.{3}|…)+$/, "");
+			onStep?.(progress != null && progress > 0 && progress < 1 ? `${label} ${Math.round(progress * 100)}%` : `${label}…`);
+		},
 	});
 	if (t.words.length === 0) throw new Error("No speech found. Check that the clip has a voice and its sound is on.");
 	// A caption never runs past the speech it was heard in (the clip, or the end of the timeline).

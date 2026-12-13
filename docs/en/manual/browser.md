@@ -15,6 +15,10 @@
 
 Local editing rules interpret English and Russian prompts. Shot sequencing uses a compatible built-in browser model when available, with a thumbnail contrast and colour comparison as a fallback. You can copy a description of how much footage you have, ask an external assistant for a short command and paste it into the editor.
 
+**One brief, multiple cuts.** Compare Original, Pulse and Story when the footage allows different edits. Select a shot to see its source range. Change the aspect ratio before applying to an empty timeline or replacing the current cut.
+
+**Plan shots with chat.** Copy the numbered shot list into ChatGPT or Claude, add a direction such as “Start with the second video and finish with the first”, then paste the JSON reply into Gaziyav. The assistant sees only what you send. Review the new version and apply it in one undoable edit.
+
 ## Keep your work
 
 No account is required. Projects stay in this browser profile. Different tabs remember their own projects. If a project is open elsewhere, return to that tab or let it finish saving and then close it. Opening the sample again creates a separate project.
@@ -35,3 +39,9 @@ If the network drops while opening the sample, the editor retries missing downlo
 **In the Mac app.** Use the built-in Codex · ChatGPT or Claude chat to edit with skills. Connect your Modal or WaveSpeed account for cloud image, video, voice and lipsync. The Mac app also provides on-device tools such as background removal and voice clean-up, motion graphics, publishing and long, high-resolution exports.
 
 [Take the tour](https://gamidaliev03.github.io/gaziyav/tour/)
+
+## Delivery and review
+
+Export → Cover and post saves the selected frame and editable caption as cover.png and post.txt in one ZIP. Export the video separately. The draft stays in memory for the current project session only.
+
+For [video review](https://gamidaliev03.github.io/gaziyav/review/?lang=en), give your client the same video file without recompression. They open it in the browser, add timecoded notes and return the downloaded JSON. Open your copy of the video and import the JSON. Check items off and download an updated list to preserve changes. Import replaces your current list upon confirmation. Notes include the video fingerprint and duration. You arrange file delivery.

@@ -27,7 +27,7 @@ export const RU_MCP: Record<string, string> = {
 	"Checking…": "Проверяем…",
 	"Check and save": "Проверить и сохранить",
 	"Get a key: {where}": "Где взять ключ: {where}",
-	"Choose how Gaziyav AI thinks": "Выберите, на чём думает Gaziyav AI",
+	"Choose how Gaziyav AI thinks": "Выберите модель для ассистента",
 	"1. Connect Claude": "1. Подключить Claude",
 	"Edit from the Claude app: say «edit in Gaziyav» there, and Claude cuts the project here. Uses your Claude plan.":
 		"Монтируйте из приложения Claude: скажите там «смонтируй в Gaziyav» — Claude соберёт проект здесь. Работает по вашей подписке Claude.",
@@ -49,18 +49,18 @@ export const RU_MCP: Record<string, string> = {
 	Address: "Адрес",
 	"API key": "Ключ API",
 	"API key (optional)": "Ключ API (необязательно)",
-	"Only API keys work here: a Claude or ChatGPT subscription can't be used by other apps. Keys stay in this Mac's Keychain.":
-		"Здесь работают только ключи API: подписку Claude или ChatGPT другие приложения использовать не могут. Ключи хранятся в Связке ключей этого Mac.",
+	"This connection requires a separate API key, even with a Claude or ChatGPT subscription. Your key stays in this Mac’s Keychain.":
+		"Для этого подключения нужен отдельный ключ API, даже если у вас есть подписка на Claude или ChatGPT. Ключ хранится в Связке ключей этого Mac.",
 	"Choose the AI for this request": "Выберите ИИ для этого запроса",
-	"Gaziyav AI's AI": "ИИ Gaziyav AI",
+	"Assistant provider": "Сервис ассистента",
 	"Now: {name} · {model}": "Сейчас: {name} · {model}",
 	Run: "Запустить",
 	Save: "Сохранить",
-	"Gaziyav AI thinks with {name} now.": "Gaziyav AI теперь думает на {name}.",
+	"Gaziyav AI thinks with {name} now.": "Для ассистента выбран сервис {name}.",
 	"API keys": "Ключи API",
-	"Gaziyav AI and the AI text features run on your own key. Pick which AI Gaziyav AI thinks with.":
-		"Gaziyav AI и ИИ-функции для текста работают на вашем ключе. Выберите, на каком ИИ думает Gaziyav AI.",
-	"Gaziyav AI thinks with {name}": "Gaziyav AI думает на {name}",
+	"Choose a provider for the assistant and text tools. These tools use your API key.":
+		"Выберите сервис для ассистента и работы с текстом. Для подключения понадобится ваш ключ API.",
+	"Use {name} for the assistant": "Использовать {name} для ассистента",
 	"no key": "без ключа",
 	"Not set": "Не задан",
 	Change: "Изменить",

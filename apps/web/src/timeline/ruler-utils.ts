@@ -176,19 +176,18 @@ function findOptimalInterval({
 	return 60;
 }
 
-/**
- * checks if a time should have a label based on the label interval.
- */
-export function shouldShowLabel({
+/** Classify existing ticks in time space. A midpoint is drawn only where a tick already lands. */
+export function getRulerTickKind({
 	time,
 	labelIntervalSeconds,
 }: {
 	time: number;
 	labelIntervalSeconds: number;
-}): boolean {
+}): "label" | "midpoint" | "minor" {
 	const epsilon = 0.0001;
 	const remainder = time % labelIntervalSeconds;
-	return remainder < epsilon || remainder > labelIntervalSeconds - epsilon;
+	if (remainder < epsilon || remainder > labelIntervalSeconds - epsilon) return "label";
+	return Math.abs(remainder - labelIntervalSeconds / 2) < epsilon ? "midpoint" : "minor";
 }
 
 /**

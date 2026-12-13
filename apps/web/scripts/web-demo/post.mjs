@@ -118,6 +118,13 @@ for (const file of walk(editor)) {
 				? 'new URL("../../../",location.href).href' : 'location.href';
 			s = s.replace(/new URL\(([^,]{1,60}),location\.origin\)/g, (_, name) => `new URL(${name},${root})`);
 		}
+		// The worker runtime keys its pending imports by URL. After rewriting to the Pages
+		// subdirectory, register the same resolved URLs that importScripts receives.
+		if (path.basename(file).startsWith("turbopack-worker-")) {
+			const entry = /(\w+)\.reverse\(\),importScripts\.apply\(self,(\w+)\)/;
+			if (!entry.test(s)) throw new Error("Worker bootstrap changed. Check lazy chunks and speech recognition.");
+			s = s.replace(entry, "self.TURBOPACK_NEXT_CHUNK_URLS=$2.slice().reverse(),importScripts.apply(self,$2)");
+		}
 		// the caption style «karaoke» reads «word highlight» in Russian here (the public edition's word list)
 		s = s.replace(/\u041a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u041f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432").replace(/\u043a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u043f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432");
 	} else if (file.endsWith(".css")) {
@@ -196,6 +203,7 @@ for (const size of [32, 180, 192, 512]) {
 }
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
+fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true });
 fs.copyFileSync(path.join(docs, "showcase/h3-sample-poster.webp"), path.join(site, "h3-sample-poster.webp"));
 fs.copyFileSync(path.join(docs, "showcase/minimax-h3-modal.mp4"), path.join(site, "h3-sample.mp4"));
 fs.copyFileSync(path.join(docs, "gaziyav-desktop-88.webp"), path.join(site, "gaziyav-desktop-88.webp"));

@@ -1,11 +1,11 @@
 // The Captions tab remembers the last chosen speech language (per Mac, not per project).
 const KEY = "opencut.captions.language";
 
-export function loadLanguage(): string {
+export function loadLanguage(fallback = "auto"): string {
 	try {
-		return localStorage.getItem(KEY) || "auto";
+		return localStorage.getItem(KEY) || fallback;
 	} catch {
-		return "auto";
+		return fallback;
 	}
 }
 

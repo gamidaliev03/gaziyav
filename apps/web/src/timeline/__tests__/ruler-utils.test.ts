@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import type { FrameRate } from "opencut-wasm";
-import { formatRulerLabel, getRulerConfig } from "../ruler-utils";
+import { formatRulerLabel, getRulerConfig, getRulerTickKind } from "../ruler-utils";
 
 const NTSC_2997: FrameRate = { numerator: 30_000, denominator: 1_001 };
 const NTSC_23976: FrameRate = { numerator: 24_000, denominator: 1_001 };
 
 describe("timeline ruler frame labels", () => {
+	test("fractional frame intervals keep their labels and only mark exact halfway ticks", () => {
+		const frame = NTSC_2997.denominator / NTSC_2997.numerator;
+		const kind = (tick: number, interval: number) =>
+			getRulerTickKind({ time: tick * frame, labelIntervalSeconds: interval * frame });
+		expect(kind(0, 10)).toBe("label");
+		expect(kind(300_000, 10)).toBe("label");
+		expect(kind(300_005, 10)).toBe("midpoint");
+		expect(kind(300_006, 10)).toBe("minor");
+		expect(kind(2, 5)).toBe("minor");
+		expect(kind(3, 5)).toBe("minor");
+	});
+
 	test("a frame label never reaches the frame rate (no «30f» at 29.97, no «24f» at 23.976)", () => {
 		for (const fps of [NTSC_2997, NTSC_23976, { numerator: 25, denominator: 1 }] as FrameRate[]) {
 			const fpsFloat = fps.numerator / fps.denominator;

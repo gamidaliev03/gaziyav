@@ -15,6 +15,9 @@ import { directorWords } from "@/i18n/director";
 import { chatBrief } from "./brief";
 import { applyCut, inputs, prepareCut, type Draft } from "./edit";
 import { getCutDirectorLabel } from "./open";
+import { ShotPreview } from "./shot-preview";
+import { buildVariations } from "./variations";
+import { CanvasChoices, CutChoices, StoryExchange, frameShape, type Choice, type FrameRatio } from "./choice";
 import { localFrame } from "./sequence";
 import { FORMATS, readCutBrief } from "./plan";
 
@@ -44,7 +47,20 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 	const [brief, setBrief] = useState(initialBrief ?? "");
 	const [replace, setReplace] = useState(false);
 	const [musicId, setMusicId] = useState("");
-	const [draft, setDraft] = useState<Draft | null>(null);
+	const [base, setDraft] = useState<Draft | null>(null);
+	const [choice, choose] = useState<Choice>("original");
+	const [answer, setAnswer] = useState<Draft | null>(null);
+	const [ratio, setRatio] = useState<FrameRatio | null>(null);
+	const planBox = useRef<HTMLDivElement>(null);
+	const variants = useMemo(() => base ? buildVariations(base) : [], [base]);
+	const picked = choice === "assistant" ? answer : variants.find(item => item.id === choice)?.draft;
+	const draft = useMemo(() => {
+		if (!picked) return null;
+		if (!ratio || picked.at) return picked;
+		return { ...picked, intent: { ...picked.intent, aspect: ratio }, format: FORMATS[ratio] };
+	}, [picked, ratio]);
+	const alternatives: Choice[] = variants.map(v => v.id);
+	if (answer) alternatives.push("assistant");
 	const [error, setError] = useState("");
 	const [ordering, setOrdering] = useState(false);
 	const [arranged, setArranged] = useState<"model" | "colour" | null>(null);
@@ -72,6 +88,11 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 		setOrdering(false);
 		setWorking(false);
 		setProgress(null);
+		choose("original");
+		setRatio(null);
+		setCopied(false);
+		setCopyFallback("");
+		setAnswer(null);
 		setDraft(null);
 		setError("");
 	}
@@ -189,7 +210,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 		locked: words.locked,
 		stale: words.stale,
 	};
-	const waiting = ordering ? words.comparing : reading ? `${reading.completed + 1} / ${reading.count} · ${reading.name}` : words.listening;
+	const waiting = ordering ? words.comparing : reading ? `${reading.completed + 1} / ${reading.count} · ${reading.name}` : progress != null ? words.listening : words.preparing;
 	return (
 		<div data-cut-director="" data-no-translate="" className="text-foreground flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain text-[13px] leading-snug">
 			<div className="flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
@@ -215,7 +236,14 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 						void add(files);
 					}} />
 				</div>
-				<div className="bg-background focus-within:border-primary/70 rounded-xl border p-2.5 transition-colors">
+				{draft ? <button type="button" data-cut-revise="" className="bg-muted/60 hover:bg-muted flex min-h-10 items-center gap-2 rounded-lg px-3 text-left pointer-coarse:min-h-11"
+					onClick={() => {
+						reset();
+						requestAnimationFrame(() => picker.current?.closest("[data-cut-director]")?.querySelector<HTMLTextAreaElement>("[data-cut-brief]")?.focus());
+					}}>
+					<span className="min-w-0 flex-1 truncate"><span className="text-muted-foreground">{words.initialBrief} · </span>{brief}</span>
+					<span className="text-primary shrink-0 text-xs">{words.changeBrief}</span>
+				</button> : <div className="bg-background focus-within:border-primary/70 rounded-xl border p-2.5 transition-colors">
 					<textarea
 						value={brief}
 						data-cut-brief=""
@@ -237,7 +265,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 							className="bg-muted text-foreground hover:bg-accent focus-visible:ring-primary rounded-md px-2 py-1.5 text-xs transition-colors focus-visible:ring-1 pointer-coarse:min-h-10"
 							onClick={() => { reset(); setBrief(text); void preview(text); }}>{label}</button>)}
 					</div>
-				</div>
+				</div>}
 				{intent.music && audio.length > 1 && (
 					<label className="flex min-w-0 items-center gap-2">
 						<HugeiconsIcon icon={MusicNote01Icon} className="size-4 shrink-0" />
@@ -266,17 +294,23 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 					<Progress aria-label={waiting} value={reading ? 100 * reading.completed / reading.count : progress == null ? null : 100 * progress} />
 				</div>}
 				{error && <p role="alert" className="text-destructive text-xs">{problems[error] ?? (words.error)}</p>}
-				{draft && <PlanPreview draft={draft} ru={ru} />}
+				{draft && <div ref={planBox} className="grid min-w-0 gap-2">
+					<CutChoices available={alternatives} selected={choice} change={choose} ru={ru} />
+					<PlanPreview draft={draft} ru={ru} custom={choice === "assistant"} changeRatio={setRatio} />
+				</div>}
 				{!draft && !working && <p className="text-muted-foreground text-xs">{words.help}</p>}
 				<Button
 					type="button"
 					data-cut-action={working ? "cancel" : draft ? "apply" : "preview"}
-					className="w-full rounded-lg pointer-coarse:min-h-11"
+					className="sticky bottom-1 z-10 min-h-10 w-full shrink-0 rounded-lg shadow-md pointer-coarse:min-h-11"
 					disabled={importing || !hasPicture || !brief.trim()}
 					onClick={() => working ? reset() : draft ? commit() : void preview()}
 				>
 					{working ? (words.stop) : draft
-						? canReplace ? (words.replaceAction) : draft.at ? (words.append) : (words.build)
+						? <span className="flex flex-wrap items-center justify-center gap-x-2">
+							<span>{canReplace ? words.replaceAction : draft.at ? words.append : words.build}</span>
+							<span className="text-xs font-normal tabular-nums">{frameShape(draft.format)} · {Number((draft.plan.frames / draft.fps).toFixed(1))} {words.sec}</span>
+						</span>
 						: (words.preview)}
 				</Button>
 				{draft && visuals.length > 1 && visuals.length <= 24 && visuals.every(localFrame) && (
@@ -292,42 +326,41 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 						}}>{arranged ? words.originalOrder : words.sequence}</button>
 					</div>
 				)}
-				<details className="text-muted-foreground text-xs">
+				{draft ? <StoryExchange key={choice + (ratio ?? "")} base={draft} ru={ru} useAnswer={value => {
+					setAnswer(value);
+					choose("assistant");
+					requestAnimationFrame(() => planBox.current?.scrollIntoView({ block: "nearest" }));
+				}} /> : <details className="text-muted-foreground text-xs">
 					<summary className="cursor-pointer py-1">{words.external}</summary>
 					<p className="mt-2">{words.copyHint}</p>
 					<Button variant="outline" className="text-foreground mt-2 text-xs" onClick={copy}><HugeiconsIcon icon={Copy01Icon} />{copied ? (words.copied) : (words.copy)}</Button>
 					{copyFallback && <textarea readOnly className="mt-2 w-full" aria-label={words.prompt} value={copyFallback} onFocus={(e) => e.currentTarget.select()} />}
-				</details>
+				</details>}
 			</div>
 		</div>
 	);
 }
 
-function PlanPreview({ draft, ru }: { draft: Draft; ru: boolean }) {
-	const { plan, format, fps, intent, byId, music, bpm } = draft;
+function PlanPreview({ draft, ru, changeRatio, custom }: {
+	draft: Draft;
+	ru: boolean;
+	custom: boolean;
+	changeRatio: (ratio: FrameRatio) => void;
+}) {
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const { plan, fps, intent, byId, music, bpm } = draft;
 	const words = directorWords[ru ? "ru" : "en"];
-	const aspect = Object.entries(FORMATS).find(([, frame]) => frame.width * format.height === frame.height * format.width)?.[0] ?? `${format.width}×${format.height}`;
 	const seconds = (frames: number) => `${(frames / fps).toFixed(1)} ${words.sec}`;
 	const pace = ru ? { fast: "Быстро", steady: "Ровно", slow: "Спокойно" }[intent.pace] : intent.pace;
 	return (
-		<div data-cut-plan="" role="status" className="bg-muted/60 grid min-w-0 gap-2 rounded-xl p-3 text-xs motion-safe:animate-in motion-safe:fade-in">
-			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+		<div data-cut-plan="" className="bg-muted/60 grid min-w-0 gap-2 rounded-xl p-3 text-xs motion-safe:animate-in motion-safe:fade-in">
+			<div role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
 				<strong className="text-sm tabular-nums">{seconds(plan.frames)}</strong>
-				<span>{aspect}</span>
-				<span>{pace}</span>
+				<span>{custom ? words.customTiming : pace}</span>
 				<span>{words.shots} · {plan.shots.length}</span>
 			</div>
-			<div className="flex h-11 min-w-0 gap-0.5 overflow-hidden rounded-md" aria-hidden="true">
-				{plan.shots.slice(0, 14).map((shot, i) => {
-					const asset = byId.get(shot.id)!;
-					const thumb = asset.thumbnailUrl;
-					return <span key={i} title={asset.name} className="bg-primary/15 relative grid min-w-0 place-items-center overflow-hidden text-xs" style={{ flex: shot.frames }}>
-						{thumb && /^(?:data:image\/|blob:)/.test(thumb)
-							? <img src={thumb} alt="" className="absolute inset-0 size-full object-cover" />
-							: <span>{i + 1}</span>}
-					</span>;
-				})}
-			</div>
+			<ShotPreview draft={draft} assets={assets} ru={ru} />
+			<CanvasChoices draft={draft} ru={ru} change={changeRatio} />
 			{intent.title && <p className="break-words">«{intent.title}»</p>}
 			{intent.mute && <p>{music ? words.muteSource : words.mute}</p>}
 			{music && <p className="break-words">{music.asset.name} · {seconds(Math.min(music.count, plan.frames))} · {bpm ? `≈ ${bpm} BPM` : words.noBeat}</p>}

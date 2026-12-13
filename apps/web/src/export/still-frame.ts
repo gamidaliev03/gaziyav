@@ -12,7 +12,12 @@ export async function renderStillFrame(
 	size?: { width: number; height: number },
 	/** Media ticks; the playhead when not given. */
 	at?: number,
-	{ includeMotionGraphics = false, preserveAlpha = false }: { includeMotionGraphics?: boolean; preserveAlpha?: boolean } = {},
+	{ includeMotionGraphics = false, preserveAlpha = false, readPixels = false }: {
+		includeMotionGraphics?: boolean;
+		preserveAlpha?: boolean;
+		/** Capture the composited pixels before a browser can clear its presentation canvas. */
+		readPixels?: boolean;
+	} = {},
 ): Promise<{ blob: Blob; seconds: number }> {
 	const tree = editor.renderer.getRenderTree();
 	const project = editor.project.getActiveOrNull();
@@ -29,19 +34,19 @@ export async function renderStillFrame(
 		? await (await import("@/montage/snapshot")).motionSnapshotTree(editor, settings, time)
 		: null;
 	try {
-		if (preserveAlpha) {
+		if (preserveAlpha || readPixels) {
 			if (!renderer.tryAcquireExclusive()) throw new Error("The compositor is busy exporting.");
 			try {
-				const node = motion?.tree ?? buildScene({
+				const node = motion?.tree ?? (preserveAlpha ? buildScene({
 					tracks: playbackTracks(editor, tracks),
 					mediaAssets: editor.media.getAssets(),
 					duration: editor.timeline.getTotalDuration(),
 					canvasSize,
 					background: settings.background,
-				});
+				}) : tree);
 				const rgba = await renderer.renderWithAlpha(node, time, canvas.width, canvas.height);
 				const context = canvas.getContext("2d");
-				if (!context) throw new Error("Couldn't make the transparent picture.");
+				if (!context) throw new Error("Couldn't draw the picture.");
 				context.putImageData(new ImageData(new Uint8ClampedArray(rgba), canvas.width, canvas.height), 0, 0);
 			} finally {
 				renderer.releaseAlphaFrames();

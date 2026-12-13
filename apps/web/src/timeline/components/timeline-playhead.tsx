@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { cn } from "@/utils/ui";
 import { useContainerSize } from "@/hooks/use-container-size";
 import {
 	getCenteredLineLeft,
@@ -123,9 +124,9 @@ export function TimelinePlayhead({
 				zIndex: TIMELINE_LAYERS.playhead,
 			}}
 		>
-			<div className="bg-primary pointer-events-none absolute left-0 h-full w-0.5" />
+			<div className="bg-primary outline-background/60 pointer-events-none absolute left-0 h-full w-0.5 outline-1 outline-solid" />
 
-			{/* CapCut's head: an upright rounded tab on the ruler, not a dot. ← → step a frame once it has focus. */}
+			{/* The tip marks the frame. The full rectangular target still accepts a press. */}
 			<button
 				type="button"
 				role="slider"
@@ -134,7 +135,12 @@ export function TimelinePlayhead({
 				aria-valuemax={duration}
 				aria-valuenow={currentTime}
 				onKeyDown={handlePlayheadKeyDown}
-				className={`focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-[3px] border-2 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 ${isSnappingToPlayhead ? "bg-primary border-primary" : "bg-primary border-primary/60"}`}
+				className={cn(
+					"focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-t-[3px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1",
+					"before:pointer-events-none before:absolute before:inset-0 before:rounded-t-[3px] before:bg-current before:[clip-path:polygon(0_0,100%_0,100%_73%,50%_100%,0_73%)]",
+					"after:pointer-events-none after:absolute after:inset-x-[25%] after:top-[32%] after:h-[2px] after:rounded-full after:bg-background",
+					isSnappingToPlayhead ? "text-foreground" : "text-primary hover:text-foreground active:text-foreground",
+				)}
 				onMouseDown={handlePlayheadMouseDown}
 			/>
 		</div>

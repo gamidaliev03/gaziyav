@@ -604,7 +604,10 @@ function MediaAssetDraggable({
 						data-source-open
 						aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
 						title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
-						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+						className={cn(
+							"focus-visible:ring-ring absolute top-1 left-1 grid size-6 cursor-pointer place-items-center rounded-full bg-black/70 text-white transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-black/85 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							!playingHere && "opacity-0 group-hover:opacity-100 group-focus-visible/media:opacity-100 focus-visible:opacity-100",
+						)}
 						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
 						onPointerDown={(event) => event.stopPropagation()}
 						onClick={(event) => {
@@ -697,7 +700,7 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 		selection && insertMediaIntoRow({ editor, assets: mediaInOrder(editor.media.getAssets(), selection) });
 
 	const handItems = mediaInOrder(editor.media.getAssets(), selection ?? [item.id]);
-	const handChoices = handOptions(handItems);
+	const handChoices = DEMO ? [] : handOptions(handItems);
 	const canvasItems = handItems.map((asset) => ({ mediaId: asset.id, type: asset.type, name: asset.name }));
 	const soundFiles = handItems.filter((asset) => asset.file.size > 0 && (asset.type === "audio" || (asset.type === "video" && asset.hasAudio !== false)));
 	// The original file, through the app's Save dialog.
@@ -737,24 +740,24 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 			))}
 			{handChoices.length > 0 && <ContextMenuSeparator />}
 			{/* «В канве»: the node canvas's ready chain for what is selected (nodes/components/open-canvas.ts) */}
-			{canvasChoicesFor(canvasItems).map((c) => (
+			{!DEMO && canvasChoicesFor(canvasItems).map((c) => (
 				<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(canvasItems, c.id)}>
 					{t("In the canvas")}: {t(c.title)}
 				</ContextMenuItem>
 			))}
 			{/* a clip not on the timeline: the Lipsync and Translator services with the file itself (result into Media) */}
-			{item.type === "video" && (
+			{!DEMO && item.type === "video" && (
 				<ContextMenuItem data-hand="lipsync" onSelect={() => onMediaTool("lipsync")}>
 					{t("Lipsync…")}
 				</ContextMenuItem>
 			)}
-			{(item.type === "video" || item.type === "audio") && (
+			{!DEMO && (item.type === "video" || item.type === "audio") && (
 				<ContextMenuItem data-hand="translate" onSelect={() => onMediaTool("translate")}>
 					{t("Translate…")}
 				</ContextMenuItem>
 			)}
 			{/* Sound tools create Media results for the selected files that have sound. */}
-			{(item.type === "audio" || item.type === "video") &&
+			{!DEMO && (item.type === "audio" || item.type === "video") &&
 				([
 					["voiceEnhance", "Clean up the sound"],
 					["separate", "Split voice and music"],
@@ -777,7 +780,7 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 					</ContextMenuItem>
 				))}
 			{/* the sound as the Lipsync tool's voice (the clip chosen there, or the one selected on the timeline) */}
-			{item.type === "audio" && (
+			{!DEMO && item.type === "audio" && (
 				<ContextMenuItem
 					data-hand="for-lipsync"
 					onSelect={() =>
@@ -817,7 +820,7 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 					{t("Subtitles from speech")}
 				</ContextMenuItem>
 			)}
-			{item.type === "audio" && (
+			{!DEMO && item.type === "audio" && (
 				<ContextMenuItem data-hand="clone-voice" onSelect={onCloneVoice}>
 					{t("Clone voice…")}
 				</ContextMenuItem>
@@ -921,8 +924,9 @@ function MediaRows({
 					<SelectableItem
 						data-media-tile={row.asset.id}
 						className={cn(
-							"rounded-xl border border-transparent p-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-							!isGrid && "w-full",
+							"rounded-xl border border-transparent group/media outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							// A 70px thumbnail leaves room for the timecode and + without changing the grid pitch.
+							isGrid ? "min-w-0 rounded-lg p-[2px]" : "w-full px-1.5 py-0.5",
 							landing?.has(row.asset.id) && SETTLE_CLASS,
 						)}
 						id={row.asset.id}
@@ -957,7 +961,7 @@ function MediaDurationBadge({ duration }: { duration?: number }) {
 
 	return (
 		// Bottom left: the «+» of the tile takes the bottom-right corner on hover.
-		<div data-timecode="" className="absolute bottom-1 left-1 rounded bg-black/70 px-1 font-mono text-xs tabular-nums text-white">
+		<div data-timecode="" className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1 font-mono text-[10px] leading-[15px] font-medium tabular-nums text-white">
 			{formatDuration({ duration })}
 		</div>
 	);

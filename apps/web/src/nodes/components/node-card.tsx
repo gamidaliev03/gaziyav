@@ -374,19 +374,25 @@ function NextSteps({ node, board }: { node: BoardNode; board: Board }) {
 	);
 }
 
+function runPercent(value: number | undefined) {
+	return typeof value === "number" && Number.isFinite(value) && value > 0
+		? Math.min(100, Math.round(value * 100))
+		: null;
+}
+
 function RunLine({ nodeId }: { nodeId: string }) {
 	const t = useT();
 	const run = useNodesStore((s) => s.runs[nodeId]);
 	if (!run || run.status === "idle" || run.status === "done") return null;
 	if (run.status === "error") {
 		return (
-			<p className="border-destructive/30 bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug select-text" data-node-error>
+			<p className="border-destructive/30 bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug select-text [overflow-wrap:anywhere]" role="alert" data-node-error>
 				<HugeiconsIcon icon={AlertCircleIcon} className="mt-px size-3.5 shrink-0" />
 				<span className="min-w-0">{t(run.error ?? "Something went wrong")}</span>
 			</p>
 		);
 	}
-	const pct = typeof run.progress === "number" && Number.isFinite(run.progress) && run.progress > 0 ? Math.min(100, Math.round(run.progress * 100)) : null;
+	const pct = runPercent(run.progress);
 	const words = run.status === "waiting" ? t("Waiting its turn") : run.status === "cancelled" ? t(run.stage ?? "Stopped") : `${t(run.stage ?? "Working")}${pct !== null ? ` · ${pct}%` : ""}`;
 	return (
 		<p
@@ -402,7 +408,7 @@ function RunLine({ nodeId }: { nodeId: string }) {
 		>
 			{run.status === "waiting" && <span className="bg-caution size-1.5 shrink-0 rounded-full" aria-hidden="true" />}
 			{run.status === "running" && <span className="bg-[var(--gz-ai)] size-1.5 shrink-0 rounded-full motion-safe:animate-pulse [[data-gz-motion=reduced]_&]:animate-none" aria-hidden="true" />}
-			<span className="truncate">{words}</span>
+			<span className="truncate" title={words}>{words}</span>
 		</p>
 	);
 }
@@ -435,22 +441,21 @@ function MakeButton({
 	const pricePulse = useChangePulse(!canRetry && !recoveringTake && price ? `${price.usd}|${price.steps}|${fresh}` : "");
 	if (busy) {
 		const isWaiting = run?.status === "waiting";
-		const hasRealProgress = !isWaiting && typeof run?.progress === "number" && Number.isFinite(run.progress) && run.progress > 0;
-		const pct = hasRealProgress ? Math.min(100, Math.round((run?.progress ?? 0) * 100)) : 0;
+		const pct = isWaiting ? null : runPercent(run.progress);
 		return (
 			<button
 				type="button"
 				onClick={() => nodeEngine().cancel(node.id)}
 				className={cn(
 					FIELD,
-					"relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-lg border text-xs font-medium transition-colors",
+					"relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-lg border text-xs font-medium transition-colors pointer-coarse:h-11",
 					isWaiting
 						? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] hover:brightness-105"
 						: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] hover:brightness-105",
 				)}
 				data-node-stop
 			>
-				{hasRealProgress ? (
+				{pct !== null ? (
 					<span className="bg-[var(--gz-ai-fill)]/28 absolute inset-0 origin-left transition-transform duration-300 ease-out motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none" style={{ transform: `scaleX(${pct / 100})` }} />
 				) : !isWaiting ? (
 					<span className="gaziyav-progress-wait absolute inset-y-0 w-1/3 bg-[var(--gz-ai-fill)]/28" data-indeterminate-progress />

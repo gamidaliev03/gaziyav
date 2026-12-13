@@ -71,6 +71,7 @@ export async function prepareCut(editor: EditorCore, args: {
 		...sourceFrames(soundtrack, fps),
 	} : null;
 	let bpm: number | null = null;
+	let beats: number[] = [];
 	if (music) {
 		const seconds = Math.min(music.count, plan.frames) / fps;
 		const grid = await import("./music")
@@ -79,10 +80,11 @@ export async function prepareCut(editor: EditorCore, args: {
 		signal.throwIfAborted();
 		if (grid) {
 			bpm = Math.round(grid.bpm);
+			beats = grid.beats.slice();
 			plan = planShots(sources, intent, fps, grid.beats);
 		}
 	}
-	return { ...scope, intent, at, format: canvas, plan, byId, music, bpm, sources, ids, signal };
+	return { ...scope, intent, at, format: canvas, plan, byId, music, bpm, beats, sources, ids, signal };
 }
 
 export function currentCut(editor: EditorCore, draft: Draft): boolean {

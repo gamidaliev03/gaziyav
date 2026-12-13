@@ -1,14 +1,18 @@
 # Gaziyav
 
-**Video editing in your words. Gaziyav 1.1**
+**Video editing in your words. Gaziyav 1.2**
 
-Describe the cut and select your footage. Gaziyav plans the shots, cuts to your music and adds a title. Check the plan, build the first cut and adjust any detail on the timeline.
+**One brief, multiple cuts.** Compare Original, Pulse and Story when the footage allows different edits. Select a shot to see its source range. Change the aspect ratio before applying to an empty timeline or replacing the current cut.
+
+**Plan shots with chat.** Copy the numbered shot list into ChatGPT or Claude, add a direction such as “Start with the second video and finish with the first”, then paste the JSON reply into Gaziyav. The assistant sees only what you send. Review the new version and apply it in one undoable edit.
+
+**[Review with a client](https://gamidaliev03.github.io/gaziyav/review/?lang=en).** Both sides open the same video locally. Your client sends a small notes file back. Gaziyav checks the version and jumps to the right moment. For publication, save the cover and caption from the export menu.
 
 **[Start editing](https://gamidaliev03.github.io/gaziyav/editor/?start) · [Try the sample](https://gamidaliev03.github.io/gaziyav/editor/?sample) · [Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest)**
 
 [User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
 
-[![Gaziyav 1.1 in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
+[![Gaziyav 1.2 in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
 
 ## Make your first cut
 

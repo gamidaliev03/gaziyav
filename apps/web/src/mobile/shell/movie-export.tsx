@@ -1,5 +1,6 @@
 "use client";
 
+import { PublicationButton } from "@/publication/entry";
 import { useEffect, useRef, useState } from "react";
 import { Share01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -104,6 +105,7 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 									</button>
 								))}
 							</div>
+							<PublicationButton />
 							{failure && <p role="alert" className="text-sm break-words">{failure}</p>}
 							<button type="button" className="gz-export-run" data-phone-render="" onClick={() => void run()}>
 								{t("Export video")}

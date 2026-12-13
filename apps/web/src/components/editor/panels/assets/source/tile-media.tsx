@@ -234,6 +234,18 @@ function MarkedRange({ asset, persistedMarks }: { asset: MediaAsset; persistedMa
 	);
 }
 
+/** A dark edge keeps the line readable over both bright frames and pale audio tiles. */
+function tileCursor(position: number | null, source = false) {
+	if (position === null) return null;
+	return (
+		<div
+			data-source-playhead={source || undefined}
+			className="pointer-events-none absolute inset-y-0 w-px bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.38)]"
+			style={{ left: `clamp(0px, ${position * 100}%, 100% - 1px)` }}
+		/>
+	);
+}
+
 /** Video tile: moving the pointer across it scrubs through the clip (FCP / Premiere hover scrub). */
 export function HoverScrubVideo({ asset }: { asset: MediaAsset }) {
 	const [x, setX] = useState<number | null>(null);
@@ -274,27 +286,25 @@ export function HoverScrubVideo({ asset }: { asset: MediaAsset }) {
 				clearSkim(asset.id);
 			}}
 		>
-			{/* the pointer away: the source monitor's playhead, when it shows this item — the same line */}
-			{x === null && playhead !== null && <div className="pointer-events-none absolute inset-y-0 w-px bg-white/90" style={{ left: `${Math.min(1, playhead) * 100}%` }} data-source-playhead />}
 			{x !== null && url && (
-				<>
-					<video
-						ref={video}
-						src={url}
-						muted
-						playsInline
-						preload="auto"
-						className="pointer-events-none absolute inset-0 size-full rounded bg-black object-cover"
-						onLoadedMetadata={() => seek(x)}
-						onSeeked={(event) => {
-							const t = pending.current;
-							pending.current = null;
-							if (t !== null) event.currentTarget.currentTime = t;
-						}}
-					/>
-					<div className="pointer-events-none absolute inset-y-0 w-px bg-white/90" style={{ left: `${x * 100}%` }} />
-				</>
+				<video
+					ref={video}
+					src={url}
+					poster={asset.thumbnailUrl}
+					muted
+					playsInline
+					preload="auto"
+					className="pointer-events-none absolute inset-0 size-full rounded bg-black object-cover"
+					onLoadedMetadata={() => seek(x)}
+					onSeeked={(event) => {
+						const t = pending.current;
+						pending.current = null;
+						if (t !== null) event.currentTarget.currentTime = t;
+					}}
+				/>
 			)}
+			{/* The cursor follows the pointer immediately, even before the first frame decodes. */}
+			{tileCursor(x ?? playhead, x === null)}
 		</div>
 	);
 }
@@ -334,10 +344,7 @@ export function AudioTileWaveform({ asset }: { asset: MediaAsset }) {
 					)}
 				</>
 			)}
-			{x !== null && <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${x * 100}%` }} />}
-			{playhead !== null && (
-				<div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white" style={{ left: `${Math.min(1, playhead) * 100}%` }} />
-			)}
+			{tileCursor(x ?? playhead)}
 		</div>
 	);
 }

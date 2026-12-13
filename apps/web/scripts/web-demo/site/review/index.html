@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+	<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+	<meta name="theme-color" content="#101113">
+	<meta name="robots" content="noindex">
+	<title>Gaziyav · Review</title>
+	<link rel="icon" href="../icons/icon-32.png">
+	<link rel="stylesheet" href="review.css">
+	<script type="module" src="review.mjs"></script>
+</head>
+<body>
+	<header>
+		<a id="home" href="../"><img width="32" height="32" alt="" src="../icons/icon-32.png">Gaziyav</a>
+		<span data-word="review">Согласование</span>
+		<button type="button" id="language">EN</button>
+		<a id="editor" href="../editor/?start" target="_blank" rel="noopener" data-word="editor">Редактор ↗</a>
+	</header>
+	<main>
+		<div id="intro">
+			<div class="story">
+				<p class="overline" data-word="eyebrow">Для автора и заказчика</p>
+				<h1 data-word="headline">Где поправить?</h1>
+				<p data-word="intro">Откройте полученное видео. Остановитесь на нужном кадре и напишите, что изменить. Верните автору только файл замечаний.</p>
+				<div class="actions">
+					<button class="primary" id="pick" data-word="pick">Открыть видео</button>
+					<button id="sample" data-word="sample">Попробовать на примере</button>
+				</div>
+			</div>
+			<div class="still" aria-hidden="true">
+				<blockquote><time>00:01.240</time><span data-word="sampleNote">Здесь оставить только шум воды.</span></blockquote>
+			</div>
+		</div>
+		<div id="busy" hidden>
+			<p id="phase"></p>
+			<progress max="1" aria-labelledby="phase"></progress>
+			<button id="stop" data-word="stop">Отменить</button>
+		</div>
+		<section id="desk" hidden>
+			<div class="viewer">
+				<div class="screen"><video controls playsinline preload="metadata"></video></div>
+				<div class="bar">
+					<time id="clock">00:00.000</time>
+					<span id="clip" dir="auto"></span>
+					<button id="switch" data-word="switch">Сменить видео</button>
+				</div>
+			</div>
+			<div class="sidebar">
+				<h2><span data-word="notes">Замечания</span> <small id="count"></small></h2>
+				<form id="add">
+					<label for="text"><span data-word="at">На отметке</span> <time id="pin">00:00.000</time></label>
+					<textarea id="text" maxlength="500" rows="2" dir="auto" required></textarea>
+					<div class="actions">
+						<button type="button" id="reset" data-word="clear">Очистить</button>
+						<button class="primary" id="submit" type="submit" data-word="add">Добавить</button>
+					</div>
+				</form>
+				<p id="empty" data-word="empty">Коснитесь поля для заметки, и видео встанет на паузу.</p>
+				<ol id="list"></ol>
+				<div class="tools">
+					<button id="save" data-word="save">Скачать замечания</button>
+					<button id="read" data-word="read">Открыть замечания</button>
+					<button id="copy" data-word="copy">Копировать список</button>
+				</div>
+				<p class="explain" data-word="share">Отправьте автору скачанный JSON и ссылку на эту страницу. Автору понадобится та же копия видео. Сохраните заметки до закрытия вкладки.</p>
+			</div>
+		</section>
+		<p id="status" role="status" tabindex="-1"></p>
+		<footer data-word="local">Видео обрабатывается на устройстве. На сервер оно не отправляется.</footer>
+		<input type="file" accept="video/*" id="movie" hidden>
+		<input type="file" accept=".json,application/json" id="feedback" hidden>
+	</main>
+</body>
+</html>

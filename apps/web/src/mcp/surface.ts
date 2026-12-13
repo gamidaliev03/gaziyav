@@ -34,7 +34,7 @@ export const opTool = (op: string) => (op === "set" ? "set_element" : op);
 
 const EDIT_DOC = `Change the open project: steps run in order (each one ⌘Z; stops at the first error and says which were done). Times are timeline seconds; "$1" = the id step 1 made, "$prev" = the step before's, a step with as:"s18" is "$s18" later. The main track has no gaps (a clip there stands after the one before); a free place is track:"new". Every key and value: editing_guide {topic:"tools"}.
 Steps ({op, …}):
-- rough_cut {sources:[Media ids in order], brief:"Fast 15s 9:16 reel with music, title «Summer»", mode?:"append"|"replace"} local shot montage, 1–180s. Include an audio id for cuts to the beat. Empty timeline by default, append keeps the current frame, replace only for a requested recut. Use analyze words for dialogue.
+- rough_cut {sources:[Media ids in order], brief:"Fast 15s 9:16 reel with music, title «Summer»", mode?:"append"|"replace", variant?:"original"|"pulse"|"story"} local shot montage, 1–180s. Default original. Use pulse or story only on request if a distinct version exists. Include an audio id for cuts to the beat. Empty timeline by default, append keeps the current frame, replace only for a requested recut. Use analyze words for dialogue.
 - place {item, at?, on?, text?, duration?, fields?} (an item from find_content) or {media, at, duration?, sourceFrom?, track?:"main"}; a plain title {text, at}
 - captions {style?, language?} word-timed, from the speech (on this Mac)
 - split {time, ids?} · trim {id, start?, end?, closeGap?, exact?} · move {id, start?, track?} · delete {ids, closeGap?} · duplicate {ids} · reorder {id, index}

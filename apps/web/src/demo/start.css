@@ -99,7 +99,7 @@
 	text-wrap: balance;
 }
 .gz-sky h1 em {
-	padding-left: 0.045em;
+	padding-left: 0.09em;
 	font-family: Georgia, "Times New Roman", serif;
 	letter-spacing: -0.063em;
 	font-weight: 400;
@@ -365,7 +365,9 @@
 		font-size: 16px;
 		min-height: 72px;
 	}
-	.gz-go {
+	.gz-start button.gz-go {
+		font-size: 14px;
+		padding: 5px 8px;
 		width: 100%;
 	}
 	.gz-links {

@@ -170,7 +170,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 			<TooltipProvider delayDuration={200} skipDelayDuration={400} disableHoverableContent>
 				<ToolSelector />
 
-				<div className="bg-border mx-1 h-6 w-px" />
+				<div className="bg-border mx-1 h-4 w-px" />
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={UndoIcon} />}
@@ -187,7 +187,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 					onClick={({ event }) => handleToolbarAction({ action: "redo", event })}
 				/>
 
-				<div className="bg-border mx-1 h-6 w-px" />
+				<div className="bg-border mx-1 h-4 w-px" />
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={ScissorIcon} />}
@@ -341,7 +341,7 @@ function ToolbarRightSection({
 		<div className="ml-auto flex min-h-[calc(2rem-1px)] max-w-full flex-wrap items-center justify-end gap-1">
 			<ToolbarModes />
 
-			<div className="bg-border mx-1 h-6 w-px" />
+			<div className="bg-border mx-1 h-4 w-px" />
 
 			<ZoomControls zoomLevel={zoomLevel} minZoom={minZoom} onZoomChange={onZoomChange} onZoom={onZoom} />
 		</div>
@@ -511,7 +511,8 @@ function ToolbarButton({
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
 				// one box for every toolbar button (the header button rule: 28 × 28)
-				"size-7 shrink-0 rounded-sm",
+				"size-7 shrink-0 rounded-md hover:opacity-100 active:bg-[var(--gz-pressed)]",
+				!isActive && "hover:bg-[var(--gz-hover)]",
 				isActive && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
 				disabled ? "cursor-not-allowed opacity-40" : "",
 				!disabled && className,

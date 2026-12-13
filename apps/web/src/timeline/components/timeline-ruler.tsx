@@ -5,7 +5,7 @@ import { TICKS_PER_SECOND } from "@/wasm";
 import { TIMELINE_RULER_HEIGHT_PX } from "./layout";
 import { DEFAULT_FPS } from "@/fps/defaults";
 import { useEditor } from "@/editor/use-editor";
-import { getRulerConfig, shouldShowLabel } from "@/timeline/ruler-utils";
+import { getRulerConfig, getRulerTickKind } from "@/timeline/ruler-utils";
 import {
 	getScrollBucketSize,
 	useScrollBucket,
@@ -90,7 +90,7 @@ export function TimelineRuler({
 		if (timeSeconds > effectiveDurationSeconds) break;
 
 		const timeTicks = Math.round(timeSeconds * TICKS_PER_SECOND);
-		const showLabel = shouldShowLabel({
+		const kind = getRulerTickKind({
 			time: timeSeconds,
 			labelIntervalSeconds,
 		});
@@ -101,7 +101,8 @@ export function TimelineRuler({
 				timeInSeconds={timeSeconds}
 				zoomLevel={zoomLevel}
 				fps={fps}
-				showLabel={showLabel}
+				showLabel={kind === "label"}
+				isMidpoint={kind === "midpoint"}
 			/>,
 		);
 	}
@@ -130,7 +131,7 @@ export function TimelineRuler({
 			<div
 				role="none"
 				ref={rulerRef}
-				className="relative cursor-default select-none"
+				className="relative cursor-default bg-foreground/[0.025] select-none"
 				style={{
 					height: TIMELINE_RULER_HEIGHT_PX,
 					width: `${dynamicTimelineWidth}px`,

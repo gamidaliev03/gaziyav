@@ -16,8 +16,7 @@ export type WorkerMessage =
 	 * `words`: the model variant that times every word («<model>_timestamped»); without it words are spread over a phrase.
 	 */
 	| { type: "init"; modelId: string; wasmBase?: string; words?: boolean }
-	| { type: "transcribe"; audio: Float32Array; language: string }
-	| { type: "cancel" };
+	| { type: "transcribe"; audio: Float32Array; language: string };
 
 export type WorkerResponse =
 	| { type: "init-progress"; progress: number }
@@ -29,11 +28,9 @@ export type WorkerResponse =
 			text: string;
 			segments: TranscriptionSegment[];
 	  }
-	| { type: "transcribe-error"; error: string }
-	| { type: "cancelled" };
+	| { type: "transcribe-error"; error: string };
 
 let transcriber: AutomaticSpeechRecognitionPipeline | null = null;
-let cancelled = false;
 /** The loaded model times each word. */
 let wordTimes = false;
 let lastReportedProgress = -1;
@@ -51,10 +48,6 @@ self.onmessage = async (event: MessageEvent<WorkerMessage>) => {
 				audio: message.audio,
 				language: message.language,
 			});
-			break;
-		case "cancel":
-			cancelled = true;
-			self.postMessage({ type: "cancelled" } satisfies WorkerResponse);
 			break;
 	}
 };
@@ -141,7 +134,6 @@ async function handleTranscribe({
 		return;
 	}
 
-	cancelled = false;
 
 	try {
 		const rawResult = await transcriber(audio, {
@@ -152,7 +144,6 @@ async function handleTranscribe({
 			return_timestamps: wordTimes ? "word" : true,
 		});
 
-		if (cancelled) return;
 
 		const result: AutomaticSpeechRecognitionOutput = Array.isArray(rawResult)
 			? rawResult[0]
@@ -186,7 +177,6 @@ async function handleTranscribe({
 			segments,
 		} satisfies WorkerResponse);
 	} catch (error) {
-		if (cancelled) return;
 		self.postMessage({
 			type: "transcribe-error",
 			error: error instanceof Error ? error.message : "Transcription failed",

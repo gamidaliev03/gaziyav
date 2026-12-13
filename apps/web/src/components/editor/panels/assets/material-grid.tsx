@@ -13,10 +13,13 @@ import { stopTileDoubleClick } from "./tile-activation";
  * 9.5: columns 15 pt apart, rows 11 pt — taken to the 4-point grid (DESIGN.md G1, des2 D5): 16 and 12.
  */
 export const MATERIAL_TILE = 76;
+// The virtualized sticker rows must use the same gaps as the CSS grid.
+export const GRID_COLUMN_GAP = 16;
+export const GRID_ROW_GAP = 12;
 
 /** The grid of material tiles; `tile` is only for the 9:16 template covers. */
 export function materialGrid(tile = MATERIAL_TILE): CSSProperties {
-	return { display: "grid", gridTemplateColumns: `repeat(auto-fill, ${tile}px)`, columnGap: 16, rowGap: 12 };
+	return { display: "grid", gridTemplateColumns: `repeat(auto-fill, ${tile}px)`, columnGap: GRID_COLUMN_GAP, rowGap: GRID_ROW_GAP };
 }
 
 /** A tile's square thumbnail (inside a `group` tile) and the name under it. */
@@ -49,11 +52,17 @@ export function ListHeading({
 	onToggle?: () => void;
 	className?: string;
 }) {
-	const line = "text-muted-foreground flex h-6 w-full min-w-0 items-center gap-1 text-left text-xs font-medium";
+	const line = "text-foreground/90 flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-1 text-left text-xs font-semibold";
+	const heading = (
+		<>
+			<span className="truncate">{t(label)}</span>
+			{count != null && <span className="text-muted-foreground shrink-0 text-[11px] font-medium tabular-nums">{count}</span>}
+		</>
+	);
 	if (!onToggle) {
 		return (
 			<h3 data-list-heading={id} className={cn(line, className)}>
-				<span className="truncate">{t(label)}</span>
+				{heading}
 			</h3>
 		);
 	}
@@ -65,11 +74,10 @@ export function ListHeading({
 				data-list-fold={open ? "open" : "folded"}
 				aria-expanded={open}
 				onClick={onToggle}
-				className={cn(line, "hover:text-foreground focus-visible:ring-ring rounded-sm outline-hidden transition-colors duration-[var(--gz-dur-micro)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none")}
+				className={cn(line, "cursor-pointer hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring outline-hidden transition-colors duration-[var(--gz-dur-micro)] focus-visible:ring-2 focus-visible:ring-inset motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none")}
 			>
 				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0 [[data-gz-motion=reduced]_&]:transition-none", fold(open))} />
-				<span className="truncate">{t(label)}</span>
-				{count != null && <span className="text-muted-foreground/70 shrink-0 tabular-nums">{count}</span>}
+				{heading}
 			</button>
 		</h3>
 	);
@@ -109,7 +117,7 @@ export function TileAddButton({
 			className={cn(
 				// before: the hit area is 24 px while the drawn «+» stays CapCut's 18 px (a small hover target is missed)
 				"bg-primary text-primary-foreground pointer-events-none absolute right-1 z-10 grid size-[18px] place-items-center rounded-[4px] opacity-0 shadow outline-none transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] before:absolute before:-inset-[3px] before:content-[''] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-				at === "thumb" && "bottom-1",
+				at === "thumb" && "bottom-1 group-focus-visible/media:pointer-events-auto group-focus-visible/media:opacity-100",
 			)}
 		>
 			<HugeiconsIcon icon={Add01Icon} className="size-3" strokeWidth={3} />

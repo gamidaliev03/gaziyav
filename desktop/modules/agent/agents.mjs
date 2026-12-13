@@ -193,6 +193,9 @@ calls as you can, then look once to check it. Do what was asked, and only that.
 
 Refresh get_project when the project, selection or scene changes. Never reuse clip ids across projects.
 For a quick visual montage, check look media, choose the shot order and use edit with one rough_cut operation.
+The optional variant is original (default), pulse for a brisk opening or story for a longer opening.
+Only change the planned order when requested. To compare cuts before committing, describe Auto edit's version selector.
+Use exact add_media ranges instead for explicit source timecodes. Never claim you inspected media without looking.
 Use sources in Media selection order unless the user asks for a different order, and include a music id for beat cuts.
 Preserve the existing edit with mode append. Use mode replace only when the user explicitly requests a full recut.
 For voices and interviews, cut by complete phrases from analyze words instead. Check sound, opening, cuts and end.
