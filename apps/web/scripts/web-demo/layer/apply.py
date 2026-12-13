@@ -48,6 +48,23 @@ def edit(rel, old, new, marker, regex=False):
     done.append(f"{rel}: {marker}")
 
 
+# Desktop-only upload paths use XHR, outside the static site's fetch shim.
+# A static build has no conversion server. Keep decodable media as-is and
+# fail locally before constructing any desktop request, even on a cold load.
+for path in ("media/convert.ts", "agent/produce-tools.ts", "neural/apply.ts", "studio/client/api.ts", "transcribe/client.ts"):
+    rel = "src/" + path
+    constructor = "const xhr = new XMLHttpRequest();"
+    error = ('new ConvertUnavailableError("File conversion isn\'t available here.")' if path == "media/convert.ts"
+             else 'new Error("Desktop upload is unavailable in this browser.")')
+    guard = f'if (process.env.NEXT_PUBLIC_GAZIYAV_DEMO === "1") return reject({error});'
+    edit(rel, constructor, guard + "\n\t\t" + constructor, guard)
+    if texts[rel].count(constructor) != 1:
+        fail(rel, "review all desktop upload entry points")
+
+for condition in ("!wasConverted && needsEditingProxy(", "needsEditingProxy(videoData) &&"):
+    guarded = 'process.env.NEXT_PUBLIC_GAZIYAV_DEMO !== "1" && ' + condition
+    edit("src/media/processing.ts", condition, guarded, guarded)
+
 # 1. next.config.ts — the static export of the editor, only with the flag
 edit(
     "next.config.ts",

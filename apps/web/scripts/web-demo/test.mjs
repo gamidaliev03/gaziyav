@@ -191,7 +191,7 @@ listeners.push((msg) => {
 		consoleErrors.push(`${msg.params.type}: ${msg.params.args.map((a) => a.value ?? a.description ?? "").join(" ").slice(0, 200)}`);
 	if (msg.method === "Runtime.exceptionThrown") consoleErrors.push(`exception: ${msg.params.exceptionDetails.exception?.description?.slice(0, 200) ?? msg.params.exceptionDetails.text}`);
 	if (msg.method === "Log.entryAdded" && (msg.params.entry.level === "error" || msg.params.entry.level === "warning")) consoleErrors.push(`log ${msg.params.entry.level}: ${msg.params.entry.text.slice(0, 200)} ${msg.params.entry.url ?? ""}`);
-	if (msg.method === "Network.requestWillBeSent") requests.push({ t: Date.now(), id: msg.params.requestId, url: msg.params.request.url });
+	if (msg.method === "Network.requestWillBeSent") requests.push({ t: Date.now(), id: msg.params.requestId, method: msg.params.request.method, url: msg.params.request.url });
 	// where each answer came from: the network, or the worker's copy / the browser's cache
 	if (msg.method === "Network.responseReceived") {
 		const r = msg.params.response;
@@ -485,6 +485,8 @@ try {
 	const external = requests.filter((r) => !r.url.startsWith(ORIGIN + "/") && !/^(blob|data|chrome|devtools|about):/.test(r.url));
 	const outside = served.filter((r) => !r.path.startsWith(`${BASE}/`) && r.path !== BASE).map((r) => r.path);
 	check("nothing asked outside the site's own folder (the paths work under a sub-path)", outside.length === 0, outside.slice(0, 5).join(" "));
+	const writes = requests.filter(r => /^https?:/.test(r.url) && !["GET", "HEAD"].includes(r.method));
+	check("editing local files sends no upload requests", writes.length === 0, writes.map(r => r.method + " " + new URL(r.url).pathname).join(" "));
 	check("no request to any other host, ever", external.length === 0, external.slice(0, 5).map((r) => r.url).join(" "));
 	const afterPage = requests.slice(requestsAtReady).filter((r) => r.url.startsWith(ORIGIN));
 	const fromNet = afterPage.filter((r) => r.local === false);
