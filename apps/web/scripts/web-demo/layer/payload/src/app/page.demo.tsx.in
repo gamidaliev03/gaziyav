@@ -22,7 +22,8 @@ const boot = (step: "message" | "ready") =>
 
 function loadEditor() {
 	const meta = document.querySelector<HTMLMetaElement>('meta[name="gz-renderer"]');
-	if (meta && !meta.dataset.requested) {
+	// WebKit 27.2 fetched this WASM twice with a link hint. Let its module loader own the request.
+	if (meta && !meta.dataset.requested && !navigator.vendor?.startsWith("Apple")) {
 		meta.dataset.requested = "1";
 		const link = document.createElement("link");
 		link.rel = "preload";
