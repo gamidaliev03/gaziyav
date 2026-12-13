@@ -266,7 +266,7 @@ async function openFile(file, action) {
 	$("stop").focus();
 	try {
 		if (!file) {
-			const response = await fetch("../h3-sample.mp4", { signal });
+			const response = await fetch("../hero-coast.mp4", { signal });
 			if (!response.ok) throw new Error("sample");
 			file = await response.blob();
 		}

@@ -105,7 +105,7 @@ nav a:hover, .lang:hover, footer a:hover { color: #ffac8e }
 .water { top: var(--horizon); overflow: hidden; background: #102938 }
 .water video {
 	position: absolute;
-	inset: -5% -17% auto auto;
+	inset: -5% calc(56% - var(--sun)) auto auto;
 	width: 135%;
 	height: 110%;
 	object-fit: fill;
@@ -180,10 +180,12 @@ h1 em { display: block; margin-top: .015em; font-family: Georgia, "Times New Rom
 .total { color: #aeaeb1 }
 .track { flex: 1; min-width: 0; position: relative; height: 44px; border-radius: 6px }
 .stills { position: absolute; inset: 4px 0; border-radius: 6px; overflow: hidden; display: flex; gap: 2px; background: #101316 }
-.stills span { flex: 1; background: url("./h3-sample-poster.webp") center / cover; opacity: .85 }
-.stills span:nth-child(3n + 1) { background-size: 145%; background-position: 23% 41%; filter: sepia(.27) }
-.stills span:nth-child(3n + 2) { background-size: 200%; background-position: 60% 28% }
-.stills span:nth-child(3n) { transform: scaleX(-1) }
+.stills span {
+	flex: 1;
+	background: url("./h3-timeline.webp") var(--position) 50% / 1400% 100% no-repeat;
+	transform: scaleX(-1);
+	opacity: .9;
+}
 .hero[data-grade="cool"] .stills { filter: hue-rotate(190deg) saturate(.85) }
 .hero[data-grade="mono"] .stills { filter: grayscale(1) }
 .needle { position: absolute; left: var(--seek, 0%); top: -2px; bottom: 0; width: 2px; background: var(--coral); transform: translateX(-50%) }
@@ -247,7 +249,6 @@ footer a { color: var(--paper) }
 	.actions .primary, .actions .secondary { padding-inline: 19px }
 	.transport { padding-inline: 18px; gap: 16px }
 	.total { display: none }
-	.stills span:nth-child(n+10) { display: none }
 	.download { grid-template-columns: 1fr 1.15fr }
 }
 @media (max-width: 790px) {
@@ -278,7 +279,7 @@ footer a { color: var(--paper) }
 		padding-top: calc(var(--horizon) + clamp(40px, 7svh, 80px));
 		padding-bottom: 119px;
 	}
-	.water video { width: 180%; right: -30%; height: 74% }
+	.water video { width: 180%; right: calc(41.3333% - var(--sun)); height: 74% }
 	.hero::before { background: linear-gradient(#0e101299 0, transparent 20%, transparent var(--horizon), #0e10126b calc(var(--horizon) + 7%), #0e1012c9 calc(var(--horizon) + 28%), #0e1012 87%) }
 	.wake { width: 54%; height: 52% }
 	.copy .eyebrow { display: none }
@@ -295,7 +296,6 @@ footer a { color: var(--paper) }
 	.grades { padding-left: 8px }
 	.grades button { width: 34px }
 	.grades button::before { width: 21px; height: 21px }
-	.stills span:nth-child(n+5) { display: none }
 }
 @media (max-width: 375px) {
 	.lang svg { display: none }
@@ -330,3 +330,20 @@ footer a { color: var(--paper) }
 .review-link div { flex: 1 1 460px }
 .review-link p { max-width: 65ch; color: var(--muted); line-height: 1.6; text-wrap: pretty }
 .review-link .secondary { margin-right: auto }
+.commission {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 12px;
+	margin-top: 32px;
+	color: var(--muted);
+}
+.commission a {
+	padding-block: 12px;
+	color: var(--paper);
+	text-underline-offset: .26em;
+	text-decoration: underline;
+	text-decoration-color: #fff5df60;
+}
+.commission a:hover, .commission a:focus-visible { text-decoration-color: currentColor }
+.commission a span { white-space: nowrap }

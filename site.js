@@ -53,7 +53,23 @@
 		});
 	}
 	const strip = track.querySelector(".stills");
-	for (let i = 0; i < 14; i++) strip.append(document.createElement("span"));
+	const phone = matchMedia("(max-width: 620px)");
+	const tablet = matchMedia("(max-width: 1000px)");
+	const drawStrip = () => {
+		const count = phone.matches ? 4 : tablet.matches ? 9 : 14;
+		if (strip.childElementCount === count) return;
+		const frames = [];
+		for (let i = 0; i < count; i++) {
+			const cell = document.createElement("span");
+			const frame = Math.round(13 * i / (count - 1));
+			cell.style.setProperty("--position", `${100 * frame / 13}%`);
+			frames.push(cell);
+		}
+		strip.replaceChildren(...frames);
+	};
+	drawStrip();
+	phone.addEventListener("change", drawStrip);
+	tablet.addEventListener("change", drawStrip);
 
 	// A small static layer of horizontal glints falls away from the sun.
 	const wake = hero.querySelector(".wake");
