@@ -844,6 +844,7 @@ window.__ready = true;
 						"@/generate/components/my-voices": "export const AddVoiceDialog = () => null; export const removeSavedVoice = async () => false; export const useAllSavedVoices = () => [];",
 						"@/generate/components/voice-language": "export const VoiceLanguage = () => null;",
 						"@/generate/components/voice-picker": "export const VoicePicker = () => null; export const myCards = () => []; export const platformCards = () => []; export const useVoiceLang = () => ({ sample: '', ui: 'en' });",
+						"@/demo/flag": "export const DEMO = false; export const scopedStorageKey = key => key; export const demoName = scopedStorageKey;",
 						"@/web/studio-panel": "export default function StudioPanel() { return null; }",
 						"@/generate/components/gen-card": "import React from 'react'; export const GenCard = ({ name }) => React.createElement('div', { 'data-mock-gencard': '' }, name);",
 						"@/generate/service-voices": "export const useCanAddVoice = () => false;",

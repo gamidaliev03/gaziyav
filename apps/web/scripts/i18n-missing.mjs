@@ -55,7 +55,7 @@ const KEEP = new Set([
 	// 1.0.74: service and model names shown as they are, and the meter word «RMS» (as in every Russian DAW)
 	"Vast.ai", "→ kie.ai", "VEED Lipsync 2", "DeepSeek V4 Flash", "Qwen 3.8 Flash", "RMS",
 	"Gaziyav AI", "Gaziyav", "Gaziyav Modal", "Modal", "Qwen3 TTS", "ArgoLink", "OpenCut", "CapCut", "Final Cut Pro", "Claude", "Claude Code",
-	"Google Gemini", "xAI Grok", "YouTube", "TikTok", "Telegram", "RuTube", "Reels", "Shorts", "Instagram", "Wikimedia Commons",
+	"WaveSpeed API", "WaveSpeed ·", "Google Gemini", "xAI Grok", "YouTube", "TikTok", "Telegram", "RuTube", "Reels", "Shorts", "Instagram", "Wikimedia Commons",
 	"Google Noto Emoji Animation", "Kadr", "Android", "api",
 	// the phone layout (15.11): the way back to the site by the product's name, and two frame shapes named by the place they are for
 	"‹ Gaziyav", "9:16 · Reels", "16:9 · YouTube",
