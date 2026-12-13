@@ -140,7 +140,7 @@ export function TextEditOverlay({
 			style={{
 				left: posX,
 				top: posY,
-				transform: `translate(-50%, -50%) scale(${transform.scaleX * displayScaleX}, ${transform.scaleY * displayScaleX}) rotate(${transform.rotate}deg)`,
+				transform: `translate(-50%, -50%) rotate(${transform.rotate}deg) scale(${transform.scaleX * displayScaleX}, ${transform.scaleY * displayScaleX})`,
 				transformOrigin: "center center",
 			}}
 		>

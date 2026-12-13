@@ -151,18 +151,27 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 			switchingProject.current = false;
 		}
 	};
+	// An edit can arrive while the previous snapshot is being written.
+	const flushForArchive = async (id: string) => {
+		do {
+			if (editor.project.getActiveOrNull()?.metadata.id !== id) return false;
+			if (!(await editor.save.flush())) return false;
+		} while (editor.save.getIsDirty());
+		return editor.project.getActiveOrNull()?.metadata.id === id;
+	};
 	const saveFile = async () => {
 		const project = editor.project.getActiveOrNull();
-		if (!project || projectFileBusy.current) return;
+		if (!project || switchingProject.current || projectFileBusy.current) return;
 		projectFileBusy.current = true;
 		try {
-			if (!(await editor.save.flush()))
+			if (!(await flushForArchive(project.metadata.id)))
 				throw new Error(tr("Couldn't save the project"));
+			const name = editor.project.getActiveOrNull()?.metadata.name ?? project.metadata.name;
 			const blob = await projectFileBlob(project.metadata.id);
 			if (
 				await saveBlob(
 					blob,
-					projectArchiveName(project.metadata.name),
+					projectArchiveName(name),
 					"Gaziyav project",
 					EXTENSION,
 					"application/octet-stream",
@@ -178,13 +187,13 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 		}
 	};
 	const openFile = async () => {
-		if (projectFileBusy.current) return;
+		if (switchingProject.current || projectFileBusy.current) return;
 		projectFileBusy.current = true;
 		try {
 			const file = await pickFile(EXTENSION);
 			if (!file) return;
 			const project = editor.project.getActiveOrNull();
-			if (project && !(await editor.save.flush()))
+			if (project && !(await flushForArchive(project.metadata.id)))
 				throw new Error(tr("Couldn't save the project"));
 			const id = await importProjectFile(file);
 			if (
@@ -193,7 +202,7 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 				toast.success(tr("Project file added to your library."));
 				return;
 			}
-			if (editor.save.getIsDirty() && !(await editor.save.flush())) {
+			if (project && editor.save.getIsDirty() && !(await flushForArchive(project.metadata.id))) {
 				toast.error(
 					tr(
 						"The project file is in your library. Save the current project before switching.",

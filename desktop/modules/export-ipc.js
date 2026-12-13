@@ -54,16 +54,15 @@ function register(deps) {
 	async function closeWhole(entry, { durable = true } = {}) {
 		const handle = entry.handle;
 		if (!handle) return;
-		entry.handle = null;
-		try {
-			if (durable) {
-				await handle.sync().catch((error) => {
-					if (error?.code === "ENOSPC" || error?.code === "EIO") throw error;
-				});
-			}
-		} finally {
-			await handle.close().catch(() => {});
+		// Keep the handle on a failed sync. A placement retry must sync again, and discard still owns the handle.
+		if (durable) {
+			await handle.sync().catch((error) => {
+				if (error?.code === "ENOSPC" || error?.code === "EIO") throw error;
+			});
 		}
+		if (entry.handle !== handle) throw new Error("Export cancelled.");
+		entry.handle = null;
+		await handle.close().catch(() => {});
 	}
 
 	function detachSender(owner) {

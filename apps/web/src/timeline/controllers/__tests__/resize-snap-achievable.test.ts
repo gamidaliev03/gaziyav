@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SnapPoint } from "@/timeline/snapping";
 import type { SceneTracks } from "@/timeline/types";
@@ -14,13 +14,24 @@ const fakeDocument = {
 		listeners.get(type)?.delete(fn),
 };
 
+let previousDocument: PropertyDescriptor | undefined;
+
 beforeAll(async () => {
 	await installOpenCutWasm();
 	wasmMod = await import("@/wasm");
 	({ ResizeController } = await import("@/timeline/controllers/resize-controller"));
-	const g = globalThis as { document?: { addEventListener?: unknown } };
-	if (!g.document) g.document = fakeDocument as never;
-	else Object.assign(g.document, fakeDocument);
+	previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+	Object.defineProperty(globalThis, "document", {
+		configurable: true,
+		writable: true,
+		value: fakeDocument,
+	});
+});
+
+afterAll(() => {
+	listeners.clear();
+	if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+	else Reflect.deleteProperty(globalThis, "document");
 });
 
 const T = 120_000;

@@ -1,3 +1,63 @@
+/* Fallback before the first editor update. Saved looks use the more specific :root selector. */
+html[data-theme="light"] {
+	--bg-app: #efeae4;
+	--bg-titlebar: #efeae4;
+	--bg-panel: #efeae4;
+	--bg-viewer: #efeae4;
+	--bg-raised: #fbf8f3;
+	--dock-line: #dad2c9;
+	--bg-field: rgb(33 28 25 / 0.055);
+	--bg-hover: rgb(33 28 25 / 0.05);
+	--bg-pressed: rgb(33 28 25 / 0.09);
+	--bg-selected: rgb(165 58 30 / 0.13);
+	--bg-picked: rgb(165 58 30 / 0.14);
+	--text: #211c19;
+	--text-muted: #58524e;
+	--text-faint: #6e6965;
+	--text-selection: rgb(165 58 30 / 0.26);
+	--border: rgb(33 28 25 / 0.1);
+	--border-strong: rgb(33 28 25 / 0.18);
+	--primary: #a53a1e;
+	--primary-hover: #942a0b;
+	--on-primary: #ffffff;
+	--accent: #a53a1e;
+	--accent-soft: rgb(165 58 30 / 0.12);
+	--on-accent: #ffffff;
+	--switch-on: #a53a1e;
+	--ok: #097b38;
+	--warn: #a7531d;
+	--err: #d70015;
+}
+html[data-theme="dark"] {
+	--bg-app: #0e1012;
+	--bg-titlebar: #0e1012;
+	--bg-panel: #0e1012;
+	--bg-viewer: #0e1012;
+	--bg-raised: #181a1d;
+	--dock-line: #303237;
+	--bg-field: rgb(250 246 240 / 0.07);
+	--bg-hover: rgb(250 246 240 / 0.06);
+	--bg-pressed: rgb(250 246 240 / 0.12);
+	--bg-selected: rgb(255 116 74 / 0.2);
+	--bg-picked: rgb(255 116 74 / 0.2);
+	--text: #faf6f0;
+	--text-muted: #bbb9b4;
+	--text-faint: #81827e;
+	--text-selection: rgb(255 116 74 / 0.4);
+	--border: rgb(250 246 240 / 0.09);
+	--border-strong: rgb(250 246 240 / 0.17);
+	--primary: #ff744a;
+	--primary-hover: #fe9272;
+	--on-primary: #0b0b0c;
+	--accent: #ff744a;
+	--accent-soft: rgb(255 116 74 / 0.18);
+	--on-accent: #0b0b0c;
+	--switch-on: #ff744a;
+	--ok: #34d399;
+	--warn: #fbbf24;
+	--err: #f87171;
+}
+
 /* Native chat follows the editor palette delivered by the host. */
 .gz-briefs:not([hidden]) {
 	display: flex;

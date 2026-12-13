@@ -27,7 +27,7 @@ export const RU_CREATION: Record<string, string> = {
 	"Over 20 characters per second": "Темп выше 20 знаков в секунду",
 	"Same text twice in a row": "Две одинаковые реплики подряд",
 	"Check the layout and times": "Проверьте формат и таймкоды",
-	"Fixed in copy": "Исправлено в копии",
+	"Block #{block} ends earlier in the copy": "В копии блок №{block} заканчивается раньше",
 	"Save checked copy": "Скачать исправленную копию",
 	"Save full report": "Скачать весь отчёт",
 	"Only end times change, by up to 0.25 s. Reopen the copy to use it.": "В копии сдвинутся только концы реплик, максимум на 0,25 с. Для монтажа откройте копию.",

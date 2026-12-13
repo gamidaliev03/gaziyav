@@ -23,7 +23,9 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
 		const escape = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
 			const target = event.target;
-			if (!(target instanceof Element) || (target !== document.body && !panel.current?.contains(target))) return;
+			if (!(target instanceof Element)) return;
+			const inDock = target.matches(".gz-dock .gz-tool") && panel.current?.closest(".gz-mobile")?.contains(target);
+			if (target !== document.body && !panel.current?.contains(target) && !inDock) return;
 			if (isKeyboardOverlayOpen() || isTextEntryElement(target) || target.tagName === "SELECT") return;
 			event.preventDefault();
 			event.stopPropagation();

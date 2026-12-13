@@ -124,7 +124,7 @@ if [[ -z "${ON_DEMAND:-}" ]]; then
 	ln -s ../yt-dlp/yt-dlp_macos "$RES/bin/yt-dlp"
 fi
 cp "$V/licenses/"*.txt "$RES/LICENSES/"
-cp "$HERE/../THIRD-PARTY-NOTICES.md" "$RES/LICENSES/"
+cp "$HERE/../LICENSE" "$HERE/../THIRD-PARTY-NOTICES.md" "$RES/LICENSES/"
 # Offline speech recognition: whisper.cpp 1.9.5 built by fetch-vendor.sh for macOS 13+ (the model is downloaded in-app).
 
 # The AI-layer renderer: @remotion/renderer + compositor for this arch + its headless browser (everything but AI models

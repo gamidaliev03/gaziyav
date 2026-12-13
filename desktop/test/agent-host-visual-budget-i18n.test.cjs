@@ -58,6 +58,25 @@ function loadAgentHostWithMockElectron(userDataDir, electronOverrides = {}) {
 
 const providersAiText = require("../modules/providers-ai-text");
 
+test("the sidebar requires a confirmed sign-in and Codex requires ChatGPT", async () => {
+	const agentHost = loadAgentHostWithMockElectron(os.tmpdir());
+	agentHost._testing.setOpts({ language: () => "en" });
+	for (const [agent, signedIn, method, expected] of [
+		["claude", null, null, "sign-in"],
+		["claude", false, null, "sign-in"],
+		["claude", true, "claude.ai", "ready"],
+		["codex", true, "api-key", "sign-in"],
+		["codex", true, "chatgpt", "ready"],
+	]) {
+		agentHost._testing.setHost({
+			agents: { localAgent: async () => ({ cli: {}, signedIn, account: method ? { method } : null }) },
+		});
+		const status = await agentHost.oneShotStatus(agent);
+		assert.equal(status.state, expected);
+		assert.equal(status.ready, expected === "ready");
+	}
+});
+
 describe("SVC-14: Require evidence before answering a visual AI task", () => {
 	let tmpDir;
 	let agentHost;

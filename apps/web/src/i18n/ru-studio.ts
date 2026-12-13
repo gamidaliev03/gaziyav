@@ -431,7 +431,7 @@ export const RU_STUDIO: Record<string, string> = {
 	"needs 720p or more": "нужно от 720p",
 	"the piece is too short": "кусок слишком короткий",
 	"does not fit this clip": "не подходит к этому клипу",
-	"sending the piece to the AI service": "отправляем кусок в ИИ-сервисе",
+	"sending the piece to the AI service": "отправляем фрагмент в ИИ-сервис",
 	"With": "У",
 	"a sample costs as much as the whole clip — the sample is made by": "проба стоит как весь клип — проба делается моделью",
 	"The sample is made by": "Проба сделана моделью",

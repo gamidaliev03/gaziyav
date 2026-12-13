@@ -25,7 +25,11 @@ export function Review({ review, expanded = false }: { review: SubtitleReview; e
 		const prefix = cue ? `#${cue} · ` : "";
 		const at = kind === "invalid" ? "" : new Date(atMs).toISOString().slice(11, 23);
 		const time = atMs >= 86400000 ? Math.floor(atMs / 3600000) + at.slice(2) : at;
-		return prefix + (time ? time + " · " : "") + t(labels[kind]) + (fixed ? " · " + t("Fixed in copy") : "");
+		const problem = prefix + (time ? time + " · " : "") + t(labels[kind]);
+		if (!fixed) return problem;
+		// An overlap is reported at the later cue, but the previous block is trimmed.
+		const block = kind === "overlap" ? cue - 1 : cue;
+		return problem + " · " + t("Block #{block} ends earlier in the copy", { block });
 	}
 	return <details data-subtitle-report="" open={expanded}>
 		<summary>{t("Subtitle check")} · {issues.length || t("No warnings")}</summary>

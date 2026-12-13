@@ -704,7 +704,9 @@ function MediaAssetDraggable({
 	});
 	// Keep numbered takes such as 01_v2.mp4 distinct even with a long shared prefix.
 	const characters = Array.from(item.name);
-	const ending = characters.length > 16 ? characters.slice(-9).join("") : "";
+	const ending = characters.length > 16
+		? characters.slice(-9).join("").replace(/^[ _-]+/u, "")
+		: "";
 	const tail = /^\d+[ _-]/u.test(ending)
 		? ending
 		: ending.replace(/^.*[ _-](?=[^ _-]+\.)/u, "");

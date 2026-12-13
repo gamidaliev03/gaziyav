@@ -20,7 +20,7 @@ export const RU_PUBDEMO: Record<string, string> = {
 	"Export a video": "Экспортируйте видео",
 	"Keyboard shortcuts": "Сочетания клавиш",
 	"Get the app": "Скачать приложение",
-	"Put something on the timeline first.": "Сначала положите что-нибудь на таймлайн.",
+	"Put something on the timeline first.": "Сначала добавьте клип на таймлайн.",
 	"Exported: {name}": "Готово: {name}",
 	"This browser couldn't encode the video. Chrome or Edge can, and so can the app.": "Этот браузер не смог закодировать видео. Chrome или Edge смогут, и приложение тоже.",
 	"Export": "Экспорт",
@@ -34,7 +34,7 @@ export const RU_PUBDEMO: Record<string, string> = {
 	"beta": "бета",
 	// the browser lipsync's stage details (src/web/lipsync/engine.ts)
 	"preparing the piece in this browser": "готовим кусок в этом браузере",
-	"sending the piece to the AI service": "отправляем кусок в ИИ-сервисе",
+	"sending the piece to the AI service": "отправляем фрагмент в ИИ-сервис",
 	"no word timings in the browser": "без расстановки слов в браузере",
 	"This works in the Gaziyav app for Mac.": "Это работает в приложении Gaziyav для Mac.",
 	"No microphone access: allow the microphone for this site in the browser": "Нет доступа к микрофону: разрешите микрофон для этого сайта в браузере",

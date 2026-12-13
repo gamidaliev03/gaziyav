@@ -48,11 +48,11 @@ export function renderTextToContext({
 
 	ctx.save();
 	ctx.translate(x, y);
-	ctx.scale(resolved.transform.scaleX, resolved.transform.scaleY);
 	if (resolved.transform.rotate) {
 		ctx.rotate((resolved.transform.rotate * Math.PI) / 180);
 	}
 
+	ctx.scale(resolved.transform.scaleX, resolved.transform.scaleY);
 	drawStyledTextLayout({
 		ctx,
 		layout: resolved.measuredText,
