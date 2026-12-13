@@ -81,6 +81,17 @@ progress { display: block; width: 100%; height: 6px; margin: 20px 0; accent-colo
 	button.primary:enabled:hover { background: #ffb08a }
 	a:hover { color: var(--accent) }
 }
+@media (prefers-reduced-motion:reduce) {
+	/* Native progress can move even with CSS animations disabled. */
+	#busy progress:indeterminate {
+		appearance: none;
+		border: 0;
+		border-radius: 3px;
+		background: linear-gradient(90deg, var(--line) 35%, var(--accent), var(--line) 65%);
+	}
+	#busy progress:indeterminate::-webkit-progress-bar { background: transparent }
+	#busy progress:indeterminate::-moz-progress-bar { background: transparent }
+}
 @media (prefers-reduced-motion:no-preference) {
 	button { transition: transform 115ms ease-out, background-color 125ms, border-color 125ms }
 	button:enabled:active { transform: scale(.976) }

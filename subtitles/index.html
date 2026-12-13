@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-yqjAL/O0mbz7PH5Ansy6ETxc8/YMNZE5K8cMm8UcgOg='; style-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-Fq83uFKjM7FAQHfIY4cGa67E8QGMt+XEGuI7Bkd9EhQ='; style-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121517">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23121517'/%3E%3Cpath fill='%23a9e8d2' d='M5 5h6v9h2V5h6v14H5z'/%3E%3C/svg%3E">
@@ -27,7 +27,7 @@ select,input{font-size:16px;background:#15191c;width:100%}
 input{cursor:text;margin-top:6px}
 .pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#0f3025;text-align:center;font-weight:600}
 .pick input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
-button:focus-visible,summary:focus-visible,.pick:focus-within,input:focus-visible,select:focus-visible{outline:3px solid #adcfff;outline-offset:3px}
+:focus-visible,.pick:focus-within{outline:3px solid #adcfff;outline-offset:3px}
 @media(hover:hover){button:hover,.pick:hover{filter:brightness(1.13)}summary:hover{color:var(--ink)}}
 @media(prefers-reduced-motion:no-preference){button,.pick{transition:filter .15s,transform .14s}button:active,.pick:active{transform:scale(.98)}}
 .grid{display:grid;grid-template-columns:minmax(248px,.7fr) minmax(0,1.4fr);gap:clamp(20px,4vw,52px)}
@@ -64,8 +64,8 @@ progress{width:100%;accent-color:var(--a)}
 <div class="grid">
 <aside>
 <div id="drop">
-<label class="pick"><span data-k="pick"></span><input id="files" type="file" multiple accept=".srt,.vtt"></label>
-<small data-k="limit"></small>
+<label class="pick"><span data-k="pick"></span><input id="files" type="file" aria-describedby="limit" multiple accept=".srt,.vtt"></label>
+<small id="limit" data-k="limit"></small>
 <button type="button" id="sample" data-k="sample"></button>
 </div>
 <label id="length"><span data-k="length"></span>
@@ -84,13 +84,13 @@ progress{width:100%;accent-color:var(--a)}
 <p data-k="empty"></p>
 </div>
 <div aria-live="polite" id="status"></div>
-<progress id="progress" hidden></progress>
+<progress id="progress" aria-labelledby="status" hidden></progress>
 <div id="result" hidden>
 <select id="picker" hidden></select>
-<h2 id="name"></h2><p id="info"></p>
-<nav><button id="copy" type="button" data-k="copy"></button><button id="report" type="button"></button></nav>
+<h2 id="name" tabindex="-1" aria-describedby="info"></h2><p id="info"></p>
+<nav><button id="copy" type="button" aria-describedby="note" data-k="copy"></button><button id="report" type="button"></button></nav>
 <p id="note" data-k="note"></p>
-<ol id="rows"></ol>
+<ol id="rows" role="list"></ol>
 <button type="button" id="more" data-k="more"></button>
 </div>
 <button type="button" id="reset" data-k="reset" hidden></button>
@@ -119,7 +119,8 @@ progress{width:100%;accent-color:var(--a)}
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
 	note: ["В копии сокращены только окончания реплик, максимум на 0,25 с. Слова сохранены.", "Only end times changed in the copy, by at most 0.25 seconds. All wording is intact."],
-	file: ["Файл", "File"], count: ["Реплик", "Cues"], issues: ["Замечаний", "Issues"], clean: ["Замечаний нет", "No warnings"],
+	language: ["EN — переключить на английский", "RU — switch to Russian"],
+	file: ["Файл для просмотра", "File to review"], count: ["Реплик", "Cues"], issues: ["Замечаний", "Issues"], clean: ["Замечаний нет", "No warnings"],
 	failure: ["Не удалось начать проверку. Откройте файл в другом браузере.", "Could not start the check. Try another browser."],
 	report: ["Скачать отчёт", "Save report"], all: ["Общий отчёт", "Combined report"],
 	copy: ["Скачать копию", "Save corrected copy"], more: ["Показать ещё", "Show more"], reset: ["Очистить", "Clear"],
@@ -135,6 +136,7 @@ function translate() {
 	document.title = "Gaziyav · " + t("title");
 	document.querySelectorAll("[data-k]").forEach(el => { el.textContent = t(el.dataset.k); });
 	id("picker").setAttribute("aria-label", t("file"));
+	id("lang").setAttribute("aria-label", t("language"));
 	text("lang", en ? "RU" : "EN");
 	render();
 }
@@ -152,6 +154,9 @@ function render() {
 	const ready = results.length && !pending && !message;
 	show("warning", !!message);
 	text("warning", message ? t(message) : "");
+	id("duration").ariaInvalid = message === "validTime" ? "true" : null;
+	if (message === "validTime") id("duration").setAttribute("aria-describedby", "warning");
+	else id("duration").removeAttribute("aria-describedby");
 	show("empty", !pending && !ready);
 	show("result", ready);
 	show("reset", files.length || message);
@@ -169,7 +174,7 @@ function render() {
 	}
 	const row = results[index];
 	show("picker", files.length > 1);
-	id("picker").replaceChildren(...results.map((item, i) => new Option((i+1) + ". " + files[i].name + " · " + item.issues.length, String(i), false, i === index)));
+	id("picker").replaceChildren(...results.map((item, i) => new Option((i+1) + ". " + files[i].name + " · " + t("issues") + " " + item.issues.length, String(i), false, i === index)));
 	text("name", files[index].name);
 	text("info", info(row));
 	show("copy", row.output !== null);
@@ -209,13 +214,13 @@ function stop() {
 // with a local message channel. Yield between files so Clear remains responsive.
 function createRunner() {
 	function parser(self) { (()=>{var T=/\s*-->\s*/,g=String.raw`\d{1,3}:\d{2}:\d{2}[,.]\d{1,3}`,v=new RegExp(String.raw`^(${g})\s*-->\s*(${g})(?:\s.*)?$`),M=/<\/?(?:i|b|u|s|font)\b[^>]*>/gi,m=/\{\\[^}]*\}/g,p={amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:" "};function a(q){return q.replace(M,"").replace(m,"").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(W,J)=>{if(J[0]!=="#")return p[J.toLowerCase()]??W;let Q=J[1]==="x"||J[1]==="X"?Number.parseInt(J.slice(2),16):Number.parseInt(J.slice(1),10);return Number.isInteger(Q)&&Q>0&&Q<=1114111?String.fromCodePoint(Q):W}).trim()}function _({input:q}){let W=q.replace(/\r\n?/g,`
-`).trim();if(!W)return{captions:[],skippedCueCount:0,warnings:[]};let J=W.split(/\n{2,}/),F=[],Q=0;for(let V of J){let z=V.split(`
-`).map((P)=>P.trim()).filter((P)=>P.length>0);if(z.length<2){Q+=1;continue}let Z=T.test(z[0])?0:1,B=z[Z]?.match(v);if(!B){Q+=1;continue}let G=z.slice(Z+1).map(a).filter((P)=>P.length>0).join(`
-`).trim();if(!G){Q+=1;continue}let[,U,D]=B;if(!U||!D){Q+=1;continue}let O=A({input:U}),X=A({input:D}),y=X-O;if(!Number.isFinite(O)||!Number.isFinite(X)||y<=0){Q+=1;continue}F.push({text:G,startTime:O,duration:y})}return{captions:F,skippedCueCount:Q,warnings:[]}}function A({input:q}){let J=q.trim().replace(",",".").match(/^(\d{1,3}):(\d{2}):(\d{2})\.(\d{1,3})$/);if(!J)return Number.NaN;let[,F,Q,V,z]=J,Z=Number.parseInt(F,10),j=Number.parseInt(Q,10),B=Number.parseInt(V,10),Y=Number.parseInt(z.padEnd(3,"0"),10);return Z*3600+j*60+B+Y/1000}var b=2000000,f=1e5,l=20000,C=2048,c=250,d=500,o=42,k=20,u=/<\/?(?:c|v|lang|ruby|rt)(?=[. \t>])[^<>\n]*>|<\d{2,3}:[\d:.]+>/gi;function x(q){return q.length>b||q.length>b/3&&new TextEncoder().encode(q).length>b}function h({raw:q,vtt:W}){if(!W)return/^\d{1,3}:[0-5]\d:[0-5]\d[.,]\d{1,3}$/.test(q)?q:null;let J=/^(?:(\d{2,3}):)?([0-5]\d:[0-5]\d\.\d{3})$/.exec(q);return J?(J[1]??"00")+":"+J[2]:null}function r({block:q,first:W,vtt:J}){let F=q[0].includes("-->")?0:1,Q=q[F]?.trim().match(/^(\S+?)([ \t]*-->[ \t]*)(\S+)(.*)$/),V=Q&&h({raw:Q[1],vtt:J}),z=Q&&h({raw:Q[3],vtt:J}),Z=q.slice(F+1).join(`
-`);if(!Q||!V||!z||Z.includes("-->")||Q[4].includes("-->")||J&&!/^[ \t]+-->[ \t]+$/.test(Q[2]))return null;let j=J?Z.replace(u,"").trim().replace(/\n{2,}/g,`
-`):Z,[B]=_({input:V+" --> "+z+`
-`+j}).captions;if(!B)return null;let Y=B.text.normalize("NFC"),G=Y.split(`
-`).map((U)=>Array.from(U).length);return{start:Math.round(B.startTime*1000),end:Math.round((B.startTime+B.duration)*1000),line:W+F*2,rawEnd:Q[3],words:Y.replace(/\s+/g," "),chars:G.reduce((U,D)=>U+D,0),long:G.length>2||G.some((U)=>U>o),positioned:!!Q[4]||/<v[. \t>]|\{\\/i.test(Z),timed:/<\d{2,3}:|\{\\/i.test(Z)}}function n({ms:q,original:W}){let J=W.split(/[:.,]/),F=(Z)=>String(Z).padStart(2,"0"),Q=J.length===4?String(Math.floor(q/3600000)).padStart(J[0].length,"0")+":":"",V=F(Math.floor(q/1000)%60),z=String(q%1000).padStart(3,"0").replace(/0+$/,"").padEnd(J[J.length-1].length,"0");return Q+F(Math.floor(q/60000)%60)+":"+V+(W.includes(",")?",":".")+z}function E(q,W){let J=/^\s*WEBVTT(?:\s|$)/.test(q.slice(0,C)),F=J?"vtt":"srt",Q=[],V=($)=>({cue:$,atMs:0,kind:"invalid",fixed:!1}),z=()=>({issues:[V(0)],output:null,count:0,format:F});if(x(q)||q.includes("\x00"))return z();if(W!==void 0&&(!Number.isFinite(W)||W<0))return z();let Z=q.split(/(\r\n?|\n)/,f*2+1);if(Z.length>f*2)return z();let j=new Map,B=J&&/^[ \t]*X-TIMESTAMP-MAP[ \t]*=/im.test(q),Y=0,G=J,U,D,O=W===void 0?1/0:Math.floor(W);for(let $=0;$<Z.length;){if(!Z[$].trim()){$+=2;continue}let L=$,H=[];while($<Z.length&&Z[$].trim()){if(Z[$].length>C)return z();H.push(Z[$]),$+=2}if(G||J&&/^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)/.test(H[0].trim())){if(H.some((R)=>R.includes("-->")))Q.push(V(0));G=!1;continue}if(++Y>l)return z();let K=r({block:H,first:L,vtt:J});if(!K){Q.push(V(Y)),U=void 0;continue}let w=(R)=>{let I={cue:Y,atMs:K.start,kind:R,fixed:!1};return Q.push(I),I};if(K.long)w("long");if(K.chars*1000>(K.end-K.start)*k)w("fast");let N=U?.words===K.words;if(N)w("duplicate");if(U&&K.start<U.start)w("invalid");else if(D&&K.start<D.end){let R=w("overlap");if(D===U&&!N&&!K.positioned&&!U.positioned&&U.end<K.end)R.fixed=S({cue:U,until:K.start,edits:j})}if(K.end>O)w("outside").fixed=S({cue:K,until:O,edits:j});if(!D||K.end>D.end)D=K;U=K}if(!Y)return z();let X=()=>{for(let $ of Q)$.fixed=!1;return{issues:Q,output:null,count:Y,format:F}},y=Q.some(({kind:$,fixed:L})=>!L&&($==="invalid"||$==="outside"||$==="overlap"));if(B||y||!j.size)return X();for(let[$,L]of j){let H=Z[$.line],K=H.indexOf($.rawEnd,H.indexOf("-->")+3);if(Z[$.line]=H.slice(0,K)+n({ms:L,original:$.rawEnd})+H.slice(K+$.rawEnd.length),Z[$.line].length>C)return X()}let P=Z.join("");return x(P)?X():{issues:Q,output:P,count:Y,format:F}}function S({cue:q,until:W,edits:J}){let F=W-q.start;if(q.timed||q.end-W>c||F<d)return!1;if(q.chars*1000>F*k)return!1;return J.set(q,Math.min(W,J.get(q)??q.end)),!0}self.onmessage=async({data:{file:q,duration:W}})=>{try{if(!/\.(srt|vtt)$/i.test(q.name)||q.size>2000000)throw Error();let J=new TextDecoder("utf-8",{fatal:!0,ignoreBOM:!0}).decode(await q.arrayBuffer()),F=E(J,W);if(F.format!==q.name.split(".").pop().toLowerCase())throw Error();self.postMessage(F)}catch{self.postMessage({issues:[{kind:"invalid",cue:0}],count:0,output:null})}};})();
+`).trim();if(!W)return{captions:[],skippedCueCount:0,warnings:[]};let J=W.split(/\n{2,}/),F=[],Q=0;for(let B of J){let z=B.split(`
+`).map((P)=>P.trim()).filter((P)=>P.length>0);if(z.length<2){Q+=1;continue}let Z=T.test(z[0])?0:1,Y=z[Z]?.match(v);if(!Y){Q+=1;continue}let G=z.slice(Z+1).map(a).filter((P)=>P.length>0).join(`
+`).trim();if(!G){Q+=1;continue}let[,U,D]=Y;if(!U||!D){Q+=1;continue}let O=A({input:U}),X=A({input:D}),y=X-O;if(!Number.isFinite(O)||!Number.isFinite(X)||y<=0){Q+=1;continue}F.push({text:G,startTime:O,duration:y})}return{captions:F,skippedCueCount:Q,warnings:[]}}function A({input:q}){let J=q.trim().replace(",",".").match(/^(\d{1,3}):(\d{2}):(\d{2})\.(\d{1,3})$/);if(!J)return Number.NaN;let[,F,Q,B,z]=J,Z=Number.parseInt(F,10),j=Number.parseInt(Q,10),Y=Number.parseInt(B,10),V=Number.parseInt(z.padEnd(3,"0"),10);return Z*3600+j*60+Y+V/1000}var b=2000000,f=1e5,l=20000,C=2048,c=250,d=500,o=42,k=20,u=/<\/?(?:c|v|lang|ruby|rt)(?=[. \t>])[^<>\n]*>|<\d{2,3}:[\d:.]+>/gi;function x(q){return q.length>b||q.length>b/3&&new TextEncoder().encode(q).length>b}function h({raw:q,vtt:W}){if(!W)return/^\d{1,3}:[0-5]\d:[0-5]\d[.,]\d{1,3}$/.test(q)?q:null;let J=/^(?:(\d{2,3}):)?([0-5]\d:[0-5]\d\.\d{3})$/.exec(q);return J?(J[1]??"00")+":"+J[2]:null}function r({block:q,first:W,vtt:J}){let F=q[0].includes("-->")?0:1,Q=q[F]?.trim().match(/^(\S+?)([ \t]*-->[ \t]*)(\S+)(.*)$/),B=Q&&h({raw:Q[1],vtt:J}),z=Q&&h({raw:Q[3],vtt:J}),Z=q.slice(F+1).join(`
+`);if(!Q||!B||!z||Z.includes("-->")||Q[4].includes("-->")||J&&!/^[ \t]+-->[ \t]+$/.test(Q[2]))return null;let j=J?Z.replace(u,"").replace(/&lrm;/g,"‎").replace(/&rlm;/g,"‏").trim().replace(/\n{2,}/g,`
+`):Z,[Y]=_({input:B+" --> "+z+`
+`+j}).captions;if(!Y)return null;let V=Y.text.replace(/\p{Bidi_Control}/gu,"").trim().normalize("NFC");if(!V)return null;let G=V.split(`
+`).map((U)=>Array.from(U.trim()).length).filter(Boolean);return{start:Math.round(Y.startTime*1000),end:Math.round((Y.startTime+Y.duration)*1000),line:W+F*2,rawEnd:Q[3],words:V.replace(/\s+/g," "),chars:G.reduce((U,D)=>U+D,0),long:G.length>2||G.some((U)=>U>o),positioned:!!Q[4]||/<v[. \t>]|\{\\/i.test(Z),timed:/<\d{2,3}:|\{\\/i.test(Z)}}function n({ms:q,original:W}){let J=W.split(/[:.,]/),F=(Z)=>String(Z).padStart(2,"0"),Q=J.length===4?String(Math.floor(q/3600000)).padStart(J[0].length,"0")+":":"",B=F(Math.floor(q/1000)%60),z=String(q%1000).padStart(3,"0").replace(/0+$/,"").padEnd(J[J.length-1].length,"0");return Q+F(Math.floor(q/60000)%60)+":"+B+(W.includes(",")?",":".")+z}function E(q,W){let J=/^\s*WEBVTT(?:\s|$)/.test(q.slice(0,C)),F=J?"vtt":"srt",Q=[],B=($)=>({cue:$,atMs:0,kind:"invalid",fixed:!1}),z=()=>({issues:[B(0)],output:null,count:0,format:F});if(x(q)||q.includes("\x00"))return z();if(W!==void 0&&(!Number.isFinite(W)||W<0))return z();let Z=q.split(/(\r\n?|\n)/,f*2+1);if(Z.length>f*2)return z();let j=new Map,Y=J&&/^[ \t]*X-TIMESTAMP-MAP[ \t]*=/im.test(q),V=0,G=J,U,D,O=W===void 0?1/0:Math.floor(W);for(let $=0;$<Z.length;){if(!Z[$].trim()){$+=2;continue}let L=$,H=[];while($<Z.length&&Z[$].trim()){if(Z[$].length>C)return z();H.push(Z[$]),$+=2}if(G||J&&/^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)/.test(H[0].trim())){if(H.some((R)=>R.includes("-->")))Q.push(B(0));G=!1;continue}if(++V>l)return z();let K=r({block:H,first:L,vtt:J});if(!K){Q.push(B(V)),U=void 0;continue}let w=(R)=>{let I={cue:V,atMs:K.start,kind:R,fixed:!1};return Q.push(I),I};if(K.long)w("long");if(K.chars*1000>(K.end-K.start)*k)w("fast");let N=U?.words===K.words;if(N)w("duplicate");if(U&&K.start<U.start)w("invalid");else if(D&&K.start<D.end){let R=w("overlap");if(D===U&&!N&&!K.positioned&&!U.positioned&&U.end<K.end)R.fixed=S({cue:U,until:K.start,edits:j})}if(K.end>O)w("outside").fixed=S({cue:K,until:O,edits:j});if(!D||K.end>D.end)D=K;U=K}if(!V)return z();let X=()=>{for(let $ of Q)$.fixed=!1;return{issues:Q,output:null,count:V,format:F}},y=Q.some(({kind:$,fixed:L})=>!L&&($==="invalid"||$==="outside"||$==="overlap"));if(Y||y||!j.size)return X();for(let[$,L]of j){let H=Z[$.line],K=H.indexOf($.rawEnd,H.indexOf("-->")+3);if(Z[$.line]=H.slice(0,K)+n({ms:L,original:$.rawEnd})+H.slice(K+$.rawEnd.length),Z[$.line].length>C)return X()}let P=Z.join("");return x(P)?X():{issues:Q,output:P,count:V,format:F}}function S({cue:q,until:W,edits:J}){let F=W-q.start;if(q.timed||q.end-W>c||F<d)return!1;if(q.chars*1000>F*k)return!1;return J.set(q,Math.min(W,J.get(q)??q.end)),!0}self.onmessage=async({data:{file:q,duration:W}})=>{try{if(!/\.(srt|vtt)$/i.test(q.name)||q.size>2000000)throw Error();let J=new TextDecoder("utf-8",{fatal:!0,ignoreBOM:!0}).decode(await q.arrayBuffer()),F=E(J,W);if(F.format!==q.name.split(".").pop().toLowerCase())throw Error();self.postMessage(F)}catch{self.postMessage({issues:[{kind:"invalid",cue:0}],count:0,output:null})}};})();
  }
 	if (location.protocol !== "file:" && typeof Worker === "function") {
 		workerUrl = URL.createObjectURL(new Blob(["(", parser.toString(), ")(self)"], { type: "text/javascript" }));
@@ -250,6 +255,7 @@ function start(next, delay = 0) {
 	}
 	pending = true;
 	render();
+	const origin = document.activeElement;
 	timer = setTimeout(() => {
 		function fail() { stop(); message = "failure"; render(); }
 		try {
@@ -264,7 +270,10 @@ function start(next, delay = 0) {
 					release();
 				} else read();
 				render();
-				if (!pending && !delay && id("result").getBoundingClientRect().top > innerHeight * .6) id("result").scrollIntoView({ block: "start" });
+				if (!pending && !delay && document.activeElement === origin) {
+					if (id("result").getBoundingClientRect().top > innerHeight * .6) id("result").scrollIntoView({ block: "start" });
+					id(files.length > 1 ? "picker" : "name").focus();
+				}
 			};
 			read();
 		} catch { fail(); }
@@ -284,8 +293,20 @@ id("lang").onclick = () => { en = !en; translate(); };
 id("duration").oninput = () => start(files, 240);
 id("files").onchange = e => { if (e.target.files.length) start([...e.target.files]); e.target.value = ""; };
 id("picker").onchange = e => { index = Number(e.target.value); visible = 40; render(); };
-id("more").onclick = () => { visible += 40; render(); };
-id("reset").onclick = () => { id("duration").value = ""; start([]); id("files").focus(); };
+id("more").onclick = () => {
+	const offset = visible;
+	visible += 40;
+	render();
+	const first = id("rows").children[offset];
+	first.tabIndex = -1;
+	first.focus();
+};
+id("reset").onclick = () => {
+	id("duration").value = "";
+	start([]);
+	id("drop").scrollIntoView({ block: "nearest" });
+	id("files").focus();
+};
 id("sample").onclick = () => {
 	id("duration").value = "";
 	const words = en ? ["Cut to the pier.", "Let it breathe.", "Let it breathe."] : ["Сначала — причал.", "Оставим паузу.", "Оставим паузу."];
