@@ -41,7 +41,7 @@ export default function StudioPanel(props: Props) {
 	const { ru } = props;
 	const [task, choose] = useState<Task>();
 	const session = useEditor(resultScope, ["project", "media", "scenes"]);
-	if (task) return <Workspace {...props} done={() => { choose(undefined); props.done(); }} key={task + session} task={task} back={() => choose(undefined)} />;
+	if (task) return <Workspace {...props} done={() => { choose(undefined); props.done(); }} key={task + session} session={session} task={task} back={() => choose(undefined)} />;
 	const row = (kind: Task) => (
 		<button type="button" key={kind} data-studio-task={kind} onClick={() => choose(kind)}>
 			{tasks[kind][ru ? 0 : 1]} <span aria-hidden="true">›</span>
@@ -95,7 +95,7 @@ function PhotoRow({ file, result, selected, select, number }: {
 	</div>;
 }
 
-function Workspace({ ru, task, initial, back, done }: Props & { task: Task; back: () => void }) {
+function Workspace({ ru, task, initial, back, done, session }: Props & { task: Task; session: string | null; back: () => void }) {
 	const editor = useEditor();
 	const [mac, sendToMac] = useState(false);
 	const [script, setScript] = useState(task === "voice" ? "" : initial);
@@ -173,7 +173,7 @@ function Workspace({ ru, task, initial, back, done }: Props & { task: Task; back
 		setWorking(insert ? "placing" : "processing");
 		try {
 			if (insert) {
-				await placeResult(editor, result ?? pngs, kind, signal, progress);
+				await placeResult(editor, result ?? pngs, kind, signal, progress, session);
 				signal.throwIfAborted();
 				invokeAction("timeline-zoom-fit");
 				toast.success(ru ? "Добавлено на таймлайн" : "Added to the timeline", { className: "gz-timeline-notice" });

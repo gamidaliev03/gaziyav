@@ -107,7 +107,7 @@ export class MediaManager {
 			if (editingOriginal) await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal });
 		})();
 		if (visible) {
-			trackStore(newAsset.id, stored, newAsset.file);
+			trackStore(newAsset.id, stored, newAsset.file, projectId);
 			this.notify();
 		}
 
@@ -301,7 +301,7 @@ export class MediaManager {
 		signal: AbortSignal;
 		sessionToken?: number;
 	}): Promise<void> {
-		await whenStored(assetId);
+		await whenStored(assetId, projectId);
 		const asset = this.liveAsset(projectId, assetId, sessionToken);
 		if (!asset || signal.aborted || this.originals.has(assetId) || asset.type !== "video") return;
 		const userFile = asset.file;
@@ -394,7 +394,7 @@ export class MediaManager {
 			}
 		})();
 		// what reads the whole file meanwhile reads the user's file (it is what plays until the swap)
-		trackStore(asset.id, write, userFile);
+		trackStore(asset.id, write, userFile, projectId);
 		try {
 			await write;
 		} catch (error) {
@@ -525,7 +525,7 @@ export class MediaManager {
 			this.originals = originals;
 			// an import whose copy is still being written (a relink reloads the list meanwhile) stays as it is shown
 			const loaded = new Set(assets.map((asset) => asset.id));
-			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id));
+			const writing = this.assets.filter((asset) => isStoring(asset.id, projectId) && !loaded.has(asset.id));
 			this.assets = [...assets, ...writing];
 			this.notify();
 			if (opening) this.resumeEditingCopies(projectId, expectedSession);
@@ -624,7 +624,8 @@ export class MediaManager {
 
 	/** Files of the project used where they are (no copy in the project), originals behind editing copies included. */
 	getInPlaceAssets(): MediaAsset[] {
-		return [...this.assets, ...this.originals.values()].filter((asset) => asset.inPlace && !isStoring(asset.id));
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id;
+		return [...this.assets, ...this.originals.values()].filter((asset) => asset.inPlace && !isStoring(asset.id, projectId));
 	}
 
 	/**
@@ -638,7 +639,7 @@ export class MediaManager {
 		for (const [i, asset] of todo.entries()) {
 			onProgress?.(i, todo.length);
 			const copy = storageService.collectMediaAsset({ projectId, asset });
-			trackStore(asset.id, copy, asset.file);
+			trackStore(asset.id, copy, asset.file, projectId);
 			try {
 				if (await copy) {
 					asset.inPlace = undefined;

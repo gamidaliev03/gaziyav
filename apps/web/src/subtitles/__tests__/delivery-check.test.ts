@@ -86,6 +86,31 @@ describe("reading suggestions never edit the words", () => {
 		expect(checkDelivery(raw.replace("<c.a>", "<c.a>\n")).issues.map((issue) => issue.kind)).toEqual(["fast"]);
 	});
 
+	test("direction marks do not hide an overlapping repeat or allow its automatic trim", () => {
+		const srt = pair.replace("Закат", "\u200eЗакат").replace("Тихая вода", "&#x200f;Закат");
+		const vtt = [
+			"\uFEFFWEBVTT", "a\n00:00.000 --> 00:02.001\n<c.sky>&lrm;Да</c>",
+			"NOTE Camera B", "b\n00:02.000 --> 00:04.000\n<i>Да</i>",
+		].join("\r\n\r\n");
+		for (const raw of [srt, vtt]) {
+			const result = checkDelivery(raw);
+			expect(result.issues).toEqual([
+				{ cue: 2, atMs: 2000, kind: "duplicate", fixed: false },
+				{ cue: 2, atMs: 2000, kind: "overlap", fixed: false },
+			]);
+			expect(result.output).toBeNull();
+		}
+	});
+
+	test("direction marks survive a safe trim at 20 visible characters per second", () => {
+		const raw = "\uFEFFWEBVTT\r\n\r\ncut\r\n00:00.000 --> 00:01.001 align:start\r\n<c.a>&rlm;" + "Я".repeat(20) + "</c>\r\n";
+		const result = checkDelivery(raw, 1000);
+		expect(result.issues).toEqual([{ cue: 1, atMs: 0, kind: "outside", fixed: true }]);
+		expect(result.output).toBe(raw.replace("01.001", "01.000"));
+		expect(checkDelivery(raw.replace("&rlm;", "&amp;rlm;")).issues[0]?.kind).toBe("fast");
+		expect(checkDelivery(first.replace("Закат", "\u200e")).issues[0]?.kind).toBe("invalid");
+	});
+
 	test("flag repeated visible text only on adjacent cues, never delete a repetition", () => {
 		const raw = [
 			"10\n00:00:00,100 --> 00:00:02,000\n<i>А &amp; Б</i>",

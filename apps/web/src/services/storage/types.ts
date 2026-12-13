@@ -18,6 +18,8 @@ export interface StorageAdapter<T> {
 export interface MediaAssetData {
 	id: string;
 	name: string;
+	/** OPFS stores bytes under the ID. Renaming the library item must not rename the embedded file. */
+	storedFile?: { name: string; type: string };
 	type: MediaType;
 	size: number;
 	lastModified: number;

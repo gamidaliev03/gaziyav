@@ -6,47 +6,44 @@
 // offline (gaziyav-pro-reliable crash, rc34/rc35: the export refused at 0.0 %, Reverse said the media file is missing).
 // This is the one list of the copies still being written, so that work which can wait for them does.
 
-const storing = new Map<string, Promise<void>>();
-/** The file each copy is written from (the user's original, or the import itself): what the clip plays meanwhile. */
-const writing = new Map<string, File>();
+// Archives and project copies preserve media IDs. A write can substitute its
+// source file only for reads in the project that owns that particular write.
+type Pending = { done: Promise<void>; file?: File };
+const storing = new Map<string, Map<string, Pending>>();
 const listeners = new Set<(id: string) => void>();
 
-/** `store` writes the project's copy of asset `id` (from `file`); until it settles the asset counts as being stored. */
-export function trackStore(id: string, store: Promise<unknown>, file?: File): void {
-	const done = store.then(
-		() => true,
-		() => false,
-	);
-	const settled = done.then(() => undefined);
-	storing.set(id, settled);
-	if (file) writing.set(id, file);
-	else writing.delete(id);
-	void done.then((ok) => {
-		if (storing.get(id) !== settled) return; // stored again meanwhile: that one tells
-		storing.delete(id);
-		writing.delete(id);
+export function trackStore(id: string, store: Promise<unknown>, file?: File, projectId = ""): void {
+	const projects = storing.get(id) ?? new Map<string, Pending>();
+	storing.set(id, projects);
+	const finish = (ok: boolean) => {
+		if (projects.get(projectId) !== pending) return;
+		projects.delete(projectId);
+		if (!projects.size) storing.delete(id);
 		if (!ok) return;
 		for (const listener of [...listeners]) {
 			try {
 				listener(id);
 			} catch {}
 		}
-	});
+	};
+	const pending: Pending = { file, done: store.then(() => finish(true), () => finish(false)) };
+	projects.set(projectId, pending);
 }
 
-/** The file the copy of this asset is being written from, while it is (a project opened meanwhile plays it). */
-export function fileBeingStored(id: string): File | undefined {
-	return writing.get(id);
+export function fileBeingStored(id: string, projectId = ""): File | undefined {
+	return storing.get(id)?.get(projectId)?.file;
 }
 
-/** The project's copy of this asset is still being written. */
-export function isStoring(id: string): boolean {
-	return storing.has(id);
+// Background jobs without a project context can wait for writes but never access their files.
+export function isStoring(id: string, projectId?: string): boolean {
+	return projectId === undefined ? storing.has(id) : !!storing.get(id)?.has(projectId);
 }
 
-/** Resolves once the project's copy of this asset is written (or its store failed); at once when none is running. */
-export function whenStored(id: string): Promise<void> {
-	return storing.get(id) ?? Promise.resolve();
+export function whenStored(id: string, projectId?: string): Promise<void> {
+	const projects = storing.get(id);
+	if (!projects) return Promise.resolve();
+	if (projectId !== undefined) return projects.get(projectId)?.done ?? Promise.resolve();
+	return Promise.all(Array.from(projects.values(), item => item.done)).then(() => {});
 }
 
 /** `listener(id)` each time an asset's copy has been written. Returns the unsubscribe function. */

@@ -180,8 +180,17 @@
 }
 @keyframes ep-scan { from { background-position-x: 0; } to { background-position-x: 100%; } }
 @media (orientation: landscape) and (min-width: 540px) and (max-height: 365px) {
-	.gz-mobile .ep { padding: 10px 4px 14px 12px; grid-template-columns: 42% minmax(0, 1fr); }
-	.gz-mobile .ep .ep-frames[data-tall=true] { grid-template-columns: 66px minmax(0, 1fr); }
+	/* Four 44px scene buttons, or a portrait preview and three buttons, with 2px gaps. */
+	.gz-mobile .ep { padding: 10px 4px 14px; grid-template-columns: max(182px, 42%) minmax(0, 1fr); column-gap: 6px; }
+	.gz-mobile .ep .ep-frames[data-tall=true] { grid-template-columns: minmax(44px, 66px) minmax(136px, 1fr); gap: 2px; }
+	.gz-mobile .ep .ep-monitor[data-tall=true] .ep-play { inset: auto 0 0; padding-inline: 0; }
+	.gz-mobile .ep .ep-frames .ep-sequence {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+		gap: 2px;
+	}
+	/* Leave 58px for the title, two 44px rows and 6px for spacing inside the safe area. */
+	.gz-mobile .ep .ep-monitor[data-tall=false] { max-width: clamp(80px, (100cqh - 152px) * 16 / 9, 34vh); }
 	.gz-mobile .ep .ep-title { margin-top: 0; }
 	.gz-mobile .ep-tools select { padding-inline: 6px 24px; }
 }

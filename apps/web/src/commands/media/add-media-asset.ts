@@ -387,7 +387,7 @@ export class AddMediaAssetCommand extends Command {
 
 		if (isOwningProjectActive) {
 			// shown at once, stored behind: what reads the whole file waits for the copy (media/store-tracker.ts)
-			trackStore(assetId, saveTask, assetSnapshot.file);
+			trackStore(assetId, saveTask, assetSnapshot.file, projectId);
 		}
 
 		ledger.chain = saveTask
@@ -1068,7 +1068,7 @@ export class AddMediaAssetCommand extends Command {
 				ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
 			});
 		if (isLive) {
-			trackStore(assetId, ledger.chain, retrySnapshot.file);
+			trackStore(assetId, ledger.chain, retrySnapshot.file, projectId);
 		}
 		return retryTask;
 	}

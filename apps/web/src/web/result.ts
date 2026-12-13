@@ -14,8 +14,11 @@ export function resultScope(editor: EditorCore) {
 	return project && scene ? JSON.stringify([project.metadata.id, scene.id, editor.project.getSessionRevision(), editor.media.getSessionToken()]) : null;
 }
 
-export async function placeResult(editor: EditorCore, result: File | File[], kind: ResultKind, signal: AbortSignal, progress?: (n: number) => void) {
-	const scope = resultScope(editor);
+// The preview belongs to the workspace that received it, even if Apply runs after a switch.
+export async function placeResult(
+	editor: EditorCore, result: File | File[], kind: ResultKind, signal: AbortSignal,
+	progress: (n: number) => void, scope: string | null,
+) {
 	const project = editor.project.getActiveOrNull();
 	const scene = editor.scenes.getActiveSceneOrNull();
 	const revision = editor.command.getRevision();
@@ -38,7 +41,7 @@ export async function placeResult(editor: EditorCore, result: File | File[], kin
 			assets.push(asset);
 			check();
 			if (asset.type !== kind || (kind !== "image" && !(asset.duration && asset.duration > 0))) throw new Error("format");
-			progress?.(assets.length / files.length);
+			progress(assets.length / files.length);
 		}
 		check();
 		const commands: Command[] = [];

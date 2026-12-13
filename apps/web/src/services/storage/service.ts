@@ -45,9 +45,9 @@ export const mimeOfName = (name: string): string => MIME_BY_EXT[/\.([a-z0-9]+)$/
  * so after a restart every file came back typeless and was taken for something else (K9: MP4 song pieces were sent to an
  * avatar model as MP3). Its name and the type its name says come back; the bytes are not copied.
  */
-export function asNamedFile(file: File, name: string): File {
+export function asNamedFile(file: File, name: string, type?: string): File {
 	if (file.type || !name) return file;
-	return new File([file], name, { type: mimeOfName(name), lastModified: file.lastModified });
+	return new File([file], name, { type: type || mimeOfName(name), lastModified: file.lastModified });
 }
 
 function normalizeBookmarks({ raw }: { raw: unknown }): Bookmark[] {
@@ -667,6 +667,7 @@ class StorageService {
 		const metadata: MediaAssetData = {
 			id: mediaAsset.id,
 			name: mediaAsset.name,
+			storedFile: { name: mediaAsset.file.name, type: mediaAsset.file.type },
 			type: mediaAsset.type,
 			size: mediaAsset.file.size,
 			lastModified: mediaAsset.file.lastModified,
@@ -848,11 +849,11 @@ class StorageService {
 	/** A stored copy: the file itself, or null when it is left out (none, or damaged — its clips say so). */
 	private async storedAsset(metadata: MediaAssetData, stored: File | null): Promise<MediaAsset | null> {
 		if (!stored) return null;
-		const file = asNamedFile(stored, metadata.name);
+		const file = asNamedFile(stored, metadata.storedFile?.name || metadata.name, metadata.storedFile?.type);
 		// A stored copy that is there but can't be read is left out: its clips say «damaged» by name (relink/damaged.ts).
 		// An original behind an editing copy that is damaged is left out too: the export renders from the copy and says so.
 		const originalOf = metadata.editingOriginalOf;
-		if (await storedFileDamaged({ file, size: metadata.size, type: metadata.type, name: metadata.name })) {
+		if (await storedFileDamaged({ file, size: metadata.size, type: metadata.type, name: file.name })) {
 			console.warn("[storage] the stored media file is damaged", { id: metadata.id, name: metadata.name, size: file.size, stored: metadata.size, originalOf });
 			markDamaged(metadata.id, metadata.name, { originalOf });
 			return null;
@@ -881,7 +882,7 @@ class StorageService {
 		const ids = await mediaMetadataAdapter.list();
 		// what copies cut by a crash left behind (Chromium's half-written «<id>.crswap», never used again) goes —
 		// never one being written now
-		if (opening) await mediaAssetsAdapter.removeLeftovers((name) => !isStoring(name.replace(/\.crswap$/, ""))).catch(() => 0);
+		if (opening) await mediaAssetsAdapter.removeLeftovers((name) => !isStoring(name.replace(/\.crswap$/, ""), projectId)).catch(() => 0);
 		return this.loadMediaAssetsByIds({ projectId, ids, redo: opening });
 	}
 
@@ -912,7 +913,7 @@ class StorageService {
 			.map((entry, index) => ({ ...entry, index }))
 			.filter(
 				(e): e is { metadata: MediaAssetData; stored: File | null; index: number } =>
-					!!e.metadata?.source && !fileBeingStored(e.metadata.id) && (!!e.metadata.inPlace || cutCopy(e.metadata, e.stored)),
+					!!e.metadata?.source && !fileBeingStored(e.metadata.id, projectId) && (!!e.metadata.inPlace || cutCopy(e.metadata, e.stored)),
 			);
 		const originals = wanted.length ? await attachOriginals(wanted.map((e) => e.metadata.source as ImportSource)) : [];
 		const fromOriginal = new Map(wanted.map((e, k) => [e.index, originals[k]]));
@@ -924,7 +925,7 @@ class StorageService {
 			if (!metadata) return;
 			try {
 				// its copy is being written in this window right now: the clip plays the file it is written from
-				const writing = fileBeingStored(metadata.id);
+				const writing = fileBeingStored(metadata.id, projectId);
 				if (writing) {
 					results[index] = await this.assetOf(metadata, asNamedFile(writing, metadata.name));
 					return;
@@ -941,7 +942,7 @@ class StorageService {
 					return;
 				}
 				// a file used in place has no copy: what is there is left by a «Collect» a crash cut short
-			if (redo && metadata.inPlace && stored && !isStoring(metadata.id)) void mediaAssetsAdapter.remove(metadata.id).catch(() => {});
+			if (redo && metadata.inPlace && stored && !isStoring(metadata.id, projectId)) void mediaAssetsAdapter.remove(metadata.id).catch(() => {});
 			// renamed, moved, or changed in place: the list follows it
 				const now: MediaAssetData = original.source ? { ...metadata, source: original.source, size: original.source.size, lastModified: original.source.lastModified } : metadata;
 				if (original.source) await mediaMetadataAdapter.set({ key: metadata.id, value: now }).catch(() => {});
@@ -952,7 +953,7 @@ class StorageService {
 					// the copy a crash cut short is made again from the original, behind the clip that plays now
 					redone++;
 					const copy = mediaAssetsAdapter.set({ key: metadata.id, value: original.file }).then(() => this.copyToDisk(projectId));
-					trackStore(metadata.id, copy, original.file);
+					trackStore(metadata.id, copy, original.file, projectId);
 					copy.catch((error) => console.warn("[storage] could not copy the original again", metadata.name, error));
 				}
 			} catch (error) {

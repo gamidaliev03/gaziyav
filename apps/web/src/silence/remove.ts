@@ -66,7 +66,7 @@ export function reviseCuts(editor: EditorCore, review: CutReview, cuts: Array<{ 
 	return timeline && { timeline, head: editor.command.latestCommand(), applied: false };
 }
 
-/** Pieces shorter than this (ticks) are dropped rather than left as slivers. */
+/** Default minimum duration in seconds for a piece left by a cut. */
 export const MIN_PIECE_FRACTION_OF_SECOND = 1 / 30;
 
 const isMusicBed = (el: TimelineElement) => el.type === "audio" && el.sourceType === "library";
@@ -189,10 +189,12 @@ export function normalizeRanges(ranges: TickRange[]): TickRange[] {
 }
 
 /** `seamFade`: seconds of sound fade on both sides of every cut (Claude's seamless cuts: 0.01). */
-export function removeRangesFromTracks(tracks: SceneTracks, ranges: TickRange[], ticksPerSecond: number, seamFade = 0): SceneTracks {
+export function removeRangesFromTracks(
+	tracks: SceneTracks, ranges: TickRange[], ticksPerSecond: number, seamFade = 0,
+	minPiece = ticksPerSecond * MIN_PIECE_FRACTION_OF_SECOND,
+): SceneTracks {
 	const clean = normalizeRanges(ranges);
 	if (clean.length === 0) return tracks;
-	const minPiece = ticksPerSecond * MIN_PIECE_FRACTION_OF_SECOND;
 	return {
 		overlay: tracks.overlay.map((t) => cutTrack(t, clean, minPiece, seamFade)),
 		main: cutTrack(tracks.main, clean, minPiece, seamFade),
@@ -208,6 +210,7 @@ class RemoveRangesCommand extends Command {
 		private readonly ranges: TickRange[],
 		private readonly ticksPerSecond: number,
 		private readonly seamFade = 0,
+		private readonly minPieceTicks?: number,
 	) {
 		super();
 	}
@@ -215,7 +218,7 @@ class RemoveRangesCommand extends Command {
 	execute(): CommandResult | undefined {
 		const editor = EditorCore.getInstance();
 		this.before = editor.scenes.getActiveScene().tracks;
-		this.after = removeRangesFromTracks(this.before, this.ranges, this.ticksPerSecond, this.seamFade);
+		this.after = removeRangesFromTracks(this.before, this.ranges, this.ticksPerSecond, this.seamFade, this.minPieceTicks);
 		editor.timeline.updateTracks(this.after);
 		return {
 			selection: { selectedElements: [], selectedKeyframes: [], keyframeSelectionAnchor: null, selectedMaskPoints: null },
@@ -234,22 +237,27 @@ class RemoveRangesCommand extends Command {
 }
 
 /** Cut ranges in seconds as one undoable edit, retaining its command identity for the review. */
-export function applyCuts(editor: EditorCore, cuts: Array<{ start: number; end: number }>, ticksPerSecond: number, seamFade = 0): CutReview | null {
+export function applyCuts(
+	editor: EditorCore, cuts: Array<{ start: number; end: number }>, ticksPerSecond: number,
+	seamFade = 0, minPieceTicks?: number,
+): CutReview | null {
 	const ranges = cuts.map((c) => ({ start: c.start * ticksPerSecond, end: c.end * ticksPerSecond }));
-	const command = removeRangesCommand(ranges, ticksPerSecond, seamFade);
-	const ripple = editor.command.isRippleEnabled;
-	// The command closes the gaps itself; ripple mode must not shift things a second time.
-	editor.command.isRippleEnabled = false;
-	try {
-		editor.command.execute({ command });
-	} finally {
-		editor.command.isRippleEnabled = ripple;
-	}
+	const command = removeRangesCommand(ranges, ticksPerSecond, seamFade, minPieceTicks);
+	editor.command.execute({ command });
 	const timeline = captureCutTimeline(editor);
 	return timeline && editor.command.latestCommand() === command ? { timeline, head: command, applied: true } : null;
 }
 
+// The cut already closes gaps. Keep the magnet setting intact in undo and redo history.
+class CutBatch extends BatchCommand {
+	override get ripplesItself(): boolean {
+		return true;
+	}
+}
+
 /** The whole edit as one BatchCommand (one ⌘Z). Ranges in ticks. */
-export function removeRangesCommand(ranges: TickRange[], ticksPerSecond: number, seamFade = 0): BatchCommand {
-	return new BatchCommand([new RemoveRangesCommand(ranges, ticksPerSecond, seamFade)]);
+export function removeRangesCommand(
+	ranges: TickRange[], ticksPerSecond: number, seamFade = 0, minPieceTicks?: number,
+): BatchCommand {
+	return new CutBatch([new RemoveRangesCommand(ranges, ticksPerSecond, seamFade, minPieceTicks)]);
 }

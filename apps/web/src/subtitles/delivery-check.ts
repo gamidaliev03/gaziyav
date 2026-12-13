@@ -62,12 +62,18 @@ function readCue({ block, first, vtt }: { block: string[]; first: number; vtt: b
 	if (!timing || !start || !end || body.includes("-->") || timing[4].includes("-->") ||
 		(vtt && !/^[ \t]+-->[ \t]+$/.test(timing[2]))) return null;
 	// Remove WebVTT-specific markup only for reading metrics, before entity decoding.
-	const visible = vtt ? body.replace(VTT_MARKUP, "").trim().replace(/\n{2,}/g, "\n") : body;
+	const visible = vtt
+		? body.replace(VTT_MARKUP, "")
+			.replace(/&lrm;/g, "\u200e").replace(/&rlm;/g, "\u200f")
+			.trim().replace(/\n{2,}/g, "\n")
+		: body;
 	const [parsed] = parseSrt({ input: start + " --> " + end + "\n" + visible }).captions;
 	if (!parsed) return null;
 
-	const content = parsed.text.normalize("NFC");
-	const lengths = content.split("\n").map((line) => Array.from(line).length);
+	// Ignore direction controls after decoding, so escaped text such as &amp;lrm; stays visible.
+	const content = parsed.text.replace(/\p{Bidi_Control}/gu, "").trim().normalize("NFC");
+	if (!content) return null;
+	const lengths = content.split("\n").map((line) => Array.from(line.trim()).length).filter(Boolean);
 	return {
 		start: Math.round(parsed.startTime * 1000),
 		end: Math.round((parsed.startTime + parsed.duration) * 1000),

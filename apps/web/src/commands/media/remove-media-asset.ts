@@ -140,6 +140,7 @@ export function flushRemovedMedia(projectId: string): Promise<void> {
 let visibilityWrites: Promise<unknown> = Promise.resolve();
 
 export class RemoveMediaAssetCommand extends Command {
+	private sceneId?: string;
 	private savedTracks: SceneTracks | null = null;
 	private removedAsset: MediaAsset | null = null;
 	private savedIndex = 0;
@@ -170,15 +171,18 @@ export class RemoveMediaAssetCommand extends Command {
 		const asset = assets.find((media) => media.id === this.assetId);
 		const scene = editor.scenes.getActiveSceneOrNull();
 		if (!asset || !scene || editor.project.getActiveOrNull()?.metadata.id !== this.projectId) return;
+		// A library-only removal leaves the open timeline unchanged, so history
+		// does not reopen it. Redo must not target clips in a newly opened scene.
+		this.sceneId ??= scene.id;
 		const tracks = scene.tracks;
 		const elementsToRemove: Array<{ trackId: string; elementId: string }> = [];
 		const referenced = mediaIdsIn([editor.scenes.getScenes().filter((item) => item.id !== scene.id), editor.project.getActiveOrNull()?.boards]);
 		for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) {
 			for (const element of track.elements) {
-				if (hasMediaId(element) && element.mediaId === this.assetId) {
+				if (scene.id === this.sceneId && hasMediaId(element) && element.mediaId === this.assetId) {
 					if (track.locked) {
 						toast.info(t("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
-						return;
+						return { status: "rejected" };
 					}
 					elementsToRemove.push({ trackId: track.id, elementId: element.id });
 				} else {
@@ -189,7 +193,7 @@ export class RemoveMediaAssetCommand extends Command {
 
 		this.removedAsset = asset;
 		this.savedIndex = assets.indexOf(asset);
-		this.savedTracks = tracks;
+		this.savedTracks = elementsToRemove.length ? tracks : null;
 		this.hiddenSource = includeMediaDependencies(referenced, assets).has(this.assetId);
 		const result = elementsToRemove.length ? new DeleteElementsCommand({ elements: elementsToRemove }).execute() : undefined;
 		if (this.hiddenSource) {
@@ -239,7 +243,7 @@ export class RemoveMediaAssetCommand extends Command {
 			holdOutOfUseMedia(this.projectId, this.assetId, false, editor.media.getEditingOriginal(this.assetId)?.id);
 		}
 
-		if (this.savedTracks) {
+		if (this.savedTracks && editor.scenes.getActiveSceneOrNull()?.id === this.sceneId) {
 			editor.timeline.updateTracks(this.savedTracks);
 		}
 	}

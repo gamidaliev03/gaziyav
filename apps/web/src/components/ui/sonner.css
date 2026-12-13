@@ -27,7 +27,7 @@ body:has(.gz-mobile[data-sheet]) .gz-timeline-notice,
 		color: var(--primary-foreground) !important;
 	}
 }
-[data-sonner-toaster] .gz-timeline-notice {
+[data-sonner-toaster] [data-sonner-toast].gz-timeline-notice {
 	width: 100%;
 	height: 2.25rem;
 	justify-content: center;

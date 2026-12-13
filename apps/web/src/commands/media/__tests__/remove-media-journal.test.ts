@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { BatchCommand } from "@/commands/batch-command";
 import { EditorCore } from "@/core";
 import { scopedStorageKey } from "@/demo/flag";
 import type { TProject } from "@/project/types";
@@ -273,5 +274,94 @@ test("removing a source used by another composition hides it and undo restores v
 	await a.flushRemovedMedia("A");
 	await new Promise(resolve => setTimeout(resolve, 0));
 	expect(visibility.mock.calls.map(([entry]) => entry.ephemeral)).toEqual([true, undefined]);
+	expect(remove).not.toHaveBeenCalled();
+});
+
+function sameNamePair() {
+	const state = activeProject();
+	const { editor, asset, original } = state;
+	const neighbor = {
+		...asset, id: "neighbor",
+		file: new File(["peer"], asset.file.name, { lastModified: asset.file.lastModified }),
+	};
+	editor.media.setAssets({ assets: [asset, neighbor] });
+	const otherOriginal = editor.media.rememberEditingOriginal({
+		of: neighbor, file: new File(["second"], original.file.name),
+	});
+	const main = editor.scenes.getActiveScene().tracks.main;
+	const clip = main.elements[0];
+	if (clip.type !== "video") throw new Error("Missing video fixture");
+	main.elements.push(
+		{ ...clip, id: "keep", mediaId: neighbor.id, startTime: clip.duration },
+		{ ...clip, id: "repeat", startTime: mediaTime({ ticks: 240_000 }) },
+	);
+	return { ...state, neighbor, otherOriginal, main };
+}
+
+test("remove, undo and redo address both cuts and the original by ID, even for identical filenames", async () => {
+	const { editor, asset, original, neighbor, otherOriginal, main } = sameNamePair();
+	const remove = disk();
+	const a = await tab();
+	const selected = [{ trackId: main.id, elementId: "repeat" }];
+	editor.selection.setSelectedElements({ elements: selected });
+	editor.command.execute({ command: new a.RemoveMediaAssetCommand({ projectId: "A", assetId: asset.id }) });
+	expect(editor.scenes.getActiveScene().tracks.main.elements).toEqual([main.elements[1]]);
+	expect(editor.media.getAssets()).toEqual([neighbor]);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks.main.elements).toEqual(main.elements);
+	expect(editor.selection.getSelectedElements()).toEqual(selected);
+	expect(await Promise.all(editor.media.getAssets().map(item => item.file.text()))).toEqual(["edit", "peer"]);
+	expect(editor.media.getEditingOriginal(asset.id)).toBe(original);
+	expect(editor.media.getEditingOriginal(neighbor.id)).toBe(otherOriginal);
+	await a.flushRemovedMedia("A");
+	expect(remove).not.toHaveBeenCalled();
+	editor.command.redo();
+	await a.flushRemovedMedia("A");
+	expect(remove.mock.calls.map(([args]) => args.id)).toEqual([asset.id, original.id]);
+	expect(editor.media.getAssets()[0]).toBe(neighbor);
+	expect(editor.media.getEditingOriginal(neighbor.id)).toBe(otherOriginal);
+});
+
+for (const switchBefore of ["undo", "redo"]) {
+	test(`a library-only removal cannot overwrite the timeline opened before ${switchBefore}`, async () => {
+		const { editor, project, asset, main, neighbor } = sameNamePair();
+		const other = buildDefaultScene({ name: "Other", isMain: false });
+		other.tracks.main.elements = main.elements;
+		main.elements = [];
+		editor.scenes.setScenes({ scenes: [...project.scenes, other], activeSceneId: project.currentSceneId });
+		const a = await tab();
+		const remove = disk();
+		spyOn(storageService, "setMediaEphemeral").mockResolvedValue();
+		editor.command.execute({ command: new a.RemoveMediaAssetCommand({ projectId: "A", assetId: asset.id }) });
+		expect(editor.media.getAssets()[0].ephemeral).toBe(true);
+		if (switchBefore === "undo") await editor.scenes.switchToScene({ sceneId: other.id });
+		editor.command.undo();
+		expect(editor.media.getAssets()).toEqual([asset, neighbor]);
+		if (switchBefore === "redo") await editor.scenes.switchToScene({ sceneId: other.id });
+		expect(editor.scenes.getActiveScene().tracks).toEqual(other.tracks);
+		editor.command.redo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(other.tracks);
+		expect(editor.media.getAssets()[0].ephemeral).toBe(true);
+		expect(editor.media.getAssets()[1]).toBe(neighbor);
+		await a.flushRemovedMedia("A");
+		expect(remove).not.toHaveBeenCalled();
+	});
+}
+
+test("a locked dependency rejects the whole removal and leaves redo available", async () => {
+	const { editor, asset, neighbor, main } = sameNamePair();
+	main.elements = [main.elements[0]];
+	main.locked = true;
+	const a = await tab();
+	const remove = disk();
+	const commandFor = (assetId: string) => new a.RemoveMediaAssetCommand({ projectId: "A", assetId });
+	editor.command.execute({ command: commandFor(neighbor.id) });
+	editor.command.undo();
+	editor.command.execute({ command: new BatchCommand([commandFor(neighbor.id), commandFor(asset.id)]) });
+	expect(editor.media.getAssets().map(item => item.id)).toEqual([asset.id, neighbor.id]);
+	expect(editor.command.getLastCommitStatus()).toBe("rejected");
+	expect(editor.command.canRedo()).toBe(true);
+	expect(editor.command.canUndo()).toBe(false);
+	await a.flushRemovedMedia("A");
 	expect(remove).not.toHaveBeenCalled();
 });

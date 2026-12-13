@@ -20,7 +20,8 @@ const strings = {
 	manual: ["Проверить вручную", "Review manually"],
 	fixed: ["Исправлено в копии", "Fixed in the copy"],
 	note: ["В копии сокращены только окончания реплик, максимум на 0,25 с. Слова сохранены.", "Only end times changed in the copy, by at most 0.25 seconds. All wording is intact."],
-	file: ["Файл", "File"], count: ["Реплик", "Cues"], issues: ["Замечаний", "Issues"], clean: ["Замечаний нет", "No warnings"],
+	language: ["EN — переключить на английский", "RU — switch to Russian"],
+	file: ["Файл для просмотра", "File to review"], count: ["Реплик", "Cues"], issues: ["Замечаний", "Issues"], clean: ["Замечаний нет", "No warnings"],
 	failure: ["Не удалось начать проверку. Откройте файл в другом браузере.", "Could not start the check. Try another browser."],
 	report: ["Скачать отчёт", "Save report"], all: ["Общий отчёт", "Combined report"],
 	copy: ["Скачать копию", "Save corrected copy"], more: ["Показать ещё", "Show more"], reset: ["Очистить", "Clear"],
@@ -36,6 +37,7 @@ function translate() {
 	document.title = "Gaziyav · " + t("title");
 	document.querySelectorAll("[data-k]").forEach(el => { el.textContent = t(el.dataset.k); });
 	id("picker").setAttribute("aria-label", t("file"));
+	id("lang").setAttribute("aria-label", t("language"));
 	text("lang", en ? "RU" : "EN");
 	render();
 }
@@ -53,6 +55,9 @@ function render() {
 	const ready = results.length && !pending && !message;
 	show("warning", !!message);
 	text("warning", message ? t(message) : "");
+	id("duration").ariaInvalid = message === "validTime" ? "true" : null;
+	if (message === "validTime") id("duration").setAttribute("aria-describedby", "warning");
+	else id("duration").removeAttribute("aria-describedby");
 	show("empty", !pending && !ready);
 	show("result", ready);
 	show("reset", files.length || message);
@@ -70,7 +75,7 @@ function render() {
 	}
 	const row = results[index];
 	show("picker", files.length > 1);
-	id("picker").replaceChildren(...results.map((item, i) => new Option((i+1) + ". " + files[i].name + " · " + item.issues.length, String(i), false, i === index)));
+	id("picker").replaceChildren(...results.map((item, i) => new Option((i+1) + ". " + files[i].name + " · " + t("issues") + " " + item.issues.length, String(i), false, i === index)));
 	text("name", files[index].name);
 	text("info", info(row));
 	show("copy", row.output !== null);
@@ -143,6 +148,7 @@ function start(next, delay = 0) {
 	}
 	pending = true;
 	render();
+	const origin = document.activeElement;
 	timer = setTimeout(() => {
 		function fail() { stop(); message = "failure"; render(); }
 		try {
@@ -157,7 +163,10 @@ function start(next, delay = 0) {
 					release();
 				} else read();
 				render();
-				if (!pending && !delay && id("result").getBoundingClientRect().top > innerHeight * .6) id("result").scrollIntoView({ block: "start" });
+				if (!pending && !delay && document.activeElement === origin) {
+					if (id("result").getBoundingClientRect().top > innerHeight * .6) id("result").scrollIntoView({ block: "start" });
+					id(files.length > 1 ? "picker" : "name").focus();
+				}
 			};
 			read();
 		} catch { fail(); }
@@ -177,8 +186,20 @@ id("lang").onclick = () => { en = !en; translate(); };
 id("duration").oninput = () => start(files, 240);
 id("files").onchange = e => { if (e.target.files.length) start([...e.target.files]); e.target.value = ""; };
 id("picker").onchange = e => { index = Number(e.target.value); visible = 40; render(); };
-id("more").onclick = () => { visible += 40; render(); };
-id("reset").onclick = () => { id("duration").value = ""; start([]); id("files").focus(); };
+id("more").onclick = () => {
+	const offset = visible;
+	visible += 40;
+	render();
+	const first = id("rows").children[offset];
+	first.tabIndex = -1;
+	first.focus();
+};
+id("reset").onclick = () => {
+	id("duration").value = "";
+	start([]);
+	id("drop").scrollIntoView({ block: "nearest" });
+	id("files").focus();
+};
 id("sample").onclick = () => {
 	id("duration").value = "";
 	const words = en ? ["Cut to the pier.", "Let it breathe.", "Let it breathe."] : ["Сначала — причал.", "Оставим паузу.", "Оставим паузу."];

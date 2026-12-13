@@ -138,7 +138,7 @@ export function renameMedia(editor: EditorCore, id: string, name: string): boole
 	const write = (to: string) => {
 		// A Redo may be visible before its queued file write starts. Keep this later user edit
 		// after that write as well as after earlier renames.
-		const stored = whenStored(id);
+		const stored = whenStored(id, projectId);
 		mediaMetadataWrites = mediaMetadataWrites
 			.then(() => stored)
 			.then(() => storageService.renameMediaAsset({ projectId, id, name: to }))

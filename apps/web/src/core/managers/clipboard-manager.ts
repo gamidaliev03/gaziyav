@@ -42,6 +42,7 @@ export class ClipboardManager {
 	private revision = 0;
 	private marker: string | null = null;
 	private copiedAt = 0;
+	private stopWatchingScene?: () => void;
 	private listeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
@@ -53,7 +54,7 @@ export class ClipboardManager {
 		this.marker = null;
 		this.copiedAt = 0;
 		if (changed) this.revision++;
-		setActivePasteOverwritePreview(null);
+		this.clearOverwritePreview();
 		clearPanelClipboards();
 		if (changed) this.notify();
 	}
@@ -114,7 +115,7 @@ export class ClipboardManager {
 
 		this.entry = entry;
 		this.bumpRevision();
-		setActivePasteOverwritePreview(null);
+		this.clearOverwritePreview();
 		// AI compositions travel with their inner timelines, so each paste within this project is independent.
 		rememberCompositionScenes(entry);
 		this.notify();
@@ -127,7 +128,7 @@ export class ClipboardManager {
 		if (!entry) return false;
 		this.entry = entry;
 		this.bumpRevision();
-		setActivePasteOverwritePreview(null);
+		this.clearOverwritePreview();
 		this.notify();
 		return true;
 	}
@@ -183,12 +184,12 @@ export class ClipboardManager {
 		notifyLocked?: boolean;
 	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
 		if (!this.entry || this.entry.type !== "elements" || this.entry.items.length === 0) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			return [];
 		}
 		const activeScene = this.editor.scenes.getActiveSceneOrNull();
 		if (!activeScene) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			return [];
 		}
 		const context = this.getPasteContext({ time });
@@ -201,7 +202,7 @@ export class ClipboardManager {
 			magnet: false,
 		});
 		if (!preflight.allowed) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			if (notifyLocked && preflight.reason === "locked-track") {
 				toast.info(translate("The track is locked: unlock it to edit its clips"), {
 					id: "locked-track",
@@ -216,6 +217,12 @@ export class ClipboardManager {
 			targetTrackId,
 			replaceRange,
 		});
+		if (!ranges.length) {
+			this.clearOverwritePreview();
+			return ranges;
+		}
+		// Returning to the same scene must not re-arm an overwrite, even before the preview bar mounts.
+		this.stopWatchingScene ??= this.editor.scenes.subscribe(() => this.clearOverwritePreview());
 		setActivePasteOverwritePreview(ranges, {
 			time: context.time,
 			mode: replaceRange ? "replace-range" : "over",
@@ -227,6 +234,8 @@ export class ClipboardManager {
 
 	/** Clears any active pre-commit Paste Over hatched preview (DATA-REVIEW-09). */
 	clearOverwritePreview(): void {
+		this.stopWatchingScene?.();
+		this.stopWatchingScene = undefined;
 		setActivePasteOverwritePreview(null);
 	}
 
@@ -235,27 +244,23 @@ export class ClipboardManager {
 		const ranges = getActivePasteOverwritePreview();
 		const meta = getActivePasteOverwriteMeta();
 		if (!ranges || ranges.length === 0 || !meta) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			return "unchanged";
 		}
 		const activeScene = this.editor.scenes.getActiveSceneOrNull();
 		if (meta.sceneId && activeScene?.id !== meta.sceneId) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			return "unchanged";
 		}
 		if (meta.clipboardRevision !== null && meta.clipboardRevision !== this.revision) {
-			setActivePasteOverwritePreview(null);
+			this.clearOverwritePreview();
 			return "unchanged";
 		}
-		const status = this.pasteWithStatus({
+		return this.pasteWithStatus({
 			time: meta.time,
 			mode: meta.mode,
 			replaceRange: meta.mode === "replace-range",
 		});
-		if (status !== "committed") {
-			setActivePasteOverwritePreview(null);
-		}
-		return status;
 	}
 
 	pasteWithStatus({
@@ -267,7 +272,7 @@ export class ClipboardManager {
 		mode?: PasteMode;
 		replaceRange?: boolean;
 	} = {}): CommandCommitStatus {
-		setActivePasteOverwritePreview(null);
+		this.clearOverwritePreview();
 		if (!this.entry) {
 			return "unchanged";
 		}

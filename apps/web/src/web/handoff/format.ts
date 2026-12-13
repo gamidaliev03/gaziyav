@@ -108,7 +108,9 @@ async function checksum(task: Task, file: File, signal: AbortSignal) {
 		parts.push(await hash(new Uint8Array(await file.slice(at, at + CHUNK).arrayBuffer())));
 	}
 	signal.throwIfAborted();
-	return hash(encoder.encode(JSON.stringify(parts)));
+	const digest = await hash(encoder.encode(JSON.stringify(parts)));
+	signal.throwIfAborted();
+	return digest;
 }
 
 export async function packResult(task: Task, source: File, signal: AbortSignal) {

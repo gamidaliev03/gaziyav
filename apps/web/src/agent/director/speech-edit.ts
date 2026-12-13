@@ -56,6 +56,12 @@ function bounds({ clip }: SpeechScope) {
 	return { start: clip.startTime / TPS, end: (clip.startTime + clip.duration) / TPS };
 }
 
+// Keep a complete project frame even when it is shorter than the cutter's default.
+function minimumPieceTicks({ timeline }: SpeechScope) {
+	const frame = Math.floor(TPS * timeline.fpsDenominator / timeline.fpsNumerator);
+	return Math.min(TPS * MIN_PIECE_FRACTION_OF_SECOND, frame);
+}
+
 function requireRange(scope: SpeechScope, range: SpeechRange) {
 	const { start, end } = bounds(scope);
 	if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start >= range.end
@@ -80,7 +86,7 @@ export function prepareSpeechCut(editor: EditorCore, scope: SpeechScope, ranges:
 	}));
 	if (!cuts.length) throw new Error("empty");
 	// The cutter drops sub-frame scraps. Ensure at least one playable piece would survive.
-	const minimum = TPS * MIN_PIECE_FRACTION_OF_SECOND;
+	const minimum = minimumPieceTicks(scope);
 	if (finish - cuts.at(-1)!.end < minimum &&
 		cuts.every((cut, i) => cut.start - (cuts[i - 1]?.end ?? begin) < minimum)) throw new Error("whole");
 	const { overlay, main, audio } = timeline.tracks;
@@ -98,7 +104,7 @@ const SEAM_FADE = 0.01;
 
 export function applySpeechCut(editor: EditorCore, plan: SpeechCut): CutReview {
 	const checked = prepareSpeechCut(editor, plan.scope, plan.ranges);
-	const review = applyCuts(editor, checked.ranges, TPS, SEAM_FADE);
+	const review = applyCuts(editor, checked.ranges, TPS, SEAM_FADE, minimumPieceTicks(checked.scope));
 	if (!review) throw new Error("stale");
 	return review;
 }
@@ -108,10 +114,11 @@ export function speechJoinWindows({ scope, ranges }: SpeechCut, index: number): 
 	const cut = ranges[index];
 	if (!cut) throw new Error("empty");
 	const clip = bounds(scope);
+	const minimum = minimumPieceTicks(scope) / TPS;
 	return [
 		{ start: Math.max(ranges[index - 1]?.end ?? clip.start, cut.start - 1), end: cut.start },
 		{ start: cut.end, end: Math.min(ranges[index + 1]?.start ?? clip.end, cut.end + 1) },
-	].filter(window => window.end - window.start >= MIN_PIECE_FRACTION_OF_SECOND - 1e-9);
+	].filter(window => window.end - window.start >= minimum - 1e-9);
 }
 
 export async function previewSpeechCut(editor: EditorCore, plan: SpeechCut, signal: AbortSignal, index = 0) {
