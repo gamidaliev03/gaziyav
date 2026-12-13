@@ -6,6 +6,7 @@
 // The board's keys live here: ⌘Z / ⇧⌘Z undo and redo the BOARD (never the timeline), ⌫ deletes, ⌘D duplicates,
 // ⌘A selects every node; the Mac menu's Edit → Undo / Redo / Select All do the same while the canvas is up.
 import "@xyflow/react/dist/base.css";
+import "./canvas-window.css";
 import { Add01Icon, ArrowDown01Icon, ArrowLeft01Icon, FitToScreenIcon, Folder01Icon, MagicWand01Icon, PlayIcon, Redo02Icon, StopIcon, Undo02Icon } from "@hugeicons/core-free-icons";
 import { getNodesBounds, ReactFlowProvider, type ReactFlowInstance, useReactFlow } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -64,7 +65,7 @@ function fitReadable(rf: ReactFlowInstance, o: { padding: number; duration?: num
 	const zoom = READABLE_ZOOM;
 	if (fit >= zoom) return void rf.fitView({ padding: o.padding, duration, maxZoom: 1 });
 	const margin = 32;
-	const x = margin - b.x * zoom;
+	const x = Math.min(margin, Math.max(4, (box.width - NODE_W) / 2)) - b.x * zoom;
 	const tall = b.height * zoom + 2 * margin > box.height;
 	const y = tall ? margin - b.y * zoom : (box.height - b.height * zoom) / 2 - b.y * zoom;
 	void rf.setViewport({ x, y, zoom }, { duration });
@@ -360,7 +361,7 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 
 /**
  * The board's one «Run»: everything not made yet or out of date, once, with the price of all of it on the button. While
- * it runs it is «Stop». Nothing to make, or only what waits for the person: it is off and says why on hover.
+ * it runs it is «Stop». When blocked, show the reason in place, including on touch screens.
  */
 function RunButton() {
 	const t = useT();
@@ -409,7 +410,7 @@ function RunButton() {
 			const n = needOf(board, id);
 			const text = n ? sayNeed(t, n) : preview.held[id] ? t(preview.held[id]) : "";
 			const node = nodeById(board, id);
-			if (text && node) return `${node.title || t(kindName(node.kind))}: ${text}`;
+			if (text && node) return node.title ? `${node.title} — ${text}` : text;
 		}
 		return "";
 	})();
@@ -421,7 +422,9 @@ function RunButton() {
 			type="button"
 			disabled={!steps}
 			aria-busy={checking}
-			title={why || undefined}
+			aria-live="polite"
+			aria-label={why ? `${t("Run chain")}. ${why}` : undefined}
+			title={steps ? undefined : firstNeed || undefined}
 			onClick={() => {
 				if (!preview) return;
 				void runBoard(preview).then((r) => {
@@ -433,9 +436,8 @@ function RunButton() {
 			data-canvas-run-price={price?.usd ?? ""}
 			data-canvas-run-steps={steps}
 		>
-			{checking && <span aria-hidden="true" className="gaziyav-progress-wait absolute bottom-0 h-0.5 w-1/3 rounded-full bg-[var(--gz-ai)]" />}
-			<HugeiconsIcon icon={PlayIcon} className="size-3.5 shrink-0" />
-			<span>{t("Run chain")}</span>
+			{steps > 0 && <HugeiconsIcon icon={PlayIcon} className="size-3.5 shrink-0" />}
+			<span>{why || t("Run chain")}</span>
 			{pricePill && (
 				<span
 					key={pricePulse}
@@ -455,7 +457,8 @@ function CanvasContent() {
 	const t = useT();
 	const undoable = useNodesStore(canUndo);
 	const redoable = useNodesStore(canRedo);
-	const [drawer, setDrawer] = useState(true);
+	// Leave space for a whole card in a narrow window. Media stays one tap away.
+	const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth >= 560);
 	useBoardKeys();
 	// the keys as they are now (a node's «Add a key» read the page's first answer, before a key was saved): 1.0.74
 	useEffect(() => {
@@ -465,7 +468,7 @@ function CanvasContent() {
 	return (
 		<ReactFlowProvider>
 			<div className="flex size-full min-h-0 flex-col" data-node-canvas>
-				<header className="studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5 pl-[73px]">
+				<header data-canvas-toolbar className="studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5 pl-[73px]">
 					<button
 						type="button"
 						onClick={() => useNodesStore.getState().close()}
@@ -478,7 +481,7 @@ function CanvasContent() {
 					<span className="bg-border/80 h-4 w-px" />
 					<BoardSwitch />
 					<span className="flex-1" />
-					<div className="border-border/70 bg-background/60 flex items-center gap-0.5 rounded-lg border p-0.5">
+					<div data-canvas-tools className="border-border/70 bg-background/60 flex items-center gap-0.5 rounded-lg border p-0.5">
 						<IconButton icon={Folder01Icon} label={t("Media")} on={drawer} onClick={() => setDrawer((v) => !v)} data="canvas-media-toggle" />
 						<span className="bg-border/70 mx-0.5 h-4 w-px" />
 						<IconButton icon={Undo02Icon} label={t("Undo")} disabled={!undoable} onClick={() => useNodesStore.getState().undo()} data="canvas-undo" />
@@ -491,10 +494,12 @@ function CanvasContent() {
 						type="button"
 						onClick={(e) => window.dispatchEvent(new CustomEvent("gz-canvas-add", { detail: e.currentTarget.getBoundingClientRect() }))}
 						className="border-border/80 bg-background/70 hover:bg-accent flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						aria-label={t("Add step")}
+						title={t("Add step")}
 						data-canvas-add
 					>
 						<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
-						{t("Add step")}
+						<span>{t("Add step")}</span>
 					</button>
 					<RunButton />
 				</header>

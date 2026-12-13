@@ -123,3 +123,30 @@ test("a reused parameter row keys against the current clip placement after a mov
 	}
 	expect(renderToStaticMarkup(createElement(ReusedRow))).toBe(`true|${sec(1)}`);
 });
+
+test("the inspector offers reset for mixed values, a stretched Y axis and keys even at the default", async () => {
+	const { clips } = setup();
+	const { createElement } = await import("react");
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { MultiParamsTab } = await import("../components/multi-params-tab");
+	const items = clips.map(({ trackId, element }, index) => ({
+		trackId,
+		element: {
+			...element,
+			animations: { "transform.rotate": element.animations?.["transform.rotate"] },
+			params: {
+				...element.params,
+				"transform.positionX": index * 40,
+				"transform.scaleX": -1,
+				"transform.scaleY": index ? 1.5 : 1,
+				opacity: index ? 0.7 : 1,
+			},
+		},
+	}));
+	const html = renderToStaticMarkup(createElement(MultiParamsTab, { items }));
+	for (const label of ["Position", "Scale", "Opacity", "Rotate and clear keyframes"]) {
+		expect(html).toContain(`aria-label="Reset ${label}"`);
+	}
+	expect(html).not.toContain('aria-label="Reset Volume"');
+	expect(html).not.toContain('tabindex="-1" data-inspector-reset');
+});

@@ -236,6 +236,45 @@ R = "src/i18n/ru.ts"
 edit(R, r'(import \{ RU_SPEED \} from "\./ru-speed";)', r'\1' + '\nimport { RU_PUBDEMO } from "./ru-pubdemo";', "RU_PUBDEMO }", regex=True)
 edit(R, r"\n\};\s*$", "\n\t...RU_PUBDEMO,\n};\n", "...RU_PUBDEMO", regex=True)
 
+# 9. Media generation schemas. Only a saved project can need the desktop
+# WaveSpeed catalog in this static edition. Keep the default Modal table eager.
+for rel, source in (("src/fal/models.ts", "../wavespeed/gen-catalog"), ("src/fal/video.ts", "@/wavespeed/gen-catalog")):
+    edit(
+        rel,
+        f'import {{ wsCatalog }} from "{source}";',
+        '''import { wsCatalog as browserCatalog } from "@/demo/media-catalog";
+const wsCatalog = process.env.NEXT_PUBLIC_GAZIYAV_DEMO === "1"
+	? browserCatalog
+	: (require("@/wavespeed/gen-catalog") as typeof import("@/wavespeed/gen-catalog")).wsCatalog;''',
+        "wsCatalog as browserCatalog",
+    )
+
+# An early lookup of an unknown id must not memoize a missing catalog forever.
+edit(
+    "src/fal/video.ts",
+    'const waveVideoModels = () => paidVideoModels ??= wsCatalog("wavespeed").flatMap((model) => asVideoModel(model) ?? []);',
+    '''const waveVideoModels = () => {
+	if (paidVideoModels) return paidVideoModels;
+	const rows = wsCatalog("wavespeed");
+	if (!rows.length) return [];
+	return paidVideoModels = rows.flatMap((model) => asVideoModel(model) ?? []);
+};''',
+    'const rows = wsCatalog("wavespeed");',
+)
+
+P = "src/core/managers/project-manager.ts"
+edit(P, "", 'import { prepareSavedModels } from "@/demo/media-catalog";\n', "import { prepareSavedModels }")
+edit(
+    P,
+    "const recovery = await this.findNewerRecoveryJournal({ project });",
+    '''const recovery = await this.findNewerRecoveryJournal({ project });
+			if (process.env.NEXT_PUBLIC_GAZIYAV_DEMO === "1" && current() &&
+				(project.boards || project.settings.defaults || recovery)) {
+				await prepareSavedModels(project, recovery?.project);
+			}''',
+    "await prepareSavedModels(project, recovery?.project);",
+)
+
 for rel, text in texts.items():
     (WEB / rel).write_text(text)
 print(f"apply.py: {len(done)} edits in {len(texts)} files applied, {len(skipped)} already there")

@@ -12,6 +12,7 @@
 | `import_media` | bring files in | `{paths:["/Users/me/Movies/talk.mp4"]}` · `{youtube:"https://youtu.be/…", from:30, to:42}` |
 | `place` | put items on the timeline | `{item:"music:lofi-01", at:0}` · `{items:[{item:"text:hook-bold", text:"3 MISTAKES", at:0, duration:2}, {item:"filter:warm-film", on:"all"}]}` |
 | `apply_plan` | build a whole edit (or a production script) | `{brief:"промо для товара, дорого"}` · `{recipe:"reel-talking-head", platform:"reels", seconds:30, beats:[{quote:1},{quote:3}], cta:"Follow"}` |
+| `edit` | review a spoken line or take, one step only | `{ops:[{op:"review_speech", id:"timeline-clip-id", query:"find the phrase «welcome back»"}]}`. Stop for the creator to recognize, audition and confirm. |
 | `edit` | every change, batched | `{ops:[{op:"split", time:3.2}, {op:"delete", ids:["clip 2"], closeGap:true}, {op:"set", id:"music", params:{volume:"-=3"}}]}` |
 | `motion_layer` | graphics, charts, kinetic type | `{kind:"Counter", props:{value:250, suffix:"K"}, start:4}` · `{code, component:"BarChart", props:{data:[…]}, start:6, duration:4}` |
 | `generate` | AI (priced, within budget) | `{kind:"image", prompt, cast:["Anna"], place:false}` · `{kind:"video", mode:"image", from:"<id>", duration:5}` (the model chosen in Settings) · `{…, from:"<clip id>@last"}` (the next shot) · `{kind:"voice", text, speaker:"ryan", start:12}` (paid by characters) · `{kind:"lipsync", id, sound:"timeline"}` (one clip a call) |

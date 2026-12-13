@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
+import { t } from "@/i18n";
 import { EditorCore } from "@/core";
 import { evaluateMathExpression } from "@/utils/math";
-import { evaluateNumberInput, looksLikeExpression, nudgeNumberInput } from "./number-input";
+import { evaluateNumberInput, looksLikeExpression, normalizeDecimalInput, nudgeNumberInput } from "./number-input";
 
 /**
  * A typed value while its field has the focus. Typing previews live, Enter or leaving the field
@@ -45,9 +46,13 @@ export function usePropertyDraft<T>({
 	/** The value a typed text gives, or null while it isn't one yet. */
 	const parseTyped = (input: string): T | null => {
 		if (!numeric) return parse(input);
-		const value = evaluateNumberInput({ input, supportsExpressions });
+		// Let the property's own parser handle literals (Speed also accepts "2x" and "50%").
+		if (!supportsExpressions || !looksLikeExpression({ input })) return parse(normalizeDecimalInput(input));
+		const value = evaluateNumberInput({ input });
 		return value === null ? null : parse(String(value));
 	};
+
+	const incomplete = (input: string) => numeric && input !== sourceDisplay && parseTyped(input) === null;
 
 	return {
 		displayValue: isEditing ? draft : sourceDisplay,
@@ -66,6 +71,7 @@ export function usePropertyDraft<T>({
 			event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
 			const nextDraft = event.target.value;
+			if (numeric) event.currentTarget.setCustomValidity("");
 			setDraft(nextDraft);
 
 			const parsed = parseTyped(nextDraft);
@@ -74,6 +80,13 @@ export function usePropertyDraft<T>({
 			}
 		},
 		onKeyDown: (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			if (event.key === "Enter" && incomplete(event.currentTarget.value)) {
+				// Keep the expression and focus so the author can finish it.
+				event.preventDefault();
+				event.currentTarget.setCustomValidity(t("Enter a number or complete the calculation."));
+				event.currentTarget.reportValidity();
+				return;
+			}
 			const arrow = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
 			if (nudge && arrow && !event.metaKey && !event.ctrlKey && !event.altKey) {
 				// The field's own number, not a caret move or an editor shortcut.
@@ -83,6 +96,7 @@ export function usePropertyDraft<T>({
 				const parsed = next === null ? null : parse(String(next));
 				if (parsed === null) return;
 				setIsEditing(true);
+				event.currentTarget.setCustomValidity("");
 				setDraft(nudge.format(Number(parsed)));
 				onPreview(parsed);
 				return;
@@ -94,7 +108,10 @@ export function usePropertyDraft<T>({
 		onBlur: (
 			event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
-			if (cancelled.current) {
+			// Leaving an unfinished calculation must not save its last valid preview (75 for "75+").
+			if (numeric) event.currentTarget.setCustomValidity("");
+			if (cancelled.current || incomplete(event.target.value)) {
+				if (!cancelled.current) onCancel();
 				cancelled.current = false;
 				setIsEditing(false);
 				setDraft("");

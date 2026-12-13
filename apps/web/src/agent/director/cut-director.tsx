@@ -1,14 +1,14 @@
 "use client";
 
-import { AiMagicIcon, Copy01Icon, Add01Icon, MusicNote01Icon } from "@hugeicons/core-free-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AiMagicIcon, AudioWave01Icon, Copy01Icon, Add01Icon, MusicNote01Icon } from "@hugeicons/core-free-icons";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { invokeAction } from "@/actions";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Progress } from "@/components/ui/progress";
 import { useEditor } from "@/editor/use-editor";
-import { useLang } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { processMediaAssets } from "@/media/processing";
 import { importFiles, type ImportProgress } from "@/mobile/import-files";
 import { directorWords } from "@/i18n/director";
@@ -20,6 +20,9 @@ import { buildVariations } from "./variations";
 import { CanvasChoices, CutChoices, StoryExchange, frameShape, type Choice, type FrameRatio } from "./choice";
 import { localFrame } from "./sequence";
 import { FORMATS, readCutBrief } from "./plan";
+import { isSpeechRequest } from "./speech-plan";
+
+const SpeechPanel = lazy(() => import("./speech-panel").then(({ SpeechPanel }) => ({ default: SpeechPanel })));
 
 type Props = {
 	sourceIds?: readonly string[];
@@ -35,6 +38,7 @@ export function CutDirector(props: Props) {
 
 function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 	const editor = useEditor();
+	const t = useT();
 	const lang = useLang((s) => s.lang);
 	const ru = lang === "ru";
 	const words = directorWords[lang];
@@ -45,6 +49,8 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 	const visuals = sources.filter((a) => a.type !== "audio");
 	const audio = sources.filter((a) => a.type === "audio");
 	const [brief, setBrief] = useState(initialBrief ?? "");
+	const [speech, setSpeech] = useState(() => isSpeechRequest(initialBrief ?? ""));
+	const speechBrief = isSpeechRequest(brief);
 	const [replace, setReplace] = useState(false);
 	const [musicId, setMusicId] = useState("");
 	const [base, setDraft] = useState<Draft | null>(null);
@@ -116,7 +122,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 			const next = [...order.ids, ...audio.map(a => a.id)];
 			setSelection(next);
 			setArranged(order.model ? "model" : "colour");
-			await preview(brief, canReplace, musicId, next);
+			await preview({ selection: next });
 		} catch (err) {
 			if (!ctl.signal.aborted) {
 				reset();
@@ -124,7 +130,13 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 			}
 		}
 	}
-	async function preview(text = brief, recut = canReplace, music = musicId, selection = ids) {
+	async function preview({ text = brief, recut = canReplace, music = musicId, selection = ids }: {
+		text?: string; recut?: boolean; music?: string; selection?: readonly string[];
+	} = {}) {
+		if (isSpeechRequest(text) && !importing) {
+			setSpeech(true);
+			return;
+		}
 		if (!hasPicture || importing || !text.trim()) return;
 		reset();
 		const ctl = new AbortController();
@@ -140,11 +152,12 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 		}
 	}
 	useEffect(() => () => pending.current?.abort(), []);
+	const openBrief = useEffectEvent((text: string) => { void preview({ text }); });
 	useEffect(() => {
 		// An onboarding brief opens to a proposed cut only. The user commits it.
 		if (!initialBrief || !hasPicture || brief !== initialBrief || started.current) return;
 		started.current = true;
-		void preview(initialBrief);
+		openBrief(initialBrief);
 		return () => { if (pending.current?.signal.aborted) started.current = false; };
 	}, [initialBrief, hasPicture, brief]);
 
@@ -214,12 +227,19 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 	return (
 		<div data-cut-director="" data-no-translate="" className="text-foreground flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain text-[13px] leading-snug">
 			<div className="flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
-				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pr-7">
-					<span className="text-primary flex items-center gap-1.5 text-sm font-semibold">
-						<HugeiconsIcon icon={AiMagicIcon} className="size-4" />{getCutDirectorLabel(lang)}
-					</span>
-					<span className="text-muted-foreground text-xs">{words.onDevice}</span>
+				<div className={"gz-options mr-7 [.gz-mobile_&]:mr-0 [--cuts:2] " + (speech ? "[--picked:1]" : "[--picked:0]")}
+					role="group" aria-label={t("Editing mode")}>
+					<button type="button" aria-pressed={!speech} onClick={() => setSpeech(false)}>
+						<HugeiconsIcon icon={AiMagicIcon} className="mr-1.5 size-4" />{getCutDirectorLabel(lang)}
+					</button>
+					<button type="button" aria-pressed={speech} data-cut-speech="" disabled={importing}
+						onClick={() => { if (working) reset(); setSpeech(true); }}>
+						<HugeiconsIcon icon={AudioWave01Icon} className="mr-1.5 size-4" />{t("By speech")}
+					</button>
 				</div>
+				{speech ? <Suspense fallback={<Progress aria-label={t("By speech")} />}>
+					<SpeechPanel initialQuery={speechBrief ? brief : ""} onDone={onDone} />
+				</Suspense> : <>
 				<div className="flex min-w-0 items-center justify-between gap-2">
 					<div className="min-w-0">
 						{hasPicture
@@ -263,25 +283,25 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 					<div className="flex flex-wrap gap-1.5">
 						{presets.map(([label, text]) => <button key={label} type="button" disabled={importing}
 							className="bg-muted text-foreground hover:bg-accent focus-visible:ring-primary rounded-md px-2 py-1.5 text-xs transition-colors focus-visible:ring-1 pointer-coarse:min-h-10"
-							onClick={() => { reset(); setBrief(text); void preview(text); }}>{label}</button>)}
+							onClick={() => { reset(); setBrief(text); void preview({ text }); }}>{label}</button>)}
 					</div>
 				</div>}
-				{intent.music && audio.length > 1 && (
+				{!speechBrief && intent.music && audio.length > 1 && (
 					<label className="flex min-w-0 items-center gap-2">
 						<HugeiconsIcon icon={MusicNote01Icon} className="size-4 shrink-0" />
 						<select aria-label={words.music} value={musicId || audio[0].id} className="bg-background min-w-0 flex-1 rounded-md border p-2" onChange={(e) => {
 							setMusicId(e.currentTarget.value);
-							void preview(brief, canReplace, e.currentTarget.value);
+							void preview({ music: e.currentTarget.value });
 						}}>
 							{audio.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
 						</select>
 					</label>
 				)}
-				{duration > 0 && <label className="flex cursor-pointer items-start gap-2 py-1">
+				{!speechBrief && duration > 0 && <label className="flex cursor-pointer items-start gap-2 py-1">
 					<input type="checkbox" checked={canReplace} className="accent-primary mt-0.5 size-4 shrink-0" onChange={(e) => {
 						reset();
 						setReplace(e.currentTarget.checked);
-						void preview(brief, e.currentTarget.checked);
+						void preview({ recut: e.currentTarget.checked });
 					}} />
 					<span>{words.replace}
 						<span className="text-muted-foreground mt-0.5 block text-xs">{canReplace
@@ -298,12 +318,14 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 					<CutChoices available={alternatives} selected={choice} change={choose} ru={ru} />
 					<PlanPreview draft={draft} ru={ru} custom={choice === "assistant"} changeRatio={setRatio} />
 				</div>}
-				{!draft && !working && <p className="text-muted-foreground text-xs">{words.help}</p>}
+				{!draft && !working && <p className="text-muted-foreground text-xs">{speechBrief
+					? t("Find the words in a clip and check the cut before applying it.")
+					: <>{words.onDevice} · {words.help}</>}</p>}
 				<Button
 					type="button"
 					data-cut-action={working ? "cancel" : draft ? "apply" : "preview"}
 					className="sticky bottom-1 z-10 min-h-10 w-full shrink-0 rounded-lg shadow-md pointer-coarse:min-h-11"
-					disabled={importing || !hasPicture || !brief.trim()}
+					disabled={importing || (!hasPicture && !speechBrief) || !brief.trim()}
 					onClick={() => working ? reset() : draft ? commit() : void preview()}
 				>
 					{working ? (words.stop) : draft
@@ -311,7 +333,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 							<span>{canReplace ? words.replaceAction : draft.at ? words.append : words.build}</span>
 							<span className="text-xs font-normal tabular-nums">{frameShape(draft.format)} · {Number((draft.plan.frames / draft.fps).toFixed(1))} {words.sec}</span>
 						</span>
-						: (words.preview)}
+						: speechBrief ? t("Find spoken lines") : (words.preview)}
 				</Button>
 				{draft && visuals.length > 1 && visuals.length <= 24 && visuals.every(localFrame) && (
 					<div className="text-muted-foreground flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -322,7 +344,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 							if (!arranged) { void arrange(); return; }
 							setSelection(sourceIds);
 							setArranged(null);
-							void preview(brief, canReplace, musicId, sourceIds ?? inputs(assets).map(a => a.id));
+							void preview({ selection: sourceIds ?? inputs(assets).map(a => a.id) });
 						}}>{arranged ? words.originalOrder : words.sequence}</button>
 					</div>
 				)}
@@ -336,6 +358,7 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 					<Button variant="outline" className="text-foreground mt-2 text-xs" onClick={copy}><HugeiconsIcon icon={Copy01Icon} />{copied ? (words.copied) : (words.copy)}</Button>
 					{copyFallback && <textarea readOnly className="mt-2 w-full" aria-label={words.prompt} value={copyFallback} onFocus={(e) => e.currentTarget.select()} />}
 				</details>}
+				</>}
 			</div>
 		</div>
 	);

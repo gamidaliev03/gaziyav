@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, memo, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { Activity, lazy, memo, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invokeAction } from "@/actions";
 import { onOpenCutDirector } from "@/agent/director/open";
 import { canvasIsChosen } from "@/canvas/first-clip";
@@ -11,6 +11,7 @@ import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
+import { isTextEntryElement } from "@/keyboard/navigation";
 import { usePasteMedia } from "@/media/use-paste-media";
 import { applyBudgetCeilings } from "@/platform/memory-budget";
 import { formatOf } from "@/preview/canvas-format";
@@ -59,11 +60,12 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 	usePasteMedia();
 	const { progress, pick, picker } = usePhoneImport();
 	const [sheet, setSheet] = useState<SheetId | null>(null);
-	const [director, setDirector] = useState<{ ids?: readonly string[]; brief?: string }>({});
+	const [director, setDirector] = useState<{ ids?: readonly string[]; brief?: string } | null>(null);
 	const [exportOpen, setExportOpen] = useState(false);
 	const timelineRef = useRef<HTMLDivElement>(null);
 	const playerRef = useRef<HTMLDivElement>(null);
 	const root = useRef<HTMLDivElement>(null);
+	const returnFocus = useRef<string | null>(null);
 	const projectName = useEditor((e) => e.project.getActiveOrNull()?.metadata.name, ["project"]);
 	const hasSelection = useEditor((e) => e.selection.getSelectedElements().length > 0, ["selection"]);
 	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0, ["timeline", "scenes"]);
@@ -74,6 +76,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 	useEffect(() => onOpenCutDirector((ids, brief) => {
 		useSourceStore.getState().close();
 		setDirector({ ids, brief });
+		returnFocus.current = "[data-tool=director]";
 		setSheet("director");
 	}), []);
 
@@ -112,30 +115,71 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 		};
 	}, [editor]);
 
-	// Safari's keyboard covers the layout viewport. Resize the active sheet to
-	// the visible space, leaving pinch-zoom alone.
+	// Safari taps needn't focus buttons. Welcome and quick actions remount
+	// after closing, so find the opener again once the layout has changed.
+	useLayoutEffect(() => {
+		const container = root.current;
+		if (!container) return;
+		if (sheet) {
+			container.querySelector<HTMLElement>("[data-phone-close]")?.focus({ preventScroll: true });
+		} else if (returnFocus.current) {
+			container.querySelector<HTMLElement>(returnFocus.current)?.focus({ preventScroll: true });
+			returnFocus.current = null;
+		}
+	}, [sheet]);
+
+	// Safari's keyboard covers the layout viewport. Recheck the field after
+	// the tray has resized, leaving page zoom alone.
 	useEffect(() => {
 		const viewport = window.visualViewport;
 		const container = root.current;
 		if (!viewport || !container) return;
+		let frame = 0;
+		const reveal = () => {
+			const field = document.activeElement;
+			if (!field?.closest(".gz-sheet") || !container.contains(field) || !isTextEntryElement(field)) return;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				if (viewport.scale === 1 && document.activeElement === field) {
+					field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+				}
+			});
+		};
 		const resize = () => {
 			if (viewport.scale !== 1) return;
 			container.style.setProperty("--phone-height", viewport.height + "px");
 			container.style.setProperty("--phone-top", viewport.offsetTop + "px");
-			container.toggleAttribute("data-keyboard", window.innerHeight - viewport.height > 100);
+			// Some browsers resize both viewports. Keep these short layouts
+			// stable through blur so tapping Close or Preview still lands.
+			const compact = viewport.height < 300 || (viewport.height <= 520 && viewport.width <= 520);
+			container.toggleAttribute("data-keyboard", compact || window.innerHeight - viewport.height > 100);
+			reveal();
 		};
 		resize();
+		container.addEventListener("focusin", reveal);
 		viewport.addEventListener("resize", resize);
 		viewport.addEventListener("scroll", resize);
 		return () => {
+			cancelAnimationFrame(frame);
+			container.removeEventListener("focusin", reveal);
 			viewport.removeEventListener("resize", resize);
 			viewport.removeEventListener("scroll", resize);
 		};
 	}, []);
 
-	const select = (next: SheetId | null) => {
+	const select = (next: SheetId | null, opener?: string) => {
 		setSpeed(false);
-		if (next === "director") setDirector({ ids: sheet === "media" && source ? [source] : undefined });
+		if (next) returnFocus.current = opener ?? (next === "format" ? ".gz-ratio" : `[data-tool="${next === "media" ? "import" : next}"]`);
+		if (next === "director") {
+			if (sheet === "media" && source) setDirector({ ids: [source] });
+			else if (!director) setDirector({});
+		} else if (sheet === "director") {
+			// Keep only an unfinished request in this project. Hiding an active
+			// job or its plan would retain a cancelled operation on return.
+			const form = root.current?.querySelector("[data-cut-director]");
+			const text = form?.querySelector<HTMLTextAreaElement>("[data-cut-brief]")?.value;
+			if (!text?.trim() || form?.querySelector('[data-cut-action="cancel"], [role="status"]')) setDirector(null);
+		}
 		if (next && next in PANEL_TABS) useAssetsPanelStore.getState().setActiveTab(PANEL_TABS[next as keyof typeof PANEL_TABS]);
 		if (source && next !== "media") useSourceStore.getState().close();
 		setSheet(next);
@@ -143,7 +187,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 	const toggle = (next: SheetId) => select(next === sheet ? null : next);
 	const quick = (action: (typeof EDIT_ACTIONS)[number]["action"]) => {
 		if (action === "speed-duration" && sheet !== "edit") {
-			select("edit");
+			select("edit", '[data-phone-action="speed-duration"], [data-tool=edit]');
 			setSpeed(true);
 		} else invokeAction(action);
 	};
@@ -170,7 +214,8 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 					className="gz-hit gz-export"
 					disabled={!!progress || empty}
 					data-demo-export=""
-					onClick={() => {
+					onClick={(event) => {
+						event.currentTarget.focus({ preventScroll: true });
 						if (source) useSourceStore.getState().close();
 						editor.playback.pause();
 						setExportOpen(true);
@@ -196,7 +241,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 					{welcome && (
 						<div className="gz-welcome">
 							{add}
-							<button type="button" className="gz-hit gz-auto" onClick={() => select("director")}>
+							<button type="button" className="gz-hit gz-auto" onClick={() => select("director", ".gz-welcome .gz-auto, [data-tool=director]")}>
 								<HugeiconsIcon icon={ICONS.SparklesIcon} className="size-5" aria-hidden="true" />
 								{t("Auto edit")}
 							</button>
@@ -216,14 +261,10 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 						<FormatSheet />
 					</div>
 				)}
-				{sheet && (
+				{sheet && sheet !== "director" && (
 					<Sheet key={sheet} title={t(TITLES[sheet])} onClose={() => select(null)}>
 						<PanelErrorBoundary name={TITLES[sheet]}>
-							{sheet === "director" ? (
-								<Suspense fallback={<div className="gz-busy" role="status">{t("Opening auto edit…")}</div>}>
-									<CutDirector sourceIds={director.ids} initialBrief={director.brief} onDone={() => select(null)} />
-								</Suspense>
-							) : sheet === "format" ? (
+							{sheet === "format" ? (
 								<FormatSheet />
 							) : sheet === "edit" ? (
 								<>
@@ -240,6 +281,17 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 							)}
 						</PanelErrorBoundary>
 					</Sheet>
+				)}
+				{director && (
+					<Activity mode={sheet === "director" ? "visible" : "hidden"}>
+						<Sheet title={t(TITLES.director)} onClose={() => select(null)}>
+							<PanelErrorBoundary name={TITLES.director}>
+								<Suspense fallback={<div className="gz-busy" role="status">{t("Opening auto edit…")}</div>}>
+									<CutDirector sourceIds={director.ids} initialBrief={director.brief} onDone={() => select(null)} />
+								</Suspense>
+							</PanelErrorBoundary>
+						</Sheet>
+					</Activity>
 				)}
 			</div>
 			{hasSelection && !sheet && <QuickActions onAction={quick} />}

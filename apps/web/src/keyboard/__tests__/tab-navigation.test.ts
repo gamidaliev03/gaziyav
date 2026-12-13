@@ -650,3 +650,18 @@ describe("Main editor panel-to-panel Tab switching remains intact", () => {
 		expect(tabStaysInPanelControls(makeTabEvent(false))).toBe(false);
 	});
 });
+
+test("Tab wraps in the node canvas dialog, leaving the editor underneath alone", () => {
+	const board = new MockElement("div", { attrs: { "data-node-canvas-root": "", role: "dialog" }, tabIndex: -1 });
+	const back = new MockElement("button");
+	const field = new MockElement("textarea");
+	board.append(back, field);
+	docRoot!.append(new MockElement("input"), board, new MockElement("button"));
+	board.focus();
+	for (const [backwards, expected] of [[false, back], [true, field], [false, back]] as const) {
+		const event = makeTabEvent(backwards);
+		expect(tabStaysInPanelControls(event)).toBe(true);
+		expect(event.defaultPrevented).toBe(true);
+		expect(document.activeElement as unknown).toBe(expected);
+	}
+});

@@ -1,157 +1,140 @@
-/* eslint-disable @typescript-eslint/no-unsafe-type-assertion, opencut/prefer-object-params -- small DOM/event stand-ins, as in the existing controller tests */
-import { beforeAll, expect, test } from "bun:test";
-import type { MouseEvent as ReactMouseEvent } from "react";
-import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
-import type { MediaTime } from "@/wasm";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { finger, press, scrubFixture, t } from "./playhead-fixture";
 
-let PlayheadController: typeof import("@/timeline/controllers/playhead-controller").PlayheadController;
-let cancelInteraction: typeof import("@/editor/cancel-interaction").cancelInteraction;
-
-beforeAll(async () => {
-	await installOpenCutWasm();
-	({ PlayheadController } = await import("@/timeline/controllers/playhead-controller"));
-	({ cancelInteraction } = await import("@/editor/cancel-interaction"));
-});
-
-const T = 120000;
-const t = (seconds: number) => Math.round(seconds * T) as MediaTime;
+let f: Awaited<ReturnType<typeof scrubFixture>>;
+beforeEach(async () => { f = await scrubFixture(); });
+afterEach(() => f.restore());
 
 test("Esc cancels a playhead drag, restores its start time and releases scrubbing", () => {
-	const listeners = new Map<string, Set<(event: unknown) => void>>();
-	const fakeWindow = {
-		addEventListener: (type: string, fn: (event: unknown) => void) => {
-			const set = listeners.get(type) ?? new Set();
-			set.add(fn);
-			listeners.set(type, set);
-		},
-		removeEventListener: (type: string, fn: (event: unknown) => void) => listeners.get(type)?.delete(fn),
-	};
-	const global = globalThis as unknown as { window?: unknown };
-	const hadWindow = "window" in global;
-	const oldWindow = global.window;
-	global.window = fakeWindow;
-	const seeks: number[] = [];
-	const scrubbing: boolean[] = [];
-	let controller: InstanceType<typeof PlayheadController> | null = null;
-	try {
-		controller = new PlayheadController({
-			configRef: {
-				current: {
-					zoomLevel: 1,
-					duration: t(20),
-					getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }),
-					getCurrentTime: () => t(1),
-					isSnappingEnabled: () => false,
-					isShiftHeld: () => false,
-					getIsPlaying: () => false,
-					getRulerEl: () => ({ getBoundingClientRect: () => ({ left: 0 }) }) as HTMLDivElement,
-					getRulerScrollEl: () => null,
-					getTracksScrollEl: () => null,
-					getPlayheadEl: () => null,
-					getSceneTracks: () => ({ overlay: [], main: { elements: [] }, audio: [] }) as never,
-					getSceneBookmarks: () => [],
-					seek: (time: MediaTime) => seeks.push(time),
-					setScrubbing: (active: boolean) => scrubbing.push(active),
-					setTimelineViewState: () => {},
-				} as never,
-			},
-		});
-		controller.onPlayheadMouseDown({ button: 0, clientX: 150, preventDefault() {}, stopPropagation() {} } as unknown as ReactMouseEvent);
-		expect(seeks).toEqual([t(3)]);
-		expect(scrubbing).toEqual([true]);
-		expect(controller.isActive).toBe(true);
-
-		expect(cancelInteraction()).toBe(true);
-		expect(seeks).toEqual([t(3), t(1)]);
-		expect(scrubbing).toEqual([true, false]);
-		expect(controller.isActive).toBe(false);
-		expect(listeners.get("mousemove")?.size ?? 0).toBe(0);
-		expect(listeners.get("mouseup")?.size ?? 0).toBe(0);
-	} finally {
-		controller?.destroy();
-		if (hadWindow) global.window = oldWindow;
-		else delete global.window;
-	}
+	f.controller.onPlayheadMouseDown(press(50));
+	f.fire("mousemove", 150);
+	expect(f.seeks).toEqual([t(3)]);
+	expect(f.scrubbing).toEqual([true]);
+	expect(f.controller.isActive).toBe(true);
+	expect(f.controller.canAutoScroll).toBe(true);
+	expect(f.cancelInteraction()).toBe(true);
+	expect(f.seeks).toEqual([t(3), t(1)]);
+	expect(f.scrubbing).toEqual([true, false]);
+	expect(f.controller.isActive).toBe(false);
+	expect(f.hasListeners()).toBe(false);
 });
 
-function fakeWindow() {
-	const listeners = new Map<string, Set<(event: unknown) => void>>();
-	const global = globalThis as unknown as { window?: unknown };
-	const hadWindow = "window" in global;
-	const oldWindow = global.window;
-	global.window = {
-		addEventListener: (type: string, fn: (event: unknown) => void) => {
-			const set = listeners.get(type) ?? new Set();
-			set.add(fn);
-			listeners.set(type, set);
-		},
-		removeEventListener: (type: string, fn: (event: unknown) => void) => listeners.get(type)?.delete(fn),
-	};
-	return {
-		listeners,
-		fire(type: string, clientX: number) {
-			for (const fn of [...(listeners.get(type) ?? [])]) fn({ clientX });
-		},
-		restore() {
-			if (hadWindow) global.window = oldWindow;
-			else delete global.window;
-		},
-	};
-}
-
-function playheadConfig({ seeks, scrubbing = [], views = [] }: { seeks: number[]; scrubbing?: boolean[]; views?: number[] }) {
-	return {
-		zoomLevel: 1,
-		duration: t(20),
-		getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }),
-		getCurrentTime: () => t(1),
-		isSnappingEnabled: () => false,
-		isShiftHeld: () => false,
-		getIsPlaying: () => false,
-		getRulerEl: () => ({ getBoundingClientRect: () => ({ left: 0 }) }) as HTMLDivElement,
-		getRulerScrollEl: () => null,
-		getTracksScrollEl: () => null,
-		getPlayheadEl: () => null,
-		getSceneTracks: () => ({ overlay: [], main: { elements: [] }, audio: [] }) as never,
-		getSceneBookmarks: () => [],
-		seek: (time: MediaTime) => seeks.push(time),
-		setScrubbing: (active: boolean) => scrubbing.push(active),
-		setTimelineViewState: ({ playheadTime }: { playheadTime: MediaTime }) => views.push(playheadTime),
-	};
-}
-
 test("a right-click on the playhead does not seek or start a scrub", () => {
-	const win = fakeWindow();
-	const seeks: number[] = [];
-	const scrubbing: boolean[] = [];
-	let controller: InstanceType<typeof PlayheadController> | null = null;
-	try {
-		controller = new PlayheadController({ configRef: { current: playheadConfig({ seeks, scrubbing }) as never } });
-		controller.onPlayheadMouseDown({ button: 2, clientX: 250, preventDefault() {}, stopPropagation() {} } as unknown as ReactMouseEvent);
-		expect(seeks).toEqual([]);
-		expect(scrubbing).toEqual([]);
-		expect(controller.isActive).toBe(false);
-		expect(win.listeners.get("mousemove")?.size ?? 0).toBe(0);
-	} finally {
-		controller?.destroy();
-		win.restore();
-	}
+	f.controller.onPlayheadMouseDown(press(250, 2));
+	expect(f.seeks).toEqual([]);
+	expect(f.scrubbing).toEqual([]);
+	expect(f.controller.isActive).toBe(false);
+	expect(f.hasListeners()).toBe(false);
 });
 
 test("a playhead drag commits the release position when it is past the last move", () => {
-	const win = fakeWindow();
-	const seeks: number[] = [];
-	const views: number[] = [];
-	let controller: InstanceType<typeof PlayheadController> | null = null;
-	try {
-		controller = new PlayheadController({ configRef: { current: playheadConfig({ seeks, views }) as never } });
-		controller.onPlayheadMouseDown({ button: 0, clientX: 100, preventDefault() {}, stopPropagation() {} } as unknown as ReactMouseEvent);
-		win.fire("mousemove", 150);
-		win.fire("mouseup", 250);
-		expect(seeks[seeks.length - 1]).toBe(t(5));
-		expect(views).toEqual([t(5)]);
-	} finally {
-		controller?.destroy();
-		win.restore();
+	f.controller.onPlayheadMouseDown(press(50));
+	f.fire("mousemove", 150);
+	f.fire("mouseup", 250);
+	expect(f.seeks.at(-1)).toBe(t(5));
+	expect(f.views).toEqual([t(5)]);
+});
+
+test("pressing the handle two frames before a cut, even off-centre, stays on this frame", () => {
+	f.config.isSnappingEnabled = () => true;
+	f.config.getSceneBookmarks = () => [{ time: t(32 / 30) }];
+	f.controller.onPlayheadMouseDown(press(53));
+	f.fire("mousemove", 53); // vertical movement only
+	f.fire("mouseup", 53);
+	expect(f.seeks).toEqual([]);
+	expect(f.views).toEqual([]);
+	expect(f.scrubbing).toEqual([true, false]);
+});
+
+test("the unrounded frame anchors a handle drag, even after scrolling and at fractional FPS", () => {
+	const start = t(3603.6); // frame 108000 at 30000/1001
+	f.config.getActiveProjectFps = () => ({ numerator: 30_000, denominator: 1001 });
+	f.config.duration = t(7200);
+	f.config.getCurrentTime = () => start;
+	f.config.zoomLevel = 0.2;
+	f.ruler.left = -35_808.75;
+	f.controller.onPlayheadMouseDown(press(231));
+	f.fire("mousemove", 232); // 1 px = 2.997 frames
+	expect(f.seeks).toEqual([start + 3 * 4004]);
+	f.ruler.left -= 1;
+	f.fire("mousemove", 232);
+	expect(f.seeks.at(-1)).toBe(start + 6 * 4004);
+	f.fire("mouseup", 233);
+	expect(f.views).toEqual([start + 9 * 4004]);
+});
+
+test("releasing without a move event uses the grab offset, clamps at both ends, and seeks once", () => {
+	for (const x of [104, -50, 1100]) {
+		f.controller.onPlayheadMouseDown(press(54));
+		f.fire("mouseup", x);
 	}
+	expect(f.views).toEqual([t(2), t(0), t(20)]);
+	expect(f.seeks).toEqual(f.views);
+});
+
+test("a ruler click seeks absolutely without snapping to a nearby cut or duplicating the final seek", () => {
+	f.config.isSnappingEnabled = () => true;
+	f.config.getSceneBookmarks = () => [{ time: t(2) }];
+	f.controller.onRulerMouseDown(press(97));
+	f.fire("mousemove", 97);
+	f.fire("mouseup", 97);
+	expect(f.views).toEqual([t(2) - 8000]);
+	expect(f.seeks).toEqual([t(2) - 8000, t(2) - 8000]);
+});
+
+test("a finger grabbing the larger target owns its scrub until release, without mouse edge scrolling", () => {
+	f.controller.onPlayheadPointerDown(finger(67));
+	expect(f.controller.canAutoScroll).toBe(false);
+	f.fire("pointermove", 68, 7); // tiny contact jitter
+	f.fire("pointermove", 150, 8);
+	f.fire("pointerup", 150, 8);
+	expect(f.seeks).toEqual([]);
+	expect(f.controller.isActive).toBe(true);
+	f.fire("pointermove", 117, 7);
+	expect(f.seeks).toEqual([t(2)]);
+	f.fire("pointerup", 167, 7);
+	f.fire("lostpointercapture", 167, 7);
+	expect(f.views).toEqual([t(3)]);
+	expect(f.seeks).toEqual([t(2), t(3)]);
+	expect(f.scrubbing).toEqual([true, false]);
+	expect(f.hasListeners()).toBe(false);
+});
+
+for (const reason of ["pointercancel", "lostpointercapture", "blur"]) {
+	test(`${reason} cancels touch and ignores a late release`, () => {
+		f.controller.onPlayheadPointerDown(finger(50));
+		f.fire("pointermove", 100, 7);
+		f.fire(reason, 100, 7);
+		f.fire("pointerup", 150, 7);
+		expect(f.seeks).toEqual([t(2), t(1)]);
+		expect(f.views).toEqual([]);
+		expect(f.scrubbing).toEqual([true, false]);
+		expect(f.hasListeners()).toBe(false);
+	});
+}
+
+test("a tap in the extra touch margin still picks a nearby frame on the ruler", () => {
+	f.controller.onPlayheadPointerDown(finger(65));
+	f.fire("pointerup", 65, 7);
+	expect(f.seeks).toEqual([t(1.3)]);
+	expect(f.views).toEqual([t(1.3)]);
+});
+
+test("a failed pointer capture never starts a session or alters playback", () => {
+	const event = finger(50);
+	event.currentTarget.setPointerCapture = () => { throw new Error("Pointer already gone"); };
+	f.controller.onPlayheadPointerDown(event);
+	expect(f.controller.isActive).toBe(false);
+	expect(f.seeks).toEqual([]);
+	expect(f.scrubbing).toEqual([]);
+	expect(f.hasListeners()).toBe(false);
+});
+
+test("a timeline without material has no scrub session", () => {
+	f.config.duration = t(0);
+	f.controller.onPlayheadMouseDown(press(0));
+	f.controller.onRulerMouseDown(press(100));
+	expect(f.hasListeners()).toBe(false);
+	expect(f.scrubbing).toEqual([]);
+	expect(f.seeks).toEqual([]);
 });

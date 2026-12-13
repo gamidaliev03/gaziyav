@@ -1,6 +1,7 @@
 // «Copy value» / «Paste value» on any parameter row of the inspector (right-click): kept until the next copy. A row
 // can hold several params (Position = X and Y); a value pastes into a row of the same kind (a number into a number,
 // a colour into a colour…), onto every selected clip at once: one ⌘Z.
+import { registerProjectClipboard } from "@/clipboard/project";
 import { create } from "zustand";
 import type { ParamDefinition, ParamValue } from "@/params";
 
@@ -35,3 +36,7 @@ export function pastableValue(param: ParamDefinition, copied: CopiedValues | nul
 	}
 	return value;
 }
+
+registerProjectClipboard(() => {
+	if (useParamValueClipboard.getState().copied) useParamValueClipboard.setState({ copied: null });
+});

@@ -71,3 +71,34 @@ describe("media: a file that is already in Media", () => {
 		expect(fresh).toEqual([picked]);
 	});
 });
+
+describe("Media duplicate checks with interrupted reads", () => {
+	test("a missing file or two short reads do not prove a match", async () => {
+		const stored = asset("old", "take.mp4", "abcd");
+		const picked = file("take.mp4", "abcd");
+		stored.file.slice = () => { throw new Error("offline"); };
+		const compare = () => splitKnownFiles({ files: [picked], assets: [stored] });
+		expect((await compare()).fresh).toEqual([picked]);
+		stored.file.slice = picked.slice = () => new Blob(["ab"]);
+		expect((await compare()).fresh).toEqual([picked]);
+	});
+
+	test("Stop interrupts a large file before the next block", async () => {
+		const data = new Uint8Array(3 * 1024 * 1024);
+		const picked = file("large.mp4", data);
+		const controller = new AbortController();
+		let blocks = 0;
+		const slice = picked.slice.bind(picked);
+		picked.slice = (start, end) => {
+			blocks++;
+			controller.abort();
+			return slice(start, end);
+		};
+		await expect(splitKnownFiles({
+			files: [picked],
+			assets: [asset("old", "large.mp4", data)],
+			signal: controller.signal,
+		})).rejects.toMatchObject({ name: "AbortError" });
+		expect(blocks).toBe(1);
+	});
+});

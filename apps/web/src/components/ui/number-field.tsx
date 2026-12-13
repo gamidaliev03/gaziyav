@@ -291,7 +291,9 @@ function NumberField({
 			}}
 			onKeyDown={(event) => {
 				// The caller sees the key first (Esc marks the edit as cancelled before the blur commits it).
+				if (event.nativeEvent.isComposing) return;
 				onKeyDown?.(event);
+				if (event.defaultPrevented) return;
 				const shouldBlurInput = event.key === "Enter" || event.key === "Escape";
 				if (shouldBlurInput) {
 					event.stopPropagation();
@@ -308,6 +310,7 @@ function NumberField({
 
 	return (
 		<div
+			data-number-field=""
 			ref={wrapperRef}
 			className={cn(
 				"border-border bg-accent flex h-7 w-full min-w-0 items-center rounded-md border text-sm outline-none cursor-text disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 focus-within:border-primary focus-within:ring-0 focus-within:ring-primary/10 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",

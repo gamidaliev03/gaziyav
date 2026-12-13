@@ -28,6 +28,19 @@ post and when the balances can't cover the plan. Pictures pasted into the chat d
 them to the Desktop, then import them. **Talk while you work:** one line before each slow step, one line in answer
 to every message of the user; after an interruption say where things stand and go on.
 
+## Review a spoken phrase or take
+
+For “find the phrase…” or “убери первый дубль”, read `get_project`. Choose one timeline video with audio
+or an imported audio clip. Use its timeline ID in a single `edit` step.
+
+```json
+{"ops":[{"op":"review_speech","id":"clip-id","query":"Убери первый дубль «Мы в парке»"}]}
+```
+
+Keep the quoted words intact. This opens Auto edit → By speech. Tell the creator to start recognition,
+listen to the proposed change and confirm it there. Stop after opening. Skip `rough_cut`, transcription
+and automatic cuts for this request. If the clip is unavailable, report that and leave the timeline intact.
+
 ## Quick visual montage in Gaziyav 1.2
 
 Codex and Claude share the same editor tools. Read `get_project` again whenever the project or selection changes.

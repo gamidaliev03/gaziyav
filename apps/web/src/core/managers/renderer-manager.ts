@@ -1,7 +1,7 @@
 import type { EditorCore } from "@/core";
 import { type CompositionSnapshot, playbackTracks } from "@/montage/compositions";
 import type { RootNode } from "@/services/renderer/nodes/root-node";
-import type { ExportOptions, ExportResult } from "@/export";
+import type { ExportOptions, ExportProgress, ExportResult } from "@/export";
 import { renderStillFrame } from "@/export/still-frame";
 import { SceneExporter } from "@/services/renderer/scene-exporter";
 import { type BuildAudio, BuildExporter, BuildFallback } from "@/export/build/exporter";
@@ -136,7 +136,7 @@ export class RendererManager {
 		base: SceneTracks;
 		snapshot: CompositionSnapshot;
 		/** `etaSeconds`: the time left by the measured speed (null: nothing measured yet); absent: not known this way. */
-		onProgress?: ({ progress, etaSeconds }: { progress: number; etaSeconds?: number | null }) => void;
+		onProgress?: (state: ExportProgress) => void;
 		onCancel?: () => boolean;
 	}): Promise<ExportResult> {
 		const { format, quality, fps, includeAudio } = options;
@@ -213,10 +213,8 @@ export class RendererManager {
 			/** Mixes the soundtrack; false when the export was cancelled meanwhile. */
 			const mixSound = async (): Promise<boolean> => {
 				if (onCancel?.()) return false;
-				// The soundtrack of a long timeline takes a while to decode and mix: the bar keeps moving (5 → 14 %)
-				// and Cancel works during it too (the unfinished mix is aborted and its contexts/decoders disposed).
-				// (no time left is said while the sound is mixed: its speed is not measured)
-				onProgress?.({ progress: 0.05, etaSeconds: null });
+				// The mixer reports no fraction complete. Poll for cancellation only.
+				onProgress?.({ progress: 0, render: "audio", etaSeconds: null });
 				const mixAbort = new AbortController();
 				const mixing = createTimelineAudioBuffer({
 					tracks,
@@ -228,7 +226,6 @@ export class RendererManager {
 				});
 				void mixing.catch(() => {});
 				let cancelledWhileMixing = false;
-				const started = performance.now();
 				let watch: ReturnType<typeof setInterval> | undefined;
 				const cancelled = new Promise<null>((resolve) => {
 					watch = setInterval(() => {
@@ -236,11 +233,7 @@ export class RendererManager {
 							cancelledWhileMixing = true;
 							mixAbort.abort();
 							resolve(null);
-							return;
 						}
-						if (mixAbort.signal.aborted) return;
-						const seconds = (performance.now() - started) / 1000;
-						onProgress?.({ progress: 0.05 + 0.09 * (1 - Math.exp(-seconds / 20)), etaSeconds: null });
 					}, 200);
 				});
 				try {
@@ -287,19 +280,29 @@ export class RendererManager {
 			/** Runs one exporter to its end, with the bar, the time left and Cancel. */
 			const run = async (exporter: SceneExporter | BuildExporter): Promise<ExportResult> => {
 				if (onCancel?.()) return stopped;
-				let last = 0;
-				exporter.on("progress", (progress: number) => {
-					last = includeAudio ? 0.15 + progress * 0.85 : progress;
-					onProgress?.({ progress: last });
-				});
-				exporter.on("eta", (seconds: number | null) => onProgress?.({ progress: last, etaSeconds: seconds }));
 				let cancelled = false;
-				const cancelInterval = setInterval(() => {
-					if (onCancel?.()) {
+				const checkCancel = () => {
+					if (!cancelled && onCancel?.()) {
 						cancelled = true;
 						exporter.cancel();
 					}
-				}, 100);
+					return cancelled;
+				};
+				let render = 0;
+				const report = (etaSeconds?: number | null) => onProgress?.({
+					progress: includeAudio ? 0.15 + render * 0.85 : render,
+					render,
+					etaSeconds,
+				});
+				report(null);
+				exporter.on("progress", (progress: number) => {
+					if (checkCancel()) return;
+					render = progress;
+					report();
+				});
+				exporter.on("eta", (seconds: number | null) => report(seconds));
+				// Also interrupt a pending decode when no new frames are arriving.
+				const cancelInterval = setInterval(checkCancel, 100);
 				try {
 					const made = await exporter.export({ rootNode: scene });
 					if (cancelled || onCancel?.()) return stopped;

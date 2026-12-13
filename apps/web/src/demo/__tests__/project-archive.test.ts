@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { StorageQuotaExceededError } from "@/services/storage/quota";
 import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
 import type { MediaAsset } from "@/media/types";
@@ -109,6 +110,21 @@ test("failed copy rolls back media without publishing a partial project", async 
 	const id = m.mock.calls[0][0].projectId;
 	expect(clear).toHaveBeenCalledWith({ projectId: id });
 	expect(remove).toHaveBeenCalledWith({ id });
+});
+
+test("quota errors keep their byte count and explain how to retry before and during import", async () => {
+	const a = await video("clip-1.mp4");
+	const packed = encode({ project: timeline(), media: [entry("a", a)] }, [a]);
+	const { m, save, clear } = storageStubs();
+	spyOn(storageService, "canStoreFile").mockResolvedValueOnce({ canStore: false, availableBytes: 0, reason: "insufficient-space" });
+	const message = "Free up some disk space and try again.";
+	await expect(importProjectFile(packed)).rejects.toMatchObject({ requiredBytes: packed.size, message });
+	expect(m).not.toHaveBeenCalled();
+	expect(clear).not.toHaveBeenCalled();
+	m.mockRejectedValueOnce(new StorageQuotaExceededError({ requiredBytes: a.size }));
+	await expect(importProjectFile(packed)).rejects.toMatchObject({ requiredBytes: a.size, message });
+	expect(clear).toHaveBeenCalledTimes(1);
+	expect(save).not.toHaveBeenCalled();
 });
 
 test("archive export embeds both the linked original and editing copy without exporting private paths", async () => {

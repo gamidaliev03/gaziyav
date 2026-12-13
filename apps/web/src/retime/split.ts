@@ -22,6 +22,29 @@ export function getSourceSpanAtClipTime({
 	return Math.max(0, getSourceTimeAtClipTime({ clipTime, retime, duration }));
 }
 
+/** Keep an interval of the original ramp. Use the original table for both edges:
+ * slicing a re-fitted first half again can move the second cut. Times use the same unit. */
+export function sliceRetime({
+	retime, duration, start, end,
+}: {
+	retime?: RetimeConfig;
+	duration: number;
+	start: number;
+	end: number;
+}): RetimeConfig | undefined {
+	if (!retime?.curve || duration <= 0 || (start <= 0 && end >= duration)) return retime;
+	const table = getRetimeCurveTable(retime);
+	if (!table) return retime;
+	const a = Math.max(0, start);
+	const b = Math.min(duration, end);
+	if (b <= a) return retime;
+	const from = sourceFractionAt(table, a / duration);
+	const to = sourceFractionAt(table, b / duration);
+	const average = (to - from) * duration * table.rate / (b - a);
+	const curve = subCurve(retime.curve, from, to, average);
+	return { ...retime, curve, rate: getCurveTable(curve).rate };
+}
+
 /**
  * Retimes of the two halves of a split: a speed ramp is cut into its two parts.
  *
@@ -42,25 +65,10 @@ export function splitRetimeAtClipTime({
 	left: RetimeConfig | undefined;
 	right: RetimeConfig | undefined;
 } {
-	const table = getRetimeCurveTable(retime);
-	if (!retime || !table || !retime.curve || !duration || duration <= 0) return { left: retime, right: retime };
-	const leftTime = splitClipTime;
-	const rightTime = duration - splitClipTime;
-	// a cut at the very edge: one half has no time of its own
-	if (leftTime <= 0 || rightTime <= 0) return { left: retime, right: retime };
-	const s = Math.min(1, Math.max(0, sourceFractionAt(table, leftTime / duration)));
-	const constant = { ...retime, mode: "constant" as const, curve: undefined };
-	if (s <= 0) return { left: constant, right: retime };
-	if (s >= 1) return { left: retime, right: constant };
-	// the source each half covers: the whole clip's source, cut at the cut's point (the trim's own numbers)
-	const total = getSourceTimeAtClipTime({ clipTime: duration, retime, duration });
-	const leftSpan = getSourceTimeAtClipTime({ clipTime: leftTime, retime, duration });
-	const rightSpan = total - leftSpan;
-	const leftCurve = subCurve(retime.curve, 0, s, leftSpan / leftTime);
-	const rightCurve = subCurve(retime.curve, s, 1, rightSpan / rightTime);
+	if (!duration || splitClipTime <= 0 || splitClipTime >= duration) return { left: retime, right: retime };
 	return {
-		left: { ...retime, curve: leftCurve, rate: getCurveTable(leftCurve).rate },
-		right: { ...retime, curve: rightCurve, rate: getCurveTable(rightCurve).rate },
+		left: sliceRetime({ retime, duration, start: 0, end: splitClipTime }),
+		right: sliceRetime({ retime, duration, start: splitClipTime, end: duration }),
 	};
 }
 

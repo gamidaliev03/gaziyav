@@ -409,8 +409,7 @@ export function isFocusFromTab(): boolean {
 }
 
 /**
- * A ◆ reached with Tab: Space presses it. A ◆ clicked with the mouse keeps Space = play the timeline, as after
- * clicking any other button.
+ * Space activates a row action reached with Tab. After a pointer click it stays the transport key.
  */
 export function spacePressesFocused({
 	element,
@@ -419,7 +418,11 @@ export function spacePressesFocused({
 	element: { matches(selector: string): boolean } | null;
 	reachedWithTab: boolean;
 }): boolean {
-	return reachedWithTab && !!element && element.matches("[data-keyframe-toggle]");
+	return reachedWithTab && !!element && (
+		element.matches("[data-keyframe-toggle]") ||
+		element.matches("[data-inspector-reset]") ||
+		element.matches("[data-keyframe-step]")
+	);
 }
 
 /** Whether Tab / ⇧Tab from `index` still lands on a control of the same list (else it leaves it). */
@@ -503,7 +506,7 @@ export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 	const toolWindow = active.closest<HTMLElement>("[data-tool-window]");
 	const sourceMonitor = toolWindow ? null : active.closest<HTMLElement>("[data-source-monitor]");
 	const fullscreenSource = sourceMonitor?.closest?.('[data-preview-fullscreen="true"]') ? sourceMonitor : null;
-	const wrappedContainer = toolWindow ?? fullscreenSource;
+	const wrappedContainer = toolWindow ?? fullscreenSource ?? active.closest<HTMLElement>('[data-node-canvas-root][role="dialog"]');
 	if (wrappedContainer) {
 		const controls = [...wrappedContainer.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isTabbableControl);
 		if (controls.length === 0) {
@@ -524,6 +527,8 @@ export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 		return true;
 	}
 
+	// A row whose reset just disappeared keeps focus on its actions. Continue from there in DOM order.
+	if (active.matches("[data-inspector-actions]")) return true;
 	const inspector = active.closest<HTMLElement>("[data-inspector-tab]");
 	const toolLayout = active.closest<HTMLElement>("[data-tool-layout]");
 	const tracks = active.matches("[data-timeline-track-select]") ? active.closest<HTMLElement>("[data-timeline-tracks-scroll]") : null;

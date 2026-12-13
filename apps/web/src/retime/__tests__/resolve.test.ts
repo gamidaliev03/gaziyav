@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+	buildCurve,
+	SPEED_CURVE_PRESETS,
+	sourceTimeMapper,
 	getClipTimeAtSourceTime,
 	getEffectiveRateAt,
 	getSourceTimeAtClipTime,
@@ -58,4 +61,18 @@ describe("retime resolve", () => {
 			getTimelineDurationForSourceSpan({ sourceSpan: 10, retime: { rate: 100 } }),
 		).toBe(1);
 	});
+});
+
+test("an audio window and individual video frames use the same time map", () => {
+	const ramps: RetimeConfig[] = SPEED_CURVE_PRESETS.map(({ id }) => ({
+		rate: 1, mode: "curve", curve: buildCurve(id),
+	}));
+	for (const retime of [undefined, twoX, ...ramps]) {
+		const duration = 3;
+		const sourceAt = sourceTimeMapper({ duration, retime });
+		for (let i = 0; i <= 90; i++) {
+			const clipTime = i / 30;
+			expect(sourceAt(clipTime)).toBe(getSourceTimeAtClipTime({ clipTime, duration, retime }));
+		}
+	}
 });

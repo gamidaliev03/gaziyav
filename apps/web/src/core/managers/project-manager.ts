@@ -138,6 +138,12 @@ export class ProjectManager {
 		return this.sessionRevision;
 	}
 
+	private advanceSession(): void {
+		this.sessionRevision++;
+		this.editor.clipboard.clearProject();
+		this.editor.selection.clearSelection();
+	}
+
 	private bumpProjectActivity(projectId: string | null | undefined): void {
 		if (!projectId) return;
 		this.projectActivityRevisions.set(
@@ -310,7 +316,7 @@ export class ProjectManager {
 	}): Promise<string> {
 		this.bumpProjectActivity(this.active?.metadata.id);
 		this.loadRevision++;
-		this.sessionRevision++;
+		this.advanceSession();
 		this.activeStateRevision++;
 		const mainScene = buildDefaultScene({ name: "Main scene", isMain: true });
 		const newProject: TProject = {
@@ -414,7 +420,7 @@ export class ProjectManager {
 			releaseUnpinnedCustomLuts();
 			if (this.blankDraftId !== id) this.blankDraftId = null;
 			this.bumpProjectActivity(this.active?.metadata.id);
-			this.sessionRevision++;
+			this.advanceSession();
 			this.activeStateRevision++;
 			this.active = project;
 			// A loaded revision can be ahead of this machine's wall clock.
@@ -1467,8 +1473,8 @@ export class ProjectManager {
 					options,
 					base,
 					snapshot,
-					onProgress: ({ progress, etaSeconds }) => {
-						this.exportState = { ...this.exportState, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
+					onProgress: ({ progress, render, etaSeconds }) => {
+						this.exportState = { ...this.exportState, render, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
 						this.notify();
 					},
 					onCancel: cancelled,
@@ -1617,7 +1623,7 @@ export class ProjectManager {
 	closeProject(): void {
 		this.bumpProjectActivity(this.active?.metadata.id);
 		this.loadRevision++;
-		this.sessionRevision++;
+		this.advanceSession();
 		this.activeStateRevision++;
 		this.active = null;
 		this.recoveryEntry = null;
@@ -2035,7 +2041,7 @@ export class ProjectManager {
 		if (switchedSession) {
 			this.bumpProjectActivity(previousId);
 			this.loadRevision++;
-			this.sessionRevision++;
+			this.advanceSession();
 			if (previousId !== null) {
 				releaseUnpinnedCustomLuts();
 			}

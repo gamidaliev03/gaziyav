@@ -38,19 +38,7 @@ export interface RulerConfig {
 	tickIntervalSeconds: number;
 }
 
-/**
- * determines the optimal label and tick intervals based on zoom level and FPS.
- *
- * labels and ticks scale independently:
- * - labels need wide spacing (~50px) to stay readable
- * - ticks can be denser (~8px) to show finer subdivisions
- *
- * example at different zoom levels:
- * - very zoomed in: labels every 2f, ticks every 1f
- * - zoomed in: labels every 10f, ticks every 1f
- * - zoomed out: labels every 15f, ticks every 3f
- * - very zoomed out: labels every 1s, ticks every 5f
- */
+/** Build an evenly subdivided ruler, from a frame close-up to an hours-long overview. */
 export function getRulerConfig({
 	zoomLevel,
 	fps,
@@ -64,116 +52,45 @@ export function getRulerConfig({
 	const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * safeZoom;
 	const pixelsPerFrame = pixelsPerSecond / fpsFloat;
 
-	const labelIntervalSeconds = findOptimalInterval({
-		pixelsPerFrame,
-		pixelsPerSecond,
-		fps: fpsFloat,
-		minSpacingPx: MIN_LABEL_SPACING_PX,
-		frameIntervals: LABEL_FRAME_INTERVALS,
-	});
+	const labelIntervalSeconds = labelSpacing({ pixelsPerFrame, pixelsPerSecond, fps: fpsFloat });
 
-	const rawTickIntervalSeconds = findOptimalInterval({
-		pixelsPerFrame,
-		pixelsPerSecond,
-		fps: fpsFloat,
-		minSpacingPx: MIN_TICK_SPACING_PX,
-		frameIntervals: TICK_FRAME_INTERVALS,
-	});
+	// Count subdivisions in frames, then divide the actual label span. At 29.97 fps six groups
+	// of 15 frames take 3.003 s. Repeating those intervals missed every label on a 3 s ruler.
+	const labelFrames = Math.round(labelIntervalSeconds * fpsFloat);
+	for (const frames of TICK_FRAME_INTERVALS) {
+		if (labelFrames % frames !== 0) continue;
+		const tickIntervalSeconds = labelIntervalSeconds / (labelFrames / frames);
+		if (tickIntervalSeconds * pixelsPerSecond >= MIN_TICK_SPACING_PX) {
+			return { labelIntervalSeconds, tickIntervalSeconds };
+		}
+	}
 
-	// ensure tick interval divides evenly into label interval so labels always land on ticks
-	const tickIntervalSeconds = ensureTickDividesLabel({
-		tickIntervalSeconds: rawTickIntervalSeconds,
-		labelIntervalSeconds,
-		pixelsPerFrame,
-		pixelsPerSecond,
-		fps: fpsFloat,
-	});
+	for (const seconds of SECOND_MULTIPLIERS) {
+		if (labelIntervalSeconds % seconds === 0 && seconds * pixelsPerSecond >= MIN_TICK_SPACING_PX) {
+			return { labelIntervalSeconds, tickIntervalSeconds: seconds };
+		}
+	}
 
-	return { labelIntervalSeconds, tickIntervalSeconds };
+	return { labelIntervalSeconds, tickIntervalSeconds: labelIntervalSeconds };
 }
 
-/**
- * adjusts tick interval to ensure it divides evenly into the label interval.
- * this guarantees labels always land on tick positions.
- */
-function ensureTickDividesLabel({
-	tickIntervalSeconds,
-	labelIntervalSeconds,
+function labelSpacing({
 	pixelsPerFrame,
 	pixelsPerSecond,
 	fps,
 }: {
-	tickIntervalSeconds: number;
-	labelIntervalSeconds: number;
 	pixelsPerFrame: number;
 	pixelsPerSecond: number;
 	fps: number;
 }): number {
-	const labelFrames = Math.round(labelIntervalSeconds * fps);
-	const tickFrames = Math.round(tickIntervalSeconds * fps);
-
-	// if tick already divides label evenly, we're good
-	if (labelFrames % tickFrames === 0) {
-		return tickIntervalSeconds;
+	for (const frames of LABEL_FRAME_INTERVALS) {
+		if (pixelsPerFrame * frames >= MIN_LABEL_SPACING_PX) return frames / fps;
 	}
-
-	// find the smallest tick interval that divides the label interval and has adequate spacing
-	for (const candidateFrames of TICK_FRAME_INTERVALS) {
-		if (labelFrames % candidateFrames === 0) {
-			const candidateSpacing = pixelsPerFrame * candidateFrames;
-			// accept if spacing meets minimum threshold
-			if (candidateSpacing >= MIN_TICK_SPACING_PX) {
-				return candidateFrames / fps;
-			}
-		}
+	for (const seconds of SECOND_MULTIPLIERS) {
+		if (pixelsPerSecond * seconds >= MIN_LABEL_SPACING_PX) return seconds;
 	}
-
-	// try second-level tick intervals that divide the label interval cleanly
-	for (const candidateSeconds of SECOND_MULTIPLIERS) {
-		const ratio = labelIntervalSeconds / candidateSeconds;
-		const isDivisor = Math.abs(ratio - Math.round(ratio)) < 0.0001;
-		if (isDivisor) {
-			const candidateSpacing = pixelsPerSecond * candidateSeconds;
-			if (candidateSpacing >= MIN_TICK_SPACING_PX) {
-				return candidateSeconds;
-			}
-		}
-	}
-
-	// fallback: use the label interval itself (no intermediate ticks)
-	return labelIntervalSeconds;
-}
-
-function findOptimalInterval({
-	pixelsPerFrame,
-	pixelsPerSecond,
-	fps,
-	minSpacingPx,
-	frameIntervals,
-}: {
-	pixelsPerFrame: number;
-	pixelsPerSecond: number;
-	fps: number;
-	minSpacingPx: number;
-	frameIntervals: readonly number[];
-}): number {
-	// try frame-level intervals first
-	for (const frameInterval of frameIntervals) {
-		const pixelSpacing = pixelsPerFrame * frameInterval;
-		if (pixelSpacing >= minSpacingPx) {
-			return frameInterval / fps;
-		}
-	}
-
-	// then try second-level intervals
-	for (const secondMultiplier of SECOND_MULTIPLIERS) {
-		const pixelSpacing = pixelsPerSecond * secondMultiplier;
-		if (pixelSpacing >= minSpacingPx) {
-			return secondMultiplier;
-		}
-	}
-
-	return 60;
+	// A narrow phone can fit several hours. Keep whole-hour spacing instead of falling back to 60 s.
+	return 3600 * Math.ceil(MIN_LABEL_SPACING_PX / (3600 * pixelsPerSecond));
 }
 
 /** Classify existing ticks in time space. A midpoint is drawn only where a tick already lands. */

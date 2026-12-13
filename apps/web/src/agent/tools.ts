@@ -1,4 +1,5 @@
-import { selectedCutSources } from "./director/open";
+import { openCutDirector, selectedCutSources } from "./director/open";
+import { isSpeechRequest } from "./director/speech-plan";
 import { isMediaPoolAsset } from "@/media/visibility";
 // Gaziyav AI's hands: every tool is a thin call into the same editor code the buttons use (commands with ⌘Z,
 // the job center, on-device models), so what the agent does looks and undoes exactly like a manual edit.
@@ -1233,6 +1234,42 @@ async function addSound(args: Args, signal: AbortSignal) {
 
 // ───────────────────────── AI on this Mac ─────────────────────────
 
+/** Hand one timeline clip to the person. Recognition and committing a cut are separate UI actions. */
+function reviewSpeech(args: Args, signal: AbortSignal) {
+	signal.throwIfAborted();
+	const query = typeof args.query === "string" ? args.query.trim() : "";
+	if (query.length > 1000 || !isSpeechRequest(query)) {
+		return fail('Give a speech request up to 1000 characters, e.g. “find the phrase «welcome back»” or “убери первый дубль”.');
+	}
+	const id = typeof args.id === "string" ? args.id.trim() : "";
+	if (!id || args.ids !== undefined) return fail("Give one timeline clip id from get_project.");
+	const ed = editor();
+	if (!ed.project.getActiveOrNull() || typeof window === "undefined") return fail("Open the project in the editor first.");
+	// The usual find() accepts the first matching prefix. A review must never pick a different take.
+	const matches: Found[] = [];
+	for (const track of tracks()) {
+		for (const element of track.elements) {
+			if (element.id.startsWith(id)) matches.push({ track, element });
+		}
+	}
+	const exact = matches.filter(({ element }) => element.id === id);
+	const candidates = exact.length ? exact : matches;
+	if (candidates.length !== 1) return fail("The timeline clip is missing or ambiguous. Check get_project for its current id.");
+	const target = candidates[0];
+	const clip = selectedSpeechClip(ed, { trackId: target.track.id, elementId: target.element.id });
+	if (!clip || !("mediaId" in clip) || !Number.isFinite(clip.duration) || clip.duration <= 0) {
+		return fail("Choose one video or imported audio clip on the timeline.");
+	}
+	const source = ed.media.getAssets().find((asset) => asset.id === clip.mediaId);
+	if (!source?.file?.size || source.hasAudio === false ||
+		!(source.type === "audio" || (source.type === "video" && (source.hasAudio ?? source.probe?.hasAudio)))) {
+		return fail("This clip has no confirmed audio source. Choose a clip with readable audio.");
+	}
+	select([target]);
+	openCutDirector(undefined, query);
+	return `Opened speech review for clip ${short(clip.id)}. No recognition or timeline changes. Let the creator recognize, preview and confirm the edit.`;
+}
+
 async function captions(args: Args, signal: AbortSignal) {
 	const ed = editor();
 	const projectId = ed.project.getActive().metadata.id;
@@ -2081,6 +2118,15 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	// Claude's production desk (produce-tools.ts): analyze_material, apply_plan, review, taste_profile.
 	...PRODUCE_TOOLS,
 	{
+		name: "review_speech",
+		description: "Open one timeline clip in Auto edit → By speech to find a phrase or review a take. The creator starts recognition and approves cuts. Stop after opening.",
+		parameters: obj({
+			id: S("One timeline video or uploaded audio clip id from get_project"),
+			query: S('Speech command, e.g. “find the phrase «welcome back»” or “убери первый дубль”'),
+		}, ["id", "query"]),
+		run: async (a, signal) => reviewSpeech(a, signal),
+	},
+	{
 		name: "rough_cut",
 		description: "Assemble an ordered selection of project pictures and videos into one undoable montage. Use for visual edits, not dialogue. No network, no export.",
 		parameters: obj({
@@ -2090,6 +2136,9 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 			mode: S("append keeps the current frame and edit, replace recuts the timeline only when requested"),
 		}, ["brief", "sources"]),
 		run: async (a, signal) => {
+			if (typeof a.brief === "string" && isSpeechRequest(a.brief)) {
+				return fail("Use review_speech with one timeline clip id and the speech request as query.");
+			}
 			const ed = editor();
 			const session = ed.media.getSessionToken();
 			const project = projectId();
@@ -2427,6 +2476,8 @@ export function stepLabel(name: string, args: Args): string {
 			return "Trimming";
 		case "delete":
 			return "Deleting";
+		case "review_speech":
+			return "Opening speech review";
 		case "rough_cut":
 			return "Assembling a rough cut";
 		case "add_media":

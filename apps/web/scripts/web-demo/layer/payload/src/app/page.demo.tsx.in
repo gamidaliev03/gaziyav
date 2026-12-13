@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { isSpeechRequest } from "@/agent/director/speech-plan";
 import { demoLanguage, missingFeatures } from "@/demo/support";
 import { installDemoApi } from "@/demo/api-shim";
 import { prepareBrowserFiles } from "@/demo/browser-files";
@@ -57,6 +58,7 @@ export default function Studio() {
 	const ru = lang === "ru";
 	const [projects, library] = useState<TProjectMetadata[]>([]);
 	const [brief, setBrief] = useState("");
+	const customBrief = useRef("");
 	const [dragging, drag] = useState(false);
 	const [opening, setOpening] = useState<Request["kind"]>("blank");
 	const [cancel, setCancel] = useState<(() => void) | null>(null);
@@ -289,19 +291,25 @@ export default function Studio() {
 				</section>
 			</main>
 		);
+	function importLabel() {
+		if (!brief.trim()) return ru ? "Выбрать файлы" : "Add media";
+		if (isSpeechRequest(brief)) return ru ? "Выбрать запись" : "Choose a recording";
+		return ru ? "Выбрать файлы и увидеть план" : "Choose files to preview the cut";
+	}
+
 	const presets = ru
 		? [
 				["Рилс · 15 с", "Динамичный рилс 9:16 на 15 секунд под музыку"],
 				[
-					"История · 30 с",
+					"Сюжет · 30 с",
 					"Спокойное видео 16:9 на 30 секунд с титром «Мой день»",
 				],
-				["Квадрат · 10 с", "Квадратное видео 1:1 на 10 секунд без звука"],
+				["По речи", "Покажи реплики"],
 			]
 		: [
 				["Reel · 15s", "Fast 9:16 reel, 15 seconds with music"],
 				["Story · 30s", "Slow 16:9 video, 30 seconds, title “My day”"],
-				["Square · 10s", "Square 1:1 video, 10 seconds, silent"],
+				["By speech", "Show lines"],
 			];
 	return (
 		<main
@@ -391,7 +399,8 @@ export default function Studio() {
 											<button
 												key={name}
 												onClick={() => {
-													setBrief(brief === text ? "" : text);
+													if (!presets.some(([, value]) => value === brief)) customBrief.current = brief;
+													setBrief(brief === text ? customBrief.current : text);
 													if (!reload && brief !== text) prepareEditor();
 												}}
 												aria-pressed={text === brief}
@@ -409,13 +418,7 @@ export default function Studio() {
 										}}
 									>
 										<span>＋</span>
-										{brief.trim()
-											? ru
-												? "Выбрать файлы и увидеть план"
-												: "Choose files to preview the cut"
-											: ru
-												? "Выбрать файлы"
-												: "Add media"}
+										{importLabel()}
 									</button>
 								</div>
 							</div>

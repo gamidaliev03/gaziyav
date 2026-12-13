@@ -1,8 +1,9 @@
 import type { Draft } from "./edit";
+import { exchangeWords } from "./exchange-words";
 import { sourceFrames, type CutSource, type Shot } from "./plan";
 
 const MAX_SHOTS = 240;
-const MAX_REPLY = 32_768;
+export const MAX_REPLY = 32_768;
 // A random, local association. Two projects with identical source lengths
 // must not accept one another's numbered lists. Never derive this from media.
 const requests = new WeakMap<Draft, string>();
@@ -87,23 +88,33 @@ function integer(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+// Some chats add a sentence before and after the fenced answer. Never pick
+// one of several blocks or search arbitrary prose for a plausible object.
+function unwrap(input: string, words: typeof exchangeWords.ru | typeof exchangeWords.en) {
+	if (!input.includes("```")) return input;
+	const parts = input.split("```");
+	const [before, body, after] = parts;
+	const tag = /^(?:json)?[ \t]*\r?\n/i.exec(body);
+	if (parts.length > 3 || (parts.length === 3 && /[{}]/.test(before + after))) throw new Error(words.onePlan);
+	if (parts.length !== 3 || !tag ||
+		before.slice(before.lastIndexOf("\n") + 1).trim() || (after && !/^[ \t]*\r?\n/.test(after)))
+		throw new Error(words.json);
+	return body.slice(tag[0].length);
+}
+
 function parseReply(text: string, ru: boolean) {
 	if (typeof text !== "string" || text.length > MAX_REPLY)
 		throw new Error(ru ? "Вставьте только JSON до 32 768 знаков." : "Paste only JSON, up to 32,768 characters.");
-	const input = text.trim();
-	const fence = /^```(?:json)?[ \t]*\r?\n/i.exec(input);
-	const json = fence && input.endsWith("```") ? input.slice(fence[0].length, -3) : input;
-	const invalid = ru
-		? "Проверьте JSON. Нужны request и shots из примера. Допустим также title."
-		: "Check the JSON. Use request and shots as in the example, with an optional title.";
+	const words = exchangeWords[ru ? "ru" : "en"];
+	const json = unwrap(text.trim(), words);
 	let data: unknown;
 	try {
 		data = JSON.parse(json);
 	} catch {
-		throw new Error(invalid);
+		throw new Error(words.json);
 	}
 	if (!record(data) || typeof data.request !== "string" || !Array.isArray(data.shots) ||
-		Object.keys(data).some((key) => !["request", "shots", "title"].includes(key))) throw new Error(invalid);
+		Object.keys(data).some((key) => !["request", "shots", "title"].includes(key))) throw new Error(words.fields);
 	if (!data.shots.length || data.shots.length > MAX_SHOTS)
 		throw new Error(ru ? "Нужно от 1 до 240 отрезков." : "Include between 1 and 240 shots.");
 
@@ -111,8 +122,16 @@ function parseReply(text: string, ru: boolean) {
 	// to integers. Check the original tokens too. Colons in strings do not count.
 	const tokens = json.replace(/"(?:[^"\\]|\\.)*"/g, "");
 	const expected = Object.keys(data).length + 3 * data.shots.length;
-	if ((tokens.match(/:/g)?.length ?? 0) !== expected || /[.eE-]/.test(tokens)) throw new Error(invalid);
+	if ((tokens.match(/:/g)?.length ?? 0) !== expected || /[.eE-]/.test(tokens)) throw new Error(words.numbers);
 	return { request: data.request, shots: data.shots as unknown[], title: data.title };
+}
+
+// A proposed correction is still a rejection. Only a second explicit action
+// passes this text through the full validator again and produces a preview.
+export class StoryboardCorrection extends Error {
+	constructor(readonly changes: string[], readonly corrected: string) {
+		super(changes.join("\n"));
+	}
 }
 
 /**
@@ -123,8 +142,8 @@ function parseReply(text: string, ru: boolean) {
 export function readStoryboard(draft: Draft, text: string, ru: boolean): Draft {
 	const limit = frameLimit(draft, ru);
 	const reply = parseReply(text, ru);
-	if (reply.request !== requests.get(draft))
-		throw new Error(ru ? "Ответ относится к другому плану. Скопируйте текущее задание." : "This reply is for another plan. Copy the current prompt.");
+	const words = exchangeWords[ru ? "ru" : "en"];
+	if (reply.request !== requests.get(draft)) throw new Error(words.stale);
 
 	let title = draft.intent.title;
 	if (reply.title !== undefined) {
@@ -134,6 +153,7 @@ export function readStoryboard(draft: Draft, text: string, ru: boolean): Draft {
 		title = reply.title.trim() || undefined;
 	}
 	const shots: Shot[] = [];
+	const changes: string[] = [];
 	let at = 0;
 	for (const [i, part] of reply.shots.entries()) {
 		const label = ru ? `Отрезок ${i + 1}.` : `Shot ${i + 1}.`;
@@ -142,18 +162,26 @@ export function readStoryboard(draft: Draft, text: string, ru: boolean): Draft {
 			throw new Error(`${label} ${ru ? "Нужны целые source, from и frames. Минимум один кадр." : "Use integer source, from and frames. Include at least one frame."}`);
 		const source = draft.sources[part.source - 1];
 		const range = source && windowFor(source, draft);
-		if (!range?.enabled)
-			throw new Error(`${label} ${ru ? "Укажите номер источника с пометкой OK." : "Choose a source number marked OK."}`);
-		if (source.type === "image" ? part.from !== 0 : part.from < range.start || part.from > range.end - part.frames) {
-			const allowed = source.type === "image" ? "from = 0" : `[${range.start}, ${range.end})`;
-			throw new Error(`${label} ${ru ? "Проверьте границы" : "Check source bounds"} ${allowed}.`);
-		}
+		if (!range?.enabled) throw new Error(`${label} ${words.source(part.source)}`);
+		// Check the original total, even if shortening a shot could bring it below the cap.
 		if (part.frames > limit - at)
 			throw new Error(`${label} ${ru ? "Общая длительность больше 180 секунд." : "Total duration exceeds 180 seconds."}`);
+		if (source.type === "image") {
+			if (part.from !== 0) {
+				changes.push(`${label} ${words.photo(part.source, part.from)}`);
+				reply.shots[i] = { ...part, from: 0 };
+			}
+		} else if (part.from < range.start || part.from >= range.end) {
+			throw new Error(`${label} ${words.start(part.source, range.start, range.end - 1)}`);
+		} else if (part.frames > range.end - part.from) {
+			const frames = range.end - part.from;
+			changes.push(`${label} ${words.trim(part.source, part.from, frames, part.frames)}`);
+			reply.shots[i] = { ...part, frames };
+		}
 		shots.push({ id: source.id, at, from: part.from, frames: part.frames });
 		at += part.frames;
 	}
-	const result = { ...draft, intent: { ...draft.intent, title }, plan: { shots, frames: at, target: at } };
-	requests.set(result, reply.request);
-	return result;
+	if (changes.length) throw new StoryboardCorrection(changes, JSON.stringify(reply));
+	// A follow-up prompt for this new version must get its own request id.
+	return { ...draft, intent: { ...draft.intent, title }, plan: { shots, frames: at, target: at } };
 }

@@ -1,3 +1,5 @@
+import { clearPanelClipboards } from "@/clipboard/project";
+import { generateUUID } from "@/utils/id";
 import type { TimelineElement } from "@/timeline";
 import type { EditorCore } from "@/core";
 import { toast } from "sonner";
@@ -43,6 +45,18 @@ export class ClipboardManager {
 	private listeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
+
+	/** Only editor-owned state. A project change never reads or overwrites the system clipboard. */
+	clearProject(): void {
+		const changed = this.entry !== null;
+		this.entry = null;
+		this.marker = null;
+		this.copiedAt = 0;
+		if (changed) this.revision++;
+		setActivePasteOverwritePreview(null);
+		clearPanelClipboards();
+		if (changed) this.notify();
+	}
 
 	getEntry(): ClipboardEntry | null {
 		return this.entry;
@@ -101,7 +115,7 @@ export class ClipboardManager {
 		this.entry = entry;
 		this.bumpRevision();
 		setActivePasteOverwritePreview(null);
-		// AI compositions travel with their inner timelines, so a paste (here or in another project) is independent.
+		// AI compositions travel with their inner timelines, so each paste within this project is independent.
 		rememberCompositionScenes(entry);
 		this.notify();
 		return true;
@@ -121,7 +135,7 @@ export class ClipboardManager {
 	private bumpRevision(): void {
 		this.revision += 1;
 		this.copiedAt = Date.now();
-		this.marker = `${INTERNAL_CLIPBOARD_MARKER_PREFIX}${this.revision}`;
+		this.marker = `${INTERNAL_CLIPBOARD_MARKER_PREFIX}${generateUUID()}`;
 		this.writeSystemClipboardMarker(this.marker);
 	}
 
@@ -140,6 +154,7 @@ export class ClipboardManager {
 					"text/plain": new Blob([""], { type: "text/plain" }),
 				});
 				void navigator.clipboard.write([item]).catch(() => {
+					if (this.marker !== marker) return;
 					if (typeof navigator.clipboard.writeText === "function") {
 						void navigator.clipboard.writeText("").catch(() => {});
 					}

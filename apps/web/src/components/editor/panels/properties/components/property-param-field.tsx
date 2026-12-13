@@ -24,13 +24,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FontPicker } from "@/components/ui/font-picker";
+import { t } from "@/i18n";
 import { EditorCore } from "@/core";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { usePropertyDraft } from "../hooks/use-property-draft";
 import { labelScrub } from "../hooks/label-scrub";
-import { mixedScrubValue, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/number-input";
+import { mixedScrubValue, parseDecimal, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/number-input";
 import { InspectorRow, InspectorSlider, Segmented, Split, type RowKeyframe } from "./inspector-ui";
 import type { RowValueClipboard } from "./row-value-menu";
 import { pastableValue } from "@/params/value-clipboard";
@@ -83,6 +84,7 @@ export function PropertyParamField({
 	unit,
 	mixed = false,
 	onReset: rowReset,
+	resetClearsKeys,
 }: {
 	param: ParamDefinition;
 	value: ParamValue;
@@ -96,6 +98,7 @@ export function PropertyParamField({
 	mixed?: boolean;
 	/** The row's own reset (several clips chosen): the parameter's keys go and its default comes back, one undo step. */
 	onReset?: () => void;
+	resetClearsKeys?: boolean;
 }) {
 	const parsed = splitUnit(label ?? param.label);
 	const rowLabel = parsed.label;
@@ -163,7 +166,8 @@ export function PropertyParamField({
 			stackWhenNarrow={segmented}
 			onLabelPointerDown={scrubLabel}
 			onReset={param.type === "text" ? undefined : reset}
-			isDefault={mixed || isDefaultValue(param, value)}
+			isDefault={!mixed && isDefaultValue(param, value)}
+			resetClearsKeys={resetClearsKeys}
 			keyframe={showKeyframe ? keyframe : undefined}
 		>
 			<ParamInput
@@ -467,6 +471,7 @@ export function NumberParamField({
 	/** Double-click resets this row's parameter (Scale can need both axes, not just param.default). */
 	onReset?: () => void;
 }) {
+	const mouseReset = useRef(false);
 	const { min, max, step, displayMultiplier = 1 } = param;
 	const displayValue = value * displayMultiplier;
 	const clampDisplayValue = (nextDisplayValue: number) =>
@@ -486,10 +491,10 @@ export function NumberParamField({
 	const format = (nextDisplayValue: number) => formatNumberForDisplay({ value: nextDisplayValue, maxFractionDigits });
 
 	const draft = usePropertyDraft({
-		displayValue: mixed ? "Mixed" : format(displayValue),
+		displayValue: mixed ? t("Mixed") : format(displayValue),
 		parse: (input) => {
-			const parsed = Number.parseFloat(input);
-			if (Number.isNaN(parsed)) return null;
+			const parsed = parseDecimal(input);
+			if (parsed === null) return null;
 			return clampDisplayValue(snapToStep({ value: parsed, step }));
 		},
 		onPreview: previewFromDisplay,
@@ -505,7 +510,7 @@ export function NumberParamField({
 			aria-label={ariaLabel ?? param.label}
 			icon={icon ?? param.shortLabel ?? SCRUB_ZONE}
 			value={draft.displayValue}
-			suffix={unit && /^[a-z]/i.test(unit) ? `\u2009${unit}` : unit}
+			suffix={mixed ? undefined : unit && /^[a-z]/i.test(unit) ? `\u2009${unit}` : unit}
 			suffixClassName="text-muted-foreground text-xs tabular-nums"
 			className="h-7 text-xs tabular-nums"
 			scrubRanges={mixed || perPixel === null ? undefined : [{ from: min, to: max ?? SCRUB_UNBOUNDED, pixelsPerUnit: 1 / perPixel }]}
@@ -518,7 +523,10 @@ export function NumberParamField({
 			// clip's value (it used to set every clip to the distance dragged).
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
+			onPointerDown={(event) => { mouseReset.current = event.pointerType === "mouse"; }}
 			onDoubleClick={onReset ? (event) => {
+				// Touch browsers also emit dblclick when selecting digits. Only the mouse shortcut resets.
+				if (!mouseReset.current) return;
 				// Finish the focused draft so the field displays the reset value immediately.
 				event.currentTarget.blur();
 				onReset();

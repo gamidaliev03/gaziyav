@@ -71,12 +71,18 @@ export interface ExportResult {
 	cancelled?: boolean;
 }
 
-export interface ExportState {
-	isExporting: boolean;
+export interface ExportProgress {
+	/** Overall progress including nested compositions and the soundtrack. */
 	progress: number;
-	result: ExportResult | null;
+	/** The browser shows a stage until it has a real fraction of frames submitted to the encoder. */
+	render?: "audio" | number;
 	/** The time left by the export's measured speed (seconds); null: nothing measured yet; absent: not known this way. */
 	etaSeconds?: number | null;
+}
+
+export interface ExportState extends ExportProgress {
+	isExporting: boolean;
+	result: ExportResult | null;
 }
 
 export function downloadBuffer({

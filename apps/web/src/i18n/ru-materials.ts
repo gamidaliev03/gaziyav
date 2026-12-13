@@ -28,6 +28,14 @@ export const RU_MATERIALS: Record<string, string> = {
 	"Add at the playhead": "Добавить у курсора",
 
 	// ── Media
+	"Empty file. Choose another copy.": "Файл пуст. Выберите другую копию.",
+	"Empty files skipped · {count}": "Пропущено пустых файлов · {count}",
+	"Checking for duplicates": "Проверяю повторы",
+	"Importing {current} of {total}": "Импорт · {current} из {total}",
+	"Queued batches · {count}": "Групп в очереди · {count}",
+	"Stop importing and clear the queue": "Остановить импорт и очистить очередь",
+	"Stopping import…": "Останавливаю импорт…",
+	"Selected · {count}": "Выбрано · {count}",
 	"Adding your files…": "Добавляем файлы…",
 	"Drop to add to Media": "Отпустите, чтобы добавить в Медиа",
 	"No active project": "Нет открытого проекта",

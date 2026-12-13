@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { resolveAnimationPathValueAtTime } from "@/animation";
+import { hasKeyframesForPath, resolveAnimationPathValueAtTime } from "@/animation";
 import { MIN_TRANSFORM_SCALE } from "@/animation/transform";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -62,8 +62,16 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	const editor = useEditor();
 	// The playhead matters only for animated clips (their value is the one at the playhead); the others
 	// don't re-render the panel on every frame of playback.
-	const anyAnimated = useMemo(() => items.some(({ element }) => Object.keys(element.animations ?? {}).length > 0), [items]);
-	const playheadTime = useEditor((e) => (anyAnimated ? e.playback.getCurrentTime() : ZERO_MEDIA_TIME), ["playback"]);
+	const animatedKeys = useMemo(() => {
+		const keys = new Set<string>();
+		for (const { element } of items) {
+			for (const propertyPath of Object.keys(element.animations ?? {})) {
+				if (!keys.has(propertyPath) && hasKeyframesForPath({ animations: element.animations, propertyPath })) keys.add(propertyPath);
+			}
+		}
+		return keys;
+	}, [items]);
+	const playheadTime = useEditor((e) => (animatedKeys.size ? e.playback.getCurrentTime() : ZERO_MEDIA_TIME), ["playback"]);
 	const playheadOf = (element: TimelineElement) =>
 		getElementPlayhead({ playheadTime, startTime: element.startTime, duration: element.duration });
 	const schemas = useMemo(() => [...new Set(items.map(({ element }) => fieldsOf(element)))], [items]);
@@ -121,6 +129,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				unit={unit}
 				value={values[0]}
 				mixed={isMixed(values)}
+				resetClearsKeys={animatedKeys.has(key)}
 				onPreview={(value) => setAll(key, value)}
 				onCommit={commit}
 				// The row's ↺: the parameter's keys go and its default comes back, in every chosen clip (as for one clip).
@@ -222,7 +231,13 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 						const xs = valuesOf(posX).map(Number);
 						const ys = valuesOf(posY).map(Number);
 						return (
-							<InspectorRow rowId="position" label="Position" onReset={() => resetKeys([posX.key, posY.key])}>
+							<InspectorRow
+								rowId="position"
+								label="Position"
+								isDefault={xs.every((x) => x === posX.default) && ys.every((y) => y === posY.default)}
+								resetClearsKeys={animatedKeys.has(posX.key) || animatedKeys.has(posY.key)}
+								onReset={() => resetKeys([posX.key, posY.key])}
+							>
 								<Split stackWhenNarrow>
 									<NumberParamField param={posX} value={xs[0]} mixed={isMixed(xs)} icon="X" onPreview={(v) => setAll(posX.key, v)} onCommit={commit} onReset={() => reset(posX.key)} />
 									<NumberParamField param={posY} value={ys[0]} mixed={isMixed(ys)} icon="Y" onPreview={(v) => setAll(posY.key, v)} onCommit={commit} onReset={() => reset(posY.key)} />
@@ -230,7 +245,15 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 							</InspectorRow>
 						);
 					})()}
-					<InspectorRow rowId="scale" label="Scale" onReset={() => resetScale()} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}>
+					<InspectorRow
+						rowId="scale"
+						label="Scale"
+						isDefault={scaleValues.every((value) => value === scaleX.default * 100)
+							&& items.every(({ element }) => Math.abs(Number(readElementParamValue({ element, param: scaleY }) ?? scaleY.default)) === scaleY.default)}
+						resetClearsKeys={animatedKeys.has(scaleX.key) || animatedKeys.has(scaleY.key)}
+						onReset={() => resetScale()}
+						onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}
+					>
 						<Split slider>
 							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} resetValue={100} onChange={setScale} onCommit={commit} onReset={() => resetScale(true)} />
 							<NumberParamField

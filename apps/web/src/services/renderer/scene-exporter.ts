@@ -7,7 +7,8 @@ import {
 	WebMOutputFormat,
 	BufferTarget,
 	StreamTarget,
-	CanvasSource,
+	VideoSample,
+	VideoSampleSource,
 	AudioSample,
 	AudioSampleSource,
 } from "mediabunny";
@@ -72,6 +73,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	/** The AAC encoder's priming, told to the player through an edit list once the index is written (MP4 / MOV). */
 	private primingEdit: PrimingEdit | null = null;
 
+	private activeOutput?: Output;
 	private isCancelled = false;
 	private abortController = new AbortController();
 
@@ -132,11 +134,18 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			if (this.isCancelled) return null;
 			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));
 		} finally {
+			this.audioBuffer = undefined;
+			// Rendering, decoding and encoder writes can all reject between start and
+			// finalize. Drop queued frames and close both encoders before a retry.
+			const output = this.activeOutput;
+			this.activeOutput = undefined;
+			if (output?.state === "started") await output.cancel().catch(() => {});
 			await this.alpha?.cancel();
 			if (this.alpha) this.renderer.releaseAlphaFrames();
 			this.renderer.releaseExclusive();
 			this.renderer.videoCache.clearAll();
 			if (this.alpha) requestCompositorRedraw();
+			if (output && this.isCancelled) this.emit("cancelled");
 		}
 	}
 
@@ -238,8 +247,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			scaledContext.imageSmoothingEnabled = true;
 			scaledContext.imageSmoothingQuality = "high";
 		}
-		const videoSource = new CanvasSource(
-			scaled && scaledContext ? scaled : composed,
+		const canvas = scaled && scaledContext ? scaled : composed;
+		const videoSource = new VideoSampleSource(
 			videoEncodingConfig({
 				format: this.format,
 				quality: this.quality,
@@ -277,12 +286,13 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			output.addAudioTrack(audioSource, { maximumPacketCount: Math.ceil(this.audioBuffer.length / 512) + 64 });
 		}
 
+		if (this.isCancelled) return null;
 		await output.start();
-
+		this.activeOutput = output;
 
 		// The sound goes to its encoder a few seconds ahead of the picture, not the whole mix at once: fed in one go, an
 		// hour of samples queued in the encoder beside the mix itself (final-B D7, 07.11: 4.2 GB for the first minutes).
-		const audioFeed =
+		let audioFeed =
 			audioSource && this.audioBuffer
 				? audioFeeder({
 						source: audioSource,
@@ -292,19 +302,20 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 					})
 				: null;
 
+		this.audioBuffer = undefined;
+
 		if (this.cover && scaled && scaledContext) {
 			drawCover(scaledContext, this.cover.image, scaled.width, scaled.height);
-			for (let i = 0; i < coverFrames; i++) await videoSource.add(i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
+			for (let i = 0; i < coverFrames; i++) {
+				if (this.isCancelled) return null;
+				await addFrame(videoSource, canvas, i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
+			}
 		}
 
 		const loopStarted = performance.now();
 		let etaSaid = 0;
 		for (let i = 0; i < frameCount; i++) {
-			if (this.isCancelled) {
-				await output.cancel();
-				this.emit("cancelled");
-				return null;
-			}
+			if (this.isCancelled) return null;
 			// the time left, from the speed measured so far (said four times a second)
 			const now = performance.now();
 			if (now - etaSaid > 250) {
@@ -318,33 +329,28 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			// The sound first, then the frame is drawn and taken at once: an await between the drawing and the take let
 			// the first flash slip a frame (check-export [flow], 07.11).
 			if (audioFeed) await audioFeed.feedUntil(timeSeconds + lead + AUDIO_AHEAD_SECONDS);
+			if (this.isCancelled) return null;
 			await this.renderer.render({ node: rootNode, time: timeTicks, signal: this.abortController.signal });
-			if (this.isCancelled) {
-				await output.cancel();
-				this.emit("cancelled");
-				return null;
-			}
+			if (this.isCancelled) return null;
 			if (scaled && scaledContext) {
 				scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 			}
-			await videoSource.add(timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
+			await addFrame(videoSource, canvas, timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
 
-			this.emit("progress", i / frameCount);
+			this.emit("progress", (i + 1) / frameCount);
 		}
 
-		if (this.isCancelled) {
-			await output.cancel();
-			this.emit("cancelled");
-			return null;
-		}
+		if (this.isCancelled) return null;
 
 		if (audioFeed) {
 			await audioFeed.finish();
+			audioFeed = null;
+			if (this.isCancelled) return null;
 			audioSource?.close();
 		}
 		videoSource.close();
 		await output.finalize();
-		this.emit("progress", 1);
+		if (this.isCancelled) return null;
 
 		if (this.toFile) {
 			const written = { bytes: this.bytesWritten };
@@ -381,6 +387,33 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			}),
 			{ chunked: true },
 		);
+	}
+}
+
+// The sample and the WebCodecs frame handed to encode() have independent
+// lifetimes. Mediabunny closes the latter after encode() returns, but a
+// synchronous encoder failure skips that close. Keep it until add settles.
+class ExportSample extends VideoSample {
+	encoderFrame?: VideoFrame;
+
+	override toVideoFrame() {
+		return (this.encoderFrame = super.toVideoFrame());
+	}
+}
+
+async function addFrame(source: VideoSampleSource, canvas: HTMLCanvasElement, timestamp: number, duration: number) {
+	const frame = new VideoFrame(canvas, {
+		timestamp: Math.trunc(timestamp * 1e6),
+		duration: Math.trunc(duration * 1e6),
+	});
+	const sample = new ExportSample(frame, { timestamp, duration });
+	try {
+		await source.add(sample);
+	} catch (error) {
+		sample.encoderFrame?.close();
+		throw error;
+	} finally {
+		sample.close();
 	}
 }
 

@@ -5,13 +5,20 @@ export function looksLikeExpression({ input }: { input: string }): boolean {
 	const trimmed = input.trim();
 	if (!trimmed) return false;
 	if (/[+*/]/.test(input)) return true;
-	const minusIndex = trimmed.indexOf("-");
-	return minusIndex > 0;
+	return trimmed.indexOf("-", 1) > 0;
 }
 
 /** A decimal comma reads as a point: a Russian keyboard types «1,5», which parseFloat read as 1. */
 export function normalizeDecimalInput(input: string): string {
 	return input.replace(/,/g, ".");
+}
+
+/** A partial number is still a draft. Never turn "12.3.4" into 12.3 or pass Infinity to a parameter. */
+export function parseDecimal(input: string): number | null {
+	const text = input.trim();
+	if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+	const value = Number(text);
+	return Number.isFinite(value) ? value : null;
 }
 
 /**
@@ -27,11 +34,13 @@ export function evaluateNumberInput({
 	supportsExpressions?: boolean;
 }): number | null {
 	const normalized = normalizeDecimalInput(input).trim();
-	if (supportsExpressions && looksLikeExpression({ input: normalized })) {
-		return evaluateMathExpression({ input: normalized });
+	if (!supportsExpressions) {
+		const parsed = Number.parseFloat(normalized);
+		return Number.isFinite(parsed) ? parsed : null;
 	}
-	const parsed = Number.parseFloat(normalized);
-	return Number.isNaN(parsed) ? null : parsed;
+	return looksLikeExpression({ input: normalized })
+		? evaluateMathExpression({ input: normalized })
+		: parseDecimal(normalized);
 }
 
 /**

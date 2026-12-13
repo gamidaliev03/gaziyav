@@ -43,7 +43,7 @@ export function useTimelinePlayhead({
 		duration: editor.timeline.getTotalDuration(),
 		getCurrentTime: () => editor.playback.getCurrentTime(),
 		getActiveProjectFps: () => editor.project.getActive()?.settings.fps ?? null,
-		// Read live: the toggle can flip (S) while the playhead is being dragged.
+		// Read live: the toggle can flip (N) while the playhead is being dragged.
 		isSnappingEnabled: () => useTimelineStore.getState().snappingEnabled,
 		isShiftHeld: () => isShiftHeldRef.current,
 		getIsPlaying: () => editor.playback.getIsPlaying(),
@@ -98,7 +98,7 @@ export function useTimelinePlayhead({
 	useEdgeAutoScroll({
 		// Only the instance whose drag this is: the other one has no pointer position (0 = "at the left edge") and
 		// scrolled the view left for the whole scrub, even with the mouse in the middle of the timeline.
-		isActive: isScrubbing && ctrl.isActive,
+		isActive: isScrubbing && ctrl.canAutoScroll,
 		getMouseClientX: () => ctrl.getLastMouseClientX(),
 		rulerScrollRef,
 		tracksScrollRef,
@@ -112,6 +112,7 @@ export function useTimelinePlayhead({
 
 	return {
 		handlePlayheadMouseDown: ctrl.onPlayheadMouseDown,
+		handlePlayheadPointerDown: ctrl.onPlayheadPointerDown,
 		handleRulerMouseDown: ctrl.onRulerMouseDown,
 	};
 }

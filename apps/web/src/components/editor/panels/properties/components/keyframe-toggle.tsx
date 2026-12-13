@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { KeyframeIcon } from "@hugeicons/core-free-icons";
 import { formatShortcut } from "@/actions/keybinding";
 import { useKeybindingsStore } from "@/actions/keybindings-store";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { useT } from "@/i18n";
 
@@ -42,7 +43,7 @@ export function KeyframeToggle({
 	useEffect(() => {
 		const becameActive = isActive && !wasActive.current;
 		wasActive.current = isActive;
-		if (!becameActive || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		if (!becameActive || prefersReducedMotion()) return;
 		iconRef.current?.animate?.(
 			[{ transform: "scale(1)" }, { transform: "scale(1.2)" }, { transform: "scale(1)" }],
 			{ duration: 180, easing: "cubic-bezier(.2,0,0,1)" },

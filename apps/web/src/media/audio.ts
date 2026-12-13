@@ -18,7 +18,7 @@ import { doesElementHaveEnabledAudio } from "@/timeline/audio-separation";
 import { canElementHaveAudio, hasMediaId } from "@/timeline/element-utils";
 import { canTrackHaveAudio } from "@/timeline";
 import { mediaSupportsAudio } from "@/media/media-utils";
-import { getSourceTimeAtClipTime, renderRetimedBuffer } from "@/retime";
+import { getSourceTimeAtClipTime, renderRetimedBuffer, sourceTimeMapper } from "@/retime";
 import { Input, ALL_FORMATS, AudioBufferSink } from "mediabunny";
 // Safari up to 18 has no AudioDecoder for pages: AAC goes through the system decoder there (a no-op elsewhere)
 import "./aac-fallback";
@@ -1698,9 +1698,10 @@ function mixAudioChannels({
 
 	// One stereo side of the source: its own channel, or a 5.1 source's down-mix (L + 0.7071·(C + Ls) …, media/audio-gather.ts)
 	// whichever decoder gave the buffer — a 5.1 WAV lost its centre, the dialogue, in the export (pro-heavy, 09.11).
+	const sourceAt = sourceTimeMapper({ retime, duration: elementDuration });
 	const sample = (sources: Array<[Float32Array, number]>, i: number): number | null => {
 		const clipTime = clipTimeAtSample(span, startTime, i, sampleRate);
-		const sourceTime = trimStart + getSourceTimeAtClipTime({ clipTime, retime, duration: elementDuration });
+		const sourceTime = trimStart + sourceAt(clipTime);
 		const sourceIndex = Math.max(0, sourceTime * buffer.sampleRate);
 		const length = sources[0][0].length;
 		if (sourceIndex >= length) return null;

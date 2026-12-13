@@ -271,7 +271,9 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			const kept = keptDocs.get(projectId);
 			if (kept) keptDocs.delete(projectId);
 			const loaded = kept ? { v: 1 as const, shown: kept.shown, list: kept.list } : validateBoards(saved);
-			const doc = loaded ? { ...loaded, list: loaded.list.map((b) => settle(b)) } : emptyDoc(hint);
+			// Resolve typed inputs before the first quote too. Empty text is known, not a future generation.
+			const initial = loaded ?? emptyDoc(hint);
+			const doc = { ...initial, list: initial.list.map(settle) };
 			set({ open: true, projectId, doc, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
 			if (kept) scheduleSave();
 			else if (!loaded && hint) scheduleSave();
@@ -292,7 +294,7 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 		addBoard(name, hint) {
 			const doc = get().doc;
 			if (!doc) return "";
-			const board = hint ? starterBoard(hint, name) : emptyBoard(name ?? `Board ${doc.list.length + 1}`);
+			const board = hint ? settle(starterBoard(hint, name)) : emptyBoard(name ?? `Board ${doc.list.length + 1}`);
 			set({ doc: { ...doc, shown: board.id, list: [...doc.list, board] }, selection: { nodes: [], edges: [] } });
 			scheduleSave();
 			return board.id;

@@ -9,6 +9,7 @@ import { EditorCore } from "@/core";
 import { CAPTION_STYLES } from "@/subtitles/styles";
 import { isCaptionElement } from "@/subtitles/apply-style";
 import { speechToSpeechVoices, voiceListing } from "@/agent/voice-choice";
+import { isSpeechRequest } from "@/agent/director/speech-plan";
 import { falChoice, serviceModelsNow, useFal } from "@/fal/client";
 import { TEMPLATES } from "@/templates/catalog";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
@@ -442,6 +443,8 @@ async function runAny(name: string, args: Args, ctx: McpCtx): Promise<McpAnswer>
 		return { ok: true, content: r.content, navigate: r.navigate };
 	}
 	if (needsEditor(ctx.page)) return fail("No project is open. project {action:'list'} then {action:'open', id}, or {action:'create', name, aspect}.");
+	// A review is bound to one exact source. Never fan out a multi-selection or guess from a name.
+	if (name === "review_speech") return ctx.agent.runTool(name, JSON.stringify(args), ctx.signal);
 	const a = resolveArgs(args);
 	if (Array.isArray(a.ids) && a.id === undefined && !TAKES_IDS.has(name) && a.ids.length) {
 		const lines: string[] = [];
@@ -701,6 +704,13 @@ async function importMedia(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 async function editOps(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	const ops = (Array.isArray(args.ops) ? args.ops : []) as Args[];
 	if (!ops.length) return fail('Give ops: [{op:"split", time:3}, …].');
+	// Refuse the whole batch before any preceding step can alter the clip under review.
+	if (ops.length > 1 && ops.some((step) => step?.op === "review_speech")) {
+		return fail("Send review_speech as the only step. The creator confirms cuts in the editor.");
+	}
+	if (ops.some((step) => step?.op === "rough_cut" && typeof step.brief === "string" && isSpeechRequest(step.brief))) {
+		return fail("Use review_speech alone with one timeline clip id and the speech request as query.");
+	}
 	const results: string[] = [];
 	const lines: string[] = [];
 	const images: string[] = [];

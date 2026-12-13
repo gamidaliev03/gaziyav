@@ -1,6 +1,7 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { DeleteElementsCommand } from "@/commands/timeline/element/delete-elements";
 import { EditorCore } from "@/core";
+import { scopedStorageKey } from "@/demo/flag";
 import { t } from "@/i18n";
 import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media/references";
 import type { MediaAsset } from "@/media/types";
@@ -12,94 +13,128 @@ import { hasMediaId } from "@/timeline/element-utils";
 import type { SceneTracks } from "@/timeline";
 import { toast } from "sonner";
 
-/**
- * Files removed from Media stay on disk until the project is left (flushRemovedMedia): ⌘Z restores the asset from that
- * file. Deleting at once left undo with a File whose bytes were gone — the clip came back black and was lost on reload.
- * The list is kept in localStorage too: after a quit or a crash (no undo any more) they are deleted when the project
- * opens again (purgeRemovedMedia), instead of coming back in Media.
- */
-const REMOVED_KEY = "gaziyav.removedMedia";
-const removedMedia = new Map<string, Set<string>>();
-try {
-	const saved = JSON.parse(globalThis.localStorage?.getItem(REMOVED_KEY) ?? "{}") as Record<string, string[]>;
-	for (const [projectId, ids] of Object.entries(saved)) if (Array.isArray(ids) && ids.length) removedMedia.set(projectId, new Set(ids));
-} catch {}
+// Keep removed files on disk for undo until exit or the next open after a crash.
+// Each project owns its journal. Never rewrite the old shared snapshot from a stale tab.
+const LEGACY_KEY = "gaziyav.removedMedia";
+const removedKey = (projectId: string) => scopedStorageKey(`${LEGACY_KEY}:${projectId}`);
+const unsaved = new Map<string, Set<string>>();
 
-function persistRemoved() {
+function legacyIds(projectId: string): unknown {
 	try {
-		const out: Record<string, string[]> = {};
-		for (const [projectId, ids] of removedMedia) if (ids.size) out[projectId] = [...ids];
-		globalThis.localStorage?.setItem(REMOVED_KEY, JSON.stringify(out));
+		const raw = globalThis.localStorage.getItem(LEGACY_KEY);
+		return raw ? JSON.parse(raw)?.[projectId] : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function pendingIds(projectId: string): Set<string> {
+	const memory = unsaved.get(projectId);
+	if (memory) return new Set(memory);
+	try {
+		const raw = globalThis.localStorage.getItem(removedKey(projectId));
+		const ids: unknown = raw === null ? legacyIds(projectId) : JSON.parse(raw);
+		if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === "string" && id));
 	} catch {}
+	return new Set();
 }
 
-async function deleteRemoved(projectId: string, ids: string[]) {
-	await Promise.all(
-		ids.map((id) =>
-			storageService.deleteMediaAsset({ projectId, id }).catch((error) => {
-				console.error("Failed to delete media item:", error);
-			}),
-		),
-	);
-}
-
-/**
- * Media → Replace file (complete/media-actions.ts): the file taken off the clips stays on disk while ⌘Z can bring it
- * back, and goes with the removed ones when the project is left (`held` false: it is in use again).
- */
-export function holdOutOfUseMedia(projectId: string, id: string, held: boolean): void {
-	let pending = removedMedia.get(projectId);
-	if (held) {
-		if (!pending) removedMedia.set(projectId, (pending = new Set()));
-		pending.add(id);
-	} else pending?.delete(id);
-	persistRemoved();
-}
-
-/** Opening a project (no undo history yet): what was removed from it before a quit or crash goes for good. */
-export async function purgeRemovedMedia(projectId: string): Promise<void> {
-	const ids = removedMedia.get(projectId);
-	if (!ids?.size) return;
-	// Never a file a clip still uses: a removal whose clips came back (an undo of something else, a crash half-way)
-	// must not leave the timeline pointing at deleted media.
-	const result = await storageService.loadProject({ id: projectId }).catch(() => null);
-	if (!result || removedMedia.get(projectId) !== ids) return;
-	const used = mediaIdsIn([result.project.scenes, result.project.boards]);
-	for (const id of used) {
-		const asset = await storageService.loadMediaMetadata({ projectId, id });
-		if (asset) for (const dependency of mediaDependencies(asset)) used.add(dependency);
+function persistRemoved(projectId: string, ids: Set<string>) {
+	try {
+		const key = removedKey(projectId);
+		// An explicit [] supersedes a legacy entry, including after undo.
+		if (ids.size || Array.isArray(legacyIds(projectId))) globalThis.localStorage.setItem(key, JSON.stringify([...ids]));
+		else globalThis.localStorage.removeItem(key);
+		unsaved.delete(projectId);
+	} catch {
+		// A full or unavailable localStorage must not disable undo in this session.
+		unsaved.set(projectId, ids);
 	}
-	const candidates = await Promise.all([...ids].map(async (id) => ({
-		id,
-		originalOf: (await storageService.loadMediaMetadata({ projectId, id }))?.editingOriginalOf,
-	})));
-	if (removedMedia.get(projectId) !== ids) return;
-	const deleting: string[] = [];
-	for (const { id, originalOf } of candidates) {
-		if (!ids.delete(id)) continue;
-		if (!used.has(id) && !(originalOf && used.has(originalOf))) deleting.push(id);
-	}
-	if (!ids.size) removedMedia.delete(projectId);
-	persistRemoved();
-	await deleteRemoved(projectId, deleting);
 }
 
-/** Deletes from disk what was removed from the project's Media and not brought back (called when leaving it). */
-export async function flushRemovedMedia(projectId: string): Promise<void> {
-	const ids = removedMedia.get(projectId);
-	if (!ids?.size) return;
-	removedMedia.delete(projectId);
-	persistRemoved();
-	const editor = EditorCore.getInstance();
-	const assets = editor.media.getAssets();
-	const kept = mediaIdsIn([editor.scenes.getScenes(), editor.project.getActiveOrNull()?.boards]);
-	for (const asset of assets) kept.add(asset.id);
-	includeMediaDependencies(kept, assets);
-	for (const id of kept) {
-		const original = editor.media.getEditingOriginal(id);
-		if (original) kept.add(original.id);
+const cleaning = new Map<string, { ids: Set<string>; done: Promise<void> }>();
+
+/** A removed editing copy and its original must enter or leave the journal together. */
+export function holdOutOfUseMedia(projectId: string, assetId: string, held: boolean, originalId?: string): void {
+	const ids = pendingIds(projectId);
+	for (const id of [assetId, originalId]) {
+		if (!id) continue;
+		if (held) ids.add(id);
+		else {
+			ids.delete(id);
+			cleaning.get(projectId)?.ids.delete(id);
+		}
 	}
-	await deleteRemoved(projectId, [...ids].filter((id) => !kept.has(id)));
+	persistRemoved(projectId, ids);
+}
+
+/** Only the IDs pending at the start may be collected. Undo can still withdraw one during a read. */
+function cleanRemoved(projectId: string, collect: (ids: Set<string>) => Promise<void>): Promise<void> {
+	const running = cleaning.get(projectId);
+	if (running) return running.done;
+	const ids = pendingIds(projectId);
+	if (!ids.size) return Promise.resolve();
+	const done = collect(ids).finally(() => cleaning.delete(projectId));
+	cleaning.set(projectId, { ids, done });
+	return done;
+}
+
+async function deleteRemoved(projectId: string, ids: Set<string>, savedReferences?: Set<string>) {
+	if (!ids.size) return;
+	const pending = pendingIds(projectId);
+	const completed = await Promise.all([...ids].map(async (id) => {
+		if (!pending.has(id)) return;
+		if (savedReferences?.has(id)) return id;
+		try {
+			await storageService.deleteMediaAsset({ projectId, id });
+			return id;
+		} catch (error) {
+			console.error("Failed to delete media item:", error);
+		}
+	}));
+	// Leave failures pending and acknowledge only this batch, even after an undo/redo.
+	const latest = pendingIds(projectId);
+	for (const id of completed) if (id && ids.has(id)) latest.delete(id);
+	persistRemoved(projectId, latest);
+}
+
+/** Opening a project after a quit or crash: protect every saved reference and its originals. */
+export function purgeRemovedMedia(projectId: string): Promise<void> {
+	return cleanRemoved(projectId, async (ids) => {
+		const result = await storageService.loadProject({ id: projectId }).catch(() => null);
+		if (!result) return;
+		const used = mediaIdsIn([result.project.scenes, result.project.boards]);
+		for (const id of used) {
+			const asset = await storageService.loadMediaMetadata({ projectId, id });
+			if (asset) for (const dependency of mediaDependencies(asset)) used.add(dependency);
+		}
+		await Promise.all([...ids].map(async (id) => {
+			const originalOf = (await storageService.loadMediaMetadata({ projectId, id }))?.editingOriginalOf;
+			if (originalOf && used.has(originalOf)) used.add(id);
+		}));
+		await deleteRemoved(projectId, ids, used);
+	});
+}
+
+/** Leaving a project: never base deletion on another project's timeline or media. */
+export function flushRemovedMedia(projectId: string): Promise<void> {
+	return cleanRemoved(projectId, async (ids) => {
+		const editor = EditorCore.getInstance();
+		const project = editor.project.getActiveOrNull();
+		if (project?.metadata.id !== projectId) return;
+		const assets = editor.media.getAssets();
+		const kept = mediaIdsIn([editor.scenes.getScenes(), project.boards]);
+		for (const asset of assets) kept.add(asset.id);
+		includeMediaDependencies(kept, assets);
+		for (const id of kept) {
+			const original = editor.media.getEditingOriginal(id);
+			if (original) kept.add(original.id);
+		}
+		// A failed purge can leave a file visible. Skip it now without losing
+		// the retry. A saved reference or an explicit undo cancels the removal.
+		for (const id of kept) ids.delete(id);
+		await deleteRemoved(projectId, ids);
+	});
 }
 
 let visibilityWrites: Promise<unknown> = Promise.resolve();
@@ -182,18 +217,13 @@ export class RemoveMediaAssetCommand extends Command {
 			assets: assets.filter((media) => media.id !== this.assetId),
 		});
 
-		let pending = removedMedia.get(this.projectId);
-		if (!pending) removedMedia.set(this.projectId, (pending = new Set()));
-		pending.add(this.assetId);
-		// The user's file behind an editing copy goes with it (kept on disk until the project is left, as the copy is).
-		const original = editor.media.getEditingOriginal(this.assetId);
-		if (original) pending.add(original.id);
-		persistRemoved();
+		holdOutOfUseMedia(this.projectId, this.assetId, true, editor.media.getEditingOriginal(this.assetId)?.id);
 		return result;
 	}
 
 	undo(): void {
 		const editor = EditorCore.getInstance();
+		if (editor.project.getActiveOrNull()?.metadata.id !== this.projectId) return;
 
 		if (this.removedAsset) {
 			const restoredAsset: MediaAsset = {
@@ -206,10 +236,7 @@ export class RemoveMediaAssetCommand extends Command {
 
 			if (this.hiddenSource) this.saveVisibility(restoredAsset.ephemeral);
 			// Its file is still on disk (deleted only when the project is left): nothing to write back.
-			removedMedia.get(this.projectId)?.delete(this.assetId);
-			const original = editor.media.getEditingOriginal(this.assetId);
-			if (original) removedMedia.get(this.projectId)?.delete(original.id);
-			persistRemoved();
+			holdOutOfUseMedia(this.projectId, this.assetId, false, editor.media.getEditingOriginal(this.assetId)?.id);
 		}
 
 		if (this.savedTracks) {

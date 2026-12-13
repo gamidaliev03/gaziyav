@@ -57,7 +57,7 @@ export type ClipboardPasteRoute =
 	| { kind: "internal-timeline"; reason: "marker-match" | "internal-fallback" }
 	| { kind: "external-media"; files: File[] }
 	| { kind: "external-youtube"; url: string }
-	| { kind: "native-passthrough"; reason: "external-text" | "empty" };
+	| { kind: "native-passthrough"; reason: "external-text" | "empty" | "other-copy" };
 
 function readInternalClipboardMarker(clipboardData: DataTransfer | null): string {
 	if (!clipboardData || typeof clipboardData.getData !== "function") return "";
@@ -146,6 +146,8 @@ export function resolveClipboardPasteRoute({
 		return { kind: "native-passthrough", reason: "external-text" };
 	}
 
+	// A marker from a different tab must not paste our own older entry.
+	if (internalMarker) return { kind: "native-passthrough", reason: "other-copy" };
 	if (hasInternalEntry) {
 		return { kind: "internal-timeline", reason: "internal-fallback" };
 	}
@@ -157,6 +159,7 @@ export function usePasteMedia() {
 	const editor = useEditor();
 
 	useEffect(() => {
+		let mounted = true;
 		const stampInternalClipboardEvent = (event: ClipboardEvent) => {
 			if (event.defaultPrevented) return;
 			const keyState = useKeybindingsStore.getState();
@@ -216,6 +219,11 @@ export function usePasteMedia() {
 			const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 			if (!activeProject || !projectId || !sceneId) return;
 			const sessionToken = editor.media.getSessionToken();
+			const session = editor.project.getSessionRevision();
+			const current = () => mounted && editor.project.getSessionRevision() === session
+				&& editor.media.getSessionToken() === sessionToken
+				&& editor.project.getActiveOrNull()?.metadata.id === projectId
+				&& editor.scenes.getActiveSceneOrNull()?.id === sceneId;
 			const initialAssets = [...editor.media.getAssets()];
 			const initialOriginals = new Map<string, File>();
 			for (const item of initialAssets) {
@@ -227,31 +235,30 @@ export function usePasteMedia() {
 				await showMediaUploadToast({
 					filesCount: files.length,
 					promise: async () => {
+						if (!current()) return { uploadedCount: 0 };
 						// A file already in Media goes on the timeline from its asset, not imported again.
 						const { fresh, known } = await splitKnownFiles({
 							files,
 							assets: initialAssets,
 							originalOf: (id) => initialOriginals.get(id),
 						});
+						if (!current()) return { uploadedCount: 0 };
 						const processedAssets = await processMediaAssets({ files: fresh });
-						const stillSameContext =
-							editor.media.getSessionToken() === sessionToken &&
-							editor.project.getActiveOrNull()?.metadata.id === projectId &&
-							editor.scenes.getActiveSceneOrNull()?.id === sceneId;
-						if (!stillSameContext) {
-							const saved = [];
+						if (!current()) {
 							for (const asset of processedAssets) {
-								const added = await editor.media.addMediaAsset({ projectId, asset });
-								if (added) saved.push(added);
+								if (asset.url?.startsWith("blob:")) URL.revokeObjectURL(asset.url);
+								if (asset.thumbnailUrl?.startsWith("blob:")) URL.revokeObjectURL(asset.thumbnailUrl);
 							}
-							return { uploadedCount: saved.length, assetNames: saved.map((asset) => asset.name) };
+							return { uploadedCount: 0 };
 						}
 						const startTime = editor.playback.getCurrentTime();
 						const batchCommands: Array<AddMediaAssetCommand | InsertElementCommand> = [];
+						const reused: string[] = [];
 
 						for (const { assetId } of known) {
 							const existing = editor.media.getAssets().find((asset) => asset.id === assetId);
-							if (!existing) continue;
+							if (!existing || !initialAssets.some(item => item.id === assetId && item.file === existing.file)) continue;
+							reused.push(existing.name);
 							batchCommands.push(
 								new InsertElementCommand({
 									element: buildElementFromMedia({
@@ -308,8 +315,8 @@ export function usePasteMedia() {
 						}
 
 						return {
-							uploadedCount: processedAssets.length + known.length,
-							assetNames: [...known.map(({ file }) => file.name), ...processedAssets.map((asset) => asset.name)],
+							uploadedCount: processedAssets.length + reused.length,
+							assetNames: [...reused, ...processedAssets.map((asset) => asset.name)],
 						};
 					},
 				});
@@ -322,6 +329,7 @@ export function usePasteMedia() {
 		window.addEventListener("cut", stampInternalClipboardEvent);
 		window.addEventListener("paste", handlePaste);
 		return () => {
+			mounted = false;
 			window.removeEventListener("copy", stampInternalClipboardEvent);
 			window.removeEventListener("cut", stampInternalClipboardEvent);
 			window.removeEventListener("paste", handlePaste);

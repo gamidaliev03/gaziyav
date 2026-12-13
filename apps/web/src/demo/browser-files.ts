@@ -1,24 +1,102 @@
 import { IndexedDBAdapter } from "@/services/storage/indexeddb-adapter";
 import { OPFSAdapter } from "@/services/storage/opfs-adapter";
+import { writeOpfsFile } from "@/services/storage/opfs-write";
 import { features } from "./support";
 
-// WebKit can advertise getDirectory and reject it on every call in a private window.
-// Decide once per document, before any editor access. Never switch mid-write.
-let fallback = false;
-export async function prepareBrowserFiles(): Promise<boolean> {
+type Access = "unavailable" | "read" | "write";
+let access: Access = "write";
+let preparing: Promise<boolean> | undefined;
+
+// Opening the root can succeed even when creating or committing a file is forbidden.
+// Test the same writer as the editor once, before any project is created.
+async function probeAccess(): Promise<Access> {
+	let root: FileSystemDirectoryHandle;
 	try {
 		const { opfs, opfsWrite } = features();
-		if (!opfs || !opfsWrite) fallback = true;
-		else await navigator.storage.getDirectory();
+		if (!opfs) return "unavailable";
+		root = await navigator.storage.getDirectory();
+		if (!opfsWrite) return "read";
 	} catch {
-		fallback = true;
+		return "unavailable";
 	}
-	return fallback;
+	try {
+		const name = "gzdemo-probe-" + crypto.randomUUID();
+		const handle = await root.getFileHandle(name, { create: true });
+		try {
+			await writeOpfsFile({ handle, path: [], name, parts: ["1"] });
+			return (await handle.getFile()).size === 1 ? "write" : "read";
+		} finally {
+			await root.removeEntry(name).catch(() => {});
+		}
+	} catch {
+		return "read";
+	}
 }
+
+export function prepareBrowserFiles(): Promise<boolean> {
+	preparing ??= probeAccess().then((result) => {
+		access = result;
+		return result !== "write";
+	});
+	return preparing;
+}
+
+// A project may predate OPFS access, or have been edited while it was read-only.
+// Check for its existing fallback database once per project, without creating an
+// empty database for each ordinary project when database enumeration is available.
+const privateName = (directory: string) => directory + "-transient";
+const previousStores = new Map<string, Promise<boolean>>();
+function hasPrivateFiles(directory: string): Promise<boolean> {
+	const known = previousStores.get(directory);
+	if (known) return known;
+	const exists = typeof indexedDB.databases === "function"
+		? indexedDB.databases()
+			.then((dbs) => dbs.some(({ name }) => name === privateName(directory)))
+			.catch(() => true)
+		: Promise.resolve(true);
+	previousStores.set(directory, exists);
+	return exists;
+}
+
 export function browserFiles(directory: string) {
-	if (!fallback) return new OPFSAdapter(directory);
-	return new PrivateFiles(directory);
+	const local = new PrivateFiles(directory);
+	if (access === "unavailable") return local;
+	const files = new OPFSAdapter(directory);
+	const writable = access === "write";
+	const hasLocal = () => !writable || hasPrivateFiles(directory);
+	return {
+		async get(key: string) {
+			// A relink while OPFS was unavailable can shadow an older copy.
+			if (await hasLocal()) {
+				const saved = await local.get(key);
+				if (saved) return saved;
+			}
+			return files.get(key);
+		},
+		async set(entry: { key: string; value: File }) {
+			if (!writable) return local.set(entry);
+			await files.set(entry);
+			if (await hasLocal()) await local.remove(entry.key);
+		},
+		async list() {
+			const keys = await files.list();
+			if (!(await hasLocal())) return keys;
+			return [...new Set([...keys, ...(await local.list())])];
+		},
+		async remove(key: string) {
+			if (writable) await files.remove(key);
+			if (await hasLocal()) await local.remove(key);
+		},
+		async clear() {
+			if (writable) await files.clear();
+			if (await hasLocal()) await local.clear();
+		},
+		removeLeftovers(take?: (name: string) => boolean) {
+			return writable ? files.removeLeftovers(take) : Promise.resolve(0);
+		},
+	};
 }
+
 type StoredFile = {
 	name: string;
 	type: string;
@@ -29,7 +107,7 @@ class PrivateFiles {
 	private store: IndexedDBAdapter<StoredFile>;
 	constructor(directory: string) {
 		this.store = new IndexedDBAdapter({
-			dbName: directory + "-transient",
+			dbName: privateName(directory),
 			storeName: "files",
 		});
 	}

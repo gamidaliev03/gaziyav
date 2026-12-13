@@ -18,6 +18,15 @@ export function getRetimeCurveTable(retime?: RetimeConfig): CurveTable | null {
 	return getCurveTable(retime.curve);
 }
 
+/** Resolve the curve once per audio window, outside the PCM sample loop. */
+export function sourceTimeMapper({ retime, duration }: { retime?: RetimeConfig; duration: number }) {
+	const table = getRetimeCurveTable(retime);
+	const rate = getSafeRate({ rate: table?.rate ?? retime?.rate ?? 1 });
+	return table && duration > 0
+		? (time: number) => duration * rate * sourceFractionAt(table, time / duration)
+		: (time: number) => time * rate;
+}
+
 /**
  * Source time (from the clip's trim start) shown at `clipTime`. Speed ramps need the clip's `duration`
  * (same unit as clipTime); without it the average speed is used — exact for spans of the whole clip.
@@ -31,9 +40,9 @@ export function getSourceTimeAtClipTime({
 	retime?: RetimeConfig;
 	duration?: number;
 }): number {
-	const rate = averageRate(retime);
-	const table = duration && duration > 0 ? getRetimeCurveTable(retime) : null;
-	if (table && duration) {
+	const table = getRetimeCurveTable(retime);
+	const rate = getSafeRate({ rate: table?.rate ?? retime?.rate ?? 1 });
+	if (table && duration && duration > 0) {
 		return duration * rate * sourceFractionAt(table, clipTime / duration);
 	}
 	return clipTime * rate;
@@ -48,9 +57,9 @@ export function getClipTimeAtSourceTime({
 	retime?: RetimeConfig;
 	duration?: number;
 }): number {
-	const rate = averageRate(retime);
-	const table = duration && duration > 0 ? getRetimeCurveTable(retime) : null;
-	if (table && duration) {
+	const table = getRetimeCurveTable(retime);
+	const rate = getSafeRate({ rate: table?.rate ?? retime?.rate ?? 1 });
+	if (table && duration && duration > 0) {
 		return duration * clipFractionAt(table, sourceTime / (duration * rate));
 	}
 	return sourceTime / rate;

@@ -192,6 +192,9 @@ person to do by hand what a tool does. Start with get_project, then make the cha
 calls as you can, then look once to check it. Do what was asked, and only that.
 
 Refresh get_project when the project, selection or scene changes. Never reuse clip ids across projects.
+For a specific phrase or take, call edit with only {op:"review_speech",id:timelineClipId,query:"remove the first take"}.
+Choose one timeline clip with audio. Keep the creator's quoted words. Stop when Auto edit → By speech opens.
+The creator starts recognition and confirms the preview there. Skip automatic transcription and cuts for this request.
 For a quick visual montage, check look media, choose the shot order and use edit with one rough_cut operation.
 The optional variant is original (default), pulse for a brisk opening or story for a longer opening.
 Only change the planned order when requested. To compare cuts before committing, describe Auto edit's version selector.

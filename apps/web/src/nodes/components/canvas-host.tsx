@@ -5,7 +5,9 @@
 // only while it is open. The editor stays mounted underneath, exactly as it was; its keys sleep while the canvas is up
 // (the root is an open dialog to keyboard/navigation.ts), Esc and «Back to the editor» bring it back.
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { captureFocusTarget, isRestorableFocusTarget } from "@/components/ui/dialog";
+import { tabStaysInPanelControls } from "@/keyboard/navigation";
 import { createPortal } from "react-dom";
 import { useDisplayHost } from "@/displays/host";
 import { useT } from "@/i18n";
@@ -43,6 +45,8 @@ function overlayAbove(root: Element | null): boolean {
 
 export function CanvasHost() {
 	const editor = useEditor();
+	const rootRef = useRef<HTMLDivElement>(null);
+	const t = useT();
 	const open = useNodesStore((s) => s.open);
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? null, ["project"]);
 	// «Канвас» on a second display (src/displays): the canvas lives in that screen's window, beside the editor — the
@@ -101,11 +105,20 @@ export function CanvasHost() {
 
 	// Esc: back to the editor (unless something above the canvas takes it)
 	useEffect(() => {
-		if (!open || host) return;
+		const root = rootRef.current;
+		if (!open || host || !root) return;
+		// Focus the persistent dialog while its lazy content loads. The editor behind it stays mounted.
+		const previous = captureFocusTarget();
+		root.focus({ preventScroll: true });
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			const root = document.querySelector("[data-node-canvas-root]");
-			if (overlayAbove(root)) return;
+			if (event.defaultPrevented || event.isComposing) return;
+			if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+				if (overlayAbove(root)) return;
+				if (!root.contains(document.activeElement)) root.focus({ preventScroll: true });
+				tabStaysInPanelControls(event);
+				return;
+			}
+			if (event.key !== "Escape" || overlayAbove(root)) return;
 			const active = document.activeElement;
 			if (active?.closest("[data-node-canvas-root] [data-handles-escape]")) return;
 			// Esc in a field leaves the field first
@@ -119,8 +132,13 @@ export function CanvasHost() {
 			useNodesStore.getState().close();
 		};
 		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
-	}, [open, host]);
+		return () => {
+			window.removeEventListener("keydown", onKey, true);
+			if (isRestorableFocusTarget(previous) && (document.activeElement === document.body || root.contains(document.activeElement))) {
+				previous.focus({ preventScroll: true });
+			}
+		};
+	}, [open, host, projectId]);
 
 	if (!open || !projectId) return null;
 	if (host)
@@ -134,7 +152,7 @@ export function CanvasHost() {
 		);
 	return (
 		// an open dialog to the editor's key handling (isModalOverlayOpen): Space, Delete, ⌘Z, J K L stay off the timeline
-		<div role="dialog" aria-modal="true" aria-label="Node canvas" data-state="open" data-node-canvas-root className="bg-background fixed inset-0 z-40 flex flex-col">
+		<div ref={rootRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Node canvas")} data-state="open" data-node-canvas-root className="bg-background fixed inset-0 z-40 flex flex-col">
 			<PanelErrorBoundary name="Canvas">
 				<CanvasWindow />
 			</PanelErrorBoundary>

@@ -1,6 +1,10 @@
 # Gaziyav
 
-**Video editing in your words. Gaziyav 1.2**
+**Gaziyav 1.3 · Edit by speech**
+
+[Choose “By speech”](https://gamidaliev03.github.io/gaziyav/editor/?start) and open a video or audio file. Select a language and start transcription. Find a line, mark a take to remove and listen to the join. Check which tracks will move before you apply. One undo restores the full edit.
+
+Browser transcription runs on your device after a model download of about 143 or 300 MB. Accuracy depends on the recording. You can copy selected lines into an external chat for suggestions. That service will receive the text you paste.
 
 **One brief, multiple cuts.** Compare Original, Pulse and Story when the footage allows different edits. Select a shot to see its source range. Change the aspect ratio before applying to an empty timeline or replacing the current cut.
 
@@ -12,7 +16,7 @@
 
 [User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
 
-[![Gaziyav 1.2 in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
+[![Gaziyav in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
 
 ## Make your first cut
 

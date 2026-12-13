@@ -6,7 +6,7 @@ import { Command, type CommandResult } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
 import { EditorCore } from "@/core";
 import { splitAnimationsAtTime } from "@/animation";
-import { getSourceSpanAtClipTime } from "@/retime";
+import { getSourceSpanAtClipTime, sliceRetime } from "@/retime";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
 import { isRetimableElement } from "@/timeline";
 import { generateUUID } from "@/utils/id";
@@ -67,9 +67,14 @@ export function reviseCuts(editor: EditorCore, review: CutReview, cuts: Array<{ 
 }
 
 /** Pieces shorter than this (ticks) are dropped rather than left as slivers. */
-const MIN_PIECE_FRACTION_OF_SECOND = 1 / 30;
+export const MIN_PIECE_FRACTION_OF_SECOND = 1 / 30;
 
 const isMusicBed = (el: TimelineElement) => el.type === "audio" && el.sourceType === "library";
+
+/** Ripple shifts every later element. A library bed crossing the join stays in place. */
+export function trackAffectedByCut(track: TimelineTrack, firstStart: number): boolean {
+	return track.elements.some(el => (isMusicBed(el) ? el.startTime : el.startTime + el.duration) > firstStart);
+}
 
 /** Ticks of the ranges removed before time t (ranges sorted, non-overlapping). */
 function removedBefore(ranges: TickRange[], t: number): number {
@@ -127,16 +132,18 @@ function cutElement<T extends TimelineElement>(el: T, ranges: TickRange[], minPi
 		return [shift ? ({ ...el, startTime: roundMediaTime({ time: start - shift }) } as T) : el];
 	}
 	const retime = isRetimableElement(el) ? el.retime : undefined;
-	const totalSource = roundMediaTime({ time: getSourceSpanAtClipTime({ clipTime: el.duration, retime }) }) as number;
+	const sourceAt = (clipTime: number) => roundMediaTime({
+		time: getSourceSpanAtClipTime({ clipTime, retime, duration: el.duration }),
+	});
+	const totalSource = sourceAt(el.duration);
 	const pieces = keptPieces(start, end, ranges).filter((p) => p.end - p.start >= minPiece);
 	return pieces.map((p, index) => {
 		const headCut = p.start > start;
 		const tailCut = p.end < end;
 		const offset = p.start - start;
 		const length = p.end - p.start;
-		const sourceBefore = roundMediaTime({ time: getSourceSpanAtClipTime({ clipTime: offset, retime }) }) as number;
-		const sourceLength = roundMediaTime({ time: getSourceSpanAtClipTime({ clipTime: length, retime }) }) as number;
-		const sourceAfter = Math.max(0, totalSource - sourceBefore - sourceLength);
+		const sourceBefore = sourceAt(offset);
+		const sourceAfter = Math.max(0, totalSource - sourceAt(offset + length));
 		const { rightAnimations } = splitAnimationsAtTime({
 			animations: el.animations,
 			splitTime: roundMediaTime({ time: offset }),
@@ -149,6 +156,7 @@ function cutElement<T extends TimelineElement>(el: T, ranges: TickRange[], minPi
 		});
 		const piece = {
 			...el,
+			...(retime && { retime: sliceRetime({ retime, duration: el.duration, start: offset, end: offset + length }) }),
 			id: index === 0 ? el.id : generateUUID(),
 			startTime: roundMediaTime({ time: p.start - removedBefore(ranges, p.start) }),
 			duration: roundMediaTime({ time: length }),

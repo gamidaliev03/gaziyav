@@ -19,7 +19,7 @@ import {
 	ZERO_MEDIA_TIME,
 } from "@/wasm";
 import { useEditor } from "@/editor/use-editor";
-import { TIMELINE_SCROLLBAR_SIZE_PX } from "./layout";
+import { TIMELINE_RULER_HEIGHT_PX, TIMELINE_SCROLLBAR_SIZE_PX } from "./layout";
 import { TIMELINE_LAYERS } from "./layers";
 
 interface TimelinePlayheadProps {
@@ -48,7 +48,7 @@ export function TimelinePlayhead({
 	const internalPlayheadRef = useRef<HTMLDivElement>(null);
 	const playheadRef = externalPlayheadRef || internalPlayheadRef;
 
-	const { handlePlayheadMouseDown } = useTimelinePlayhead({
+	const { handlePlayheadMouseDown, handlePlayheadPointerDown } = useTimelinePlayhead({
 		zoomLevel,
 		rulerRef,
 		rulerScrollRef,
@@ -136,13 +136,22 @@ export function TimelinePlayhead({
 				aria-valuenow={currentTime}
 				onKeyDown={handlePlayheadKeyDown}
 				className={cn(
-					"focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-t-[3px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1",
+					"focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform touch-none cursor-col-resize disabled:pointer-events-none disabled:opacity-50 rounded-t-[3px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1",
 					"before:pointer-events-none before:absolute before:inset-0 before:rounded-t-[3px] before:bg-current before:[clip-path:polygon(0_0,100%_0,100%_73%,50%_100%,0_73%)]",
 					"after:pointer-events-none after:absolute after:inset-x-[25%] after:top-[32%] after:h-[2px] after:rounded-full after:bg-background",
 					isSnappingToPlayhead ? "text-foreground" : "text-primary hover:text-foreground active:text-foreground",
 				)}
+				onPointerDown={handlePlayheadPointerDown}
+				disabled={duration <= 0}
 				onMouseDown={handlePlayheadMouseDown}
-			/>
+			>
+				{/* Widen the touch target within the ruler. Leave the marker row and clips reachable. */}
+				<span
+					aria-hidden="true"
+					className="absolute -top-0.5 left-1/2 hidden w-11 -translate-x-1/2 pointer-coarse:block"
+					style={{ height: TIMELINE_RULER_HEIGHT_PX }}
+				/>
+			</button>
 		</div>
 	);
 }

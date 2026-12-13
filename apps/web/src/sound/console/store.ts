@@ -1,6 +1,7 @@
 // The Mixer window's own state: where it stands, whether it fills the timeline, which tab of the master is in front,
 // which insert's panel is shown. Whether it is open is sound/ui-store.ts `mixerOpen` (the toolbar button and ⌘K
 // already flip it). Nothing here is project data.
+import { registerProjectClipboard } from "@/clipboard/project";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { MixInsert } from "@/timeline/types";
@@ -62,3 +63,8 @@ export function fitRect(rect: ConsoleRect | null, viewW: number, viewH: number):
 	const y = Math.min(Math.max(8, rect?.y ?? Math.round((viewH - h) / 2)), Math.max(8, viewH - h - 8));
 	return { x, y, w, h };
 }
+
+registerProjectClipboard(() => {
+	const { clipboard, selected } = useConsole.getState();
+	if (clipboard || selected) useConsole.setState({ clipboard: null, selected: null });
+});

@@ -6,6 +6,7 @@ import { PublicationDialog } from "@/publication/entry";
 import { publication } from "@/i18n/publication";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { browserExportProgress, useBrowserExportControls } from "@/export/browser-progress";
 import { Progress } from "@/components/ui/progress";
 import {
 	DropdownMenu,
@@ -453,7 +454,10 @@ export function DemoExportButton() {
 	const [kit, setKit] = useState(false);
 	const ru = useLang((s) => s.lang === "ru");
 	const [format, setFormat] = useState<"mp4" | "webm">("mp4");
-	const [progress, setProgress] = useState<number | null>(null);
+	const progress = useEditor((e) => browserExportProgress(e.project.getExportState()), ["project"]);
+	const [saving, setSaving] = useState(false);
+	const busy = progress !== null || saving;
+	const { trigger, stopping, cancel } = useBrowserExportControls(busy, () => editor.project.cancelExport());
 	const canvas = useEditor(
 		(e) =>
 			e.project.getActiveOrNull()?.settings.canvasSize ?? {
@@ -462,19 +466,11 @@ export function DemoExportButton() {
 			},
 		["project"],
 	);
-	useEffect(
-		() =>
-			editor.project.subscribe(() => {
-				const state = editor.project.getExportState();
-				setProgress(state.isExporting ? state.progress : null);
-			}),
-		[editor],
-	);
 	const run = async (size: { width: number; height: number }) => {
 		const project = editor.project.getActiveOrNull();
 		if (
 			!project ||
-			progress !== null ||
+			busy ||
 			rendering.current ||
 			editor.project.getExportState().isExporting
 		)
@@ -492,9 +488,8 @@ export function DemoExportButton() {
 			format;
 		rendering.current = true;
 		let disk: Awaited<ReturnType<typeof diskWriter>> = null;
-		const retry = ru
-			? "Попробуйте меньший размер или другой формат."
-			: "Try a smaller size or another format.";
+		const retry = tr("Try a smaller size or another format.");
+		const notice = "demo-movie-export";
 		try {
 			disk = await diskWriter(name, format);
 			if (disk === "cancelled") return;
@@ -504,6 +499,7 @@ export function DemoExportButton() {
 				await disk?.abort();
 				return;
 			}
+			toast.dismiss(notice);
 			editor.playback.pause();
 			const started = performance.now();
 			const result = await editor.project.export({
@@ -520,11 +516,13 @@ export function DemoExportButton() {
 			if (!result.success || !(result.buffer?.byteLength || disk)) {
 				await disk?.abort();
 				if (!result.cancelled)
-					toast.error(retry, { description: result.error });
+					toast.error(retry, { id: notice, description: result.error });
 				return;
 			}
-			if (disk) await disk.close();
-			else if (result.buffer)
+			if (disk) {
+				setSaving(true);
+				await disk.close();
+			} else if (result.buffer)
 				downloadBuffer({
 					buffer: result.buffer,
 					filename: name,
@@ -544,31 +542,42 @@ export function DemoExportButton() {
 					toDisk: !!disk,
 					buffer: result.buffer,
 				};
-			toast.success(tr("Exported: {name}", { name }));
+			toast.success(
+				disk ? tr("Exported: {name}", { name }) : tr("Download started for {file}", { file: name }),
+				{ id: notice, description: null },
+			);
 			document.dispatchEvent(new CustomEvent("gz-demo-exported"));
 		} catch (error) {
 			if (disk && disk !== "cancelled") await disk.abort();
 			toast.error(retry, {
+				id: notice,
 				description: error instanceof Error ? error.message : undefined,
 			});
 		} finally {
 			rendering.current = false;
-			setProgress(null);
+			setSaving(false);
 		}
 	};
+	if (saving) return <span className="text-xs" role="status">{tr("Finishing the file")}</span>;
 	if (progress !== null)
 		return (
 			<div className="flex items-center gap-2" data-demo-exporting>
-				<Progress value={Math.round(progress * 100)} className="h-1.5 w-20" />
-				<span className="text-xs tabular-nums">
-					{Math.round(progress * 100)}%
-				</span>
+				{typeof progress === "number" ? (
+					<>
+						<Progress value={progress} aria-label={tr("Rendering video…")} className="h-1.5 w-20" />
+						<span className="text-xs tabular-nums">{progress}%</span>
+					</>
+				) : (
+					<span className="text-xs" role="status">{tr(progress)}</span>
+				)}
 				<button
 					type="button"
-					className="text-[12px] text-muted-foreground hover:text-foreground"
-					onClick={() => editor.project.cancelExport()}
+					autoFocus
+					disabled={stopping}
+					className="h-7 px-1 text-[12px] text-muted-foreground hover:text-foreground"
+					onClick={cancel}
 				>
-					{tr("Cancel")}
+					{stopping ? tr("Stopping…") : tr("Cancel")}
 				</button>
 			</div>
 		);
@@ -580,6 +589,7 @@ export function DemoExportButton() {
 				<Button
 					size="sm"
 					className="h-7 rounded-md px-3 text-[12px]"
+					ref={trigger}
 					data-demo-export
 				>
 					{tr("Export")}

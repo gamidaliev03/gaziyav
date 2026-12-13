@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { registerCanceller } from "@/editor/cancel-interaction";
 import type { FrameRate } from "opencut-wasm";
 import {
@@ -11,6 +11,7 @@ import {
 	buildTimelineSnapPoints,
 	getTimelineSnapThresholdInTicks,
 	resolveTimelineSnap,
+	type SnapPoint,
 } from "@/timeline/snapping";
 import { hapticPlayheadSnap } from "@/haptics";
 import { getBookmarkSnapPoints } from "@/timeline/bookmarks/index";
@@ -22,6 +23,7 @@ import {
 	timelineTimeToSnappedPixels,
 } from "@/timeline";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
+import { TIMELINE_DRAG_THRESHOLD_PX } from "@/timeline/components/interaction";
 import { seekFromPointer } from "@/timeline/pointer-seek";
 import type { Bookmark, SceneTracks } from "@/timeline";
 
@@ -31,11 +33,16 @@ interface ScrubSession {
 	kind: "scrubbing";
 	/** Esc returns here, before the first scrub seek. */
 	startTime: MediaTime;
-	/** True when scrub started from a ruler click (not the playhead handle). */
-	didStartFromRuler: boolean;
-	/** True once the mouse has moved during a ruler drag. */
+	downX: number;
+	/** The gap between contact and the exact frame. A ruler press seeks absolutely. */
+	grabOffset: number | null;
+	/** Touch and pen own a captured pointer. Mouse drags also accept edge-scroll moves. */
+	pointerId?: number;
+	/** A tap just outside the visible cap still seeks on the ruler. */
+	rulerTap?: boolean;
+	snapCache?: { tracks: SceneTracks; bookmarks: Bookmark[]; points: SnapPoint[] };
 	hasMoved: boolean;
-	/** Most recent frame-snapped time set by scrub(). */
+	/** Most recent frame shown by this gesture. */
 	currentTime: MediaTime | null;
 }
 
@@ -48,7 +55,7 @@ export interface PlayheadConfig {
 	duration: MediaTime;
 	getCurrentTime: () => MediaTime;
 	getActiveProjectFps: () => FrameRate | null;
-	/** The timeline's snapping toggle (S / magnet button): off means the playhead never snaps. */
+	/** Read the snapping toggle live during a drag. */
 	isSnappingEnabled: () => boolean;
 	isShiftHeld: () => boolean;
 	getIsPlaying: () => boolean;
@@ -112,9 +119,12 @@ export class PlayheadController {
 	constructor(deps: { configRef: PlayheadConfigRef }) {
 		this.configRef = deps.configRef;
 		this.onPlayheadMouseDown = this.onPlayheadMouseDown.bind(this);
+		this.onPlayheadPointerDown = this.onPlayheadPointerDown.bind(this);
 		this.onRulerMouseDown = this.onRulerMouseDown.bind(this);
-		this.handleMouseMove = this.handleMouseMove.bind(this);
-		this.handleMouseUp = this.handleMouseUp.bind(this);
+		this.handleMove = this.handleMove.bind(this);
+		this.handleRelease = this.handleRelease.bind(this);
+		this.handlePointerCancel = this.handlePointerCancel.bind(this);
+		this.cancel = this.cancel.bind(this);
 	}
 
 	private get config(): PlayheadConfig {
@@ -125,6 +135,11 @@ export class PlayheadController {
 		return this.session.kind !== "idle";
 	}
 
+	// The mouse scroller covers 100 px at each edge. On a phone a held finger must stay on its frame.
+	get canAutoScroll(): boolean {
+		return this.session.kind === "scrubbing" && this.session.pointerId === undefined;
+	}
+
 	getLastMouseClientX(): number {
 		return this.lastMouseClientX;
 	}
@@ -133,57 +148,76 @@ export class PlayheadController {
 	cancel(): void {
 		if (this.session.kind !== "scrubbing") return;
 		const { startTime } = this.session;
-		this.session = { kind: "idle" };
-		this.deactivate();
-		this.config.setScrubbing(false);
-		hapticPlayheadSnap(null);
+		this.destroy();
 		seekFromPointer(() => this.config.seek(startTime));
 	}
 
 	destroy(): void {
-		const wasScrubbing = this.session.kind === "scrubbing";
-		this.session = { kind: "idle" };
+		if (!this.isActive) return;
 		this.deactivate();
-		if (!wasScrubbing) return;
-		// Leaving the timeline must not leave playback's global scrubbing flag stuck on.
 		this.config.setScrubbing(false);
-		hapticPlayheadSnap(null);
 	}
 
 	// --- Public event handlers (bound, stable references) ---
 
 	onPlayheadMouseDown(event: ReactMouseEvent): void {
-		if (event.button !== 0) return;
+		this.grabHandle(event);
+	}
+
+	onPlayheadPointerDown(event: ReactPointerEvent): void {
+		if (event.pointerType === "mouse" || !event.isPrimary) return;
+		this.grabHandle(event);
+	}
+
+	private grabHandle(event: ReactMouseEvent | ReactPointerEvent): void {
+		if (event.button !== 0 || this.isActive || this.config.duration <= 0) return;
+		const ruler = this.config.getRulerEl();
+		if (!ruler) return;
+
 		event.preventDefault();
 		event.stopPropagation();
-		this.session = {
+		const startTime = this.config.getCurrentTime();
+		// The painted line may be rounded by half a pixel (several frames when zoomed out).
+		const frameX = timelineTimeToPixels({ time: startTime, zoomLevel: this.config.zoomLevel });
+		const grabOffset = event.clientX - ruler.getBoundingClientRect().left - frameX;
+		let rulerTap = false;
+		if ("pointerId" in event) {
+			const cap = event.currentTarget.getBoundingClientRect();
+			rulerTap = event.clientX < cap.left || event.clientX >= cap.right;
+			// The OS may have taken the pointer away before the press reached React.
+			try {
+				event.currentTarget.setPointerCapture(event.pointerId);
+			} catch {
+				return;
+			}
+		}
+		this.activate({
 			kind: "scrubbing",
-			startTime: this.config.getCurrentTime(),
-			didStartFromRuler: false,
+			startTime,
+			downX: event.clientX,
+			grabOffset,
+			rulerTap,
+			pointerId: "pointerId" in event ? event.pointerId : undefined,
 			hasMoved: false,
 			currentTime: null,
-		};
-		this.config.setScrubbing(true);
-		this.scrub({ event, isElementSnappingEnabled: true });
-		this.activate();
+		});
 	}
 
 	onRulerMouseDown(event: ReactMouseEvent): void {
-		if (event.button !== 0) return;
-		if (this.config.getPlayheadEl()?.contains(event.target as Node)) return;
+		if (event.button !== 0 || this.isActive || this.config.duration <= 0) return;
+		const playhead = this.config.getPlayheadEl();
+		if (playhead && event.target instanceof Node && playhead.contains(event.target)) return;
 
 		event.preventDefault();
-		this.session = {
+		this.activate({
 			kind: "scrubbing",
 			startTime: this.config.getCurrentTime(),
-			didStartFromRuler: true,
+			downX: event.clientX,
+			grabOffset: null,
 			hasMoved: false,
 			currentTime: null,
-		};
-		this.config.setScrubbing(true);
-		// No element-edge snapping on initial ruler click — avoids a jarring jump.
-		this.scrub({ event, isElementSnappingEnabled: false });
-		this.activate();
+		});
+		this.scrub({ clientX: event.clientX, release: false });
 	}
 
 	// --- Public non-session methods ---
@@ -202,6 +236,11 @@ export class PlayheadController {
 			zoomLevel: this.config.zoomLevel,
 		});
 		const scrollLeft = this.config.getRulerScrollEl()?.scrollLeft ?? 0;
+		// The line moves outside React. Keep its slider in sync for keyboard and assistive navigation.
+		const handle = playheadEl.querySelector("button");
+		if (handle && handle.getAttribute("aria-valuenow") !== String(time)) {
+			handle.setAttribute("aria-valuenow", String(time));
+		}
 		// transform, not left: moving the line every frame (playback, scrub,
 		// scroll) is then a compositor-only change — no layout, no repaint.
 		playheadEl.style.transform = `translate3d(${getCenteredLineLeft({ centerPixel }) - scrollLeft}px, 0, 0)`;
@@ -245,32 +284,66 @@ export class PlayheadController {
 
 	// --- Private ---
 
-	private activate(): void {
-		window.addEventListener("mousemove", this.handleMouseMove);
-		window.addEventListener("mouseup", this.handleMouseUp);
-		this.unregisterCanceller?.();
-		this.unregisterCanceller = registerCanceller({ fn: () => this.cancel() });
+	private activate(session: ScrubSession): void {
+		this.session = session;
+		this.lastMouseClientX = session.downX;
+		this.config.setScrubbing(true);
+		if (session.pointerId === undefined) {
+			window.addEventListener("mousemove", this.handleMove);
+			window.addEventListener("mouseup", this.handleRelease);
+		} else {
+			window.addEventListener("pointermove", this.handleMove);
+			window.addEventListener("pointerup", this.handleRelease);
+			window.addEventListener("pointercancel", this.handlePointerCancel);
+			window.addEventListener("lostpointercapture", this.handlePointerCancel);
+		}
+		window.addEventListener("blur", this.cancel);
+		this.unregisterCanceller = registerCanceller({ fn: this.cancel });
 	}
 
 	private deactivate(): void {
-		window.removeEventListener("mousemove", this.handleMouseMove);
-		window.removeEventListener("mouseup", this.handleMouseUp);
+		this.session = { kind: "idle" };
+		hapticPlayheadSnap(null);
+		window.removeEventListener("mousemove", this.handleMove);
+		window.removeEventListener("mouseup", this.handleRelease);
+		window.removeEventListener("pointermove", this.handleMove);
+		window.removeEventListener("pointerup", this.handleRelease);
+		window.removeEventListener("pointercancel", this.handlePointerCancel);
+		window.removeEventListener("lostpointercapture", this.handlePointerCancel);
+		window.removeEventListener("blur", this.cancel);
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = null;
 	}
 
-	/**
-	 * Converts pointer position to a frame-snapped timeline time and seeks.
-	 * `isElementSnappingEnabled` controls element-edge snapping; frame-level snapping
-	 * is always applied.
-	 */
-	private scrub({
-		event,
-		isElementSnappingEnabled,
-	}: {
-		event: MouseEvent | ReactMouseEvent;
-		isElementSnappingEnabled: boolean;
-	}): void {
+	// Track and bookmark snapshots are immutable. Reuse their edges only for this gesture, rechecking
+	// both references so a change during a drag cannot snap to an obsolete cut or marker.
+	private snapPoints(session: ScrubSession): SnapPoint[] {
+		const tracks = this.config.getSceneTracks();
+		const bookmarks = this.config.getSceneBookmarks();
+		const cache = session.snapCache;
+		if (cache && cache.tracks === tracks && cache.bookmarks === bookmarks) return cache.points;
+		const points = buildTimelineSnapPoints({
+			sources: [
+				() => getElementEdgeSnapPoints({ tracks }),
+				() => getBookmarkSnapPoints({ bookmarks }),
+				() => getAnimationKeyframeSnapPointsForTimeline({ tracks }),
+			],
+		});
+		session.snapCache = { tracks, bookmarks, points };
+		return points;
+	}
+
+	private scrub({ clientX, release }: { clientX: number; release: boolean }): void {
+		const session = this.session;
+		if (session.kind !== "scrubbing") return;
+		const slop = session.pointerId === undefined ? 0 : TIMELINE_DRAG_THRESHOLD_PX;
+		if (Math.abs(clientX - session.downX) > slop) session.hasMoved = true;
+		// Grabbing the cap pauses playback, but must not pull a parked frame onto a nearby cut.
+		if (!session.hasMoved && session.grabOffset !== null) {
+			if (!release || !session.rulerTap) return;
+			session.grabOffset = null;
+		}
+
 		const ruler = this.config.getRulerEl();
 		if (!ruler) return;
 
@@ -279,76 +352,54 @@ export class PlayheadController {
 
 		const { zoomLevel, duration } = this.config;
 		const rawTime = pixelToTime({
-			clientX: event.clientX,
+			clientX: clientX - (session.grabOffset ?? 0),
 			rulerEl: ruler,
 			zoomLevel,
 			duration,
 		});
 		const frameTime = snapSeekMediaTime({ time: rawTime, duration, fps });
 
-		const time = (() => {
-			if (
-				!isElementSnappingEnabled ||
-				!this.config.isSnappingEnabled() ||
-				this.config.isShiftHeld()
-			)
-				return frameTime;
-
-			const snapPoints = buildTimelineSnapPoints({
-				sources: [
-					() =>
-						getElementEdgeSnapPoints({ tracks: this.config.getSceneTracks() }),
-					() =>
-						getBookmarkSnapPoints({
-							bookmarks: this.config.getSceneBookmarks(),
-						}),
-					() =>
-						getAnimationKeyframeSnapPointsForTimeline({
-							tracks: this.config.getSceneTracks(),
-						}),
-				],
-			});
+		let time = frameTime;
+		if (session.hasMoved && this.config.isSnappingEnabled() && !this.config.isShiftHeld()) {
 			const result = resolveTimelineSnap({
 				targetTime: frameTime,
-				snapPoints,
+				snapPoints: this.snapPoints(session),
 				maxSnapDistance: getTimelineSnapThresholdInTicks({ zoomLevel }),
 			});
 			hapticPlayheadSnap(result.snapPoint);
-			return result.snapPoint ? result.snappedTime : frameTime;
-		})();
-
-		if (this.session.kind === "scrubbing") {
-			this.session.currentTime = time;
+			// Beats can land between frames and bookmarks may outlive the original end of the film.
+			if (result.snapPoint) time = snapSeekMediaTime({ time: result.snappedTime, duration, fps });
 		}
+
+		// A final seek with scrubbing off requests the full preview. Skip repeated previews of the same frame.
+		if (!release && session.currentTime === time) return;
+		session.currentTime = time;
 		seekFromPointer(() => this.config.seek(time));
+	}
+
+	private ownsEvent(event: MouseEvent | PointerEvent): boolean {
+		return this.session.kind === "scrubbing" &&
+			(this.session.pointerId === undefined || ("pointerId" in event && event.pointerId === this.session.pointerId));
+	}
+
+	private handlePointerCancel(event: PointerEvent): void {
+		if (this.ownsEvent(event)) this.cancel();
+	}
+
+	private handleMove(event: MouseEvent): void {
+		if (!this.ownsEvent(event)) return;
 		this.lastMouseClientX = event.clientX;
+		this.scrub({ clientX: event.clientX, release: false });
 	}
 
-	private handleMouseMove(event: MouseEvent): void {
-		if (this.session.kind !== "scrubbing") return;
-		this.scrub({ event, isElementSnappingEnabled: true });
-		if (this.session.didStartFromRuler) {
-			this.session.hasMoved = true;
-		}
-	}
-
-	private handleMouseUp(event: MouseEvent): void {
-		if (this.session.kind !== "scrubbing") return;
-
+	private handleRelease(event: MouseEvent): void {
 		const session = this.session;
+		if (session.kind !== "scrubbing" || !this.ownsEvent(event)) return;
 		this.config.setScrubbing(false);
 
-		// The release owns the final position, even when no move event reported it. A simple ruler click keeps its
-		// press-time rule (no element-edge snap); a scrub keeps the snapping used by its moves.
-		if (session.didStartFromRuler && !session.hasMoved) {
-			this.scrub({ event, isElementSnappingEnabled: false });
-		} else if (event.clientX !== this.lastMouseClientX) {
-			this.scrub({ event, isElementSnappingEnabled: true });
-		}
-
+		// A busy browser can deliver the final position only on release.
+		this.scrub({ clientX: event.clientX, release: true });
 		if (session.currentTime !== null) {
-			const releasedAt = session.currentTime;
-			seekFromPointer(() => this.config.seek(releasedAt));
 			this.config.setTimelineViewState({
 				zoomLevel: this.config.zoomLevel,
 				scrollLeft: this.config.getTracksScrollEl()?.scrollLeft ?? 0,
@@ -356,8 +407,6 @@ export class PlayheadController {
 			});
 		}
 
-		hapticPlayheadSnap(null);
-		this.session = { kind: "idle" };
 		this.deactivate();
 	}
 }

@@ -5,6 +5,7 @@ import { placeAssetsInRow } from "@/timeline/placement/row-place";
 import { claimProject, selectInTab } from "./project-session";
 import { importProjectFile } from "./project-file";
 import { buildSample } from "./sample";
+import { isSpeechRequest } from "@/agent/director/speech-plan";
 import { openCutDirector } from "@/agent/director/open";
 import { storageService } from "@/services/storage/service";
 
@@ -62,7 +63,10 @@ export async function startProject(
 			report: ({ completed, count, name }) => report(completed, count, name),
 			read: async (file) => (await processMediaAssets({ files: [file] }))[0],
 			place: (assets) => {
-				if (brief && assets.some((asset) => asset.type !== "audio")) {
+				const speech = brief && isSpeechRequest(brief);
+				// Dialogue edits require a timeline source, including audio-only interviews.
+				if (speech) placeAssetsInRow({ editor, assets });
+				if (speech || (brief && assets.some((asset) => asset.type !== "audio"))) {
 					pending = {
 						project: id,
 						brief,

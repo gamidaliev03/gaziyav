@@ -3,7 +3,7 @@ import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { MediaAsset } from "@/media/types";
 import type { TProject } from "@/project/types";
 import type { Draft } from "../edit";
-import { readStoryboard, storyboardPrompt } from "../storyboard";
+import { readStoryboard, storyboardPrompt, StoryboardCorrection } from "../storyboard";
 
 let core: typeof import("@/core");
 let director: typeof import("../edit");
@@ -86,11 +86,69 @@ describe("external storyboard", () => {
 		expect(fromExample.plan).toEqual(draft.plan);
 		expect(fromExample.intent.title).toBe("Private birthday");
 		const text = JSON.stringify({ ...example, shots: [excerpt, photo], title: "  Лето: 9:16 🌅  " });
-		const next = readStoryboard(fromExample, "```json\n" + text + "\n```", true);
+		const next = readStoryboard(draft, "```json\n" + text + "\n```", true);
 		expect(next.intent.title).toBe("Лето: 9:16 🌅");
 		expect(storyboardPrompt(next, false)).not.toContain("Лето");
-		expect(readStoryboard(next, JSON.stringify({ ...example, title: "" }), false).intent.title).toBeUndefined();
+		const followUp = sample(next);
+		expect(followUp.request).not.toBe(example.request);
+		expect(() => readStoryboard(next, text, false)).toThrow("another plan");
+		expect(readStoryboard(next, JSON.stringify({ ...followUp, title: "" }), false).intent.title).toBeUndefined();
 		expect(draft.intent.title).toBe("Private birthday");
+	});
+
+	test("a single fenced chat reply can include prose but a second plan is never guessed", async () => {
+		const { draft } = await setup();
+		const json = JSON.stringify({ ...sample(draft), title: "Test {a}: 9:16" });
+		const block = "```JSON\r\n" + json + "\r\n```";
+		const read = (text: string) => readStoryboard(draft, text, false);
+		expect(read("Here you go!\n  " + block + "\n\nГотово.").intent.title).toBe("Test {a}: 9:16");
+		expect(read("\uFEFF" + block).plan).toEqual(draft.plan);
+		for (const text of [
+			json + "\n" + block, block + "\n" + json, block + "\n" + block,
+			"\n```js\n" + json + "\n```", block + " extra", block.slice(0, -3),
+			"Here is a plan\n" + json, "x".repeat(32768) + "\n" + block,
+			block.replace('"shots":', '"shots":[],"shots":'),
+		]) expect(() => read(text)).toThrow();
+	});
+
+	test("timing corrections are explicit, reversible and only available for a complete current plan", async () => {
+		const { draft, editor, controller } = await setup("3s");
+		const { request } = sample(draft);
+		const overrun = { source: 3, from: 251, frames: 25 };
+		const data = { request, title: "Вечер", shots: [overrun, { ...photo, from: 10 }, excerpt] };
+		const text = JSON.stringify(data);
+		const original = JSON.stringify(draft.plan);
+		function failure(value: string) {
+			try {
+				readStoryboard(draft, value, true);
+			} catch (error) {
+				return error;
+			}
+			throw new Error("Unexpected acceptance");
+		}
+		const issue = failure(text);
+		if (!(issue instanceof StoryboardCorrection)) throw issue;
+		expect(issue.changes).toHaveLength(2);
+		expect(issue.changes[0]).toContain("19");
+		expect(issue.changes[1]).toContain("0");
+		expect(JSON.parse(issue.corrected)).toEqual({ ...data, shots: [{ ...overrun, frames: 19 }, photo, excerpt] });
+		expect(JSON.stringify(draft.plan)).toBe(original);
+		expect(editor.command.canUndo()).toBe(false);
+		for (const invalid of [
+			{ ...data, request: "old" }, { ...data, title: "<title>" }, { ...data, mode: "replace" },
+			...[{ ...excerpt, source: 1 }, { ...excerpt, source: 99 }, { ...excerpt, from: -1 },
+				{ ...excerpt, from: 270 }, { ...excerpt, frames: 0 }, { ...photo, frames: 5400 },
+				{ ...excerpt, extra: "ignored" }].map(shot => ({ ...data, shots: [overrun, shot] })),
+		]) expect(failure(JSON.stringify(invalid))).not.toBeInstanceOf(StoryboardCorrection);
+		const repaired = readStoryboard(draft, issue.corrected, true);
+		expect(repaired.plan.frames).toBe(67);
+		expect(repaired.intent.title).toBe("Вечер");
+		expect(editor.command.canUndo()).toBe(false);
+		director.applyCut(editor, repaired);
+		editor.command.undo();
+		expect(Number(editor.timeline.getTotalDuration())).toBe(0);
+		controller.abort();
+		expect(() => readStoryboard(draft, issue.corrected, true)).toThrow("отменён");
 	});
 
 	test("clip order, exact trims, photo holds and repeats apply in a single undoable edit", async () => {
@@ -99,7 +157,7 @@ describe("external storyboard", () => {
 		const text = JSON.stringify({ request: sample(draft).request, title: "Dusk", shots: [excerpt, photo, excerpt] });
 		const imported = readStoryboard(draft, text, false);
 		expect(editor.command.canUndo()).toBe(false);
-		expect(editor.timeline.getTotalDuration()).toBe(0);
+		expect(Number(editor.timeline.getTotalDuration())).toBe(0);
 		expect(JSON.stringify(draft.plan)).toBe(before);
 		for (const key of ["projectId", "sceneId", "session", "revision", "tracks", "ids", "sources", "format", "byId", "music", "bpm", "beats", "signal", "at"] as const) {
 			expect(imported[key]).toBe(draft[key]);
@@ -119,7 +177,7 @@ describe("external storyboard", () => {
 		expect(tracks.overlay[0].elements[0].name).toBe("Dusk");
 		expect(() => director.applyCut(editor, imported)).toThrow("stale");
 		editor.command.undo();
-		expect(editor.timeline.getTotalDuration()).toBe(0);
+		expect(Number(editor.timeline.getTotalDuration())).toBe(0);
 		expect(editor.command.canUndo()).toBe(false);
 		editor.command.redo();
 		expect(editor.scenes.getActiveScene().tracks).toEqual(tracks);

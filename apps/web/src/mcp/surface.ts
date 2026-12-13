@@ -20,7 +20,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 
 /** The steps `edit` takes: the op name is the editor operation (the older tool of the same name). */
 export const EDIT_OPS = [
-	"place", "camera", "rough_cut", "add_media", "add_text", "add_text_style", "add_sound", "add_graphic", "add_motion", "captions",
+	"place", "camera", "rough_cut", "review_speech", "add_media", "add_text", "add_text_style", "add_sound", "add_graphic", "add_motion", "captions",
 	"split", "trim", "move", "delete", "duplicate", "reorder", "cut_out", "remove_pauses",
 	"set", "mix_track", "keyframes", "speed", "freeze_frame", "reverse",
 	"add_transition", "add_effect", "set_effect", "apply_filter", "auto_color",
@@ -34,6 +34,7 @@ export const opTool = (op: string) => (op === "set" ? "set_element" : op);
 
 const EDIT_DOC = `Change the open project: steps run in order (each one ⌘Z; stops at the first error and says which were done). Times are timeline seconds; "$1" = the id step 1 made, "$prev" = the step before's, a step with as:"s18" is "$s18" later. The main track has no gaps (a clip there stands after the one before); a free place is track:"new". Every key and value: editing_guide {topic:"tools"}.
 Steps ({op, …}):
+- review_speech {id:one timeline clip id, query:"remove the first take"} alone. Opens Auto edit → By speech for a phrase or take. The creator starts recognition, checks suggestions and confirms cuts. Stop here.
 - rough_cut {sources:[Media ids in order], brief:"Fast 15s 9:16 reel with music, title «Summer»", mode?:"append"|"replace", variant?:"original"|"pulse"|"story"} local shot montage, 1–180s. Default original. Use pulse or story only on request if a distinct version exists. Include an audio id for cuts to the beat. Empty timeline by default, append keeps the current frame, replace only for a requested recut. Use analyze words for dialogue.
 - place {item, at?, on?, text?, duration?, fields?} (an item from find_content) or {media, at, duration?, sourceFrom?, track?:"main"}; a plain title {text, at}
 - captions {style?, language?} word-timed, from the speech (on this Mac)

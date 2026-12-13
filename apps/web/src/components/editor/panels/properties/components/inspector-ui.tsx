@@ -4,6 +4,8 @@
 // reset + keyframe on the far right), a compact slider and a segmented switch. Every row has the same
 // three columns, so labels, fields and keyframe diamonds line up down the whole panel at any width.
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
+import { t } from "@/i18n";
+import "./inspector-rows.css";
 import { Slider } from "@/components/ui/slider";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons";
@@ -377,7 +379,6 @@ function KeyStep({ dir, onStep }: { dir: "prev" | "next"; onStep?: () => void })
 	return (
 		<button
 			type="button"
-			tabIndex={-1}
 			aria-label={label}
 			title={label}
 			disabled={!onStep}
@@ -403,6 +404,7 @@ export function InspectorRow({
 	onReset,
 	isDefault = true,
 	keyframe,
+	resetClearsKeys = keyframe?.isAnimated,
 	stacked = false,
 	inline = false,
 	stackWhenNarrow = false,
@@ -417,6 +419,8 @@ export function InspectorRow({
 	onReset?: () => void;
 	isDefault?: boolean;
 	keyframe?: RowKeyframe;
+	/** Multi-selection can have keys without a keyframe toggle. */
+	resetClearsKeys?: boolean;
 	stacked?: boolean;
 	inline?: boolean;
 	/** A wide control (three or four segments): in a narrow panel it goes under the label instead of beside it. */
@@ -430,7 +434,10 @@ export function InspectorRow({
 }) {
 	const menuLabel = hint ?? (typeof label === "string" ? label : (rowId ?? ""));
 	// An animated parameter can be reset even when its value at the playhead is the default: ↺ takes its keys away.
-	const canReset = Boolean(onReset) && (!isDefault || Boolean(keyframe?.isAnimated));
+	const canReset = Boolean(onReset) && (!isDefault || resetClearsKeys);
+	const resetLabel = !canReset ? undefined : typeof label === "string"
+		? t(resetClearsKeys ? "Reset {effect} and clear keyframes" : "Reset {effect}", { effect: t(label) })
+		: t("Reset to default");
 	// ‹ › stay while the property has keys (off when there is none that way), so the row does not jump as the playhead moves
 	const stepping = Boolean(keyframe?.isAnimated && ("onPrev" in keyframe || "onNext" in keyframe));
 	// When keyframe stepping widens actions to 4.25rem (or for multi-segment rows), stack below 17.5rem/insp so numeric fields
@@ -438,6 +445,8 @@ export function InspectorRow({
 	const stackAtNarrow = stackWhenNarrow || (!inline && stepping);
 	const actions = (
 		<div
+			data-inspector-actions=""
+			tabIndex={-1}
 			className={cn(
 				"flex shrink-0 items-center justify-end",
 				stepping ? "min-w-[4.25rem]" : "min-w-10",
@@ -448,10 +457,19 @@ export function InspectorRow({
 			{canReset ? (
 				<button
 					type="button"
-					tabIndex={-1}
-					aria-label="Reset to default"
-					title="Reset to default"
-					onClick={onReset}
+					data-inspector-reset=""
+					aria-label={resetLabel}
+					title={resetLabel}
+					onClick={(event) => {
+						// The reset disappears. Keep keyboard focus on this parameter.
+						if (event.detail === 0) {
+							const actions = event.currentTarget.parentElement;
+							// Clearing a key replaces its interpolation menu and the button inside it.
+							const toggle = keyframe?.isActive ? null : actions?.querySelector<HTMLElement>("[data-keyframe-toggle]:enabled");
+							(toggle ?? actions)?.focus({ preventScroll: true });
+						}
+						onReset?.();
+					}}
 					className="text-muted-foreground hover:text-foreground hover:bg-accent flex size-5 cursor-pointer items-center justify-center rounded-sm"
 				>
 					<HugeiconsIcon icon={ArrowTurnBackwardIcon} className="size-3.5" />
@@ -520,6 +538,7 @@ export function InspectorRow({
 		<RowValueMenu rowId={rowId} label={menuLabel} clipboard={valueClipboard}>
 			<div
 				data-inspector-row={rowId}
+				data-inspector-field={inline ? undefined : ""}
 				className={cn(
 					"group/parameter grid min-h-7 items-center gap-x-2",
 					inline ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[var(--insp-label)_minmax(0,1fr)_auto]",
@@ -533,6 +552,7 @@ export function InspectorRow({
 			>
 				{labelNode}
 				<div
+					data-inspector-control=""
 					className={cn(
 						"min-w-0",
 						!inline && "@max-[15rem]/insp:[grid-area:control]",
@@ -569,7 +589,7 @@ export function Split({
 		// the AI tools' rows, inside their card, in Russian at 1440×900: panels-walk 09.11).
 		// When the slider hides below 17.5rem/insp, switch to flex so the numeric input expands cleanly (`w-full min-w-0 flex-1`).
 		return (
-			<div className="@container/split w-full min-w-0">
+			<div data-inspector-slider="" className="@container/split w-full min-w-0">
 				<div
 					className={cn(
 						"grid w-full min-w-0 grid-cols-[minmax(0,1fr)_5.25rem] gap-1.5 @max-[17.5rem]/insp:flex @max-[17.5rem]/insp:w-full @max-[17.5rem]/insp:min-w-0 @max-[17.5rem]/insp:items-center @max-[17.5rem]/insp:[&>*]:w-full @max-[17.5rem]/insp:[&>*]:min-w-0 @max-[17.5rem]/insp:[&>*]:flex-1 @max-[9.5rem]/split:grid-cols-1",
@@ -581,7 +601,7 @@ export function Split({
 			</div>
 		);
 	}
-	return <div className={cn("grid grid-cols-2 gap-1.5", stackWhenNarrow && "@max-[17.5rem]/insp:grid-cols-1", className)}>{children}</div>;
+	return <div data-inspector-pair={stackWhenNarrow ? "" : undefined} className={cn("grid grid-cols-2 gap-1.5", stackWhenNarrow && "@max-[17.5rem]/insp:grid-cols-1", className)}>{children}</div>;
 }
 
 /** A slider that Tab skips (Tab goes field to field; arrow keys still work after a click). */

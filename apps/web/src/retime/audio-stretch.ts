@@ -1,6 +1,6 @@
 import { clampRetimeRate, shouldMaintainPitch } from "@/retime/rate";
 import type { RetimeConfig } from "@/timeline";
-import { getRetimeCurveTable, getSourceTimeAtClipTime } from "./resolve";
+import { getRetimeCurveTable, sourceTimeMapper } from "./resolve";
 
 const RATE_EPSILON = 1e-6;
 
@@ -38,6 +38,7 @@ function buildResampledBuffer({
 	targetSampleRate: number;
 	retime?: RetimeConfig;
 }): AudioBuffer {
+	const sourceAt = sourceTimeMapper({ retime, duration: clipDuration });
 	const outputLength = Math.max(1, Math.ceil(clipDuration * targetSampleRate));
 	const numChannels = Math.max(1, Math.min(2, sourceBuffer.numberOfChannels));
 	const outputBuffer = audioContext.createBuffer(
@@ -54,8 +55,7 @@ function buildResampledBuffer({
 
 		for (let i = 0; i < outputLength; i++) {
 			const clipTime = i / targetSampleRate;
-			const sourceTime =
-				trimStart + getSourceTimeAtClipTime({ clipTime, retime, duration: clipDuration });
+			const sourceTime = trimStart + sourceAt(clipTime);
 			outputData[i] = sampleLinear({
 				channelData: sourceData,
 				position: sourceTime * sourceBuffer.sampleRate,
@@ -110,10 +110,11 @@ function buildVariablePitchPreservedBuffer({
 	const out = Array.from({ length: numChannels }, () => new Float32Array(outLen + N));
 	const weight = new Float32Array(outLen + N);
 	const L = (N / 2) / D;
+	const sourceAt = sourceTimeMapper({ retime, duration: clipDuration });
 	let prev = -1;
 	for (let o = 0; o < outLen; o += hop) {
 		const centre = (o + N / 2) / sr;
-		const want = Math.round((trimStart + getSourceTimeAtClipTime({ clipTime: centre, retime, duration: clipDuration })) * sr - N / 2);
+		const want = Math.round((trimStart + sourceAt(centre)) * sr - N / 2);
 		let pos = want;
 		if (prev >= 0) {
 			const natural = prev + hop;

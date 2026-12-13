@@ -58,3 +58,10 @@ describe("keys while a control has the focus", () => {
 		}
 	});
 });
+
+test("Space activates row reset and keyframe steps only after keyboard navigation", () => {
+	for (const selector of ["[data-inspector-reset]", "[data-keyframe-step]"]) {
+		expect(spacePressesFocused({ element: element([selector]), reachedWithTab: true })).toBe(true);
+		expect(spacePressesFocused({ element: element([selector]), reachedWithTab: false })).toBe(false);
+	}
+});

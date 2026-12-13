@@ -1,6 +1,9 @@
 // Russian text of the inspector's one list (night 12.11, the inspector department), keyed by the English source text
 // like ru.ts.
+import { RU_INSPECTOR_INPUT } from "./ru-inspector-input";
+
 export const RU_INSP: Record<string, string> = {
+	...RU_INSPECTOR_INPUT,
 	// the sound: clean-up, then the applied audio effects
 	"Clean up": "Очистка звука",
 	"Add audio effect": "Добавить аудиоэффект",

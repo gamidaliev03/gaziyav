@@ -489,6 +489,11 @@ export async function projectFileBlob(projectId: string): Promise<Blob> {
 	}
 }
 
+function archiveQuotaError(error: StorageQuotaExceededError) {
+	error.message = t("Free up some disk space and try again.");
+	return error;
+}
+
 /** Open an archive as a fresh project. Publish the project record only after its media has been stored. */
 export async function importProjectFile(file: Blob): Promise<string> {
 	const { header, files } = await decode(file);
@@ -498,7 +503,9 @@ export async function importProjectFile(file: Blob): Promise<string> {
 	if (!upgraded) throw new Error("This project file's timeline could not be upgraded.");
 	const media = header.media.map(portableEntry);
 	const serialized = portableProject(upgraded, media);
-	if (!(await storageService.canStoreFile({ size: file.size })).canStore) throw new StorageQuotaExceededError({ requiredBytes: file.size });
+	if (!(await storageService.canStoreFile({ size: file.size })).canStore) {
+		throw archiveQuotaError(new StorageQuotaExceededError({ requiredBytes: file.size }));
+	}
 	const assets: MediaAsset[] = media.map(({ meta, name, type }, i) => ({ ...meta, file: new File([files[i]], name, { type }) }));
 	for (const asset of assets) {
 		if (await storedFileDamaged({ file: asset.file, type: asset.type, name: asset.file.name })) {
@@ -510,7 +517,7 @@ export async function importProjectFile(file: Blob): Promise<string> {
 		await storageService.saveSerializedProject({ serialized });
 	} catch (error) {
 		await Promise.allSettled([storageService.deleteProject({ id }), storageService.deleteProjectMedia({ projectId: id })]);
-		throw error;
+		throw error instanceof StorageQuotaExceededError ? archiveQuotaError(error) : error;
 	}
 	return id;
 }

@@ -71,3 +71,12 @@ describe("number field text", () => {
 		expect(evaluateNumberInput({ input: "10+5", supportsExpressions: false })).toBe(10);
 	});
 });
+
+test("a numeric draft must be complete before it can affect the clip", () => {
+	for (const input of ["75+", "1/0", "12.3.4", "12,3,4", "5 bad", "1e999", "Infinity", "9".repeat(320)]) {
+		expect(evaluateNumberInput({ input })).toBeNull();
+		expect(nudgeNumberInput({ input, direction: 1, shiftKey: false, step: 1 })).toBeNull();
+	}
+	expect(evaluateNumberInput({ input: "-20-5" })).toBe(-25);
+	expect(evaluateNumberInput({ input: "-,75" })).toBe(-0.75);
+});

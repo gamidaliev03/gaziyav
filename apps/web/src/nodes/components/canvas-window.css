@@ -1,0 +1,62 @@
+/* Preserve the Mac title bar inset. A quote must fit even when the board name is long. */
+[data-node-canvas] { container: node-canvas / inline-size; }
+[data-canvas-toolbar] button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+[data-canvas-toolbar] [data-canvas-boards] button:first-child,
+[data-canvas-board-name-field] { min-width: 0; }
+[data-canvas-boards-menu] { flex-shrink: 0; }
+[data-canvas-toolbar] > button,
+[data-canvas-tools] { flex-shrink: 0; }
+[data-canvas-run-price] > span + span { white-space: nowrap; }
+[data-canvas-run="off"] {
+	max-width: 20rem;
+	min-width: 0;
+	padding-block: 3px;
+	justify-content: center;
+	overflow-wrap: anywhere;
+}
+[data-canvas-run="off"] span {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	line-height: 1.1;
+}
+
+@container node-canvas (width < 58rem) {
+	[data-canvas-toolbar] {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		grid-template-areas: "back board board tools" ". . add run";
+		height: auto;
+		gap: 6px;
+		padding-block: 6px;
+		padding-left: 10px;
+	}
+	[data-canvas-toolbar] > span { display: none; }
+	[data-canvas-close] { grid-area: back; }
+	[data-canvas-boards] { grid-area: board; justify-content: space-between; }
+	[data-canvas-tools] { grid-area: tools; justify-content: space-between; }
+	[data-canvas-add] { grid-area: add; }
+	[data-canvas-run], [data-canvas-retry-price] { grid-area: run; }
+	[data-canvas-toolbar] > button { justify-content: center; height: auto; min-height: 34px; }
+}
+
+@container node-canvas (width < 35rem) {
+	[data-canvas-toolbar] {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas: "back board board" "tools tools add" "run run run";
+	}
+	[data-canvas-add] span { display: none; }
+	[data-canvas-add] { min-width: 44px; }
+	[data-canvas-run] { padding-inline: 6px; max-width: none; }
+}
+
+@media (pointer: coarse) {
+	[data-canvas-toolbar] { min-height: 52px; }
+	[data-canvas-toolbar] button, [data-canvas-board-name-field] { min-height: 44px; }
+	[data-canvas-tools] button, [data-canvas-boards-menu] { min-width: 44px; }
+	[data-canvas-tools] > span { display: none; }
+}

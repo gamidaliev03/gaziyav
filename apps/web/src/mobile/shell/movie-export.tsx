@@ -4,7 +4,8 @@ import { PublicationButton } from "@/publication/entry";
 import { useEffect, useRef, useState } from "react";
 import { Share01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { browserExportProgress, useBrowserExportControls } from "@/export/browser-progress";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { canShareFiles, movieFile, type MovieFormat, phoneExportSizes } from "../share-export";
@@ -18,9 +19,9 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 	const [format, setFormat] = useState<MovieFormat>("mp4");
 	const [failure, setFailure] = useState<string | null>(null);
 	const [ready, setReady] = useState<File | null>(null);
-	const [stopping, setStopping] = useState(false);
 	const busy = useEditor((e) => e.project.getExportState().isExporting, ["project"]);
 	const ownJob = useRef(false);
+	const { trigger, stopping, cancel } = useBrowserExportControls(busy, () => editor.project.cancelExport());
 
 	useEffect(() => () => {
 		if (ownJob.current) editor.project.cancelExport();
@@ -35,7 +36,6 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 		}
 		ownJob.current = true;
 		setFailure(null);
-		setStopping(false);
 		editor.playback.pause();
 		const token = editor.media.getSessionToken();
 		try {
@@ -53,17 +53,19 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 			setFailure(error instanceof Error ? error.message : t("Try a smaller size or another format."));
 		} finally {
 			ownJob.current = false;
-			setStopping(false);
 		}
 	};
 
-	const cancel = () => {
-		setStopping(true);
-		editor.project.cancelExport();
-	};
 	return (
 		<Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-			<DialogContent inset="compact" className="max-w-sm" data-phone-export-dialog="" data-busy={busy || undefined}>
+			<DialogContent
+				inset="compact"
+				className="max-w-sm"
+				data-phone-export-dialog=""
+				data-busy={busy || undefined}
+				onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
+				onPointerDownOutside={(event) => { if (busy) event.preventDefault(); }}
+			>
 				<DialogHeader>
 					<DialogTitle>{ready ? t("Video ready") : t("Export")}</DialogTitle>
 					<DialogDescription>{ready ? ready.name : t("The video is rendered on this device. Keep this tab open.")}</DialogDescription>
@@ -74,7 +76,7 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 					) : busy ? (
 						<>
 							<RenderProgress />
-							<button type="button" className="gz-export-option" onClick={cancel} disabled={stopping}>
+							<button type="button" autoFocus className="gz-export-option" onClick={cancel} disabled={stopping}>
 								{stopping ? t("Stopping…") : t("Cancel")}
 							</button>
 						</>
@@ -84,10 +86,11 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 								{(["mp4", "webm"] as const).map((item) => (
 									<button key={item} type="button" className="gz-export-option flex-1" aria-pressed={item === format} onClick={() => setFormat(item)}>
 										{item === "mp4" ? "MP4 · H.264" : "WebM · VP9"}
+										{item === format && <HugeiconsIcon icon={Tick02Icon} className="size-4" aria-hidden="true" />}
 									</button>
 								))}
 							</div>
-							<div className="grid gap-2">
+							<div className="grid gap-2" data-phone-sizes="">
 								{choices.map(({ width, height }, i) => (
 									<button
 										key={i}
@@ -106,13 +109,17 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 								))}
 							</div>
 							<PublicationButton />
-							{failure && <p role="alert" className="text-sm break-words">{failure}</p>}
-							<button type="button" className="gz-export-run" data-phone-render="" onClick={() => void run()}>
-								{t("Export video")}
-							</button>
 						</>
 					)}
 				</DialogBody>
+				{!busy && !ready && (
+					<DialogFooter>
+						{failure && <p role="alert" className="text-sm break-words">{failure}</p>}
+						<button type="button" ref={trigger} className="gz-export-run" data-phone-render="" onClick={() => void run()}>
+							{t("Export video")}
+						</button>
+					</DialogFooter>
+				)}
 			</DialogContent>
 		</Dialog>
 	);
@@ -120,15 +127,18 @@ export function MovieExport({ onClose }: { onClose: () => void }) {
 
 function RenderProgress() {
 	const t = useT();
-	const percent = useEditor((e) => Math.min(100, Math.round(e.project.getExportState().progress * 100)), ["project"]);
+	const progress = useEditor((e) => browserExportProgress(e.project.getExportState()), ["project"]);
 	const seconds = useEditor((e) => Math.ceil(e.project.getExportState().etaSeconds ?? 0), ["project"]);
+	if (typeof progress !== "number") {
+		return <div data-demo-exporting="" className="text-sm" role="status">{progress && t(progress)}</div>;
+	}
 	return (
 		<div data-demo-exporting="" className="grid gap-3 text-sm">
 			<div className="flex justify-between tabular-nums">
 				<span>{seconds > 0 ? t("About {n} s left", { n: seconds }) : t("Rendering video…")}</span>
-				<span>{percent}%</span>
+				<span>{progress}%</span>
 			</div>
-			<progress max={100} value={percent || undefined} aria-label={t("Rendering video…")} />
+			<progress max={100} value={progress} aria-label={t("Rendering video…")} />
 		</div>
 	);
 }
@@ -159,7 +169,7 @@ function SaveMovie({ file }: { file: File }) {
 	return (
 		<>
 			{canShareFiles(file) && (
-				<button type="button" disabled={sharing} className="gz-export-run" onClick={() => void share()}>
+				<button type="button" autoFocus disabled={sharing} className="gz-export-run" onClick={() => void share()}>
 					<HugeiconsIcon icon={Share01Icon} className="size-5" aria-hidden="true" />
 					{t("Share video")}
 				</button>

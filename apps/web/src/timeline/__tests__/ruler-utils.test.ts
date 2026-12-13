@@ -8,18 +8,18 @@ const NTSC_23976: FrameRate = { numerator: 24_000, denominator: 1_001 };
 describe("timeline ruler frame labels", () => {
 	test("fractional frame intervals keep their labels and only mark exact halfway ticks", () => {
 		const frame = NTSC_2997.denominator / NTSC_2997.numerator;
-		const kind = (tick: number, interval: number) =>
+		const kind = ({ tick, interval }: { tick: number; interval: number }) =>
 			getRulerTickKind({ time: tick * frame, labelIntervalSeconds: interval * frame });
-		expect(kind(0, 10)).toBe("label");
-		expect(kind(300_000, 10)).toBe("label");
-		expect(kind(300_005, 10)).toBe("midpoint");
-		expect(kind(300_006, 10)).toBe("minor");
-		expect(kind(2, 5)).toBe("minor");
-		expect(kind(3, 5)).toBe("minor");
+		expect(kind({ tick: 0, interval: 10 })).toBe("label");
+		expect(kind({ tick: 300_000, interval: 10 })).toBe("label");
+		expect(kind({ tick: 300_005, interval: 10 })).toBe("midpoint");
+		expect(kind({ tick: 300_006, interval: 10 })).toBe("minor");
+		expect(kind({ tick: 2, interval: 5 })).toBe("minor");
+		expect(kind({ tick: 3, interval: 5 })).toBe("minor");
 	});
 
 	test("a frame label never reaches the frame rate (no «30f» at 29.97, no «24f» at 23.976)", () => {
-		for (const fps of [NTSC_2997, NTSC_23976, { numerator: 25, denominator: 1 }] as FrameRate[]) {
+		for (const fps of [NTSC_2997, NTSC_23976, { numerator: 25, denominator: 1 }]) {
 			const fpsFloat = fps.numerator / fps.denominator;
 			const maxFrame = Math.ceil(fpsFloat) - 1;
 			for (const zoomLevel of [0.2, 1, 10, 100]) {
@@ -50,5 +50,32 @@ describe("timeline ruler frame labels", () => {
 		expect(Number.isFinite(config.tickIntervalSeconds)).toBe(true);
 		expect(config.labelIntervalSeconds).toBeGreaterThan(0);
 		expect(config.tickIntervalSeconds).toBeGreaterThan(0);
+	});
+});
+
+describe("ruler labels after scrolling", () => {
+	test("whole-second labels survive a frame-based subdivision at 29.97 fps", () => {
+		const config = getRulerConfig({ zoomLevel: 1, fps: NTSC_2997 });
+		expect(config.labelIntervalSeconds).toBe(3);
+		expect(config.tickIntervalSeconds).toBe(0.5);
+		expect(getRulerTickKind({ time: 7200 * config.tickIntervalSeconds, labelIntervalSeconds: 3 })).toBe("label");
+	});
+
+	test("tick spacing stays readable on a two-hour phone overview and labels still land on ticks at fine zoom", () => {
+		for (const fps of [NTSC_23976, NTSC_2997, { numerator: 60_000, denominator: 1001 }, { numerator: 25, denominator: 1 }]) {
+			for (const zoomLevel of [320 / (4 * 7200 * 50), 0.003, 0.1, 0.4, 1, 1.7, 2.5, 4, 6, 10, 40, 100]) {
+				const { labelIntervalSeconds, tickIntervalSeconds } = getRulerConfig({ zoomLevel, fps });
+				expect(labelIntervalSeconds * zoomLevel * 50).toBeGreaterThanOrEqual(120 - 1e-6);
+				expect(tickIntervalSeconds * zoomLevel * 50).toBeGreaterThanOrEqual(18 - 1e-6);
+				const perLabel = Math.round(labelIntervalSeconds / tickIntervalSeconds);
+				const tick = Math.ceil(3600 / labelIntervalSeconds) * perLabel;
+				expect(getRulerTickKind({ time: tick * tickIntervalSeconds, labelIntervalSeconds })).toBe("label");
+			}
+		}
+	});
+
+	test("at fine zoom the smallest tick is still one real NTSC frame", () => {
+		const config = getRulerConfig({ zoomLevel: 100, fps: NTSC_2997 });
+		expect(config.tickIntervalSeconds).toBeCloseTo(1001 / 30_000, 12);
 	});
 });

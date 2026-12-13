@@ -1,4 +1,4 @@
-.gz-picks, .gz-exchange-body {
+.gz-picks, .gz-exchange-body, .gz-exchange-feedback {
 	display: grid;
 	gap: 8px;
 	min-width: 0;
@@ -78,6 +78,7 @@
 .gz-exchange {
 	border-top: solid 1px var(--border);
 	font-size: 12px;
+	overflow-wrap: anywhere;
 }
 .gz-exchange .gz-ask {
 	width: 100%;
@@ -89,6 +90,20 @@
 }
 .gz-exchange .gz-ask b { font-size: 18px; font-weight: 400 }
 .gz-exchange-actions button { background: var(--muted); color: var(--foreground); }
+.gz-exchange-feedback {
+	scroll-margin-block: 8px;
+}
+.gz-exchange-feedback [role=alert] {
+	max-height: 9em;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	white-space: pre-line;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.45;
+	border-inline-start: 2px solid var(--destructive);
+	padding-inline-start: 8px;
+}
+.gz-exchange [aria-invalid=true] { border-color: var(--destructive); }
 .gz-exchange button:disabled { opacity: .55; cursor: default; }
 .gz-exchange-body textarea {
 	display: block;

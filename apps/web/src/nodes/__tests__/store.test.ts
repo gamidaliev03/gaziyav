@@ -20,6 +20,20 @@ describe("the canvas store", () => {
 		expect(S().doc).not.toBeNull();
 	});
 
+	test("a fresh voice board has the same empty text as after an edit or reload, before the first quote", () => {
+		S().openFor("p1", undefined, "voice");
+		expect(board().nodes[0].output?.text).toBe("");
+		expect(canUndo(S())).toBe(false);
+		S().addBoard("Next", "voice");
+		const text = board().nodes[0];
+		expect(text.output?.text).toBe("");
+		S().setParams(text.id, { text: "Hi" });
+		expect(board().nodes[0].output?.text).toBe("Hi");
+		S().undo();
+		expect(board().nodes[0].output?.text).toBe("");
+		expect(canUndo(S())).toBe(false);
+	});
+
 	test("every edit is one undo step; typing into one setting merges", () => {
 		S().openFor("p1", undefined);
 		const id = S().addNode("text", { x: 10, y: 20 });

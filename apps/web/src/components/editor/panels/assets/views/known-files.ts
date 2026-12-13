@@ -10,16 +10,17 @@ interface AssetFile {
 const contentKey = (name: string, size: number) => `${name}\u0000${size}`;
 const compareBlockSize = 1024 * 1024;
 
-async function sameContents(left: File, right: File): Promise<boolean> {
+async function sameContents(left: File, right: File, signal?: AbortSignal): Promise<boolean> {
 	if (left === right) return true;
 	if (left.size !== right.size) return false;
 	try {
 		for (let offset = 0; offset < left.size; offset += compareBlockSize) {
+			if (signal?.aborted) return false;
 			const [a, b] = await Promise.all([
 				left.slice(offset, offset + compareBlockSize).arrayBuffer(),
 				right.slice(offset, offset + compareBlockSize).arrayBuffer(),
 			]);
-			if (a.byteLength !== b.byteLength) return false;
+			if (a.byteLength !== Math.min(compareBlockSize, left.size - offset) || a.byteLength !== b.byteLength) return false;
 			const words = Math.floor(a.byteLength / Uint32Array.BYTES_PER_ELEMENT);
 			const wordsA = new Uint32Array(a, 0, words);
 			const wordsB = new Uint32Array(b, 0, words);
@@ -41,10 +42,12 @@ export async function splitKnownFiles({
 	files,
 	assets,
 	originalOf,
+	signal,
 }: {
 	files: readonly File[];
 	assets: readonly AssetFile[];
 	originalOf?: (assetId: string) => File | undefined;
+	signal?: AbortSignal;
 }): Promise<{ fresh: File[]; known: { file: File; assetId: string }[] }> {
 	const candidates = new Map<string, Array<{ file: File; assetId?: string }>>();
 	const index = (name: string, file: File, assetId?: string) => {
@@ -63,9 +66,12 @@ export async function splitKnownFiles({
 	const fresh: File[] = [];
 	const known: { file: File; assetId: string }[] = [];
 	for (const file of files) {
+		signal?.throwIfAborted();
 		let duplicate = false;
 		for (const candidate of candidates.get(contentKey(file.name, file.size)) ?? []) {
-			if (!(await sameContents(file, candidate.file))) continue;
+			const same = await sameContents(file, candidate.file, signal);
+			signal?.throwIfAborted();
+			if (!same) continue;
 			if (candidate.assetId) known.push({ file, assetId: candidate.assetId });
 			duplicate = true;
 			break;

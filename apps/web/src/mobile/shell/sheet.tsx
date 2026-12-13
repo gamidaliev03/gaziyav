@@ -1,9 +1,10 @@
 "use client";
 
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
+import { isKeyboardOverlayOpen, isTextEntryElement } from "@/keyboard/navigation";
 
 /** A non-modal tool tray. Native scrolling, text entry and sliders inside it
  * must never enter the timeline gesture recognizer. */
@@ -16,12 +17,27 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
 		panel.current?.removeAttribute("data-dragging");
 		panel.current?.style.removeProperty("--drag");
 	};
+	useEffect(() => {
+		// The editor handles Escape on document capture. Give the tray the
+		// first turn, except when a field or a nested popup owns that key.
+		const escape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
+			const target = event.target;
+			if (!(target instanceof Element) || (target !== document.body && !panel.current?.contains(target))) return;
+			if (isKeyboardOverlayOpen() || isTextEntryElement(target) || target.tagName === "SELECT") return;
+			event.preventDefault();
+			event.stopPropagation();
+			onClose();
+		};
+		window.addEventListener("keydown", escape, true);
+		return () => window.removeEventListener("keydown", escape, true);
+	}, [onClose]);
 	return (
 		<section
 			className="gz-sheet"
 			aria-label={title}
 			ref={panel}
-			onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); }}
+			data-tool-layout=""
 		>
 			<div className="gz-sheet-grip">
 				<div

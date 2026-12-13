@@ -352,8 +352,17 @@
 	border-right-color: var(--gz-ai);
 	border-radius: 50%;
 }
+[data-phone-export-dialog] {
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100dvh - max(32px, 2 * env(safe-area-inset-top), 2 * env(safe-area-inset-bottom)));
+}
+[data-phone-export-dialog] :is([data-dialog-header], [data-dialog-footer]) { flex: none; }
 [data-phone-export-dialog] [data-dialog-body] { overflow-y: auto; overscroll-behavior: contain; }
 [data-phone-export-dialog] [data-dialog-header] { overflow-wrap: anywhere; }
+[data-phone-export-dialog] [data-phone-render] { width: 100%; }
+[data-phone-export-dialog] [role=alert] { width: 100%; max-height: 20dvh; overflow: auto; overflow-wrap: anywhere; }
+[data-phone-export-dialog] [data-dialog-close] { width: 44px; height: 44px; top: 6px; right: 6px; }
 [data-phone-export-dialog][data-busy] [data-dialog-close] { display: none; }
 [data-phone-export-dialog] :is(.gz-export-run, .gz-export-option) {
 	display: flex;
@@ -365,11 +374,27 @@
 	font-size: 14px;
 }
 [data-phone-export-dialog] .gz-export-option { border: 1px solid var(--border); padding: 0 12px; }
+[data-phone-export-dialog] .gz-export-option[aria-pressed]:not([data-demo-export-size]) { padding-inline: 6px; }
 [data-phone-export-dialog] .gz-export-option[aria-pressed="true"] {
 	border-color: var(--primary);
 	background: color-mix(in srgb, var(--primary) 9%, transparent);
 }
 [data-phone-export-dialog] [data-demo-export-size] { justify-content: space-between; }
+@media (max-height: 460px) and (min-width: 500px) {
+	[data-phone-export-dialog] { max-width: min(560px, 100% - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right))); }
+	[data-phone-export-dialog] [data-dialog-header] {
+		flex-direction: row;
+		align-items: center;
+		padding: 8px 54px 8px 16px;
+		min-height: 56px;
+		gap: 12px;
+	}
+	[data-phone-export-dialog] [data-dialog-header] :first-child { padding-right: 0; flex: none; }
+	[data-phone-export-dialog] [data-dialog-header] p { font-size: 12px; }
+	[data-phone-export-dialog] [data-phone-sizes] { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+	[data-phone-export-dialog] :is([data-dialog-body], [data-dialog-footer]) { padding-block: 6px; gap: 6px; }
+	[data-phone-export-dialog] :is(.gz-export-run, .gz-export-option) { min-height: 44px; }
+}
 
 /* Tablet tools stay beside the picture and timeline. A phone turned sideways
    keeps the picture on the left, with tools replacing the timeline at right. */
@@ -404,9 +429,14 @@
 	.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { padding-inline: 6px; font-size: 13px; }
 	.gz-mobile[data-device=phone] .gz-formats button small { font-size: 10px; }
 }
-.gz-mobile[data-keyboard][data-sheet] .gz-top { display: none; }
+.gz-mobile[data-keyboard][data-sheet] .gz-top,
+.gz-mobile[data-keyboard][data-device=phone][data-sheet] .gz-dock { display: none; }
+.gz-mobile[data-keyboard][data-sheet] {
+	padding-top: max(0px, env(safe-area-inset-top) - var(--phone-top, 0px));
+}
 .gz-mobile[data-keyboard][data-device=phone][data-sheet] .gz-workspace { grid-template: "player" 0 "transport" 0 "timeline" minmax(0, 1fr) / minmax(0, 1fr); }
 .gz-mobile[data-keyboard][data-device=phone][data-sheet] :is(.gz-viewer-stage, .gz-transport) { visibility: hidden; }
+.gz-mobile[data-keyboard][data-device=phone] .gz-sheet { border-radius: 0; }
 @media (prefers-reduced-motion: no-preference) {
 	html:not([data-gz-motion="reduced"]) .gz-mobile :is(.gz-hit, .gz-tool, .gz-formats button, [data-demo-file]) {
 		transition: transform 120ms ease-out, background-color 120ms ease-out;
@@ -502,7 +532,8 @@
 .gz-mobile [data-phone-time] input:disabled { opacity: 0.45; }
 .gz-mobile .gz-sheet :is([data-tile-add], [data-source-open]) { opacity: 1; }
 .gz-mobile[data-sheet=director] .gz-sheet-drag h2 { display: none; }
-.gz-mobile [data-cut-director] { font-size: 14px; }
+.gz-mobile[data-sheet=director] .gz-sheet-body { position: relative; container-type: size; }
+.gz-mobile [data-cut-director] { font-size: 14px; scroll-padding-block: 8px; }
 .gz-mobile [data-cut-director] > div:first-child { padding-top: 0; }
 .gz-mobile [data-cut-director] summary { min-height: 40px; align-content: center; font-size: 13px; }
 .gz-mobile [data-cut-director] [data-cut-action] { font-size: 15px; font-weight: 600; border-radius: 12px; }
@@ -518,10 +549,21 @@
 	grid-template: "player" 0 "transport" 0 "timeline" minmax(0, 1fr) / minmax(0, 1fr);
 }
 .gz-mobile[data-device=phone][data-sheet=director][data-empty] :is(.gz-viewer-stage, .gz-transport) { visibility: hidden; }
-.gz-mobile [data-cut-action]:enabled {
-	position: sticky;
-	bottom: 8px;
-	box-shadow: 0 4px 12px 4px var(--card);
+/* Reserve a separate row for the action so it never covers text or choices.
+   Below one line + padding + the action, scroll the whole form instead. */
+.gz-mobile [data-cut-action] { position: static; }
+@container (height < 280px) {
+	.gz-mobile [data-cut-director] > div:first-child { gap: 6px; }
+}
+@container (height >= 100px) {
+	.gz-mobile [data-cut-director]:has([data-cut-action]) { height: calc(100% - 60px); }
+	.gz-mobile [data-cut-brief] { height: clamp(24px, 100cqh - 76px, 72px); }
+	.gz-mobile [data-cut-action] {
+		position: absolute;
+		inset: auto 16px 8px;
+		width: auto;
+		min-height: 44px;
+	}
 }
 @media (max-width: 600px) {
 	/* Sonner drops its centre transform at 600px, leaving the desktop editor's
@@ -530,11 +572,4 @@
 		left: var(--mobile-offset-left) !important;
 		top: calc(56px + env(safe-area-inset-top));
 	}
-}
-@media (max-height: 520px) {
-	.gz-mobile[data-sheet]:has(.gz-sheet :is(textarea, input, [contenteditable]):focus) .gz-top { display: none; }
-	.gz-mobile[data-device="phone"][data-sheet]:has(.gz-sheet :is(textarea, input, [contenteditable]):focus) .gz-workspace {
-		grid-template: "player" 0 "transport" 0 "timeline" minmax(0, 1fr) / minmax(0, 1fr);
-	}
-	.gz-mobile[data-device="phone"][data-sheet]:has(.gz-sheet :is(textarea, input, [contenteditable]):focus) :is(.gz-viewer-stage, .gz-transport) { visibility: hidden; }
 }

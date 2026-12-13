@@ -73,6 +73,27 @@ test.skipIf(!findChromeExecutable())("Media menu derives only the opened menu an
 			await pause(browser);
 			await browser.evaluate("window.__qa.click('media-000',{metaKey:true})");
 			await pause(browser);
+			if (!before) {
+				// Cancelling a file drag must not silently broaden the draft to every file.
+				const drag = (type: string) => browser.evaluate(`(() => {
+					const dataTransfer = new DataTransfer();
+					dataTransfer.items.add(new File(["video"], "take.mp4", {type: "video/mp4"}));
+					document.querySelector("[data-panel-scroll]").dispatchEvent(new DragEvent("${type}", { bubbles: true, dataTransfer }));
+				})()`);
+				await drag("dragenter");
+				await pause(browser);
+				expect(await browser.evaluate("Boolean(document.querySelector('[data-media-empty]'))")).toBe(true);
+				await drag("dragleave");
+				await pause(browser);
+				expect(await browser.evaluate("window.__qa.selected()")).toEqual(["media-000", "media-001"]);
+				const draft = await browser.evaluate(`(() => {
+					let ids;
+					window.addEventListener("gz:cut-director", event => { ids = event.detail.ids }, { once: true });
+					document.querySelector("[data-media-selection] button").click();
+					return ids;
+				})()`);
+				expect(draft).toEqual(["media-000", "media-001"]);
+			}
 			await reset();
 			await open("media-001");
 			const pair = await mark("open-selected-pair");

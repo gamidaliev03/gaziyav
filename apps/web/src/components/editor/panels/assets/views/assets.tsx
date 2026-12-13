@@ -11,11 +11,12 @@ import { mediaCopy } from "@/complete/media-actions";
 import { TileHint } from "@/effects/components/tile-selection";
 import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
 import { type MediaRow, PendingMediaTile, SETTLE_CLASS, landingAssetIds, usePendingMedia, withPending } from "@/jobs/components/pending-media";
-import { type Job, jobCenter } from "@/jobs/store";
+import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
 import { generateUUID } from "@/utils/id";
 import Image from "next/image";
 import { CONVERTIBLE_ACCEPT } from "@/media/convert";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { MediaDragOverlay } from "@/components/editor/panels/assets/drag-overlay";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
@@ -59,6 +60,7 @@ import { useFileUpload } from "@/media/use-file-upload";
 import { invokeAction } from "@/actions";
 import { processMediaAssets } from "@/media/processing";
 import { splitKnownFiles } from "./known-files";
+import { createMediaImportQueue } from "./media-import-queue";
 import {
 	SelectableItem,
 	SelectableSurface,
@@ -114,6 +116,8 @@ import { isTileEnter } from "@/keyboard/navigation";
 
 type DisplaySort = MediaSortKey | "relevance";
 
+const imports = createMediaImportQueue();
+
 export function MediaView() {
 	const t = useT();
 	const editor = useEditor();
@@ -121,7 +125,9 @@ export function MediaView() {
 	useEffect(() => void import("@/subtitles/media-captions").then((m) => m.watch()), []);
 	const mediaFiles = useEditor((e) => e.media.getAssets(), ["media"]);
 	// Only the id: the project object changes on every timeline edit.
-	const activeProjectId = useEditor((e) => e.project.getActive()?.metadata.id);
+	const activeProjectId = useEditor((e) => e.project.getActive().metadata.id, ["project"]);
+	const session = useEditor((e) => e.media.getSessionToken(), ["project", "media"]);
+	const [footer, setFooter] = useState<HTMLDivElement | null>(null);
 
 	const {
 		mediaViewMode,
@@ -133,86 +139,100 @@ export function MediaView() {
 		setMediaSort,
 	} = useAssetsPanelStore();
 
-	const [isProcessing, setIsProcessing] = useState(false);
-	const [progress, setProgress] = useState(0);
+	const isProcessing = imports.useProgress((job) => !!job && job.projectId === activeProjectId && job.session === session);
 
-	const processFiles = async ({ files: picked }: { files: File[] }) => {
-		if (!picked || picked.length === 0) return;
+	const processFiles = (picked: File[]) => {
+		if (!picked.length) return;
 		if (!activeProjectId) {
 			toast.error(t("No active project"));
 			return;
 		}
-		// A file that is already in Media is shown, not added a second time.
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
-		const { fresh: files, known } = await splitKnownFiles({
-			files: picked,
-			assets: editor.media.getAssets(),
-			originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
-		});
-		if (known.length > 0 && editor.project.getActiveOrNull()?.metadata.id === activeProjectId) {
-			useAssetsPanelStore.getState().requestRevealMedia(known[0].assetId);
-			toast(known.length === 1 ? t("{name} is already in Media", { name: known[0].file.name }) : t("{n} files are already in Media", { n: known.length }));
-		}
-		if (files.length === 0) return;
-
-		setIsProcessing(true);
-		setProgress(0);
-		// Each file is in Media at once (grey, its picture when it is one), and lands in its place when it has been read:
-		// no toast, the items themselves show it (the owner, 13.11).
-		const slots = files.map((file) => {
-			const assetId = generateUUID();
-			const type: "video" | "image" | "audio" = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "video";
-			const still = type === "image" ? URL.createObjectURL(file) : undefined;
-			const jobId = jobCenter.start({
-				kind: "other",
-				title: file.name,
-				tab: "media",
-				place: { media: { assetId, projectId: activeProjectId, name: file.name, type, origin: "source", still } },
+		const current = () => editor.media.getSessionToken() === session && editor.project.getActiveOrNull()?.metadata.id === activeProjectId;
+		void imports.enqueue({ projectId: activeProjectId, session }, async (signal, update) => {
+			if (!current()) return;
+			// Empty files have no media to decode. Report them once, ahead of routine duplicate notices.
+			const empty = picked.filter((file) => file.size === 0);
+			if (empty.length) {
+				const message = empty.length === 1
+					? t("Empty file. Choose another copy.")
+					: t("Empty files skipped · {count}", { count: empty.length });
+				toast.error(message, { description: empty.slice(0, 3).map((file) => file.name).join(", ") });
+			}
+			const { fresh: files, known } = await splitKnownFiles({
+				files: empty.length ? picked.filter((file) => file.size > 0) : picked,
+				assets: editor.media.getAssets(),
+				originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
+				signal,
 			});
-			return { file, assetId, jobId, still };
-		});
-		try {
-			const added = [];
-			let done = 0;
-			for (const slot of slots) {
+			if (signal.aborted || !current()) return;
+			if (known.length > 0 && !empty.length) {
+				const panel = useAssetsPanelStore.getState();
+				if (panel.activeTab === "media") panel.requestRevealMedia(known[0].assetId);
+				toast(known.length === 1 ? t("{name} is already in Media", { name: known[0].file.name }) : t("{n} files are already in Media", { n: known.length }));
+			}
+			if (!files.length) return;
+
+			const slots = files.map((file) => {
+				const assetId = generateUUID();
+				const type = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "video";
+				const still = type === "image" ? URL.createObjectURL(file) : undefined;
+				const jobId = jobCenter.start({
+					kind: "other",
+					title: file.name,
+					tab: "media",
+					place: { media: { assetId, projectId: activeProjectId, name: file.name, type, origin: "source", still } },
+				});
+				return { file, assetId, jobId, still };
+			});
+			const added: MediaAsset[] = [];
+			for (const [index, slot] of slots.entries()) {
+				let landed = false;
+				let temporaryUrl: string | undefined;
+				const cancelConversion = () => useJobsStore.getState().jobs.find((job) => job.id === slot.jobId)?.cancel?.();
 				try {
-					const [asset] = await processMediaAssets({
-						files: [slot.file],
-						job: slot.jobId,
-						onProgress: ({ progress }: { progress: number }) => setProgress(Math.round(((done + progress / 100) / slots.length) * 100)),
-					});
-					const landed = asset
+					if (signal.aborted || !current()) continue;
+					update({ stage: "importing", current: index + 1, total: slots.length, name: slot.file.name });
+					signal.addEventListener("abort", cancelConversion);
+					const [asset] = await processMediaAssets({ files: [slot.file], job: slot.jobId });
+					if (!asset) continue; // The decoder already reported the reason.
+					temporaryUrl = asset.url;
+					// The decoder may finish after Stop, a project switch, or reopening the same project.
+					const saved = !signal.aborted && current()
 						? await editor.media.addMediaAsset({ projectId: activeProjectId, asset: { ...asset, origin: "source", id: slot.assetId } })
 						: null;
-					// Not read (unsupported, damaged — processMediaAssets said why) or no room: the item goes.
-					if (landed) {
-						// Activity retains finished jobs after the temporary import preview is released.
-						jobCenter.update(slot.jobId, {
-							place: { media: {
-								assetId: landed.id, projectId: activeProjectId, name: landed.name, type: landed.type, origin: "source",
-								still: landed.thumbnailUrl?.startsWith("data:") ? landed.thumbnailUrl : undefined,
-							} },
-						});
-						jobCenter.finish(slot.jobId);
-					} else jobCenter.remove(slot.jobId);
-					added.push(landed);
+					if (!saved) {
+						if (!signal.aborted && current()) toast.error(t("Couldn't import {name}", { name: slot.file.name }));
+						continue;
+					}
+					temporaryUrl = undefined; // MediaManager owns it after a successful save.
+					added.push(saved);
+					// Activity retains finished jobs after the temporary import preview is released.
+					jobCenter.update(slot.jobId, {
+						place: { media: {
+							assetId: saved.id, projectId: activeProjectId, name: saved.name, type: saved.type, origin: "source",
+							still: saved.thumbnailUrl?.startsWith("data:") ? saved.thumbnailUrl : undefined,
+						} },
+					});
+					jobCenter.finish(slot.jobId);
+					landed = true;
 				} catch (error) {
 					console.error("Error processing files:", error);
-					jobCenter.remove(slot.jobId);
+					if (!signal.aborted && current()) toast.error(t("Couldn't import {name}", { name: slot.file.name }));
 				} finally {
-					if (slot.still) setTimeout(() => URL.revokeObjectURL(slot.still as string), 2000);
-					done++;
+					signal.removeEventListener("abort", cancelConversion);
+					if (!landed) jobCenter.remove(slot.jobId);
+					if (temporaryUrl?.startsWith("blob:")) URL.revokeObjectURL(temporaryUrl);
+					if (slot.still) URL.revokeObjectURL(slot.still);
 				}
 			}
-			if (editor.project.getActiveOrNull()?.metadata.id === activeProjectId && editor.scenes.getActiveSceneOrNull()?.id === sceneId) {
+			if (added.length && !signal.aborted && current() && editor.scenes.getActiveSceneOrNull()?.id === sceneId) {
 				placeFirstVideoIfEmpty(editor, added);
-				// shown as new in Media for a moment, NOT selected (place D)
-				useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
+				useImportedSelection.getState().set(added.map((asset) => asset.id));
 			}
-		} finally {
-			setIsProcessing(false);
-			setProgress(0);
-		}
+		}, () => {
+			if (current()) toast.error(t("Selected file could not be read"));
+		});
 	};
 
 	const importedPick = useImportedSelection((state) => state.pick);
@@ -220,7 +240,7 @@ export function MediaView() {
 		useFileUpload({
 			accept: `image/*,video/*,audio/*,${CONVERTIBLE_ACCEPT}`,
 			multiple: true,
-			onFilesSelected: (files) => processFiles({ files }),
+			onFilesSelected: processFiles,
 		});
 
 	// Media the timeline uses asks first (CapCut): its clips go with it. Unused media goes at once. ⌘Z brings either back.
@@ -372,7 +392,7 @@ export function MediaView() {
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					{/* Source scope: with the focus here, Space / J K L / I O act on the source preview. */}
-					<div className="group/source h-full" {...{ [SOURCE_SCOPE_ATTR]: "" }}>
+					<div className="group/source relative flex h-full flex-col" {...{ [SOURCE_SCOPE_ATTR]: "" }} {...dragProps}>
 			<PanelView
 				title="Media"
 				headerContent={
@@ -410,7 +430,6 @@ export function MediaView() {
 					<MediaActions
 						mediaViewMode={mediaViewMode}
 						setMediaViewMode={setMediaViewMode}
-						isProcessing={isProcessing}
 						sortBy={displaySort}
 						sortOrder={mediaSortOrder}
 						searching={searching}
@@ -419,22 +438,18 @@ export function MediaView() {
 						onWeb={() => openWebSearch()}
 					/>
 				}
-				className={cn(isDragOver && "bg-accent/30")}
+				className="min-h-0 flex-1"
 				contentClassName="h-full"
-				{...dragProps}
 			>
 				<div className="flex h-full flex-col gap-3">
 					{/* What a press on a tile did: the tile is marked with a ring and the panel says what a double-click does with it (effects/components/tile-selection.ts). */}
 					<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
-					{webMode && !searching && !isDragOver ? (
+					{webMode && !searching ? (
 						<p className="text-muted-foreground px-1 text-xs">{t("Search for images and clips on the web")}</p>
-					) : !searching && (isDragOver || (filteredMediaItems.length === 0 && pending.length === 0 && compounds.length === 0)) ? (
+					) : !searching && filteredMediaItems.length === 0 && pending.length === 0 && compounds.length === 0 ? (
 						<div className="min-h-0 flex-1">
 							<MediaDragOverlay
-								isVisible={true}
-								isProcessing={isProcessing}
-								progress={progress}
-								isDragOver={isDragOver}
+								isVisible={!isDragOver && !isProcessing}
 								onClick={openFilePicker}
 							/>
 						</div>
@@ -449,7 +464,7 @@ export function MediaView() {
 							newIds={importedPick}
 							onRevealComplete={clearHighlight}
 						>
-							<MediaScopeRegistrar />
+							<MediaScopeRegistrar footer={footer} items={items} />
 							<MediaDeleteKey onRemove={requestRemove} />
 							<div className="flex flex-col gap-3 pb-3">
 								{items.length + pending.length > 0 && (
@@ -481,6 +496,14 @@ export function MediaView() {
 					)}
 				</div>
 			</PanelView>
+			<div ref={setFooter} className="shrink-0" hidden={isProcessing} />
+			{isProcessing && <ImportStatus onStop={() => searchRef.current?.focus({ preventScroll: true })} />}
+			{/* Keep the selection provider and its scroll position alive through drop and dragleave. */}
+			{isDragOver && (
+				<div aria-hidden="true" className="bg-background/90 pointer-events-none absolute inset-0 z-20 grid items-center overflow-hidden p-2">
+					<MediaDragOverlay isVisible isDragOver />
+				</div>
+			)}
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent>
@@ -509,11 +532,69 @@ export function MediaView() {
 }
 
 
-function MediaScopeRegistrar() {
+function ImportStatus({ onStop }: { onStop: () => void }) {
+	const job = imports.useProgress();
+	const t = useT();
+	if (!job) return null;
+	const stopLabel = t("Stop importing and clear the queue");
+	const text = job.stage === "importing"
+		? t("Importing {current} of {total}", { current: job.current, total: job.total })
+		: job.stage === "checking" ? t("Checking for duplicates") : t("Stopping import…");
+	return (
+		<div data-media-import-status="" className="flex shrink-0 items-center gap-2 border-t px-2 text-xs tabular-nums">
+			<div role="status" className="min-w-0 flex-1 py-1.5">
+				<div>{text}</div>
+				{job.stage === "importing" && <div className="text-muted-foreground truncate" title={job.name}>{job.name}</div>}
+				{job.waiting > 0 && <div className="text-muted-foreground">{t("Queued batches · {count}", { count: job.waiting })}</div>}
+			</div>
+			{job.stage !== "stopping" && (
+				<Button type="button" size="sm" variant="ghost" className="min-w-11 pointer-coarse:min-h-11"
+					aria-label={stopLabel}
+					title={stopLabel}
+					onClick={() => { imports.stop(); onStop(); }}
+				>
+					{t("Stop")}
+				</Button>
+			)}
+		</div>
+	);
+}
+
+function canOpenDraft(assets: MediaAsset[]) {
+	return assets.some((asset) => asset.type !== "audio") && assets.every((asset) => asset.file?.size > 0);
+}
+
+function MediaScopeRegistrar({ footer, items }: { footer: HTMLElement | null; items: MediaAsset[] }) {
 	useSelectionScope();
-	const { getOrderedSelection } = useSelection();
+	const t = useT();
+	const lang = useLang((s) => s.lang);
+	const { selectedIds, getOrderedSelection, isSelected } = useSelection();
 	useEffect(() => registerCutSelection(getOrderedSelection), [getOrderedSelection]);
-	return null;
+	if (!footer || selectedIds.length < 2) return null;
+	const selection = getOrderedSelection();
+	if (selection.length < 2) return null;
+	const canDraft = canOpenDraft(items.filter((asset) => isSelected(asset.id)));
+	return createPortal(
+		<div data-media-selection="" className="flex flex-wrap items-center justify-between gap-x-2 border-t px-2 py-1 text-xs tabular-nums"
+			onMouseDown={(e) => e.stopPropagation()}
+			onClick={(e) => e.stopPropagation()}
+		>
+			<span role="status">{t("Selected · {count}", { count: selection.length })}</span>
+			{canDraft && (
+				<Button type="button" size="sm" variant="ghost" className="text-primary pointer-coarse:min-h-11"
+					aria-haspopup="dialog"
+					onClick={(event) => {
+						// WebKit does not focus tapped buttons. Give the dialog a return target.
+						event.currentTarget.focus({ preventScroll: true });
+						openCutDirector(selection);
+					}}
+				>
+					{getCutDirectorLabel(lang)}
+				</Button>
+			)}
+		</div>,
+		footer,
+	);
 }
 
 /** ⌫ / Delete removes the files selected in Media (the key dispatcher asks through source-store.ts). */
@@ -581,45 +662,52 @@ function MediaAssetDraggable({
 		if (onlySelectedRef.current === item.id) useSourceStore.getState().open(item.id);
 	}, [item.id]);
 
-	return (
+	const indicator = selected && (
+		<span
+			aria-hidden="true"
+			data-media-selected-indicator=""
+			className={cn(
+				"bg-primary text-primary-foreground pointer-events-none absolute z-10 grid size-4 place-items-center rounded-full",
+				variant === "card" ? "top-1 right-1" : "top-1/2 right-2 -translate-y-1/2",
+			)}
+		>
+			<HugeiconsIcon icon={Tick02Icon} className="size-2.5" />
+		</span>
+	);
+	const play = (
+		<button
+			type="button"
+			data-source-open
+			aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
+			title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
+			className={cn(
+				"focus-visible:ring-ring absolute grid size-6 cursor-pointer place-items-center rounded-full bg-black/70 text-white transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-black/85 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+				variant === "card" ? "top-1 left-1" : "top-1/2 left-3 -translate-y-1/2",
+				!playingHere && "opacity-0 group-hover/media:opacity-100 group-focus-visible/media:opacity-100 focus-visible:opacity-100",
+			)}
+			// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
+			onPointerDown={(event) => event.stopPropagation()}
+			onClick={(event) => {
+				event.stopPropagation();
+				playFromTile();
+			}}
+			onDoubleClick={(event) => event.stopPropagation()}
+		>
+			<HugeiconsIcon icon={playingHere ? PauseIcon : PlayIcon} className="size-3" />
+		</button>
+	);
+	// In list mode the row itself is a button. Its playback control must be a sibling.
+	const tile = (
 		<DraggableItem
 			name={item.name}
 			stackCount={stackIds?.length ?? 1}
-			preview={
-				// One click selects and shows the item in the player (CapCut); ▶ on hover does the same; double-click / ↵
-				// insert it at the playhead.
+			preview={variant === "card" ? (
 				<div className="relative size-full">
 					{preview}
-					{selected && variant === "card" && (
-						<span
-							aria-hidden="true"
-							data-media-selected-indicator=""
-							className="bg-primary text-primary-foreground pointer-events-none absolute top-1 right-1 z-10 grid size-4 place-items-center rounded-full"
-						>
-							<HugeiconsIcon icon={Tick02Icon} className="size-2.5" />
-						</span>
-					)}
-					<button
-						type="button"
-						data-source-open
-						aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
-						title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
-						className={cn(
-							"focus-visible:ring-ring absolute top-1 left-1 grid size-6 cursor-pointer place-items-center rounded-full bg-black/70 text-white transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-black/85 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-							!playingHere && "opacity-0 group-hover:opacity-100 group-focus-visible/media:opacity-100 focus-visible:opacity-100",
-						)}
-						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
-						onPointerDown={(event) => event.stopPropagation()}
-						onClick={(event) => {
-							event.stopPropagation();
-							playFromTile();
-						}}
-						onDoubleClick={(event) => event.stopPropagation()}
-					>
-						<HugeiconsIcon icon={playingHere ? PauseIcon : PlayIcon} className="size-3" />
-					</button>
+					{indicator}
+					{play}
 				</div>
-			}
+			) : preview}
 			dragData={{
 				id: item.id,
 				type: "media",
@@ -635,14 +723,26 @@ function MediaAssetDraggable({
 			onTileClick={openOnClick}
 			// dragged out of the window: the file itself, into Finder or a chat
 			dragOut={item.file ? { id: item.id, name: item.name, file: item.file } : undefined}
-			// «+» and a double-click add THIS tile only, whatever is selected (after an import all the files are selected:
-			// one «+» must give one clip — the lead, place-B2); ↵ in Media adds the whole selection, in Media's order (rule B)
+			// Enter adds the selection in display order. Double-click and + add this tile alone.
 			onAddToTimeline={() => insertMediaIntoRow({ editor, assets: stackIds && isTileEnter() ? mediaInOrder(editor.media.getAssets(), stackIds) : [item] })}
 			variant={variant}
 			aspectRatio={1}
 			isRounded={isRounded}
-			containerClassName={variant === "card" ? "w-full" : undefined}
+			containerClassName={variant === "card" ? "w-full" : item.duration ? "pr-20" : "pr-5"}
 		/>
+	);
+	if (variant === "card") return tile;
+	return (
+		<>
+			{tile}
+			{item.duration ? (
+				<span className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2">
+					<MediaDurationLabel duration={item.duration} />
+				</span>
+			) : null}
+			{indicator}
+			{play}
+		</>
 	);
 }
 
@@ -725,7 +825,7 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 					Add the selected to the timeline
 				</ContextMenuItem>
 			)}
-			{handItems.some((asset) => asset.type !== "audio") && (
+			{canOpenDraft(handItems) && (
 				<ContextMenuItem data-media-auto-edit="" onSelect={() => openCutDirector(selection ?? [item.id])}>
 					<span className="text-primary font-medium">{getCutDirectorLabel(lang)}</span>
 					{selection && <ContextMenuShortcut>{selection.length}</ContextMenuShortcut>}
@@ -979,23 +1079,14 @@ function MediaTypePlaceholder({
 	icon,
 	label,
 	duration,
-	variant,
 }: {
 	icon: IconSvgElement;
 	label: string;
 	duration?: number;
-	variant: "muted" | "bordered";
 }) {
-	const iconClassName = cn("size-6", variant === "bordered" && "mb-1");
-
 	return (
-		<div
-			className={cn(
-				"text-muted-foreground flex size-full flex-col items-center justify-center rounded",
-				variant === "muted" ? "bg-muted/30" : "border",
-			)}
-		>
-			<HugeiconsIcon icon={icon} className={iconClassName} />
+		<div className="text-muted-foreground bg-muted/30 flex size-full flex-col items-center justify-center rounded">
+			<HugeiconsIcon icon={icon} className="size-6" />
 			<span className="text-xs">{label}</span>
 			<MediaDurationLabel duration={duration} />
 		</div>
@@ -1010,6 +1101,14 @@ export function MediaPreview({
 	variant?: "grid" | "compact";
 }) {
 	const shouldShowDurationBadge = variant === "grid";
+	// A list thumbnail is just 24px. The time belongs beside the name.
+	if (variant === "compact" && (item.type === "audio" || (item.type === "video" && !item.thumbnailUrl))) {
+		return (
+			<span className="text-muted-foreground bg-muted/40 grid size-full place-items-center">
+				<HugeiconsIcon icon={item.type === "audio" ? MusicNote01Icon : Video01Icon} className="size-4" />
+			</span>
+		);
+	}
 
 	if (item.type === "image") {
 		return (
@@ -1058,40 +1157,28 @@ export function MediaPreview({
 				icon={Video01Icon}
 				label="Video"
 				duration={item.duration}
-				variant="muted"
 			/>
 		);
 	}
 
 	if (item.type === "audio") {
-		if (variant === "grid") {
-			return (
-				<div className="relative size-full">
-					<AudioTileWaveform asset={item} />
-					<MediaDurationBadge duration={item.duration} />
-					<MarksBar asset={item} />
-				</div>
-			);
-		}
 		return (
-			<MediaTypePlaceholder
-				icon={MusicNote01Icon}
-				label="Audio"
-				duration={item.duration}
-				variant="bordered"
-			/>
+			<div className="relative size-full">
+				<AudioTileWaveform asset={item} />
+				<MediaDurationBadge duration={item.duration} />
+				<MarksBar asset={item} />
+			</div>
 		);
 	}
 
 	return (
-		<MediaTypePlaceholder icon={Image02Icon} label="Unknown" variant="muted" />
+		<MediaTypePlaceholder icon={Image02Icon} label="Unknown" />
 	);
 }
 
 function MediaActions({
 	mediaViewMode,
 	setMediaViewMode,
-	isProcessing,
 	sortBy,
 	sortOrder,
 	searching,
@@ -1101,7 +1188,6 @@ function MediaActions({
 }: {
 	mediaViewMode: MediaViewMode;
 	setMediaViewMode: (mode: MediaViewMode) => void;
-	isProcessing: boolean;
 	sortBy: DisplaySort;
 	sortOrder: MediaSortOrder;
 	searching: boolean;
@@ -1112,7 +1198,7 @@ function MediaActions({
 	return (
 		// The search, «+» (every way to add) and one menu for the view and the order (the owner, 12.11: nothing twice).
 		<div className="flex gap-1">
-			<AddMediaMenu isProcessing={isProcessing} onImport={onImport} onWeb={onWeb} />
+			<AddMediaMenu onImport={onImport} onWeb={onWeb} />
 			<TooltipProvider>
 				<Tooltip>
 					<DropdownMenu>
@@ -1121,7 +1207,6 @@ function MediaActions({
 								<Button
 									size="icon"
 									variant="ghost"
-									disabled={isProcessing}
 									aria-label="View and sort"
 									data-media-view-menu
 									className="items-center justify-center"
@@ -1192,11 +1277,9 @@ function GroupByKindItem() {
 
 /** Every way to add media behind one compact button (fits the narrowest panel); same items as the right-click menu. */
 function AddMediaMenu({
-	isProcessing,
 	onImport,
 	onWeb,
 }: {
-	isProcessing: boolean;
 	onImport: () => void;
 	onWeb: () => void;
 }) {
@@ -1227,7 +1310,7 @@ function AddMediaMenu({
 					event.preventDefault();
 				}}
 			>
-				<DropdownMenuItem onSelect={onImport} disabled={isProcessing}>
+				<DropdownMenuItem onSelect={onImport}>
 					<HugeiconsIcon icon={CloudUploadIcon} />
 					Import files…
 					<DropdownMenuShortcut>⌘I</DropdownMenuShortcut>

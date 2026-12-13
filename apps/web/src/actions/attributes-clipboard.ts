@@ -1,4 +1,5 @@
 // «Paste Attributes…» (⌥⌘V): the clip whose look is pasted, and the checkboxes the user left last time.
+import { registerProjectClipboard } from "@/clipboard/project";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { UpdateElementsCommand } from "@/commands/timeline";
@@ -113,3 +114,8 @@ export function pasteAttributesWithReport(
 export function pasteAttributes(editor: EditorCore, groups: readonly AttributeGroup[]): number {
 	return pasteAttributesWithReport(editor, groups).changedCount;
 }
+
+registerProjectClipboard(() => {
+	const { source, sourceName, dialogOpen } = useAttributesClipboard.getState();
+	if (source || sourceName || dialogOpen) useAttributesClipboard.setState({ source: null, sourceName: "", dialogOpen: false });
+});

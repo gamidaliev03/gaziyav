@@ -184,4 +184,83 @@ describe("Local auto edit and chat", () => {
 			off();
 		}
 	});
+
+	test("speech review opens exactly the requested take or imported audio without a cut or a transcription", async () => {
+		const { editor, assets, signal } = setup();
+		const { onOpenCutDirector, registerCutSelection } = await import("../open");
+		const { selectedSpeechClip } = await import("@/transcribe/timeline");
+		const { runMcp } = await import("@/mcp/run");
+		const { EDIT_OPS, SURFACE } = await import("@/mcp/surface");
+		expect(EDIT_OPS).toContain("review_speech");
+		expect(SURFACE.find((s) => s.name === "edit")?.description).toContain("review_speech");
+		assets[0].hasAudio = true;
+		director.applyCut(editor, await director.prepareCut(editor, { brief: "12s fast with music", signal }));
+		const tracks = editor.scenes.getActiveScene().tracks;
+		const videos = tracks.main.elements.filter((clip) => clip.type === "video");
+		expect(videos.length).toBeGreaterThan(1);
+		videos[0].id = "aabbccdd-1111";
+		videos[1].id = "aabbccdd-2222";
+		const voice = tracks.audio[0].elements[0];
+		const previous = [{ trackId: tracks.main.id, elementId: videos[0].id }];
+		editor.selection.setSelectedElements({ elements: previous });
+		const revision = editor.command.getRevision();
+		const before = JSON.stringify(tracks);
+		const priorWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+		if (!priorWindow) Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+		const opened: unknown[] = [];
+		const off = onOpenCutDirector((ids, brief) => {
+			opened.push({ ids, brief, clip: selectedSpeechClip(editor)?.id });
+		});
+		const offMedia = registerCutSelection(() => [assets[1].id]);
+		const ctx = { page: "editor" as const, signal, agent: tools };
+		const query = "Убери первый дубль «Мы в парке»";
+		const review = { op: "review_speech", id: videos[1].id, query };
+		const visual = { op: "rough_cut", sources: [assets[0].id], brief: query, mode: "replace" };
+		const remove = { op: "delete", ids: [videos[0].id] };
+		try {
+			for (const ops of [
+				[remove, review], [review, remove], [remove, visual], [visual],
+				[{ ...review, id: "aabbccdd" }], [{ ...review, id: assets[0].id }],
+				[{ ...review, id: undefined, ids: videos.map((v) => v.id) }],
+				[{ ...review, id: tracks.main.elements.find((clip) => clip.type === "image")?.id }],
+				[{ ...review, query: "12s 9:16" }], [{ ...review, query: "" }],
+			]) {
+				expect((await runMcp("edit", { ops }, ctx)).ok).toBe(false);
+			}
+			expect((await tools.runTool("rough_cut", JSON.stringify(visual), signal)).ok).toBe(false);
+			const wrong = await runMcp("edit", { ops: [review] }, { ...ctx, expect: { id: "another", name: "Other" } });
+			expect(wrong.ok).toBe(false);
+			assets[0].hasAudio = false;
+			expect((await runMcp("edit", { ops: [review] }, ctx)).ok).toBe(false);
+			assets[0].hasAudio = true;
+			const source = assets[0].file;
+			assets[0].file = new File([], "missing.mp4");
+			expect((await runMcp("edit", { ops: [review] }, ctx)).ok).toBe(false);
+			assets[0].file = source;
+			const cancelled = new AbortController();
+			cancelled.abort();
+			await expect(tools.runTool("review_speech", JSON.stringify(review), cancelled.signal)).rejects.toThrow();
+			expect(opened).toEqual([]);
+			expect(editor.selection.getSelectedElements()).toEqual(previous);
+
+			const result = await runMcp("edit", { ops: [review] }, ctx);
+			expect(result.ok).toBe(true);
+			expect(result.content).toContain("No recognition or timeline changes");
+			expect(editor.selection.getSelectedElements()).toEqual([{ trackId: tracks.main.id, elementId: videos[1].id }]);
+			const find = 'find the phrase "welcome back"';
+			const sound = await tools.runTool("review_speech", JSON.stringify({ id: voice.id.slice(0, 8), query: find }), signal);
+			expect(sound.ok).toBe(true);
+			expect(opened).toEqual([
+				{ ids: undefined, brief: query, clip: videos[1].id },
+				{ ids: undefined, brief: find, clip: voice.id },
+			]);
+			expect(editor.selection.getSelectedElements()).toEqual([{ trackId: tracks.audio[0].id, elementId: voice.id }]);
+			expect(editor.command.getRevision()).toBe(revision);
+			expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+		} finally {
+			off();
+			offMedia();
+			if (!priorWindow) Reflect.deleteProperty(globalThis, "window");
+		}
+	});
 });

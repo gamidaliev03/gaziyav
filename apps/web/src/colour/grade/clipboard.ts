@@ -1,6 +1,7 @@
 // «Copy grade» / «Paste grade»: the whole grade of a clip or an adjustment layer — its Color effect's settings and its
 // grade nodes in order — onto every selected clip and layer, replacing their grade, as one ⌘Z step.
 // Each node carries its keyframes to the destination clip or adjustment layer.
+import { registerProjectClipboard } from "@/clipboard/project";
 import { buildEffectParamPath, parseEffectParamPath } from "@/animation/effect-param-channel";
 import { cloneAnimations } from "@/animation/keyframes";
 import type { ElementAnimations } from "@/animation/types";
@@ -132,3 +133,7 @@ export function pasteGrade(targets: Target[], grade: CopiedGrade | null = useGra
 	EditorCore.getInstance().command.execute({ command: new TracksSnapshotCommand({ before, after }) });
 	return targets.length;
 }
+
+registerProjectClipboard(() => {
+	if (useGradeClipboard.getState().grade) useGradeClipboard.setState({ grade: null });
+});

@@ -104,7 +104,8 @@ export interface CurveTable {
 const cache = new Map<string, CurveTable>();
 
 export function curveKey(curve: Pick<SpeedCurve, "points">): string {
-	return curve.points.map((p) => `${p.x.toFixed(4)}:${p.y.toFixed(4)}`).join("|");
+	// A re-fitted ramp and its source-span correction may differ below four decimals.
+	return curve.points.map((p) => `${p.x}:${p.y}`).join("|");
 }
 
 export function getCurveTable(curve: Pick<SpeedCurve, "points">): CurveTable {
@@ -196,10 +197,21 @@ export function subCurve(curve: SpeedCurve, s0: number, s1: number, rate?: numbe
 	const table = getCurveTable(curve);
 	const span = Math.max(1e-6, s1 - s0);
 	const inner = normalizeCurvePoints(curve.points).filter((p) => p.x > s0 + 1e-4 && p.x < s1 - 1e-4);
-	// Dense enough samples keep the shape when only a small piece is left.
+	// Uniform sampling across the entire clip misses short ramps surrounded by flat sections.
+	// Sample each slope separately, limiting extra points when an already cut clip is cut again.
+	const knots = [{ x: s0, y: table.speed(s0) }, ...inner, { x: s1, y: table.speed(s1) }];
+	const slopes = knots.filter((point, i) => i && point.y !== knots[i - 1].y).length;
+	const subdivisions = Math.min(8, Math.floor(32 / Math.max(1, slopes)));
 	const extra: Pt[] = [];
-	for (let i = 1; i < 8; i++) extra.push({ x: s0 + (span * i) / 8, y: table.speed(s0 + (span * i) / 8) });
-	const pts = [{ x: s0, y: table.speed(s0) }, ...inner, ...extra, { x: s1, y: table.speed(s1) }].map((p) => ({
+	for (let i = 1; i < knots.length; i++) {
+		const a = knots[i - 1], b = knots[i];
+		if (a.y === b.y) continue;
+		for (let j = 1; j < subdivisions; j++) {
+			const x = a.x + (b.x - a.x) * j / subdivisions;
+			extra.push({ x, y: table.speed(x) });
+		}
+	}
+	const pts = [...knots, ...extra].map((p) => ({
 		x: (p.x - s0) / span,
 		y: p.y,
 	}));
@@ -210,7 +222,7 @@ export function subCurve(curve: SpeedCurve, s0: number, s1: number, rate?: numbe
 	// the factor that keeps the speeds inside the table's limits (0.1…10): a speed held back would change the shape
 	const fastest = Math.max(...points.map((point) => point.y));
 	const slowest = Math.min(...points.map((point) => point.y));
-	const factor = Math.min(rate / own, MAX_CURVE_SPEED / fastest, slowest / MIN_CURVE_SPEED);
+	const factor = Math.max(MIN_CURVE_SPEED / slowest, Math.min(rate / own, MAX_CURVE_SPEED / fastest));
 	if (!Number.isFinite(factor) || factor <= 0) return { preset: "custom", points };
 	return { preset: "custom", points: points.map((point) => ({ x: point.x, y: point.y * factor })) };
 }
