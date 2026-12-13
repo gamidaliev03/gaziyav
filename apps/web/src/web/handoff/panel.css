@@ -1,0 +1,69 @@
+.gz-handoff {
+	color: var(--foreground, inherit);
+	font-size: 13px;
+	line-height: 1.4;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.gz-handoff-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	padding-block: 4px 10px;
+}
+.gz-handoff-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.gz-handoff button {
+	cursor: pointer;
+	font: inherit;
+	min-width: 0;
+	min-height: 34px;
+	padding: 6px 10px;
+	color: inherit;
+	border: 1px solid var(--border, currentColor);
+	border-radius: 7px;
+	background: transparent;
+	white-space: normal;
+}
+.gz-handoff > button {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	border: 0;
+	padding-inline: 2px;
+}
+.gz-handoff > button::before {
+	content: "";
+	border: solid currentColor;
+	border-width: 0 1.5px 1.5px 0;
+	width: 7px;
+	height: 7px;
+	transform: rotate(-45deg);
+}
+.gz-handoff > button[aria-expanded=true]::before { transform: rotate(45deg); }
+.gz-handoff-actions button { flex: 1 1 auto; }
+.gz-handoff-body button:first-child, .gz-handoff button:hover { background: var(--muted, #8882); }
+.gz-handoff button:disabled { opacity: .6; cursor: wait; }
+.gz-handoff :is(button, textarea):focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.gz-handoff p { margin: 0; }
+.gz-handoff [role=status]:empty { display: none; }
+.gz-handoff [role=alert] { font-weight: 600; }
+.gz-handoff textarea, .gz-handoff-prompt {
+	display: block;
+	box-sizing: border-box;
+	font: inherit;
+	color: inherit;
+	width: 100%;
+	border: 1px solid var(--border, currentColor);
+	border-radius: 7px;
+	padding: 8px;
+	background: var(--background, transparent);
+	resize: vertical;
+	white-space: pre-wrap;
+	max-height: 9em;
+	overflow: auto;
+}
+.gz-handoff :is(video, img) { width: 100%; max-height: 140px; object-fit: contain; }
+@media (pointer: coarse) {
+	.gz-handoff button { min-height: 44px; }
+	.gz-handoff textarea { font-size: 16px; }
+}

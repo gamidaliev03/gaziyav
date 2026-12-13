@@ -19,7 +19,7 @@ test("multiple cuts retain the source boundaries of each speed ramp, including t
 			id: "vid", name: "voice", mediaId: "file", type: "video", startTime: t(5),
 			duration: t(12), trimStart: t(2), trimEnd: t(3), params: {}, retime,
 		};
-		const tracks = { overlay: [], main: { id: "m", type: "video", name: "video", elements: [clip] }, audio: [] } as SceneTracks;
+		const tracks: SceneTracks = { overlay: [], main: { id: "m", type: "video", name: "video", muted: false, hidden: false, elements: [clip] }, audio: [] };
 		const result = cuts.removeRangesFromTracks(tracks, [{ start: t(6), end: t(8) }, { start: t(12), end: t(14) }], t(1));
 		const pieces = result.main.elements as VideoElement[];
 		expect(pieces.map(p => p.startTime)).toEqual([t(5), t(6), t(10)]);

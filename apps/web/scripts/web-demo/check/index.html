@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src __HASH__; style-src 'unsafe-inline'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121517">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23121517'/%3E%3Cpath fill='%23a9e8d2' d='M5 5h6v9h2V5h6v14H5z'/%3E%3C/svg%3E">
+<title>Gaziyav · SRT / VTT</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f2f4f4;--muted:#abb5b9;--line:#343a3f;--a:#a9e8d2;--warn:#f5c27c}
+body{margin:0;background:#121517;color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+main,header{width:min(1060px,92%);margin:auto}
+header,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{min-height:72px;justify-content:space-between;border-bottom:1px solid var(--line)}
+header strong{font-size:19px;letter-spacing:-.8px}
+header strong::before{content:"";display:inline-block;background:var(--a);width:14px;height:14px;margin-right:9px;clip-path:polygon(0 0,45% 0,45% 70%,55% 70%,55% 0,100% 0,100% 100%,0 100%)}
+main{padding:clamp(24px,6vh,72px) 0 40px}
+h1,h2,p{margin:0;overflow-wrap:anywhere}h1{letter-spacing:-.04em;font-size:clamp(29px,4.4vw,54px);font-weight:630;line-height:1.06}
+h2{font-size:20px;letter-spacing:-.4px}
+p,small,label,summary{color:var(--muted)}small{font-size:13px}
+#intro{max-width:660px;margin:14px 0 30px;font-size:16px}
+button,input,select,.pick,summary{font:inherit;min-height:44px;max-width:100%;cursor:pointer;border-radius:8px}
+button,input,select,.pick{border:1px solid #464e53;color:inherit;background:#24292d;padding:9px 14px;font-weight:500}
+select,input{font-size:16px;background:#15191c;width:100%}
+input{cursor:text;margin-top:6px}
+.pick{position:relative;display:block;overflow:hidden;border:none;background:var(--a);color:#0f3025;text-align:center;font-weight:600}
+.pick input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+button:focus-visible,summary:focus-visible,.pick:focus-within,input:focus-visible,select:focus-visible{outline:3px solid #adcfff;outline-offset:3px}
+@media(hover:hover){button:hover,.pick:hover{filter:brightness(1.13)}summary:hover{color:var(--ink)}}
+@media(prefers-reduced-motion:no-preference){button,.pick{transition:filter .15s,transform .14s}button:active,.pick:active{transform:scale(.98)}}
+.grid{display:grid;grid-template-columns:minmax(248px,.7fr) minmax(0,1.4fr);gap:clamp(20px,4vw,52px)}
+aside,section{min-width:0}
+aside{display:flex;flex-direction:column;gap:16px}
+#drop{border:1px dashed #526066;border-radius:14px;padding:20px;background:#191e21;text-align:center}
+#drop small{display:block;margin-top:10px}
+#drop.over{border-color:var(--a);background:#1c3531}
+#sample,#reset,#lang{background:none;border:none;padding:5px 9px;text-decoration:underline;text-underline-offset:4px}
+#sample{margin-top:2px;color:var(--a)}
+summary{padding-block:10px}
+details{border-top:1px solid var(--line)}
+section{border-top:1px solid var(--line);padding-top:16px}
+#picker{margin:0 0 12px}
+#info{margin:6px 0 16px}
+#name{font-variant-numeric:tabular-nums}
+nav{gap:8px;margin:12px 0}
+#copy{color:var(--a);border-color:#457766}
+ol{list-style:none;padding:0;border-bottom:1px solid var(--line)}
+li{display:grid;grid-template-columns:auto 1fr;column-gap:16px;padding:13px 0;border-top:1px solid var(--line);align-items:start}
+li time{font:13px/1.65 ui-monospace,monospace;color:#c0c9cc}
+li small{display:block;color:var(--warn);margin-top:3px}
+li.fixed small{color:var(--a)}
+#empty{padding:24px 0}#empty svg{display:block;width:100%;margin-bottom:20px;max-height:135px}
+#warning{color:var(--warn)}[hidden]{display:none!important}
+progress{width:100%;accent-color:var(--a)}
+@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}#intro{margin-bottom:18px}#drop{padding:12px}#empty{padding:6px 0}#empty svg{max-height:86px}aside{gap:10px}header{min-height:56px}li{grid-template-columns:1fr;gap:4px}#result{scroll-margin-top:12px}}
+</style>
+</head>
+<body>
+<header><strong>Gaziyav</strong><button id="lang" type="button">EN</button></header>
+<main>
+<h1 data-k="title"></h1><p id="intro" data-k="intro"></p>
+<div class="grid">
+<aside>
+<div id="drop">
+<label class="pick"><span data-k="pick"></span><input id="files" type="file" multiple accept=".srt,.vtt"></label>
+<small data-k="limit"></small>
+<button type="button" id="sample" data-k="sample"></button>
+</div>
+<label id="length"><span data-k="length"></span>
+<input type="text" placeholder="00:01:30.500" id="duration" autocomplete="off" maxlength="15"></label>
+<p role="alert" id="warning" hidden></p>
+<details><summary data-k="limits"></summary><p data-k="criteria"></p></details>
+<small data-k="local"></small>
+</aside>
+<section>
+<div id="empty">
+<svg viewBox="0 0 560 120" fill="none" aria-hidden="true">
+<path d="M0 10h560m-560 97h560" stroke="#394349"/><path d="M0 17h560" stroke="#718088" stroke-dasharray="1 13" stroke-width="6"/>
+<rect y="37" width="181" height="24" rx="5" fill="#477164"/><rect x="162" y="67" width="206" height="24" rx="5" fill="#55736a"/><rect x="380" y="37" width="180" height="24" rx="5" fill="#477164"/>
+<path d="M162 28v70h19V28z" fill="#f8c680" opacity=".78"/><path d="M162 17v90" stroke="#f8c680" stroke-width="2"/><path stroke="#cae8df" stroke-width="3" opacity=".8" d="M12 49h75m6 0h41m100 30h58m8 0h48m45-30h69m7 0h60"/>
+</svg>
+<p data-k="empty"></p>
+</div>
+<div aria-live="polite" id="status"></div>
+<progress id="progress" hidden></progress>
+<div id="result" hidden>
+<select id="picker" hidden></select>
+<h2 id="name"></h2><p id="info"></p>
+<nav><button id="copy" type="button" data-k="copy"></button><button id="report" type="button"></button></nav>
+<p id="note" data-k="note"></p>
+<ol id="rows"></ol>
+<button type="button" id="more" data-k="more"></button>
+</div>
+<button type="button" id="reset" data-k="reset" hidden></button>
+</section>
+</div>
+</main>
+<script>__CODE__</script>
+</body>
+</html>

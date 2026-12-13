@@ -4,6 +4,7 @@
 // relative so the site works under any /<repo>/), the sample media, a service worker that keeps the site's own files
 // for offline use, the web-app manifest, a strict Content-Security-Policy in every page (inline scripts by hash),
 // 404.html, .nojekyll — then checks it: no file over 50 MB, no symlinks, no private or family words, sizes.
+import { buildCheck } from "./check/build.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -208,6 +209,7 @@ for (const size of [32, 180, 192, 512]) {
 }
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
+buildCheck(path.join(site, "subtitles", "index.html"));
 fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true });
 fs.copyFileSync(path.join(docs, "showcase/h3-sample-poster.webp"), path.join(site, "h3-sample-poster.webp"));
 fs.copyFileSync(path.join(docs, "showcase/minimax-h3-modal.mp4"), path.join(site, "h3-sample.mp4"));

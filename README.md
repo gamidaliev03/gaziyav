@@ -1,6 +1,16 @@
 # Gaziyav
 
-**Gaziyav 1.3 · Edit by speech**
+**Gaziyav 1.4 · Where’s that squeak coming from?**
+
+[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and type “Make a cartoon about a family of stools.” Watch the mystery unfold, rewrite the punchline or replace the music. Each shot and line lands on its own editable clip. For Russian dialogue, turn on voice and choose a speaker per shot.
+
+Four families and eight built-in stories run on your device. Bring your own script from a chat for a different story. On Mac a connected Codex or Claude Code session can place scenes directly into a blank project. External generators need a separate connection or a manual handoff. Provider fees may apply.
+
+**Prepare your assets.** Use the AI tab to narrate Russian text or remove the background from up to eight photos at once. The first run downloads up to 44 MB for speech or about 4.6 MB for photo cutouts. These two operations keep the text and photos on your device.
+
+**[Check subtitles](https://gamidaliev03.github.io/gaziyav/subtitles/?lang=en).** Drop up to 50 SRT or VTT files to find overlapping cues and lines that go by too fast. Save a report or download a corrected copy. Your originals stay untouched.
+
+**Edit by speech**
 
 [Choose “By speech”](https://gamidaliev03.github.io/gaziyav/editor/?start) and open a video or audio file. Select a language and start transcription. Find a line, mark a take to remove and listen to the join. Check which tracks will move before you apply. One undo restores the full edit.
 

@@ -20,12 +20,18 @@ import { buildVariations } from "./variations";
 import { CanvasChoices, CutChoices, StoryExchange, frameShape, type Choice, type FrameRatio } from "./choice";
 import { localFrame } from "./sequence";
 import { FORMATS, readCutBrief } from "./plan";
+import { DEMO } from "@/demo/flag";
+import { wantsEpisode } from "@/episode/intent";
 import { isSpeechRequest } from "./speech-plan";
 
+const StudioPanel = lazy(() => import("@/web/studio-panel"));
+const EpisodePanel = lazy(() => import("@/episode/panel"));
 const SpeechPanel = lazy(() => import("./speech-panel").then(({ SpeechPanel }) => ({ default: SpeechPanel })));
 
 type Props = {
 	sourceIds?: readonly string[];
+	startCreating?: boolean;
+	mobile?: boolean;
 	initialBrief?: string;
 	onDone?: () => void;
 	onImport?: () => void;
@@ -36,7 +42,7 @@ export function CutDirector(props: Props) {
 	return <Composer key={JSON.stringify([scope, props.sourceIds, props.initialBrief])} {...props} />;
 }
 
-function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
+function Composer({ sourceIds, initialBrief, onDone, onImport, startCreating, mobile }: Props) {
 	const editor = useEditor();
 	const t = useT();
 	const lang = useLang((s) => s.lang);
@@ -49,6 +55,8 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 	const visuals = sources.filter((a) => a.type !== "audio");
 	const audio = sources.filter((a) => a.type === "audio");
 	const [brief, setBrief] = useState(initialBrief ?? "");
+	const [creating, setCreating] = useState(DEMO && !!startCreating);
+	const [cartoon, setCartoon] = useState(() => !duration && !visuals.length && wantsEpisode(initialBrief ?? ""));
 	const [speech, setSpeech] = useState(() => isSpeechRequest(initialBrief ?? ""));
 	const speechBrief = isSpeechRequest(brief);
 	const [replace, setReplace] = useState(false);
@@ -223,21 +231,39 @@ function Composer({ sourceIds, initialBrief, onDone, onImport }: Props) {
 		locked: words.locked,
 		stale: words.stale,
 	};
+	if (cartoon) {
+		return <div data-cut-director="" data-no-translate="" className="min-h-0 h-full overflow-y-auto overscroll-contain">
+			<Suspense fallback={<Progress aria-label={t("Cartoon")} />}>
+				<EpisodePanel ru={ru} initial={brief} back={() => setCartoon(false)} onDone={() => { setCartoon(false); onDone?.(); }} />
+			</Suspense>
+		</div>;
+	}
 	const waiting = ordering ? words.comparing : reading ? `${reading.completed + 1} / ${reading.count} · ${reading.name}` : progress != null ? words.listening : words.preparing;
 	return (
 		<div data-cut-director="" data-no-translate="" className="text-foreground flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain text-[13px] leading-snug">
 			<div className="flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
-				<div className={"gz-options mr-7 [.gz-mobile_&]:mr-0 [--cuts:2] " + (speech ? "[--picked:1]" : "[--picked:0]")}
+				{!startCreating && <div className={"gz-options mr-7 [.gz-mobile_&]:mr-0 " + (DEMO && mobile ? "[--cuts:3] " : "[--cuts:2] ") + (creating ? "[--picked:2]" : speech ? "[--picked:1]" : "[--picked:0]")}
 					role="group" aria-label={t("Editing mode")}>
-					<button type="button" aria-pressed={!speech} onClick={() => setSpeech(false)}>
-						<HugeiconsIcon icon={AiMagicIcon} className="mr-1.5 size-4" />{getCutDirectorLabel(lang)}
+					<button type="button" aria-pressed={!speech && !creating} onClick={() => { setCreating(false); setSpeech(false); }}>
+						{DEMO ? (ru ? "Монтаж" : "Edit") : <><HugeiconsIcon icon={AiMagicIcon} className="mr-1.5 size-4" />{getCutDirectorLabel(lang)}</>}
 					</button>
 					<button type="button" aria-pressed={speech} data-cut-speech="" disabled={importing}
-						onClick={() => { if (working) reset(); setSpeech(true); }}>
-						<HugeiconsIcon icon={AudioWave01Icon} className="mr-1.5 size-4" />{t("By speech")}
+						onClick={() => { if (working) reset(); setCreating(false); setSpeech(true); }}>
+						{!DEMO && <HugeiconsIcon icon={AudioWave01Icon} className="mr-1.5 size-4" />}{t("By speech")}
 					</button>
-				</div>
-				{speech ? <Suspense fallback={<Progress aria-label={t("By speech")} />}>
+					{DEMO && mobile && <button type="button" data-cut-create="" aria-pressed={creating} disabled={importing}
+						onClick={() => { if (working) reset(); setSpeech(false); setCreating(true); }}>
+						{ru ? "Создать" : "Create"}
+					</button>}
+				</div>}
+				{!DEMO && !speech && !hasPicture && !duration && !importing && (
+					<Button data-episode-start="" variant="outline" className="min-h-11 whitespace-normal" onClick={() => setCartoon(true)}>
+						{t("Make a cartoon without footage")}
+					</Button>
+				)}
+				{creating ? <Suspense fallback={<Progress aria-label={ru ? "Создать" : "Create"} />}>
+					<StudioPanel ru={ru} initial={brief} empty={!duration} cartoon={() => setCartoon(true)} done={() => { if (!startCreating) setCreating(false); onDone?.(); }} />
+				</Suspense> : speech ? <Suspense fallback={<Progress aria-label={t("By speech")} />}>
 					<SpeechPanel initialQuery={speechBrief ? brief : ""} onDone={onDone} />
 				</Suspense> : <>
 				<div className="flex min-w-0 items-center justify-between gap-2">

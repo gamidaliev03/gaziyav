@@ -59,7 +59,7 @@ const KEEP = new Set([
 	"Google Noto Emoji Animation", "Kadr", "Android", "api",
 	// the phone layout (15.11): the way back to the site by the product's name, and two frame shapes named by the place they are for
 	"‹ Gaziyav", "9:16 · Reels", "16:9 · YouTube",
-	"AAC", "WAV", "FLAC", "MP3", "SRT", "TXT", "GIF", "HEVC", "RLE", "HEX", "RGB", "HSL", "HSV", "Aa", "3D", "VHS", "VHS Play",
+	"AAC", "WAV", "FLAC", "MP3", "SRT", "TXT", "GIF", "PNG", "HEVC", "RLE", "HEX", "RGB", "HSL", "HSV", "Aa", "3D", "VHS", "VHS Play",
 	"Apple ProRes 422", "Apple ProRes 422 LT", "Apple ProRes 422 HQ", "Apple ProRes 4444", "Apple ProRes 4444XQ", "Apple ProRes Proxy",
 	"Rec. 709 SDR", "Rec. 2020 HLG", "Rec. 2100 PQ", "Large v3 Turbo",
 	"Deutsch", "Español", "Français", "Italiano", "Português", "Türkçe",

@@ -42,14 +42,13 @@ nav a:hover, .lang:hover, footer a:hover { color: #ffac8e }
 .bar-actions { gap: 28px }
 .lang { gap: 7px; padding-block: 10px; text-transform: uppercase; font-size: 13px; letter-spacing: .04em }
 .lang svg, .actions svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
-.launch, .primary, .secondary {
+.primary, .secondary {
 	font-weight: 600;
 	letter-spacing: -.018em;
 	white-space: nowrap;
 	border-radius: 999px;
 	transition: transform .2s ease-out, background-color .2s, border-color .2s;
 }
-.launch { padding: 10px 19px; background: #fff7ea; color: #161513 }
 .hero {
 	--horizon: 45%;
 	--sun: 73%;
@@ -153,7 +152,6 @@ h1 em { display: block; margin-top: .015em; font-family: Georgia, "Times New Rom
 @media (hover:hover) {
 	.primary:hover { background: #ff8a64; transform: translateY(-2px) }
 	.primary:hover svg { transform: translateX(3px) }
-	.launch:hover { background: #ffdfbe; transform: translateY(-1px) }
 	.secondary:hover { background: #ffffff22; border-color: #ffffffaa; transform: translateY(-2px) }
 }
 .privacy, .browser { color: #c5c3c3; font-size: 14px }
@@ -271,7 +269,6 @@ footer a { color: var(--paper) }
 	.bar { height: 68px }
 	.bar-actions { gap: 14px }
 	.lang { font-size: 12px; gap: 5px }
-	.launch { padding: 8px 13px; font-size: 12px }
 	.hero {
 		--horizon: clamp(185px, 29svh, 260px);
 		--sun: 74%;
@@ -302,7 +299,6 @@ footer a { color: var(--paper) }
 }
 @media (max-width: 375px) {
 	.lang svg { display: none }
-	.launch { font-size: 11px; padding-inline: 9px }
 	.actions .primary, .actions .secondary { padding-inline: 10px; font-size: 13px; gap: 6px }
 	.transport { gap: 8px }
 	.actions { gap: 6px }

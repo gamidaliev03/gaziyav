@@ -28,6 +28,15 @@ post and when the balances can't cover the plan. Pictures pasted into the chat d
 them to the Desktop, then import them. **Talk while you work:** one line before each slow step, one line in answer
 to every message of the user; after an interruption say where things stand and go on.
 
+## Original cartoon from an idea
+For a short cartoon about three stools, cups, boxes or cats, use the local episode tool before considering generated footage. Write the dialogue in the requested language. Start with a problem, show an attempt and land the last line.
+Read `get_project {}`. Copy `episodeRequest` into `request` below. It appears only on a single empty, unlocked timeline. For a new film, create a separate project if needed. Never clear an edit to make room. Send just this step to `edit`.
+```json
+{"ops":[{"op":"episode","request":"<episodeRequest>","title":"Тихая походка","cast":"stools","portrait":true,"music":true,"scenes":[{"action":"gather","line":"Тише, папа спит!","seconds":2},{"action":"jump","line":"Я на цыпочках!","seconds":1.5},{"action":"home","line":"У тебя четыре пятки.","seconds":2.5}]}]}
+```
+Use 3–8 scenes of 1–6 seconds in tenths, at most 36 seconds total. Pick `gather`, `jump`, `race`, `hide`, `stack`, `dance` or `home` for each. Plain title up to 40 characters, each line up to 48. Portrait gives 9:16, landscape 16:9. Set `music:false` for silence.
+The editor draws each shot, places editable text and scores it locally in one undo. Skip uploads, model calls and narration. Check the opening and ending with `look`. Report the duration, music and on-screen dialogue. If a reply is lost or stale, inspect the timeline before retrying. Respect any manual undo. Export only on request.
+
 ## Review a spoken phrase or take
 
 For “find the phrase…” or “убери первый дубль”, read `get_project`. Choose one timeline video with audio

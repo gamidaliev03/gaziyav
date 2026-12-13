@@ -230,7 +230,7 @@ try {
 				const links = [...document.querySelectorAll("a")];
 				return {
 					lang: document.documentElement.lang, h1: el("h1")?.textContent,
-					nav: el("[data-open-editor]")?.href, start: el(".hero .primary")?.href,
+					entries: links.filter(a => a.href === el(".hero .primary")?.href).length, start: el(".hero .primary")?.href,
 					sample: el(".hero .secondary")?.href, startLabel: el(".hero .primary")?.textContent,
 					sampleLabel: el(".hero .secondary")?.textContent,
 					og: el('meta[property="og:image"]')?.content, csp: !!el('meta[http-equiv="Content-Security-Policy"]'),
@@ -244,7 +244,7 @@ try {
 			})()`);
 			const words = copy[code];
 			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-110-" + code + ".jpg"), JSON.stringify(landing));
-			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start" && landing.nav === landing.start && landing.sample === SITE_URL + "editor/?sample" && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
+			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start" && landing.entries === 1 && landing.sample === SITE_URL + "editor/?sample" && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
 			check(`landing ${code}: under 300 KB before interaction, no video requested`, landing.bytes > 0 && landing.bytes < 300 * 1024 && !served.some(r => r.path.endsWith(".mp4")), Math.round(landing.bytes / 1024) + " KB");
 			const tourOk = [];
 			for (const href of new Set(landing.tours)) tourOk.push(href.startsWith(SITE_URL) && (await fetch(href)).ok);
@@ -308,9 +308,18 @@ try {
 	check("Play advances the sample timeline and Pause stops playback", afterPlay > beforePlay && !await evaluate(`${ED}.playback.getIsPlaying()`), `${((afterPlay - beforePlay) / S).toFixed(2)} seconds played`);
 	const ui = await evaluate(`({ lang: document.documentElement.lang, file: document.querySelector("[data-demo-file]")?.textContent, export: document.querySelector("[data-demo-export]")?.textContent, demoWord: /\\bdemo\\b|демо/i.test(document.body.innerText), tabs: [...document.querySelectorAll("[data-tab-group]")].map((e) => e.getAttribute("data-tab-group")), title: JSON.stringify(${TR}.overlay.flatMap((x) => x.elements).find((e) => e.type === "text")) })`);
 	check("the editor speaks Russian (UI and sample), never says «demo»", ui.lang === "ru" && ui.file === "Файл" && ui.export === "Экспорт" && !ui.demoWord && /Последний свет/.test(ui.title ?? ""), JSON.stringify(ui));
-	check("the panel's groups: Media, Sounds, Text, Effects, Auto edit", JSON.stringify(ui.tabs) === JSON.stringify(["media", "sounds", "text", "effects", "avatar"]), JSON.stringify(ui.tabs));
+	check("the panel's groups: Media, Sounds, Text, Effects, AI tools", JSON.stringify(ui.tabs) === JSON.stringify(["media", "sounds", "text", "effects", "avatar"]), JSON.stringify(ui.tabs));
 	await click('[data-tab-group="avatar"]');
-	await waitFor(`!!document.querySelector("[data-assets-panel] [data-cut-director] [data-cut-brief]")`, 15000, "local Auto edit panel");
+	await waitFor(`!!document.querySelector("[data-assets-panel] [data-studio]")`, 15000, "AI tools");
+	check("AI tools have one entry per task and no edit form", await evaluate(`(() => {
+		const menu = document.querySelector("[data-assets-panel] [data-studio]");
+		const tasks = [...menu.querySelectorAll("[data-studio-task]")].map(el => el.dataset.studioTask);
+		return ["voice","cutout","video","image","dub","lipsync"].every(key => tasks.includes(key))
+			&& new Set(tasks).size === tasks.length && !document.querySelector("[data-cut-brief]");
+	})()`));
+	await click('[data-tab-group="media"]');
+	await click("[data-cut-toggle]");
+	await waitFor(`!!document.querySelector('[role="dialog"] [data-cut-director] [data-cut-brief]')`, 15000, "local Auto edit panel");
 	await click("[data-cut-brief]");
 	await send("Input.insertText", { text: "Быстрый ролик 16:9 на 3 секунды с титром «Закат»" });
 	await waitFor(`!!document.querySelector('[data-cut-action="preview"]:enabled')`, 5000, "brief entered");
@@ -318,7 +327,8 @@ try {
 	await waitFor(`!!document.querySelector("[data-cut-plan]") && !!document.querySelector('[data-cut-action="apply"]:enabled')`, 30000, "local edit plan");
 	const plan = await evaluate(`document.querySelector("[data-cut-plan]").innerText`);
 	check("Auto edit previews the requested title without changing the timeline", plan.includes("Закат") && JSON.stringify(st) === JSON.stringify(await state()), plan.slice(0, 180));
-	await click(`[data-tab-group="media"]`);
+	await key("Escape", "Escape");
+	await waitFor(`!document.querySelector("[data-cut-plan]")`, 5000, "close edit preview");
 	const serverAtReady = served.length;
 	const requestsAtReady = requests.length;
 

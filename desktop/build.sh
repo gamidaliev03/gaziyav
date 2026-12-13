@@ -189,6 +189,7 @@ fi
 ditto "$WEB/.next/standalone" "$RES/web"
 ditto "$WEB/.next/static" "$RES/web/apps/web/.next/static"
 ditto "$WEB/public" "$RES/web/apps/web/public"
+bun "$HERE/stage-narration.mjs" "$WEB" "$RES/web/apps/web"
 # The editor looks for the backend at Resources/web/modal-backend before Resources/modal-backend (src/modal/manager.ts),
 # so a second copy inside the server output could differ from the packaged one. A Gaziyav.app carries exactly one
 # backend: Resources/modal-backend, written from ../modal-studio above.

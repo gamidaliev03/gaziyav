@@ -1,3 +1,4 @@
+import { episodeGraphic } from "@/episode/scene";
 import { graphicsRegistry } from "../registry";
 import { ellipseGraphicDefinition } from "./ellipse";
 import { polygonGraphicDefinition } from "./polygon";
@@ -13,6 +14,7 @@ const defaultGraphicDefinitions = [
 	polygonGraphicDefinition,
 	starGraphicDefinition,
 	...aiGraphicDefinitions,
+	episodeGraphic,
 	lottieGraphicDefinition,
 	...generatorGraphicDefinitions,
 ];

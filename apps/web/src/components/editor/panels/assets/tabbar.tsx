@@ -128,7 +128,7 @@ export function TabBar() {
 					const isActive = activeGroup === tabKey;
 					const signal = groupSignal(jobs, group.tabs);
 					return (
-						<Hint key={tabKey} label={compact ? t(tab.label) : undefined} side="bottom">
+						<Hint key={tabKey} label={compact && tabKey !== "avatar" ? t(tab.label) : undefined} side="bottom">
 							<button
 								type="button"
 								aria-label={t(tab.label)}
@@ -145,7 +145,7 @@ export function TabBar() {
 									<tab.icon className="size-[18px]" />
 									<TabSignal tab={tabKey} signal={isActive ? running(signal) : signal} />
 								</span>
-								{!compact && <span className="text-[11px] leading-none whitespace-nowrap">{t(tab.label)}</span>}
+								{(!compact || tabKey === "avatar") && <span className={cn("text-[11px] leading-none whitespace-nowrap", compact && "ml-1 font-medium")}>{t(tab.label)}</span>}
 							</button>
 						</Hint>
 					);

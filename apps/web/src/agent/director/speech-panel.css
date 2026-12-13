@@ -27,7 +27,7 @@
 	bottom: 10px;
 	pointer-events: none;
 }
-.gz-speech :is(select, input[type=search]) {
+.gz-speech :is(select, [data-speech-query]) {
 	min-width: 0;
 	width: 100%;
 	min-height: 36px;
@@ -125,9 +125,9 @@
 	.gz-speech-play[aria-pressed=false]:hover, .gz-speech-list li[data-marked=false]:hover { background: var(--muted); }
 }
 @media (pointer:coarse) {
-	.gz-speech :is(button, select, summary, input[type=search], [data-gz-button]) { min-height: 44px; }
+	.gz-speech :is(button, select, summary, [data-speech-query], [data-gz-button]) { min-height: 44px; }
 	.gz-speech-play { min-width: 44px; }
-	.gz-speech :is(select, input[type=search]) { font-size: 16px; }
+	.gz-speech :is(select, [data-speech-query]) { font-size: 16px; }
 	.gz-speech > label > svg { bottom: 14px; }
 	.gz-speech { gap: 8px; }
 }
@@ -146,3 +146,17 @@
 		transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
 	}
 }
+
+.gz-speech [data-subtitle-report] {
+	font-size: 13px;
+	border-block: 1px solid var(--border);
+	padding: 4px 0;
+}
+.gz-speech [data-subtitle-report] summary {
+	cursor: pointer;
+	min-height: 44px;
+	align-content: center;
+	font-weight: 500;
+}
+.gz-speech [data-subtitle-report] li { margin-block: 6px; }
+.gz-speech [data-subtitle-report] p { margin-bottom: 6px; }

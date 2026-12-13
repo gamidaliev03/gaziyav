@@ -6,29 +6,22 @@ import { claimProject, selectInTab } from "./project-session";
 import { importProjectFile } from "./project-file";
 import { buildSample } from "./sample";
 import { isSpeechRequest } from "@/agent/director/speech-plan";
-import { openCutDirector } from "@/agent/director/open";
+import { queuePlan } from "./pending-plan";
 import { storageService } from "@/services/storage/service";
 
 export type Request =
 	| { kind: "open"; id: string }
-	| { kind: "blank" }
+	| { kind: "blank"; brief?: string }
 	| { kind: "sample"; signal?: AbortSignal; onLoaded?: () => void }
 	| { kind: "archive"; file: File }
 	| { kind: "files"; files: File[]; brief: string };
-
-let pending: { project: string; brief: string; ids: string[] } | null = null;
-export function presentPlan(project: string) {
-	if (pending?.project !== project) return;
-	const { brief, ids } = pending;
-	pending = null;
-	openCutDirector(ids, brief);
-}
 
 export async function startProject(
 	req: Request,
 	ru: boolean,
 	report: (done: number, count: number, name?: string) => void,
 ) {
+	queuePlan(null);
 	const editor = EditorCore.getInstance();
 	let id: string;
 	if (req.kind === "open") {
@@ -44,7 +37,7 @@ export async function startProject(
 			req.kind === "files" &&
 			req.files[0]?.name.replace(/\.[^.]+$/, "").slice(0, 80);
 		id = await editor.project.createNewProject({
-			name: base || (ru ? "Новый проект" : "New project"),
+			name: base || (req.kind === "blank" && req.brief?.trim().slice(0, 64)) || (ru ? "Новый проект" : "New project"),
 		});
 	}
 	if (!(await claimProject(id)))
@@ -55,6 +48,9 @@ export async function startProject(
 		);
 	selectInTab(id);
 	let warning: string | undefined;
+	if (req.kind === "blank" && req.brief) {
+		queuePlan({ project: id, brief: req.brief, ids: [] });
+	}
 	if (req.kind === "files") {
 		const { files, brief } = req;
 		const count = await importFiles({
@@ -67,11 +63,11 @@ export async function startProject(
 				// Dialogue edits require a timeline source, including audio-only interviews.
 				if (speech) placeAssetsInRow({ editor, assets });
 				if (speech || (brief && assets.some((asset) => asset.type !== "audio"))) {
-					pending = {
+					queuePlan({
 						project: id,
 						brief,
 						ids: assets.map((asset) => asset.id),
-					};
+					});
 				} else placeAssetsInRow({ editor, assets });
 			},
 		});

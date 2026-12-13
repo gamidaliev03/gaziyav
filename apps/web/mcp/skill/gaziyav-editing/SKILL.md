@@ -9,6 +9,15 @@ Codex and Claude (including Sonnet) use the same project and tools. Refresh `get
 **Top rule.** Work only through Gaziyav's tools. Never read, search or change Gaziyav's code, its app bundle or its data folders. Never use shell or file tools on a project. Use `status` for progress.
 Find missing material in the order below and report its source. Ask before posting, when funds cannot cover the plan or when a pasted image must first be saved to the Desktop. Give a short update before slow steps, answer each message and resume after interruptions.
 
+## Original cartoon from an idea
+For a short cartoon about three stools, cups, boxes or cats, use the local episode tool before considering generated footage. Write the dialogue in the requested language. Start with a problem, show an attempt and land the last line.
+Read `get_project {}`. Copy `episodeRequest` into `request` below. It appears only on a single empty, unlocked timeline. For a new film, create a separate project if needed. Never clear an edit to make room. Send just this step to `edit`.
+```json
+{"ops":[{"op":"episode","request":"<episodeRequest>","title":"Тихая походка","cast":"stools","portrait":true,"music":true,"scenes":[{"action":"gather","line":"Тише, папа спит!","seconds":2},{"action":"jump","line":"Я на цыпочках!","seconds":1.5},{"action":"home","line":"У тебя четыре пятки.","seconds":2.5}]}]}
+```
+Use 3–8 scenes of 1–6 seconds in tenths, at most 36 seconds total. Pick `gather`, `jump`, `race`, `hide`, `stack`, `dance` or `home` for each. Plain title up to 40 characters, each line up to 48. Portrait gives 9:16, landscape 16:9. Set `music:false` for silence.
+The editor draws each shot, places editable text and scores it locally in one undo. Skip uploads, model calls and narration. Check the opening and ending with `look`. Report the duration, music and on-screen dialogue. If a reply is lost or stale, inspect the timeline before retrying. Respect any manual undo. Export only on request.
+
 ## Review a spoken phrase or take
 Use one timeline video with sound or an imported audio clip from `get_project`. Pass its clip ID in one `edit` step. Keep quoted words intact.
 `{"ops":[{"op":"review_speech","id":"clip-id","query":"Убери первый дубль «Мы в парке»"}]}`

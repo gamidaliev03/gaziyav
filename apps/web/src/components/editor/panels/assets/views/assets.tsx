@@ -573,7 +573,8 @@ function MediaScopeRegistrar({ footer, items }: { footer: HTMLElement | null; it
 	if (!footer || selectedIds.length < 2) return null;
 	const selection = getOrderedSelection();
 	if (selection.length < 2) return null;
-	const canDraft = canOpenDraft(items.filter((asset) => isSelected(asset.id)));
+	// Desktop has the same ordered selection available in the header.
+	const canDraft = !!footer.closest(".gz-mobile") && canOpenDraft(items.filter((asset) => isSelected(asset.id)));
 	return createPortal(
 		<div data-media-selection="" className="flex flex-wrap items-center justify-between gap-x-2 border-t px-2 py-1 text-xs tabular-nums"
 			onMouseDown={(e) => e.stopPropagation()}

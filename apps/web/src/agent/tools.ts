@@ -1,5 +1,7 @@
 import { openCutDirector, selectedCutSources } from "./director/open";
 import { isSpeechRequest } from "./director/speech-plan";
+import { createEpisode, episodeRequest } from "./episode";
+import { ACTIONS as EPISODE_ACTIONS } from "@/episode/plan";
 import { isMediaPoolAsset } from "@/media/visibility";
 // Gaziyav AI's hands: every tool is a thin call into the same editor code the buttons use (commands with ⌘Z,
 // the job center, on-device models), so what the agent does looks and undoes exactly like a manual edit.
@@ -295,6 +297,7 @@ function getProject(mediaLimit = 60) {
 			...(masterMixLine(t) ? { master: masterMixLine(t) } : {}),
 		},
 		selected,
+		episodeRequest: episodeRequest(ed),
 		...(selectedMedia?.length ? { selectedMedia } : {}),
 		tracks: trackInfo,
 		elementCount: count,
@@ -2118,6 +2121,26 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	// Claude's production desk (produce-tools.ts): analyze_material, apply_plan, review, taste_profile.
 	...PRODUCE_TOOLS,
 	{
+		name: "episode",
+		description: "Create an original short cartoon on one empty, unlocked timeline. One undo for animated shots, editable dialogue and optional local music. No narration, model downloads or export.",
+		parameters: obj({
+			request: S("Copy episodeRequest from get_project. Never clear an edit to get one."),
+			title: { ...S("Plain title"), maxLength: 40 },
+			cast: { type: "string", enum: ["stools", "cups", "boxes", "cats"] },
+			portrait: B("true for 9:16, false for 16:9"),
+			music: B("Include a local instrumental score (default true)"),
+			scenes: {
+				type: "array", minItems: 3, maxItems: 8, description: "Up to 36 seconds total",
+				items: obj({
+					action: { type: "string", enum: EPISODE_ACTIONS },
+					line: { ...S("One plain spoken line in the requested language"), maxLength: 48 },
+					seconds: { ...N("Duration to one decimal place"), minimum: 1, maximum: 6 },
+				}, ["action", "line", "seconds"]),
+			},
+		}, ["request", "title", "cast", "portrait", "scenes"]),
+		run: async (args, signal) => createEpisode({ editor: editor(), args, signal, ru: useLang.getState().code === "ru" }),
+	},
+	{
 		name: "review_speech",
 		description: "Open one timeline clip in Auto edit → By speech to find a phrase or review a take. The creator starts recognition and approves cuts. Stop after opening.",
 		parameters: obj({
@@ -2478,6 +2501,8 @@ export function stepLabel(name: string, args: Args): string {
 			return "Deleting";
 		case "review_speech":
 			return "Opening speech review";
+		case "episode":
+			return useLang.getState().code === "ru" ? "Собираю мультфильм" : "Assembling the cartoon";
 		case "rough_cut":
 			return "Assembling a rough cut";
 		case "add_media":

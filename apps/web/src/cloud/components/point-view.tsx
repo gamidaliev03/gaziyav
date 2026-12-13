@@ -32,7 +32,8 @@ import {
 	resultToTimeline,
 	usePoint,
 } from "../client";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
+import HandoffPanel from "@/web/handoff/panel";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
 import { useChangePulse } from "@/generate/components/value-pulse";
@@ -277,6 +278,7 @@ function Composer({
 	const [modelId, setModelId] = useDraft(backend === "modal" ? `point.${kind}.model` : `point.${kind}.wavespeed-model`, "");
 	const models = loaded?.backend === backend && loaded.kind === kind ? loaded.rows : [];
 	const job = kind === "video" ? "video" : "image";
+	const ru = useLang(s => s.lang === "ru");
 	const [prompt, setPrompt] = useDraft(`point.${kind}.prompt`, "");
 	const [aspect, setAspect] = useDraft(`point.${kind}.aspect`, "");
 	const [duration, setDuration] = useDraft(`point.${kind}.duration`, 0);
@@ -534,6 +536,9 @@ function Composer({
 			resultsCount={resultsCount}
 			form={
 				<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
+					{(kind === "image" || kind === "video") && (
+						<HandoffPanel side="mac" kind={kind} prompt={prompt} ru={ru} onPrompt={setPrompt} />
+					)}
 					{!fixed && (
 						<div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1">
 							{KINDS.map((k) => {

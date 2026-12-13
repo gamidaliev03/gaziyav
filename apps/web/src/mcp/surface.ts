@@ -20,7 +20,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 
 /** The steps `edit` takes: the op name is the editor operation (the older tool of the same name). */
 export const EDIT_OPS = [
-	"place", "camera", "rough_cut", "review_speech", "add_media", "add_text", "add_text_style", "add_sound", "add_graphic", "add_motion", "captions",
+	"place", "camera", "rough_cut", "episode", "review_speech", "add_media", "add_text", "add_text_style", "add_sound", "add_graphic", "add_motion", "captions",
 	"split", "trim", "move", "delete", "duplicate", "reorder", "cut_out", "remove_pauses",
 	"set", "mix_track", "keyframes", "speed", "freeze_frame", "reverse",
 	"add_transition", "add_effect", "set_effect", "apply_filter", "auto_color",
@@ -32,10 +32,11 @@ export type EditOp = (typeof EDIT_OPS)[number];
 /** An op's own tool: `set` is set_element, the rest keep their names. */
 export const opTool = (op: string) => (op === "set" ? "set_element" : op);
 
-const EDIT_DOC = `Change the open project: steps run in order (each one ⌘Z; stops at the first error and says which were done). Times are timeline seconds; "$1" = the id step 1 made, "$prev" = the step before's, a step with as:"s18" is "$s18" later. The main track has no gaps (a clip there stands after the one before); a free place is track:"new". Every key and value: editing_guide {topic:"tools"}.
+const EDIT_DOC = `Edit in order, one ⌘Z per step. Stops at first error and lists completed steps. Timeline seconds. IDs "$1" (step 1), "$prev" (prior), "$s18" (as:"s18"). Main has no gaps. Use track:"new" for free placement. See editing_guide {topic:"tools"}.
 Steps ({op, …}):
-- review_speech {id:one timeline clip id, query:"remove the first take"} alone. Opens Auto edit → By speech for a phrase or take. The creator starts recognition, checks suggestions and confirms cuts. Stop here.
-- rough_cut {sources:[Media ids in order], brief:"Fast 15s 9:16 reel with music, title «Summer»", mode?:"append"|"replace", variant?:"original"|"pulse"|"story"} local shot montage, 1–180s. Default original. Use pulse or story only on request if a distinct version exists. Include an audio id for cuts to the beat. Empty timeline by default, append keeps the current frame, replace only for a requested recut. Use analyze words for dialogue.
+- episode {request:episodeRequest from get_project, title, cast:stools|cups|boxes|cats, portrait:boolean, music?:boolean, scenes:[{action,line,seconds}]} alone. Local cartoon, empty timeline. Portrait 9:16 else 16:9. 3–8 shots, 1–6s in tenths, ≤36s total. gather|jump|race|hide|stack|dance|home. Plain title ≤40, lines ≤48. Music on by default, no voice.
+- review_speech {id:timeline clip id, query:"remove the first take"} alone. Stop for the creator to recognize and approve cuts in Auto edit → By speech.
+- rough_cut {sources:[ordered Media ids], brief:"Fast 15s 9:16 reel with music, title «Summer»", mode?:append|replace, variant?:original|pulse|story}. Local 1–180s. Original unless a distinct variant is requested. Audio id for beat cuts. Empty timeline or append (keeps aspect). Replace only on explicit recut. For dialogue use analyze words.
 - place {item, at?, on?, text?, duration?, fields?} (an item from find_content) or {media, at, duration?, sourceFrom?, track?:"main"}; a plain title {text, at}
 - captions {style?, language?} word-timed, from the speech (on this Mac)
 - split {time, ids?} · trim {id, start?, end?, closeGap?, exact?} · move {id, start?, track?} · delete {ids, closeGap?} · duplicate {ids} · reorder {id, index}

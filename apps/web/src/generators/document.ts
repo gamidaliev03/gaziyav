@@ -29,6 +29,7 @@ export function generatorOf(element: { definitionId?: string; params?: ParamValu
 
 /** The graphic definition that draws this element: «gen.<id>» for a generator, else its own. */
 export function effectiveGraphicDefinitionId(element: { definitionId: string; params?: ParamValues }): string {
+	if (element.definitionId === CARRIER_DEFINITION && element.params?.["episode.v"] === 1) return "ai.episode";
 	const spec = generatorOf(element);
 	return spec ? generatorDefinitionId(spec.id) : element.definitionId;
 }

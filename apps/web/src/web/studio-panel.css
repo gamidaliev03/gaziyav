@@ -1,0 +1,64 @@
+.gz-create { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.gz-create h3 { font-weight: 600; font-size: 13px; }
+.gz-create-list { margin-bottom: 6px; }
+.gz-create :is(button, a, .gz-create-pick, select) {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	cursor: pointer;
+	padding: 8px 12px;
+	border-radius: 8px;
+	background: var(--muted);
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.gz-create .gz-create-list button {
+	justify-content: space-between;
+	width: 100%;
+	gap: 10px;
+	font-weight: 400;
+	background: transparent;
+	padding-inline: 4px;
+	border-radius: 0;
+	border-bottom: 1px solid var(--border);
+}
+.gz-create-list button span { font-size: 18px; color: var(--muted-foreground); }
+.gz-create-heading { display: flex; gap: 12px; align-items: center; }
+.gz-create-heading button { color: var(--primary); background: transparent; padding: 0; }
+.gz-create-pick { position: relative; overflow: hidden; }
+.gz-create-pick input { opacity: 0; position: absolute; inset: 0; width: 100%; cursor: pointer; }
+.gz-create :focus-visible, .gz-create-pick:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+.gz-create textarea, .gz-create select {
+	background: var(--background);
+	color: var(--foreground);
+	padding: 10px;
+	border-radius: 8px;
+	border: 1px solid var(--border);
+	resize: vertical;
+}
+.gz-create :is(img, video, audio, progress) { width: 100%; max-height: 225px; object-fit: contain; }
+.gz-create .gz-create-photo { border-radius: 8px; background: repeating-conic-gradient(#a3a3a31f 0 25%,transparent 0 50%) 0 / 16px 16px; }
+.gz-create progress { accent-color: var(--primary); }
+.gz-create .gz-create-main { background: var(--primary); color: var(--primary-foreground); }
+.gz-create p { color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+.gz-create [role=alert] { border-inline-start: 2px solid var(--destructive); padding-left: 8px; color: var(--foreground); }
+.gz-create button:disabled { opacity: .55; cursor: default; }
+@media (pointer: coarse) {
+	.gz-create textarea, .gz-create select { font-size: 16px; }
+	.gz-create .gz-create-list button { font-size: 14px; }
+}
+@media (hover: hover) {
+	.gz-create :is(button:not(:disabled), a, .gz-create-pick):hover { box-shadow: inset 0 0 0 1px var(--primary); }
+}
+.gz-create-files { display: flex; gap: 6px; }
+.gz-create-files .gz-create-pick { flex: 1; text-align: center; }
+.gz-create [role=status] { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.gz-create[data-studio-editor=cutout] .gz-create-photo { height: clamp(98px, 24dvh, 218px); }
+.gz-photo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.gz-create .gz-photo-row :is(button, a) { background: transparent; padding-inline: 8px; }
+.gz-create .gz-photo-row button { justify-content: flex-start; }
+.gz-create .gz-photo-row button[aria-pressed=true] { background: var(--muted); box-shadow: inset 3px 0 var(--primary); }
+.gz-photo-row bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gz-create .gz-photo-row a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.gz-photo-failed { overflow-wrap: anywhere; padding: 8px; }

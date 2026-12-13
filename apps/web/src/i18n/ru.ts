@@ -3,6 +3,8 @@
 import { RU_GAZIYAV, RU_GAZIYAV_PATTERNS } from "./ru-gaziyav";
 import { RU_MAP } from "./ru-map";
 import { RU_PANELS } from "./ru-panels";
+import { RU_CREATION } from "./ru-creation";
+import { RU_CUTOUT } from "./ru-cutout";
 import { RU_AI } from "./ru-ai";
 import { RU_EDITOR } from "./ru-editor";
 import { RU_EXPORT } from "./ru-export";
@@ -159,6 +161,8 @@ export const RU: Record<string, string> = {
 	// The family sections' words come FIRST, so they never change a word of the editor (integrator, 11.11): a key the
 	// editor already has keeps the editor's Russian; a family section that needs another word uses a key of its own.
 	...RU_AI,
+	...RU_CREATION,
+	...RU_CUTOUT,
 	...RU_AI_COMPOSER,
 	...RU_AI_COMPOSER_IV,
 	...RU_AI_COMPOSER_TOOLS,

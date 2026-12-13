@@ -443,8 +443,8 @@ async function runAny(name: string, args: Args, ctx: McpCtx): Promise<McpAnswer>
 		return { ok: true, content: r.content, navigate: r.navigate };
 	}
 	if (needsEditor(ctx.page)) return fail("No project is open. project {action:'list'} then {action:'open', id}, or {action:'create', name, aspect}.");
-	// A review is bound to one exact source. Never fan out a multi-selection or guess from a name.
-	if (name === "review_speech") return ctx.agent.runTool(name, JSON.stringify(args), ctx.signal);
+	// Bound to one exact clip or empty scene. Never expand a selection or infer a target.
+	if (name === "review_speech" || name === "episode") return ctx.agent.runTool(name, JSON.stringify(args), ctx.signal);
 	const a = resolveArgs(args);
 	if (Array.isArray(a.ids) && a.id === undefined && !TAKES_IDS.has(name) && a.ids.length) {
 		const lines: string[] = [];
@@ -704,6 +704,9 @@ async function importMedia(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 async function editOps(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	const ops = (Array.isArray(args.ops) ? args.ops : []) as Args[];
 	if (!ops.length) return fail('Give ops: [{op:"split", time:3}, …].');
+	if (ops.length > 1 && ops.some((step) => step?.op === "episode")) {
+		return fail("Send episode as the only step. Keep the existing edit intact.");
+	}
 	// Refuse the whole batch before any preceding step can alter the clip under review.
 	if (ops.length > 1 && ops.some((step) => step?.op === "review_speech")) {
 		return fail("Send review_speech as the only step. The creator confirms cuts in the editor.");
@@ -724,7 +727,7 @@ async function editOps(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	};
 	for (const [i, raw] of ops.slice(0, 80).entries()) {
 		const { op, as, ...rest } = raw ?? {};
-		const name = String(op ?? "");
+		const name = typeof op === "string" ? op : "";
 		const size = Number((rest.params as Args | undefined)?.fontSize ?? rest.fontSize);
 		if (Number.isFinite(size) && size > 15) notes.push(`step ${i + 1}: fontSize ${size} is huge — the unit is ${FONT_UNIT}`);
 		if (!(EDIT_OPS as readonly string[]).includes(name)) {
@@ -738,7 +741,8 @@ async function editOps(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 		let r: McpAnswer;
 		let target: unknown;
 		try {
-			const a = withRefs(rest, results, names);
+			// A price like "$5" in a cartoon is dialogue, never a step reference.
+			const a = name === "episode" ? rest : withRefs(rest, results, names);
 			target = a.id;
 			r = await runAny(opTool(name), a, ctx);
 		} catch (error) {

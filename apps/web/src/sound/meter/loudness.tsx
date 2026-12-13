@@ -158,7 +158,7 @@ export function LoudnessReadout() {
 					}}
 					className="hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] group absolute inset-0 flex cursor-pointer items-start justify-center rounded-[4px] pt-1 outline-hidden transition-colors focus-visible:ring-2"
 				>
-					<span className="text-foreground/85 group-data-[state=idle]:text-muted-foreground group-data-[state=on-target]:text-constructive flex min-w-[2.75rem] items-baseline justify-center gap-[2px] text-[9px] leading-[14px] font-medium whitespace-nowrap tabular-nums">
+					<span className="text-foreground/85 group-data-[state=idle]:text-muted-foreground group-data-[state=on-target]:text-constructive flex w-full min-w-0 items-baseline justify-center gap-[2px] text-[9px] leading-tight font-medium whitespace-nowrap tabular-nums">
 						<span ref={letterRef} className="text-muted-foreground text-[8px] font-normal empty:hidden" />
 						<span ref={valueRef}>{LUFS}</span>
 					</span>

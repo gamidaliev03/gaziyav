@@ -188,14 +188,7 @@
 	padding: 12px;
 	background: var(--background);
 }
-.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { width: min(100%, 360px); min-height: 48px; font-size: 15px; }
-.gz-mobile .gz-auto {
-	background: var(--gz-ai-soft);
-	border: 1px solid var(--gz-ai-border);
-	font-size: 14px;
-	font-weight: 600;
-}
-.gz-mobile .gz-auto svg { color: var(--gz-ai); }
+.gz-mobile .gz-welcome .gz-import { width: min(100%, 360px); min-height: 48px; font-size: 15px; }
 .gz-mobile .gz-welcome p { text-align: center; font-size: 13px; color: var(--muted-foreground); }
 /* In a fresh project the format picker is already on screen. Leave playback
    and its duplicate format shortcut out until media is available. */
@@ -426,7 +419,7 @@
 	.gz-mobile .gz-transport { padding-inline: 6px; }
 }
 @media (orientation: landscape) and (max-height: 600px) and (max-width: 700px) {
-	.gz-mobile .gz-welcome :is(.gz-import, .gz-auto) { padding-inline: 6px; font-size: 13px; }
+	.gz-mobile .gz-welcome .gz-import { padding-inline: 6px; font-size: 13px; }
 	.gz-mobile[data-device=phone] .gz-formats button small { font-size: 10px; }
 }
 .gz-mobile[data-keyboard][data-sheet] .gz-top,
@@ -549,6 +542,8 @@
 	grid-template: "player" 0 "transport" 0 "timeline" minmax(0, 1fr) / minmax(0, 1fr);
 }
 .gz-mobile[data-device=phone][data-sheet=director][data-empty] :is(.gz-viewer-stage, .gz-transport) { visibility: hidden; }
+/* The sheet fills this exact grid cell. Keep its dimensions, skip hidden paints. */
+.gz-mobile[data-device=phone][data-sheet=director][data-empty] .gz-timeline { visibility: hidden; }
 /* Reserve a separate row for the action so it never covers text or choices.
    Below one line + padding + the action, scroll the whole form instead. */
 .gz-mobile [data-cut-action] { position: static; }
@@ -571,5 +566,25 @@
 	body:has(.gz-mobile) [data-sonner-toaster][data-x-position=center] {
 		left: var(--mobile-offset-left) !important;
 		top: calc(56px + env(safe-area-inset-top));
+	}
+}
+
+/* Keep all four rows available on short phones, including during lazy loading. */
+@media (orientation: landscape) and (min-width: 540px) and (max-height: 365px) {
+	.gz-mobile[data-device=phone][data-empty][data-sheet=director] .gz-sheet {
+		flex-direction: row-reverse;
+	}
+	.gz-mobile[data-device=phone][data-empty][data-sheet=director] .gz-sheet .gz-sheet-grip {
+		flex-direction: column-reverse;
+		padding: 4px 4px 0 0;
+	}
+	.gz-mobile[data-device=phone][data-empty][data-sheet=director] .gz-sheet .gz-sheet-drag {
+		width: 44px;
+		position: relative;
+	}
+	.gz-mobile[data-device=phone][data-empty][data-sheet=director] .gz-sheet .gz-sheet-drag::before {
+		width: 24px;
+		left: 10px;
+		top: 14px;
 	}
 }

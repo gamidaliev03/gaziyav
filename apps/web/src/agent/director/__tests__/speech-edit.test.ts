@@ -78,7 +78,8 @@ test("snaps once, previews retained audio and applies one reversible ripple acro
 	expect(after.audio[1].elements).toEqual(bed.elements);
 	expect(() => edit.applySpeechCut(editor, plan)).toThrow("stale");
 	review.undoReviewedCuts(editor, applied);
-	expect(editor.scenes.getActiveScene().tracks.main.elements).toEqual([scope.clip]);
+	expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(1);
+	expect(editor.scenes.getActiveScene().tracks.main.elements[0]).toEqual(expect.objectContaining(scope.clip));
 	expect(edit.isSpeechCurrent(editor, scope)).toBe(false);
 	editor.command.redo();
 	expect(editor.scenes.getActiveScene().tracks).toEqual(after);

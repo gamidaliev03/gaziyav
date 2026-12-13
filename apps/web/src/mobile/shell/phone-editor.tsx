@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, lazy, memo, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Activity, lazy, memo, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invokeAction } from "@/actions";
 import { onOpenCutDirector } from "@/agent/director/open";
 import { canvasIsChosen } from "@/canvas/first-clip";
@@ -9,6 +9,7 @@ import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-pa
 import { useSourceStore } from "@/components/editor/panels/assets/source/source-store";
 import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { HugeiconsIcon } from "@/components/ui/icon";
+import { presentPlan } from "@/demo/pending-plan";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { isTextEntryElement } from "@/keyboard/navigation";
@@ -73,12 +74,19 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 	const source = useSourceStore((s) => s.assetId);
 	const [speed, setSpeed] = useState(false);
 
-	useEffect(() => onOpenCutDirector((ids, brief) => {
-		useSourceStore.getState().close();
-		setDirector({ ids, brief });
-		returnFocus.current = "[data-tool=director]";
-		setSheet("director");
-	}), []);
+	// Open a requested edit before the empty timeline paints. On slow phones the
+	// previous frame could show the import controls underneath a late sheet.
+	useLayoutEffect(() => {
+		const off = onOpenCutDirector((ids, brief) => {
+			useSourceStore.getState().close();
+			setDirector({ ids, brief });
+			returnFocus.current = "[data-tool=director]";
+			setSheet("director");
+		});
+		const project = editor.project.getActiveOrNull();
+		if (project) presentPlan(project.metadata.id);
+		return off;
+	}, [editor]);
 
 	useEffect(() => {
 		if (!speed || sheet !== "edit") return;
@@ -192,7 +200,14 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 		} else invokeAction(action);
 	};
 	const add = <PhotosButton pick={pick} busy={!!progress} />;
-	const welcome = empty && poolEmpty && !sheet && !source;
+	// Undoing the first creation can remove both footage and soundtrack. Keep
+	// playback controls reachable until the redo stack has been cleared.
+	const canRedo = useSyncExternalStore(
+		(listener) => editor.command.subscribeHistory(listener),
+		() => editor.command.canRedo(),
+		() => false,
+	);
+	const welcome = empty && poolEmpty && !sheet && !source && !canRedo;
 	return (
 		<div
 			ref={root}
@@ -241,10 +256,6 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 					{welcome && (
 						<div className="gz-welcome">
 							{add}
-							<button type="button" className="gz-hit gz-auto" onClick={() => select("director", ".gz-welcome .gz-auto, [data-tool=director]")}>
-								<HugeiconsIcon icon={ICONS.SparklesIcon} className="size-5" aria-hidden="true" />
-								{t("Auto edit")}
-							</button>
 							<p>{t("Your originals stay on this device.")}</p>
 						</div>
 					)}
@@ -287,7 +298,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 						<Sheet title={t(TITLES.director)} onClose={() => select(null)}>
 							<PanelErrorBoundary name={TITLES.director}>
 								<Suspense fallback={<div className="gz-busy" role="status">{t("Opening auto edit…")}</div>}>
-									<CutDirector sourceIds={director.ids} initialBrief={director.brief} onDone={() => select(null)} />
+									<CutDirector mobile sourceIds={director.ids} initialBrief={director.brief} onDone={() => select(null)} />
 								</Suspense>
 							</PanelErrorBoundary>
 						</Sheet>

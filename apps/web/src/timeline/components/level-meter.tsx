@@ -346,8 +346,9 @@ export function LevelMeter({ headerHeight }: { headerHeight: number }) {
 		<div
 			ref={rootRef}
 			data-level-meter
-			className="bg-background relative flex shrink-0 flex-col border-l select-none"
-			style={{ width: LEVEL_METER_WIDTH_PX }}
+			className="bg-background relative flex shrink-0 flex-col border-l text-[9px] tabular-nums select-none"
+			/* Reserve the width of a live reading (M −99.9) even at the browser’s minimum font size. */
+			style={{ width: LEVEL_METER_WIDTH_PX, minWidth: "calc(6.5ch + 2px)" }}
 		>
 			<div
 				className="relative flex shrink-0 items-end justify-center pb-1"
@@ -378,7 +379,7 @@ export function LevelMeter({ headerHeight }: { headerHeight: number }) {
 							resetRef.current();
 						}}
 						onMouseDown={(event) => event.preventDefault()}
-						className="relative h-6 w-[28px] rounded-[4px] text-center text-[9px] leading-6 font-medium tabular-nums transition-colors duration-150 text-foreground/80 data-[idle=true]:text-muted-foreground/50 data-[clipped=true]:bg-[#f43f5e] data-[clipped=true]:text-white hover:bg-accent/60 data-[clipped=true]:hover:bg-[#e11d48] disabled:pointer-events-none"
+						className="relative h-6 w-full rounded-[4px] text-center text-[9px] leading-6 font-medium tabular-nums transition-colors duration-150 text-foreground/80 data-[idle=true]:text-muted-foreground/50 data-[clipped=true]:bg-[#f43f5e] data-[clipped=true]:text-white hover:bg-accent/60 data-[clipped=true]:hover:bg-[#e11d48] disabled:pointer-events-none"
 					>
 						dB
 					</button>

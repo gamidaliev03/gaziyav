@@ -3,6 +3,7 @@
 import { useTheme } from "next-themes";
 import { Toaster as Sonner, toast } from "sonner";
 import { useT } from "@/i18n";
+import "./sonner.css";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
@@ -10,19 +11,35 @@ type ToasterProps = React.ComponentProps<typeof Sonner>;
 const error = toast.error;
 toast.error = ((message, data) => error(message, { duration: 6000, closeButton: true, ...data })) as typeof toast.error;
 
+// Alt+T focuses Sonner's list. Tab in the editor changes panels, so offer
+// Undo right there. An incoming notification never moves the user's focus.
+function connectTimelineUndo(region: HTMLElement | null) {
+	if (!region) return;
+	const onFocus = ({ target }: FocusEvent) => {
+		if (!(target instanceof HTMLElement) || !target.hasAttribute("data-sonner-toaster")) return;
+		const undo = target.querySelector<HTMLButtonElement>(".gz-timeline-notice[data-front=true] [data-action]");
+		if (!undo) return;
+		// Allow Sonner to record the previous focus for its return trip first.
+		queueMicrotask(() => {
+			if (document.activeElement === target) undo.focus({ preventScroll: true });
+		});
+	};
+	region.addEventListener("focusin", onFocus);
+	return () => region.removeEventListener("focusin", onFocus);
+}
+
 const Toaster = ({ ...props }: ToasterProps) => {
 	const { theme = "system" } = useTheme();
 	const t = useT();
 
 	return (
 		<Sonner
+			ref={connectTimelineUndo}
 			theme={theme as ToasterProps["theme"]}
 			className="toaster group"
 			// the notices' region is named in the interface's language (Sonner's own «Notifications» stayed English)
 			containerAriaLabel={t("Notifications")}
-			// A small notice at the top centre, just under the title bar (over the player's dark top edge, not the
-			// picture): bottom-left it covered the timeline's tools and the Media panel while editing (user, 05.11), and
-			// over the tracks it took clicks meant for clips.
+			// Timeline inserts use the title bar (sonner.css). Other notices stay below it.
 			position="top-center"
 			offset={{ top: 44 }}
 			// a narrow window (≤ 600 px) uses Sonner's mobile offsets: the same place there

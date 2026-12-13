@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { wantsEpisode } from "@/episode/intent";
 import { isSpeechRequest } from "@/agent/director/speech-plan";
 import { demoLanguage, missingFeatures } from "@/demo/support";
 import { installDemoApi } from "@/demo/api-shim";
@@ -291,7 +292,9 @@ export default function Studio() {
 				</section>
 			</main>
 		);
+	const cartoon = wantsEpisode(brief);
 	function importLabel() {
+		if (cartoon) return ru ? "Посмотреть мультфильм" : "Preview cartoon";
 		if (!brief.trim()) return ru ? "Выбрать файлы" : "Add media";
 		if (isSpeechRequest(brief)) return ru ? "Выбрать запись" : "Choose a recording";
 		return ru ? "Выбрать файлы и увидеть план" : "Choose files to preview the cut";
@@ -300,15 +303,12 @@ export default function Studio() {
 	const presets = ru
 		? [
 				["Рилс · 15 с", "Динамичный рилс 9:16 на 15 секунд под музыку"],
-				[
-					"Сюжет · 30 с",
-					"Спокойное видео 16:9 на 30 секунд с титром «Мой день»",
-				],
+				["Мультик", "Сделай мультфильм про семейство табуреток на 15 секунд"],
 				["По речи", "Покажи реплики"],
 			]
 		: [
 				["Reel · 15s", "Fast 9:16 reel, 15 seconds with music"],
-				["Story · 30s", "Slow 16:9 video, 30 seconds, title “My day”"],
+				["Cartoon", "Make a 15 second cartoon about a family of stools"],
 				["By speech", "Show lines"],
 			];
 	return (
@@ -373,8 +373,8 @@ export default function Studio() {
 							</h1>
 							<p>
 								{ru
-									? "Опишите ролик для автомонтажа или просто выберите файлы."
-									: "Describe a cut or choose your files to start editing by hand."}
+									? "Опишите монтаж или начните с мультфильма без исходников."
+									: "Edit your footage or make a cartoon from a short description."}
 							</p>
 							<div className="gz-command">
 								<textarea
@@ -413,11 +413,12 @@ export default function Studio() {
 										data-start-import
 										className="gz-go"
 										onClick={() => {
+											if (cartoon) return void run({ kind: "blank", brief: brief.trim() }, ru);
 											input.current?.click();
 											if (!reload) prepareEditor();
 										}}
 									>
-										<span>＋</span>
+										{!cartoon && <span>＋</span>}
 										{importLabel()}
 									</button>
 								</div>

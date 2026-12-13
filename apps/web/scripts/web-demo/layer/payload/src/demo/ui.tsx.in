@@ -28,7 +28,7 @@ import { invokeAction } from "@/actions";
 import { storageService } from "@/services/storage/service";
 import type { TProjectMetadata } from "@/project/types";
 import { selectInTab } from "./project-session";
-import { presentPlan } from "./start-project";
+import { presentPlan } from "./pending-plan";
 import { CutDirector } from "@/agent/director/cut-director";
 import { Folder01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -110,10 +110,10 @@ export function DemoBar({ compact = false }: { compact?: boolean }) {
 	const [projects, setProjects] = useState<TProjectMetadata[]>([]);
 	const activeId = editor.project.getActiveOrNull()?.metadata.id;
 	useEffect(() => {
-		if (!activeId) return;
+		if (!activeId || compact) return;
 		const id = requestAnimationFrame(() => presentPlan(activeId));
 		return () => cancelAnimationFrame(id);
-	}, [activeId]);
+	}, [activeId, compact]);
 
 	const leave = async (target: "start" | "sample" | "new") => {
 		if (switchingProject.current || projectFileBusy.current) return;
@@ -451,6 +451,7 @@ export function DemoExportButton() {
 	const tr = useT();
 	const editor = useEditor();
 	const rendering = useRef(false);
+	const hasTimeline = useEditor(e => e.timeline.getTotalDuration() > 0, ["timeline", "scenes", "project"]);
 	const [kit, setKit] = useState(false);
 	const ru = useLang((s) => s.lang === "ru");
 	const [format, setFormat] = useState<"mp4" | "webm">("mp4");
@@ -590,6 +591,8 @@ export function DemoExportButton() {
 					size="sm"
 					className="h-7 rounded-md px-3 text-[12px]"
 					ref={trigger}
+					disabled={!hasTimeline}
+					title={hasTimeline ? undefined : tr("Put something on the timeline first.")}
 					data-demo-export
 				>
 					{tr("Export")}
@@ -639,11 +642,11 @@ export function DemoExportButton() {
 	);
 }
 
-// Static hosting has no generation proxy. Put the local director in the actual AI tab.
+// The AI shelf opens on creation. The toolbar opens on the current edit.
 export function BrowserDirector() {
 	return (
 		<div className="h-full min-h-0 p-2">
-			<CutDirector />
+			<CutDirector startCreating />
 		</div>
 	);
 }

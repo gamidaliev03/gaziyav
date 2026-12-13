@@ -1,0 +1,86 @@
+/* A successful insert temporarily borrows the project title. The picture,
+   transport controls, file menu and export target stay available. */
+[data-sonner-toaster]:has(> .gz-timeline-notice[data-front=true]) {
+	top: 0 !important;
+	left: 50% !important;
+	right: auto !important;
+	width: min(32vw, 32rem) !important;
+	transform: translateX(-50%) !important;
+}
+body:has(.gz-timeline-notice[data-front=true]) :is(.gz-mobile:not([data-sheet]) .gz-project, .pc-header [data-project-title]),
+body:has(.gz-mobile[data-sheet]) .gz-timeline-notice,
+.gz-timeline-notice[data-front=false] {
+	visibility: hidden;
+}
+@layer utilities {
+	[data-sonner-toaster] .gz-timeline-notice {
+		padding: 0 !important;
+		gap: 6px !important;
+	}
+	/* Export remains the primary action next to Undo. */
+	.gz-timeline-notice [data-action] {
+		background: var(--accent) !important;
+		color: var(--foreground) !important;
+	}
+	.gz-timeline-notice [data-action]:is(:hover, :focus-visible) {
+		background: var(--primary) !important;
+		color: var(--primary-foreground) !important;
+	}
+}
+[data-sonner-toaster] .gz-timeline-notice {
+	width: 100%;
+	height: 2.25rem;
+	justify-content: center;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	transition: none;
+}
+.gz-timeline-notice [data-title] {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.gz-timeline-notice[data-sonner-toast][data-styled=true] [data-button] {
+	margin: 0;
+	height: 28px;
+	border-radius: 7px;
+}
+
+/* Match the header's safe insets. Leave the file and export buttons alone
+   even when there is only 145px for a two-line title and Undo. */
+body:has(.gz-mobile) [data-sonner-toaster]:has(> .gz-timeline-notice[data-front=true]) {
+	top: calc(6px + env(safe-area-inset-top)) !important;
+	left: calc(64px + env(safe-area-inset-left)) !important;
+	right: calc(111px + env(safe-area-inset-right)) !important;
+	width: auto !important;
+	transform: none !important;
+}
+body:has(.gz-mobile) .gz-timeline-notice {
+	height: 44px;
+}
+body:has(.gz-mobile) .gz-timeline-notice:not(:has([data-action])) [data-title] {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-height: 1.2;
+	white-space: normal;
+}
+body:has(.gz-mobile) .gz-timeline-notice[data-styled=true] [data-button] {
+	height: 44px;
+	min-width: 44px;
+	padding-inline: 4px;
+	border-radius: 11px;
+}
+.gz-timeline-notice [data-action]:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+@media (max-width: 420px) {
+	body:has(.gz-mobile) .gz-timeline-notice:has([data-action]) [data-icon] { display: none; }
+}
+@media (orientation: landscape) and (max-height: 600px) {
+	body:has(.gz-mobile) [data-sonner-toaster]:has(> .gz-timeline-notice[data-front=true]) {
+		top: calc(2px + env(safe-area-inset-top)) !important;
+	}
+}

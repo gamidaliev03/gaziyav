@@ -130,17 +130,22 @@ export class GraphicNode extends VisualNode<
 		const duration = Math.max(0, this.params.duration) / TICKS_PER_SECOND;
 		// Params without the (large) animation JSON; its length identifies it.
 		const { "lottie.json": data, ...rest } = resolvedParams;
-		const cacheKey = `${this.params.definitionId}|${Math.round(time * 1000)}|${String(data ?? "").length}|${JSON.stringify(rest)}`;
+		const cacheKey = `${this.params.definitionId}|${duration}|${Math.round(time * 1000)}|${String(data ?? "").length}|${JSON.stringify(rest)}`;
 		if (this.cachedSource && this.cachedKey === cacheKey) {
 			return this.cachedSource;
 		}
-		while (this.animatedSources.length < 2) {
-			this.animatedSources.push(
-				createCanvasSurface({
-					width: DEFAULT_GRAPHIC_SOURCE_SIZE,
-					height: DEFAULT_GRAPHIC_SOURCE_SIZE,
-				}).canvas,
-			);
+		let width = DEFAULT_GRAPHIC_SOURCE_SIZE;
+		let height = DEFAULT_GRAPHIC_SOURCE_SIZE;
+		if (definition.id === "ai.episode") {
+			const portrait = resolvedParams["episode.portrait"] === true;
+			width = portrait ? 720 : 1280;
+			height = portrait ? 1280 : 720;
+		}
+		if (this.animatedSources[0]?.width !== width || this.animatedSources[0]?.height !== height) {
+			this.animatedSources = [
+				createCanvasSurface({ width, height }).canvas,
+				createCanvasSurface({ width, height }).canvas,
+			];
 		}
 		this.animatedIndex = (this.animatedIndex + 1) % 2;
 		const canvas = this.animatedSources[this.animatedIndex];
@@ -149,8 +154,8 @@ export class GraphicNode extends VisualNode<
 			definition.render({
 				ctx: context,
 				params: resolvedParams,
-				width: DEFAULT_GRAPHIC_SOURCE_SIZE,
-				height: DEFAULT_GRAPHIC_SOURCE_SIZE,
+				width,
+				height,
 				time,
 				duration,
 			});

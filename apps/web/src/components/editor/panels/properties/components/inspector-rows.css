@@ -23,6 +23,49 @@
 	outline-offset: -2px;
 }
 
+/* A mouse user should see the last tab without discovering a hidden horizontal scroll. */
+@media (pointer: fine) {
+	[data-inspector-tabs] {
+		flex-wrap: wrap;
+		padding-inline: 4px;
+		gap: 2px;
+	}
+	[data-inspector-tabs] [data-inspector-tab-button] {
+		flex: 1 0 auto;
+		justify-content: center;
+		min-height: 1.5em;
+		padding-inline: 4px;
+	}
+	@container insp (width < 17rem) {
+		/* Split five tabs across two rows instead of leaving the last tab alone. */
+		[data-inspector-tabs]:has(:nth-child(5)) > [data-inspector-tab-button] { min-width: 26%; }
+		[data-inspector-group="transform"] > div:first-child { gap: 2px; }
+		[data-inspector-row="scale"] {
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas: "label actions" "control control";
+			row-gap: 4px;
+		}
+		[data-inspector-row="scale"] > :first-child { grid-area: label; }
+		[data-inspector-row="scale"] > [data-inspector-actions] { grid-area: actions; }
+		[data-inspector-row="scale"] > [data-inspector-control] { grid-area: control; }
+	}
+
+	/* Let the switch / action move below its label before the label collapses. */
+	:is([data-inspector-row="speed.pitch"], [data-inspector-row="speed.freeze"]) {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: 4px;
+	}
+	:is([data-inspector-row="speed.pitch"], [data-inspector-row="speed.freeze"]) > span:first-child {
+		display: block;
+		flex: 1 1 max-content;
+		hyphens: none;
+	}
+	:is([data-inspector-row="speed.pitch"], [data-inspector-row="speed.freeze"]) > [data-inspector-actions]:not(:has(button)) {
+		display: none;
+	}
+}
+
 @media (pointer: coarse) {
 	[data-inspector-tabs] { padding-block: 0; }
 	[data-inspector-tab-button] { min-height: 44px; }

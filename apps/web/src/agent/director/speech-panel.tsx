@@ -29,6 +29,7 @@ import {
 	findSpeech, makeSpeechPrompt, readSpeechReply, speechCuts, speechPhrases,
 	type SpeechExchange, type SpeechPhrase,
 } from "./speech-plan";
+import { Review, type SubtitleReview } from "./subtitle-review";
 import "./speech-panel.css";
 
 const defaultTracks = new Set([MAIN_TRACK_NAME, ...Object.values(DEFAULT_TRACK_NAMES)]);
@@ -60,7 +61,7 @@ function problem(error: unknown) {
 
 type Source = { ref: ElementRef; name: string; start: number };
 type Task = { scope: SpeechScope; stage: string; percent?: number };
-type Transcript = { scope: SpeechScope; phrases: SpeechPhrase[] };
+type Transcript = { scope: SpeechScope; phrases: SpeechPhrase[]; review?: SubtitleReview };
 
 export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; onDone?: () => void }) {
 	const editor = useEditor();
@@ -89,17 +90,19 @@ export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; on
 		?? (!choice && sources.length === 1 ? sources[0] : undefined);
 	const [language, setLanguage] = useState(() => loadLanguage(DEMO && useLang.getState().code === "ru" ? "ru" : "auto"));
 	const [task, setTask] = useState<Task | null>(null);
+	const [failed, setFailed] = useState<{ scope: SpeechScope; review: SubtitleReview } | null>(null);
 	const [result, setResult] = useState<Transcript | null>(null);
 	const [error, setError] = useState("");
 	const controller = useRef<AbortController | null>(null);
 	const subtitleInput = useRef<HTMLInputElement>(null);
-	const scope = task?.scope ?? result?.scope;
+	const scope = task?.scope ?? result?.scope ?? failed?.scope;
 
 	function clear(message = "") {
 		controller.current?.abort();
 		controller.current = null;
 		setTask(null);
 		setResult(null);
+		setFailed(null);
 		setError(message);
 	}
 	useEffect(() => () => controller.current?.abort(), []);
@@ -117,6 +120,7 @@ export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; on
 		const run = new AbortController();
 		controller.current = run;
 		choose(target.ref.elementId);
+		setFailed(null);
 		setError("");
 		try {
 			const scope = captureSpeech(editor, target.ref);
@@ -124,14 +128,22 @@ export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; on
 				if (subtitles.size > 2_000_000) throw new Error("subtitle-large");
 				if (!/\.(srt|vtt)$/i.test(subtitles.name) || !subtitles.size) throw new Error("subtitle-invalid");
 				setTask({ scope, stage: "Reading subtitles" });
-				const [{ subtitlePhrases }, bytes] = await Promise.all([
-					import("./speech-subtitles"), subtitles.arrayBuffer(),
+				const [{ subtitlePhrases }, { checkDelivery }, bytes] = await Promise.all([
+					import("./speech-subtitles"), import("@/subtitles/delivery-check"), subtitles.arrayBuffer(),
 				]);
 				run.signal.throwIfAborted();
 				if (!isSpeechCurrent(editor, scope)) throw new Error("stale");
-				const input = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-				const phrases = subtitlePhrases({ fileName: subtitles.name, input, clip: scope.clip });
-				setResult({ scope, phrases });
+				const input = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+				const duration = scope.asset.duration;
+				const report = checkDelivery(input, duration && duration > 0 ? Math.round(duration * 1000) : undefined);
+				const review = { name: subtitles.name, report };
+				try {
+					const phrases = subtitlePhrases({ fileName: subtitles.name, input, clip: scope.clip });
+					setResult({ scope, phrases, review });
+				} catch (error) {
+					if (report.issues.length) setFailed({ scope, review });
+					throw error;
+				}
 				return;
 			}
 			setTask({ scope, stage: "Preparing audio" });
@@ -171,7 +183,7 @@ export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; on
 		</p> : <>
 			<label>{t("Timeline clip")}
 				<select data-speech-source="" disabled={!!task} value={target?.ref.elementId ?? ""}
-					onChange={e => { choose(e.currentTarget.value); setError(""); }}>
+					onChange={e => { choose(e.currentTarget.value); clear(); }}>
 					{!target && <option value="" disabled>{t("Choose a clip with speech")}</option>}
 					{sources.map(({ ref, start, name }) => <option key={ref.elementId} value={ref.elementId}>{clock(start)} · {name}</option>)}
 				</select>
@@ -185,6 +197,7 @@ export function SpeechPanel({ initialQuery, onDone }: { initialQuery: string; on
 				</select>
 				<HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
 			</label>
+			{failed && <Review review={failed.review} expanded />}
 			{task ? <div role="status" className="grid gap-2">
 				<p>{t(task.stage)} {task.percent != null && task.percent + "%"}</p>
 				<Progress aria-label={t(task.stage)} value={task.percent ?? null} />
@@ -223,6 +236,13 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 	const editor = useEditor();
 	const { scope, phrases } = transcript;
 	const [query, setQuery] = useState(initialQuery);
+	const search = useRef<HTMLInputElement>(null);
+	function filterLines(value: string) {
+		stop();
+		setError("");
+		setLimit(PAGE);
+		setQuery(value);
+	}
 	const [limit, setLimit] = useState(PAGE);
 	const matches = useMemo(() => findSpeech(phrases, query), [phrases, query]);
 	const [chosen, setChosen] = useState<string[] | null>(null);
@@ -327,6 +347,7 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 				stop(); setError(""); if (plan) setPlan(null); else back();
 			}}>{plan ? t("Edit selection") : t("Change clip")}</button>
 		</div>
+		{!plan && transcript.review && <Review review={transcript.review} />}
 		{plan ? <>
 			<p data-speech-tracks=""><strong>{t("Affected tracks")}</strong> · {plan.trackNames.map(name => defaultTracks.has(name) ? t(name) : name).join(" · ")}</p>
 			<p className="gz-speech-hint">{t("Preview plays the clip alone, up to a second on either side.")}</p>
@@ -349,15 +370,15 @@ function Lines({ transcript, name, initialQuery, back, done }: {
 			</ol>
 			<p className="gz-speech-hint">{t("One undo restores the whole edit.")}</p>
 		</> : <>
-			<input type="search" data-speech-query="" aria-label={t("Find spoken lines")} spellCheck={false}
+			<input ref={search} type="text" role="searchbox" inputMode="search" data-speech-query="" aria-label={t("Find spoken lines")} spellCheck={false}
 				placeholder={t("Search or “remove a take”")} maxLength={1000} value={query}
-				onChange={e => { stop(); setError(""); setLimit(PAGE); setQuery(e.currentTarget.value); }} />
+				onChange={e => filterLines(e.currentTarget.value)} />
 			<div className="gz-speech-row">
 				<p role="status">{t("Lines found · {count}", { count: matches.matches.length })}</p>
 				{ids.length > 0 && <button type="button" className="gz-speech-link" onClick={() => { stop(); setChosen([]); setError(""); }}>{t("Clear selection")}</button>}
 			</div>
 			{query && !matches.matches.length
-				? <button type="button" className="gz-speech-link" onClick={() => setQuery("")}>{t("Show all lines")}</button>
+				? <button type="button" className="gz-speech-link" onClick={() => { filterLines(""); search.current?.focus(); }}>{t("Show all lines")}</button>
 				: <p className="gz-speech-hint">{canCut ? t("Mark lines to cut. Listen to the clip alone, up to 15 s per line.")
 					: t("Only one line. Listen or choose a longer clip to cut by speech.")}</p>}
 			<ol className="gz-speech-list">

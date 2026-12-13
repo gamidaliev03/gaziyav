@@ -227,3 +227,11 @@ Visit [remotion.pro](https://www.remotion.pro/license) for pricing and to buy a 
 #### FAQs
 
 Are you not sure whether you need a Company License because of an edge case? Here are some [frequently asked questions](https://www.remotion.pro/faq).
+
+## Optional web inference
+
+Browser downloads start from an explicit action. The static build does not bundle the following model weights.
+
+- Photo matting uses U²-Netp by Xuebin Qin, Zichen Zhang, Chenyang Huang, Masood Dehghan, Osmar Zaiane and Martin Jagersand. [Original project](https://github.com/xuebinqin/U-2-Net), [ONNX conversion distributed through rembg](https://huggingface.co/nfa04/u2netp-onnx/tree/8e72726f035efc3d1918c96b020d536f2b69ba0c), [Apache License 2.0](https://huggingface.co/nfa04/u2netp-onnx/blob/8e72726f035efc3d1918c96b020d536f2b69ba0c/LICENSE).
+- Russian text-to-speech uses [tiny-voca-ru](https://huggingface.co/egnch/tiny-voca-ru) by Evgeniy Chetvertkov, [Apache License 2.0](https://huggingface.co/egnch/tiny-voca-ru/blob/406538817cc365e55b6571c12b81ca74e4cb878c/LICENSE) and [attribution notice](https://huggingface.co/egnch/tiny-voca-ru/blob/406538817cc365e55b6571c12b81ca74e4cb878c/NOTICE). The phoneme mapping derives from the model description. [Synthetic training data](https://huggingface.co/datasets/egnch/tiny-voca-ru-dataset) remains with its publisher.
+- Word stress uses [RUAccent](https://huggingface.co/ruaccent/accentuator) by Denis Petrov, copyright 2026 Denis Petrov. [MIT license](https://github.com/Den4ikAI/ruaccent/blob/main/LICENSE).

@@ -6,6 +6,7 @@ export interface ProjectJson {
 	project: { name: string; width: number; height: number; fps: number; duration: number; playhead: number; composition?: string; master?: string };
 	selected?: string[];
 	selectedMedia?: string[];
+	episodeRequest?: string;
 	/** `mix`: the track's strip in the mixer in words (complete/mix-line.ts), absent = as mixed. */
 	tracks: Array<{ id: string; role: string; type: string; muted?: boolean; hidden?: boolean; mix?: string; elements: Array<Record<string, unknown>>; more?: number }>;
 	elementCount?: number;
@@ -99,6 +100,7 @@ export function compactProject(p: ProjectJson, opts: { track?: string; hide?: Se
 	}
 	const head = `"${project.name}" ${project.width}×${project.height} (${aspectOf(project.width, project.height)}) ${s1(project.fps)} fps · ${s1(project.duration)} s · playhead ${s1(project.playhead)}${project.composition ? ` · inside composition "${project.composition}"` : ""}${project.master ? ` · master: ${project.master}` : ""}${p.selected?.length ? ` · selected ${p.selected.join(",")}` : ""}`;
 	const selection = p.selectedMedia?.length ? [`Media selection in order (${p.selectedMedia.length}): ${p.selectedMedia.slice(0, 160).join(",")}${p.selectedMedia.length > 160 ? " …" : ""}`] : [];
+	if (p.episodeRequest) selection.push(`episodeRequest: ${p.episodeRequest}`);
 	const tracks = p.tracks.filter((t) => t.elements.length || t.role === "main video");
 	// The main track is the cut itself: its clips are listed whole up to 48 (a 16-shot music clip was folded to «…» and
 	// read again track by track eight times); captions and other dense tracks fold as before.
