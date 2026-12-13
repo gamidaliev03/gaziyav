@@ -515,3 +515,88 @@ describe("Captions progress keeps the next action reachable", () => {
 		30_000,
 	);
 });
+
+test.if(hasChrome)("browser captions keep a WebKit download failure and retry visible in a 320 px phone sheet", async () => {
+	await withBrowserFixture({
+		width: 320,
+		height: 568,
+		bodyHtml: '<div id="root" style="position:absolute;right:0;bottom:65px;width:202px;height:164px"></div>',
+		stubs: {
+			...stubs,
+			"@/demo/flag": "export const DEMO = true; export const scopedStorageKey = (key) => key;",
+			"@/mobile/device-class": 'export const deviceClass = () => "phone";',
+			"@/transcribe/captions": `
+				import { speechDownloadError } from "@/transcribe/browser-model";
+				export const generateLocalCaptions = async ({ language, maxWords }) => {
+					window.__runs.push([language, maxWords]);
+					if (window.__runs.length === 1) {
+						await new Promise(done => setTimeout(done, 20));
+						throw new Error(speechDownloadError("Load failed"));
+					}
+					window.__readyModel = "whisper-base";
+					return [{text:"Привет",startTime:0,duration:1}];
+				};
+			`,
+			"@/services/transcription/service": "export const transcriptionService = { get loadedModel() { return window.__readyModel; } };",
+		},
+		entrySource: `
+			import React from "react";
+			import {createRoot} from "react-dom/client";
+			import {setLanguage} from "@/i18n";
+			import {Captions} from "@/subtitles/components/assets-view";
+			setLanguage("ru");
+			window.__runs = [];
+			document.documentElement.classList.add("dark");
+			const style = document.createElement("style");
+			style.textContent = "[data-captions-generate], [data-captions-language] { min-height: 44px }";
+			document.head.append(style);
+			createRoot(document.getElementById("root")).render(<Captions/>);
+			window.__ready = true;
+		`,
+	}, async session => {
+		await session.wait(130);
+		const inspect = () => session.evaluate<{ message: string; clipped: boolean; hits: boolean; button: string; checked: string; languageVisible: boolean; focused: boolean; alert: boolean; describedBy: string | null }>(`(() => {
+			const footer = document.querySelector("[data-captions-footer]");
+			const button = footer.querySelector("[data-captions-generate]");
+			const note = footer.querySelector("[data-caption-error], [data-caption-download]");
+			const r = button.getBoundingClientRect();
+			return {
+				message: note?.textContent ?? "",
+				describedBy: button.getAttribute("aria-describedby"),
+				alert: note?.getAttribute("role") === "alert",
+				focused: document.activeElement === button,
+				languageVisible: document.querySelector("[data-captions-language]").getBoundingClientRect().bottom <= footer.getBoundingClientRect().top,
+				clipped: note && (note.scrollHeight > note.clientHeight || note.scrollWidth > note.clientWidth),
+				hits: button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+				button: button.textContent,
+				checked: footer.querySelector("[data-captions-replace]").getAttribute("aria-checked")
+			};
+		})()`);
+		const initial = await inspect();
+		await record({ session, name: "speech-phone-ready", value: initial });
+		expect(initial.message).toContain("144 МБ");
+		expect(initial.message).toContain("устройстве");
+		expect(initial.clipped).toBe(false);
+		expect(initial.languageVisible).toBe(true);
+		await click({ session, selector: "[data-captions-replace]" });
+		await click({ session, selector: "[data-captions-generate]" });
+		const failed = await inspect();
+		await record({ session, name: "speech-phone-offline", value: failed });
+		expect(failed.message).toContain("Проверьте интернет");
+		expect(failed.button).toBe("Повторить");
+		expect(failed.hits).toBe(true);
+		expect(failed.clipped).toBe(false);
+		expect(failed.checked).toBe("true");
+		expect(failed.alert).toBe(true);
+		expect(failed.describedBy).toBe("caption-model-notice");
+		expect(failed.focused).toBe(true);
+		expect(failed.languageVisible).toBe(true);
+		await session.pressKey("Enter", "Enter", 13);
+		await session.wait(90);
+		expect(await session.evaluate("window.__runs")).toEqual([["auto", 3], ["auto", 3]]);
+		expect(await session.evaluate("window.__inserts")).toBe(1);
+		const done = await inspect();
+		expect(done.message).toBe("");
+		expect(done.checked).toBe("true");
+	});
+}, 30_000);

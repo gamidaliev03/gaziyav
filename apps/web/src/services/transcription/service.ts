@@ -1,4 +1,5 @@
 import { DEMO } from "@/demo/flag";
+import { speechDownloadError } from "@/transcribe/browser-model";
 import type { TranscriptionLanguage, TranscriptionResult, TranscriptionProgress, TranscriptionModelId } from "@/transcription/types";
 import { DEFAULT_TRANSCRIPTION_MODEL, TRANSCRIPTION_MODELS } from "@/transcription/models";
 import type { WorkerMessage, WorkerResponse } from "./worker";
@@ -15,6 +16,10 @@ class TranscriptionService {
 	private worker: Worker | null = null;
 	private loaded: TranscriptionModelId | null = null;
 	private busy = false;
+
+	get loadedModel() {
+		return this.loaded;
+	}
 
 	async transcribe({
 		audioData, language = "auto", modelId = DEFAULT_TRANSCRIPTION_MODEL, onProgress, signal,
@@ -68,8 +73,7 @@ class TranscriptionService {
 						resolve({ text: data.text, segments: data.segments, language });
 						break;
 					case "init-error":
-						fail(new Error(DEMO && /fetch|offline|network/i.test(data.error)
-							? "Connect to the internet to download the speech model, then try again." : data.error));
+						fail(new Error(DEMO ? speechDownloadError(data.error) : data.error));
 						break;
 					case "transcribe-error":
 						fail(new Error(data.error));

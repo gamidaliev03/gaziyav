@@ -1,4 +1,6 @@
 import { DEMO } from "@/demo/flag";
+import { deviceClass } from "@/mobile/device-class";
+import { browserSpeechModel } from "@/transcribe/browser-model";
 import { Button } from "@/components/ui/button";
 import {
 	Select,
@@ -68,6 +70,12 @@ function processingReducer(
 	}
 }
 /* eslint-enable opencut/prefer-object-params */
+
+// The busy button was disabled. Restore keyboard access only if focus did not
+// move to a field, the timeline or another control while the model loaded.
+function focusRetry(button: HTMLButtonElement | null) {
+	if (button && document.activeElement === document.body) button.focus({ preventScroll: true });
+}
 
 export function Captions() {
 	const t = useT();
@@ -256,15 +264,29 @@ export function Captions() {
 
 	const error = processing.status === "idle" ? processing.error : null;
 	const warnings = processing.status === "idle" ? processing.warnings : [];
+	const model = DEMO && !isProcessing && !activeDiagnostics.length
+		? browserSpeechModel(deviceClass())
+		: null;
+	const showDownload = model && transcriptionService.loadedModel !== model.id;
+	const notice = DEMO && error ? (
+		<p id="caption-model-notice" role="alert" className="text-destructive scrollbar-thin min-h-0 overflow-y-auto text-xs leading-snug [overflow-wrap:anywhere]" data-caption-error>
+			{t(error)}
+		</p>
+	) : showDownload ? (
+		<p id="caption-model-notice" className="text-muted-foreground scrollbar-thin min-h-0 overflow-y-auto text-xs leading-snug text-balance tabular-nums" data-caption-download>
+			{t("First download ≈ {size} MB. Audio stays on this device.", { size: model.megabytes })}
+		</p>
+	) : null;
 
 	return (
 		<CaptionsForm
 			data-captions-auto
+			notice={notice}
 			status={isProcessing ? t(processing.step) : null}
 			footer={
 				<>
-					<FooterCheck id="captions-replace" checked={replaceCurrent} onChange={setReplaceCurrent} data-captions-replace>
-						{t("Delete current captions")}
+					<FooterCheck compact={DEMO} id="captions-replace" checked={replaceCurrent} onChange={setReplaceCurrent} data-captions-replace>
+						{DEMO ? t("Replace captions") : t("Delete current captions")}
 					</FooterCheck>
 					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
 						{isProcessing && localRun.current && (
@@ -279,9 +301,11 @@ export function Captions() {
 							disabled={isProcessing || activeDiagnostics.length > 0}
 							title={activeDiagnostics.length > 0 ? t("Add a clip with speech to the timeline") : targetLabel}
 							className="pointer-coarse:min-h-11"
+							ref={DEMO && error ? focusRetry : undefined}
+							aria-describedby={notice ? "caption-model-notice" : undefined}
 							data-captions-generate
 						>
-							{t("Generate")}
+							{DEMO ? (error ? t("Retry") : t("Create")) : t("Generate")}
 						</Button>
 					</div>
 				</>
@@ -289,7 +313,7 @@ export function Captions() {
 		>
 			<CaptionsField label={t("Spoken language")}>
 				<Select value={selectedLanguage} onValueChange={(value) => handleLanguageChange({ value })}>
-					<SelectTrigger className="w-full min-w-0 pointer-coarse:min-h-11" data-captions-language>
+					<SelectTrigger aria-label={DEMO ? t("Spoken language") : undefined} className="w-full min-w-0 pointer-coarse:min-h-11" data-captions-language>
 						<SelectValue placeholder={t("Select a language")} />
 					</SelectTrigger>
 					<SelectContent>
@@ -339,7 +363,7 @@ export function Captions() {
 					{t("Drag a clip with speech onto the timeline")}
 				</p>
 			)}
-			{error && (
+			{!DEMO && error && (
 				<div role="alert" className="rounded-md border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] p-2.5">
 					<p className="text-destructive text-xs leading-snug">{t(error)}</p>
 				</div>

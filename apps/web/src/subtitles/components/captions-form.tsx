@@ -6,15 +6,20 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/utils/ui";
 
-export function CaptionsForm({ children, footer, status, ...rest }: { children: ReactNode; footer: ReactNode; status?: string | null } & HTMLAttributes<HTMLDivElement>) {
+export function CaptionsForm({ children, footer, status, notice, ...rest }: { children: ReactNode; footer: ReactNode; status?: string | null; notice?: ReactNode } & HTMLAttributes<HTMLDivElement>) {
 	return (
 		<div className="@container/captions flex h-full min-h-0 flex-col" {...rest}>
 			<div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-				<div className="flex min-h-full flex-col gap-3.5 px-3 py-3">{children}</div>
+				<div className={cn("flex min-h-full flex-col gap-3.5 px-3 py-3", notice && "@max-[250px]/captions:pt-1")}>{children}</div>
 			</div>
 			{/* Progress has its own bounded space: long stages cannot widen the buttons or push them below a short panel. */}
-			<div className="border-[var(--gz-divider)] flex max-h-full min-h-0 min-w-0 shrink-0 flex-col gap-2 border-t px-3 py-2" data-captions-footer>
+			<div className={cn(
+				"border-[var(--gz-divider)] flex max-h-full min-h-0 min-w-0 shrink-0 flex-col gap-2 border-t px-3 py-2",
+				notice && "@max-[250px]/captions:gap-1 @max-[250px]/captions:py-1",
+			)} data-captions-footer>
+				{notice}
 				{status && (
 					<div
 						role="status"
@@ -44,9 +49,9 @@ export function CaptionsField({ label, children }: { label: string; children: Re
 }
 
 /** The footer's checkbox («Delete current captions» / «Delete current lyrics»). */
-export function FooterCheck({ id, checked, onChange, children, ...data }: { id: string; checked: boolean; onChange: (checked: boolean) => void; children: ReactNode } & Record<`data-${string}`, string | boolean>) {
+export function FooterCheck({ id, checked, onChange, children, compact, ...data }: { id: string; compact?: boolean; checked: boolean; onChange: (checked: boolean) => void; children: ReactNode } & Record<`data-${string}`, string | boolean>) {
 	return (
-		<div className="flex min-w-0 flex-1 basis-[8.5rem] items-start gap-2">
+		<div className={cn("flex min-w-0 flex-1 items-start gap-2", compact ? "basis-[5.25rem]" : "basis-[8.5rem]")}>
 			<Checkbox id={id} className="mt-0.5 shrink-0" checked={checked} onCheckedChange={(value) => onChange(value === true)} {...data} />
 			<Label htmlFor={id} className="min-w-0 cursor-pointer text-xs leading-snug font-normal break-words">
 				{children}

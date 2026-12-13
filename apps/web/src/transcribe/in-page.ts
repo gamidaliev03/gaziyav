@@ -4,6 +4,7 @@
 // built on a transcript works from it as in the app: captions, «Remove pauses», the text view.
 import { decodeAudioToFloat32 } from "@/media/audio";
 import { deviceClass } from "@/mobile/device-class";
+import { browserSpeechModel } from "./browser-model";
 import { transcriptionService } from "@/services/transcription/service";
 import { DEFAULT_TRANSCRIPTION_SAMPLE_RATE } from "@/transcription/audio";
 import type { TranscriptionLanguage } from "@/transcription/types";
@@ -43,8 +44,7 @@ export async function transcribeInPage({ media, language = "auto", signal, onPro
 	const result = await transcriptionService.transcribe({
 		audioData: samples,
 		signal,
-		// a phone gets the light model (143 MB against 300: its memory and its connection), a computer the accurate one
-		...(deviceClass() === "phone" ? { modelId: "whisper-base" as const } : {}),
+		modelId: browserSpeechModel(deviceClass()).id,
 		language: (language === "auto" ? undefined : language) as TranscriptionLanguage | undefined,
 		onProgress: (progress) => onProgress?.(progress.status === "loading-model" ? "Downloading the speech model" : "Transcribing speech", progress.progress / 100),
 	});
