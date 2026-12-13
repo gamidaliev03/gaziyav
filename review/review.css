@@ -33,11 +33,24 @@ blockquote time { display: block; margin-bottom: 5px }
 time { font: 500 13px/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--accent) }
 #desk { display: grid; grid-template-columns: minmax(0,1fr) clamp(330px,30vw,450px); gap: 3vw; margin: 30px 0 }
 .viewer,.sidebar { min-width: 0 }
-.screen { height: clamp(280px,min(62vh,48vw),840px); border-radius: 12px; overflow: hidden; background: #050505 }
+.screen { position: relative; height: clamp(280px,min(62vh,48vw),840px); border-radius: 12px; overflow: hidden; background: #050505 }
+#frame { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; text-align: center; color: var(--quiet); background: #050505 }
 video { width: 100%; height: 100%; object-fit: contain; display: block }
-.bar { margin-top: 10px; color: var(--quiet); font-size: 13px }
-#clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#switch { margin-left: auto; flex-shrink: 0; padding: 0 9px; font-size: 13px }
+.bar { margin-top: 10px; color: var(--quiet); font-size: 13px; flex-wrap: wrap; gap: 6px }
+#clip, bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#clip { flex: 1; min-width: 0 }
+.bar button { padding: 0 9px; font-size: 13px }
+#compare { color: var(--ink) }
+#versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px }
+#versions button {
+	display: grid; grid-template-columns: auto minmax(0,1fr); text-align: left; gap: 2px 8px;
+	padding: 8px 12px; color: var(--quiet);
+}
+#versions [aria-pressed=true] { border-color: var(--accent); background: #ff997110; color: var(--ink) }
+#versions [aria-pressed=true] strong { color: var(--accent) }
+#versions [aria-pressed=true] strong::after { content: " ✓" / "" }
+#versions small { grid-column: 1 / -1; font: 12px/1.4 ui-monospace, "SFMono-Regular", Consolas, monospace }
+#versions:not([hidden]) + .bar time { margin-right: auto }
 h2 { font-size: 21px; font-weight: 570; letter-spacing: -.03em }
 small { font-weight: 400; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums }
 form { background: #1a1d20; border: 1px solid var(--line); padding: 14px; margin: 14px 0; border-radius: 14px }
@@ -60,7 +73,7 @@ li label { display: grid; place-items: center; width: 44px; min-height: 44px; cu
 .tools button { flex: 1 1 auto; font-size: 13px; padding: 7px 9px }
 #save:enabled { color: var(--accent); border-color: #ff997170 }
 footer { padding-top: 16px; border-top: 1px solid var(--line) }
-#status:not(:empty) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 20px 0; color: var(--accent) }
+#status:not(:empty),#notice:not(:empty),#error:not(:empty) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; color: var(--accent); font-size: 14px }
 #busy { padding: 14vh 0; max-width: 32em; margin: auto; text-align: center }
 progress { display: block; width: 100%; height: 6px; margin: 20px 0; accent-color: var(--accent) }
 @media (hover:hover) {
@@ -91,4 +104,20 @@ progress { display: block; width: 100%; height: 6px; margin: 20px 0; accent-colo
 	#desk { grid-template-columns: minmax(0,1fr) 300px }
 	.screen { height: 58vh }
 	header { height: 50px }
+}
+@media (max-width:520px), (max-height:480px) and (max-width:790px) {
+	#desk { gap: 8px }
+	form { padding: 10px; margin-top: 8px }
+	#versions { gap: 6px; margin-top: 6px }
+	#versions button { padding: 6px 8px; font-size: 13px; gap: 1px 5px }
+	#versions small { font-size: 11px }
+	#versions[hidden] + .bar #clip { flex-basis: calc(100% - 104px) }
+	.bar button { padding: 0 6px }
+	#compare,#versions[hidden] + .bar #switch { flex: 1 0 auto }
+	#clock { font-size: 12px }
+}
+@media (orientation:landscape) and (max-height:380px) and (max-width:639px) {
+	header { height: 48px }
+	#desk { margin-top: 6px }
+	.screen { height: max(128px, calc(100dvh - 176px)) }
 }
