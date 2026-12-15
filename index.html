@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — edit video in your own words</title>
-<meta name="description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
+<title>Gaziyav — AI video generation and editing on the web and Mac</title>
+<meta name="description" content="Turn a prompt, a photo or a pair of frames into a video. Arrange your best takes, add a voice and export without a watermark. Bring your own key for cloud models.">
 <meta name="theme-color" content="#0e1012">
 <link rel="icon" href="./icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
@@ -15,17 +15,17 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Gaziyav — edit video in your own words">
-<meta property="og:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
+<meta property="og:title" content="Gaziyav — AI video generation and editing on the web and Mac">
+<meta property="og:description" content="Turn a prompt, a photo or a pair of frames into a video. Arrange your best takes, add a voice and export without a watermark. Bring your own key for cloud models.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-161-en.jpg">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-170-en.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="720">
-<meta property="og:image:alt" content="Gaziyav web studio with a sunset preview and an interactive filmstrip.">
+<meta property="og:image:alt" content="Gaziyav generates video from a prompt or a photo in your browser.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — edit video in your own words">
-<meta name="twitter:description" content="Make a first cut from your clips and music, fine-tune it on the timeline and export without a watermark. Free in your browser and on Apple silicon Macs.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-161-en.jpg">
+<meta name="twitter:title" content="Gaziyav — AI video generation and editing on the web and Mac">
+<meta name="twitter:description" content="Turn a prompt, a photo or a pair of frames into a video. Arrange your best takes, add a voice and export without a watermark. Bring your own key for cloud models.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-170-en.jpg">
 <link rel="stylesheet" href="./site.css">
 <script src="./site.js" defer></script>
 </head>
@@ -58,14 +58,14 @@
 			</div>
 		</div>
 		<div class="copy wrap">
-			<p class="eyebrow">Video studio <span>1.6.1</span></p>
-			<h1>Video editing <em>in your words.</em></h1>
-			<p class="lead" data-welcome="Pick up a project saved in this browser or start a new cut. Each edit stays separate.">Cut a recording by editing the transcript. Or open the sample and try a different ending with three shots by the sea.</p>
+			<p class="eyebrow">AI video studio <span>1.7.0</span></p>
+			<h1>A film <em>from one idea.</em></h1>
+			<p class="lead" data-welcome="Continue a project saved in this browser or start a new one. Each project has its own media and takes.">Describe a scene or add a photo. Choose a model, direct the camera and cut your favorite takes together.</p>
 			<div class="actions">
-				<a class="primary" href="./editor/?start&amp;lang=en"><span data-library="My projects">Start editing</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-				<a class="secondary" href="./editor/?sample&amp;lang=en"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Open sample</a>
+				<a class="primary" href="./editor/?start&amp;lang=en"><span data-library="My projects">Create a video</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="./editor/?start&amp;create=circus&amp;lang=en"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Sample story</a>
 			</div>
-			<p class="privacy">Free to use. No account or watermark.</p>
+			<p class="privacy">The editor is free. Cloud models bill your WaveSpeed account.</p>
 			<p class="browser" data-browser-note hidden></p>
 		</div>
 		<div class="transport wrap" hidden>
@@ -86,14 +86,26 @@
 		</div>
 	</section>
 	<section class="wrap studio" id="studio">
-		<p class="eyebrow">In the browser</p>
-		<h2>From a first cut to a finished video.</h2>
+		<p class="eyebrow">Try it in your browser</p>
+		<h2>Where would you like to start?</h2>
 		<div class="steps">
-			<div><h3>Describe your edit</h3><p>Try “Make a fast 15-second vertical video with the title Summer.” Auto edit reads the format, pace, duration and title locally on this device.</p></div>
-			<div><h3>Edit spoken lines</h3><p>Choose “By speech” and add a recording. Once the speech model downloads, transcription runs on your device. Select a line and listen to the join before cutting.</p></div>
-			<div><h3>Save a copy</h3><p>Your projects stay in this browser. Save a .gaziyav file to continue on another device or keep a backup.</p></div>
+			<a href="./editor/?start&amp;create=coast&amp;lang=en">
+				<img src="./scene-coast.webp" alt="" width="480" height="300" loading="lazy">
+				<small>WaveSpeed key</small><h3>Animate a photo</h3><p>Follow a horse along the shore from just above the water. Try a different angle or bring your own first frame.</p>
+				<span>Direct the camera <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="./editor/?start&amp;create=circus&amp;lang=en">
+				<img src="./scene-circus.webp" alt="" width="480" height="300" loading="lazy">
+				<small>WaveSpeed key</small><h3>Make a short film</h3><p>Three stools turn a kitchen into a circus overnight. Change the ending and review the price for all shots before generating.</p>
+				<span>Open the storyboard <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="./editor/?start&amp;create=tape&amp;lang=en">
+				<img src="./scene-tape.webp" alt="" width="480" height="300" loading="lazy">
+				<small>On this device</small><h3>Film a product</h3><p>Start with a photo on a plain background. Gaziyav isolates the object and renders a video with lighting, title and sound on this device.</p>
+				<span>Try without a key <span aria-hidden="true">→</span></span>
+			</a>
 		</div>
-		<p class="compat">Editing on Windows, Linux or mobile? Open Gaziyav in your browser. Export formats depend on your device and browser.</p>
+		<p class="compat">On Windows, Linux or a phone, open Gaziyav in your browser. Your projects stay in this browser. Save a .gaziyav file to move between devices. Export formats depend on your device. <a href="./editor/?sample&amp;lang=en">Open a sample edit <span aria-hidden="true">→</span></a></p>
 		<div class="review-link">
 			<div><h3>Review with a client</h3><p>Open the same video on two devices. Send timecoded notes back in a small file. The video stays on your device.</p></div>
 			<a class="secondary" href="./review/?lang=en">Review video <span aria-hidden="true">→</span></a>
@@ -105,11 +117,11 @@
 			<p class="eyebrow">Gaziyav for Mac</p>
 			<h2>Direct the edit in chat.</h2>
 			<p>Connect Codex or Claude on Mac. Ask for a shorter opening, a different title or a new sequence, then check the result on your timeline.</p>
-			<p>Cloud generation runs through your own provider account in the Mac app. The browser editor does not include cloud generation.</p>
+			<p>Use a temporary WaveSpeed key in your browser. For video and image generation on Mac, you can also connect a service in Settings.</p>
 			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Mac <span aria-hidden="true">↗</span></a>
 			<small>Apple silicon · macOS 14+</small>
 		</div>
-		<img width="1440" height="900" loading="lazy" src="./gaziyav-desktop-88.webp" alt="A clip open in the Gaziyav desktop editor.">
+		<img width="1440" height="900" loading="lazy" src="./studio-en.webp" alt="Model and camera controls in Gaziyav Studio.">
 	</section>
 </main>
 <footer class="wrap">

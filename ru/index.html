@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — видеомонтаж своими словами</title>
-<meta name="description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
+<title>Газияв — генерация видео и монтаж в браузере и на Mac</title>
+<meta name="description" content="Превратите текст, фотографию или пару кадров в видео. Соберите короткий фильм, добавьте голос и скачайте результат без водяного знака. Для облачных моделей нужен свой ключ.">
 <meta name="theme-color" content="#0e1012">
 <link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../icons/icon-180.png">
@@ -15,17 +15,17 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Gaziyav — видеомонтаж своими словами">
-<meta property="og:description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
+<meta property="og:title" content="Газияв — генерация видео и монтаж в браузере и на Mac">
+<meta property="og:description" content="Превратите текст, фотографию или пару кадров в видео. Соберите короткий фильм, добавьте голос и скачайте результат без водяного знака. Для облачных моделей нужен свой ключ.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/ru/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-161-ru.jpg">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-170-ru.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="720">
-<meta property="og:image:alt" content="Веб-студия Gaziyav с закатом над морем и лентой кадров.">
+<meta property="og:image:alt" content="Газияв. Генерация видео из текста и фото в браузере.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — видеомонтаж своими словами">
-<meta name="twitter:description" content="Соберите черновик из своих видео и музыки, уточните склейки на таймлайне и сохраните ролик без водяного знака. Бесплатно в браузере и на Mac с Apple silicon.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-161-ru.jpg">
+<meta name="twitter:title" content="Газияв — генерация видео и монтаж в браузере и на Mac">
+<meta name="twitter:description" content="Превратите текст, фотографию или пару кадров в видео. Соберите короткий фильм, добавьте голос и скачайте результат без водяного знака. Для облачных моделей нужен свой ключ.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-170-ru.jpg">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
 </head>
@@ -58,14 +58,14 @@
 			</div>
 		</div>
 		<div class="copy wrap">
-			<p class="eyebrow">Видеостудия <span>1.6.1</span></p>
-			<h1>Монтаж <em>своими словами.</em></h1>
-			<p class="lead" data-welcome="Откройте проект из этого браузера или начните новый монтаж. Каждая работа хранится отдельно.">Загрузите запись и вырежьте лишнее по тексту. Или откройте пример и соберите свой финал из трёх кадров у моря.</p>
+			<p class="eyebrow">Студия генерации <span>1.7.0</span></p>
+			<h1>Видео <em>из одной идеи.</em></h1>
+			<p class="lead" data-welcome="Продолжите проект из библиотеки этого браузера или создайте новый. У каждого проекта свои материалы и дубли.">Опишите сцену или добавьте фото. Задайте движение камеры, выберите модель и соберите фильм из лучших дублей.</p>
 			<div class="actions">
-				<a class="primary" href="../editor/?start&amp;lang=ru"><span data-library="Мои проекты">Начать монтаж</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-				<a class="secondary" href="../editor/?sample&amp;lang=ru"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Открыть пример</a>
+				<a class="primary" href="../editor/?start&amp;lang=ru"><span data-library="Мои проекты">Создать видео</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+				<a class="secondary" href="../editor/?start&amp;create=circus&amp;lang=ru"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>Пример сюжета</a>
 			</div>
-			<p class="privacy">Бесплатно, без регистрации и водяных знаков.</p>
+			<p class="privacy">Редактор бесплатный. Облачные модели оплачиваются через ваш ключ WaveSpeed.</p>
 			<p class="browser" data-browser-note hidden></p>
 		</div>
 		<div class="transport wrap" hidden>
@@ -86,14 +86,26 @@
 		</div>
 	</section>
 	<section class="wrap studio" id="studio">
-		<p class="eyebrow">В браузере</p>
-		<h2>От черновика до готового видео.</h2>
+		<p class="eyebrow">Попробуйте в браузере</p>
+		<h2>С чего начнём?</h2>
 		<div class="steps">
-			<div><h3>Опишите ролик</h3><p>Например, «Собери динамичное вертикальное видео на 15 секунд с заголовком „Лето“». Автомонтаж разберёт формат, темп, длину и заголовок прямо на устройстве.</p></div>
-			<div><h3>Вырежьте лишний дубль</h3><p>Нажмите «По речи» и добавьте запись. После загрузки модели браузер распознает речь на устройстве. Отметьте лишнюю реплику и послушайте стык перед вырезанием.</p></div>
-			<div><h3>Сохраните копию проекта</h3><p>Проекты хранятся в этом браузере. Сохраните файл .gaziyav, чтобы продолжить монтаж на другом устройстве или оставить резервную копию.</p></div>
+			<a href="../editor/?start&amp;create=coast&amp;lang=ru">
+				<img src="../scene-coast.webp" alt="" width="480" height="300" loading="lazy">
+				<small>С ключом WaveSpeed</small><h3>Оживить фото</h3><p>Камера летит над водой вдоль берега. Поменяйте ракурс или подставьте свой первый кадр.</p>
+				<span>Выбрать камеру <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="../editor/?start&amp;create=circus&amp;lang=ru">
+				<img src="../scene-circus.webp" alt="" width="480" height="300" loading="lazy">
+				<small>С ключом WaveSpeed</small><h3>Снять короткий фильм</h3><p>За ночь три табуретки превращают кухню в цирк. Откройте сценарий, придумайте финал и узнайте цену всех планов до запуска.</p>
+				<span>Открыть сценарий <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="../editor/?start&amp;create=tape&amp;lang=ru">
+				<img src="../scene-tape.webp" alt="" width="480" height="300" loading="lazy">
+				<small>На этом устройстве</small><h3>Показать товар</h3><p>Добавьте фото на простом фоне. Газияв отделит предмет, поставит свет и соберёт ролик с заголовком и звуком на устройстве.</p>
+				<span>Сделать без ключа <span aria-hidden="true">→</span></span>
+			</a>
 		</div>
-		<p class="compat">На Windows, Linux и телефоне открывайте Gaziyav в браузере. Доступные форматы экспорта зависят от устройства и браузера.</p>
+		<p class="compat">На Windows, Linux и телефоне откройте Газияв в браузере. Проекты хранятся в этом браузере. Для переноса сохраните файл .gaziyav. Формат экспорта зависит от устройства. <a href="../editor/?sample&amp;lang=ru">Открыть готовый монтаж <span aria-hidden="true">→</span></a></p>
 		<div class="review-link">
 			<div><h3>Согласуйте ролик с заказчиком</h3><p>Откройте одинаковые копии видео. Заказчик пришлёт файл с замечаниями по времени. Вы сможете перейти к каждому кадру. Видео остаётся на устройстве.</p></div>
 			<a class="secondary" href="../review/?lang=ru">К согласованию <span aria-hidden="true">→</span></a>
@@ -103,13 +115,13 @@
 	<section class="wrap download" id="download">
 		<div>
 			<p class="eyebrow">Gaziyav для Mac</p>
-			<h2>Монтаж в чате.</h2>
-			<p>Подключите Codex или Claude на Mac. Попросите сократить вступление, заменить заголовок или переставить сцены и сразу проверьте результат на таймлайне.</p>
-			<p>Для облачной генерации в приложении на Mac нужен свой аккаунт у провайдера. В браузере облачная генерация недоступна.</p>
+			<h2>Соберите фильм в диалоге.</h2>
+			<p>Подключите Codex или Claude в приложении на Mac. Попросите поменять планы местами, добавить титры или укоротить вступление. Проверьте монтаж на таймлайне.</p>
+			<p>В браузере студия работает со временным ключом WaveSpeed. На Mac можно подключить свой сервис для генерации видео и изображений в настройках.</p>
 			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac <span aria-hidden="true">↗</span></a>
 			<small>Apple silicon · macOS 14+</small>
 		</div>
-		<img width="1440" height="900" loading="lazy" src="../gaziyav-desktop-88.webp" alt="Клип в редакторе Gaziyav на Mac.">
+		<img width="1440" height="900" loading="lazy" src="../studio-ru.webp" alt="Студия генерации Газиява. Выбор модели и камеры.">
 	</section>
 </main>
 <footer class="wrap">
