@@ -219,16 +219,13 @@ h1 em { display: block; margin-top: .015em; font-family: Georgia, "Times New Rom
 
 .studio, .download { padding-block: clamp(80px, 9vw, 160px) }
 .studio h2, .download h2 { font-size: clamp(40px,4.7vw,74px); font-weight: 550; margin-block: 25px 32px; line-height: 1.05; letter-spacing: -.035em; text-wrap: balance }
-.steps { counter-reset: step; display: grid; grid-template-columns: repeat(3, 1fr); gap: 5%; margin: 60px auto 44px }
-.steps div { border-top: 1px solid var(--line) }
-.steps div::before {
-	counter-increment: step;
-	content: "0" counter(step);
-	display: block;
-	color: var(--coral);
-	margin-block: 28px 18px;
-	font: italic 24px Georgia, serif;
-}
+.steps { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:3%; margin:52px auto 44px }
+.steps a { display:flex; flex-direction:column; border-radius:10px; min-width:0; align-items:start }
+.steps a img { width:100%; height:auto; aspect-ratio:1.6; object-fit:cover; background:#17181a; border-radius:10px; transition:filter .2s }
+.steps small { margin:17px 0 8px; color:var(--muted); font-size:13px }
+.steps a>span, .compat a { color:var(--coral); margin-top:auto; padding-top:16px; font-weight:530 }
+.steps a:hover img { filter:brightness(1.1) }
+.steps a:hover>span, .compat a:hover { text-decoration:underline; text-underline-offset:4px }
 h3 { font-weight: 550; font-size: clamp(21px, 1.9vw, 32px); line-height: 1.18; letter-spacing: -.035em; margin: 0 0 12px }
 .steps p, .compat, .download p:not(.eyebrow) { color: var(--muted); line-height: 1.6; text-wrap: pretty }
 .compat { font-size: 14px }
@@ -258,7 +255,7 @@ footer a { color: var(--paper) }
 	.lead, :lang(ru) .lead { max-width: 61vw }
 	.steps, .download { grid-template-columns: 1fr; gap: 30px }
 	.steps { margin-block: 24px }
-	.steps div::before { margin-block: 18px 12px }
+	.steps a>span { padding-top:10px }
 	.studio, .download { padding-block: 64px }
 	.download img { grid-row: 1 }
 	footer { flex-direction: column-reverse; align-items: start }

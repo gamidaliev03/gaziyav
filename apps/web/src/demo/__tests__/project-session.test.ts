@@ -26,7 +26,7 @@ test("one writer per project, including a repeated mount and a retry after the o
 test("a reload cannot replay a destructive or generative action", () => {
 	expect(
 		withoutAction(
-			"https://test.invalid/gaziyav/editor/?new&sample&layout=phone&start",
+			"https://test.invalid/gaziyav/editor/?new&sample&layout=phone&start&edit&create=coast",
 		),
 	).toBe("/gaziyav/editor/?layout=phone");
 });

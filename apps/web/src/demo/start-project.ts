@@ -1,3 +1,5 @@
+import { type CreationIntent, openCreation } from "@/creation/intent";
+import { PROJECT_FORMATS } from "@/app/projects/new-project";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
 import { importFiles } from "@/mobile/import-files";
@@ -21,7 +23,7 @@ function projectName(brief?: string) {
 
 export type Request =
 	| { kind: "open"; id: string }
-	| { kind: "blank"; brief?: string }
+	| { kind: "blank"; brief?: string; creation?: CreationIntent }
 	| { kind: "sample"; signal?: AbortSignal; onLoaded?: () => void }
 	| { kind: "archive"; file: File }
 	| { kind: "files"; files: File[]; brief: string };
@@ -71,7 +73,8 @@ export async function startProject(
 			req.kind === "files" &&
 			req.files[0]?.name.replace(/\.[^.]+$/, "").slice(0, 80);
 		id = await editor.project.createNewProject({
-			name: base || (req.kind === "blank" && projectName(req.brief)) || (ru ? "Новый проект" : "New project"),
+			canvasSize: req.kind === "blank" && req.creation?.shape ? PROJECT_FORMATS.find(f => f.id === req.creation?.shape)?.size : undefined,
+			name: base || (req.kind === "blank" && projectName(req.creation?.prompt || req.brief)) || (ru ? "Новый проект" : "New project"),
 		});
 	}
 	let locked = saved && unprotectedProject(id) ? null : await claimProject(id);
@@ -90,7 +93,8 @@ export async function startProject(
 	let warning = locked ? undefined : ru
 		? "Браузер не блокирует запись из другой вкладки. Перед выходом сохраните файл .gaziyav."
 		: "This browser couldn’t lock the project. Save a .gaziyav file before leaving.";
-	if (req.kind === "blank" && req.brief) {
+	if (req.kind === "blank" && req.creation) openCreation(id,req.creation);
+	else if (req.kind === "blank" && req.brief) {
 		queuePlan({ project: id, brief: req.brief, ids: [] });
 	}
 	if (req.kind === "files") {

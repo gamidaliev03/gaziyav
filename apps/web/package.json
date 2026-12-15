@@ -4,8 +4,8 @@
   "private": true,
   "packageManager": "bun@1.2.18",
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "node scripts/montage-bundle.mjs && next build",
+    "dev": "node scripts/studio-runtime.mjs && next dev --turbopack",
+    "build": "node scripts/studio-runtime.mjs && node scripts/montage-bundle.mjs && next build",
     "montage:bundle": "node scripts/montage-bundle.mjs",
     "start": "next start",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",

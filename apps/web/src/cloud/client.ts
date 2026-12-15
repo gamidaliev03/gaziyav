@@ -98,6 +98,7 @@ export interface OwnQuote {
 }
 
 export interface PointJob {
+	creation?: MediaAsset["creation"];
 	backend?: GenerationBackend;
 	id: string;
 	kind: Kind;
@@ -715,7 +716,7 @@ async function importResultBody({ job, index, placeholder, projectId }: { job: P
 		const [processed] = await processMediaAssets({ files: [download.file] });
 		if (!processed) throw new Error("The editor couldn't read this result.");
 		if (!projectId) throw new Error(t("Open the project to add this result."));
-		const asset = await ed.media.addMediaAsset({ projectId, asset: { ...processed, origin: "result", id: assetId }, useStoredFile: !!download.release });
+		const asset = await ed.media.addMediaAsset({ projectId, asset: { ...processed, origin: "result", creation: job.creation, id: assetId }, useStoredFile: !!download.release });
 		if (!asset) throw new Error("Not enough disk space.");
 		if (placeholder?.status === "running") jobCenter.finish(placeholder.id, asset.name);
 		return asset;

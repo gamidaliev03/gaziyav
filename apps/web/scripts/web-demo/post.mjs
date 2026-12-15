@@ -84,6 +84,7 @@ for (const name of ["clip-1.mp4", "clip-2.mp4", "clip-3.mp4", "music.m4a", "voic
 // Worker scripts come out as «.ts» (GitHub Pages would serve them as MPEG video): renamed «.js».
 const renamed = [];
 const media = path.join(editor, "_next", "static", "media");
+fs.rmSync(path.join(editor, "studio", "h3-sample.mp4"), { force: true });
 // The bundled speech runtime is served once, from /ort/; skip the duplicated media asset.
 if (fs.existsSync(media)) for (const f of fs.readdirSync(media)) if (/^ort-wasm.*\.wasm$/.test(f)) fs.rmSync(path.join(media, f));
 if (fs.existsSync(media))
@@ -172,7 +173,7 @@ const editorHtml = path.join(editor, "index.html");
 	// (an export made before the icon moved named ../favicon.png; the site's icon is icons/icon-32.png)
 	html = html.split("../favicon.png").join("../icons/icon-32.png");
 	const head = `<meta http-equiv="Content-Security-Policy" content="${cspFor(html, { editorPage: true })}"><meta name="referrer" content="no-referrer"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="../icons/icon-180.png">`;
-	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-161-en.jpg");
+	const cover = stampPages("https://{{OWNER}}.github.io/{{REPO}}/og-170-en.jpg");
 	const preview = `<meta property="og:type" content="website"><meta property="og:title" content="Gaziyav · Edit in your browser"><meta property="og:description" content="Bring your clips and music. Describe your cut and shape it on the timeline."><meta property="og:image" content="${cover}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="720"><meta property="og:image:alt" content="Gaziyav browser studio at sunset"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${cover}">`;
 	html = html.replace(/<head>/, `<head>${head}${preview}${renderer}`);
 	fs.writeFileSync(editorHtml, html);
@@ -218,7 +219,9 @@ fs.cpSync(path.join(S, "review"), path.join(site, "review"), { recursive: true }
 for (const name of ["h3-sample-poster.webp", "h3-sample.mp4", "h3-timeline.webp", "hero-coast.mp4", "hero-coast.webp"]) {
 	fs.copyFileSync(path.join(here, "coast", name), path.join(site, name));
 }
-fs.copyFileSync(path.join(docs, "gaziyav-desktop-88.webp"), path.join(site, "gaziyav-desktop-88.webp"));
+for (const name of ["scene-coast.webp", "scene-tape.webp", "scene-circus.webp", "studio-ru.webp", "studio-en.webp"]) {
+	fs.copyFileSync(path.join(here,"coast",name), path.join(site,name));
+}
 const TEXTS = JSON.parse(fs.readFileSync(path.join(S, "texts.json"), "utf8"));
 const template = fs.readFileSync(path.join(S, "landing.html"), "utf8");
 // Only Gaziyav’s own landing pages refer to the separate commission service.
@@ -227,7 +230,7 @@ for (const lang of ["en", "ru"]) {
 	const t = TEXTS[lang];
 	const base = lang === "en" ? "./" : "../";
 	// Use the actual browser studio for shared links, including forks and localized pages.
-	fs.copyFileSync(path.join(here, "coast", `share-${lang}.jpg`), path.join(site, `og-161-${lang}.jpg`));
+	fs.copyFileSync(path.join(here, "coast", `share-${lang}.jpg`), path.join(site, `og-170-${lang}.jpg`));
 	const vars = {
 		lang,
 		base,
@@ -286,7 +289,7 @@ for (const file of walk(site).filter(name => name.endsWith(".html"))) {
 {
 	const files = walk(site)
 		.map((f) => path.relative(site, f).split(path.sep).join("/"))
-		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "hero-coast.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
+		.filter((f) => !f.startsWith(".") && f !== "h3-sample.mp4" && f !== "hero-coast.mp4" && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/") && !f.endsWith(".onnx")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
 	const worker = fs.readFileSync(path.join(S, "sw.template.js"), "utf8");
 	const digest = crypto.createHash("sha256").update(worker);
 	const integrity = [];

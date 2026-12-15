@@ -20,7 +20,7 @@ const displayFont = localFont({ src: "../../public/fonts/bundled/Unbounded.ttf",
 
 export const metadata: Metadata = {
 	title: "Gaziyav · Video Studio",
-	description: "The Gaziyav video editor in your browser. Everything runs in your browser — your files never leave it.",
+	description: "Generate video from text or a reference, compare takes and finish the edit in your browser. Cloud generation is optional.",
 	robots: { index: true, follow: true },
 	// «Add to Home Screen» on a phone (src/mobile/head-tags.ts): the icon, the app title, a full-screen web app
 	...MOBILE_METADATA,

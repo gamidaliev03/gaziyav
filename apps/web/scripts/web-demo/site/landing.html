@@ -18,14 +18,14 @@
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
 <meta property="og:url" content="https://{{OWNER}}.github.io/{{REPO}}/{{path}}">
-<meta property="og:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-161-{{lang}}.jpg">
+<meta property="og:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-170-{{lang}}.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="720">
 <meta property="og:image:alt" content="{{ogAlt}}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{title}}">
 <meta name="twitter:description" content="{{description}}">
-<meta name="twitter:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-161-{{lang}}.jpg">
+<meta name="twitter:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-170-{{lang}}.jpg">
 <link rel="stylesheet" href="{{base}}site.css">
 <script src="{{base}}site.js" defer></script>
 </head>
@@ -58,12 +58,12 @@
 			</div>
 		</div>
 		<div class="copy wrap">
-			<p class="eyebrow">{{t_release}} <span>1.6.1</span></p>
+			<p class="eyebrow">{{t_release}} <span>1.7.0</span></p>
 			<h1>{{t_first}} <em>{{t_last}}</em></h1>
 			<p class="lead" data-welcome="{{t_welcome}}">{{t_lead}}</p>
 			<div class="actions">
 				<a class="primary" href="{{base}}editor/?start&amp;lang={{lang}}"><span data-library="{{t_return}}">{{t_start}}</span><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-				<a class="secondary" href="{{base}}editor/?sample&amp;lang={{lang}}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>{{t_sample}}</a>
+				<a class="secondary" href="{{base}}editor/?start&amp;create=circus&amp;lang={{lang}}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3.5q0-1.5 1.4-.7l14 8.4q1.4.8 0 1.6l-14 8.4Q5 22 5 20.5Z" fill="currentColor" stroke="none"/></svg>{{t_sample}}</a>
 			</div>
 			<p class="privacy">{{t_privacy}}</p>
 			<p class="browser" data-browser-note hidden></p>
@@ -89,11 +89,23 @@
 		<p class="eyebrow">{{t_browser}}</p>
 		<h2>{{t_edit}}</h2>
 		<div class="steps">
-			<div><h3>{{t_h_edit}}</h3><p>{{t_p_edit}}</p></div>
-			<div><h3>{{t_h_tune}}</h3><p>{{t_p_tune}}</p></div>
-			<div><h3>{{t_h_save}}</h3><p>{{t_p_save}}</p></div>
+			<a href="{{base}}editor/?start&amp;create=coast&amp;lang={{lang}}">
+				<img src="{{base}}scene-coast.webp" alt="" width="480" height="300" loading="lazy">
+				<small>{{t_byok}}</small><h3>{{t_h_edit}}</h3><p>{{t_p_edit}}</p>
+				<span>{{t_try_coast}} <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="{{base}}editor/?start&amp;create=circus&amp;lang={{lang}}">
+				<img src="{{base}}scene-circus.webp" alt="" width="480" height="300" loading="lazy">
+				<small>{{t_byok}}</small><h3>{{t_h_tune}}</h3><p>{{t_p_tune}}</p>
+				<span>{{t_try_story}} <span aria-hidden="true">→</span></span>
+			</a>
+			<a href="{{base}}editor/?start&amp;create=tape&amp;lang={{lang}}">
+				<img src="{{base}}scene-tape.webp" alt="" width="480" height="300" loading="lazy">
+				<small>{{t_free}}</small><h3>{{t_h_save}}</h3><p>{{t_p_save}}</p>
+				<span>{{t_try_product}} <span aria-hidden="true">→</span></span>
+			</a>
 		</div>
-		<p class="compat">{{t_compat}}</p>
+		<p class="compat">{{t_compat}} <a href="{{base}}editor/?sample&amp;lang={{lang}}">{{t_edit_example}} <span aria-hidden="true">→</span></a></p>
 		<div class="review-link">
 			<div><h3>{{t_review}}</h3><p>{{t_review_p}}</p></div>
 			<a class="secondary" href="{{base}}review/?lang={{lang}}">{{t_review_go}} <span aria-hidden="true">→</span></a>
@@ -109,7 +121,7 @@
 			<a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac}} <span aria-hidden="true">↗</span></a>
 			<small>{{t_req}}</small>
 		</div>
-		<img width="1440" height="900" loading="lazy" src="{{base}}gaziyav-desktop-88.webp" alt="{{bannerAlt}}">
+		<img width="1440" height="900" loading="lazy" src="{{base}}studio-{{lang}}.webp" alt="{{bannerAlt}}">
 	</section>
 </main>
 <footer class="wrap">

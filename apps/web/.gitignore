@@ -13,4 +13,7 @@ next-env.d.ts
 
 *.tsbuildinfo
 # Remotion bundle of the AI layers (built by scripts/montage-bundle.mjs)
+public/ort/
 public/montage-bundle/
+
+public/studio/h3-sample.mp4

@@ -1,0 +1,9 @@
+U²-Netp by Xuebin Qin et al. (2020) · Apache License 2.0
+https://github.com/xuebinqin/U-2-Net
+https://huggingface.co/nfa04/u2netp-onnx/tree/8e72726f035efc3d1918c96b020d536f2b69ba0c
+u2netp.onnx is the unmodified ONNX export from rembg.
+SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+See U2NET-LICENSE.txt in this directory.
+
+coast.webp, tape.webp and circus.webp are original AI-generated reference stills for Gaziyav.
+They are not output samples from a video model.

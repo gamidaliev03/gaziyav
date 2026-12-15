@@ -1,4 +1,5 @@
 import { AddMediaAssetCommand, AddTrackCommand, BatchCommand, type Command, InsertElementCommand } from "@/commands";
+import { resultScope } from "./result-scope";
 import type { EditorCore } from "@/core";
 import { processMediaAssets, type ProcessedMediaAsset } from "@/media/processing";
 import { stillDuration } from "@/timeline/creation";
@@ -8,11 +9,7 @@ import { mediaTime, mediaTimeFromSeconds } from "@/wasm";
 
 export type ResultKind = "audio" | "image" | "video";
 
-export function resultScope(editor: EditorCore) {
-	const project = editor.project.getActiveOrNull();
-	const scene = editor.scenes.getActiveSceneOrNull();
-	return project && scene ? JSON.stringify([project.metadata.id, scene.id, editor.project.getSessionRevision(), editor.media.getSessionToken()]) : null;
-}
+export { resultScope } from "./result-scope";
 
 // The preview belongs to the workspace that received it, even if Apply runs after a switch.
 export async function placeResult(

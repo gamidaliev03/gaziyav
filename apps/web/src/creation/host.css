@@ -1,0 +1,45 @@
+.gz-generate-open {
+	-webkit-app-region:none;
+	display:inline-flex;
+	align-items:center;
+	justify-content:center;
+	gap:7px;
+	min-height:28px;
+	line-height:1;
+	border-radius:7px;
+	padding:0 11px;
+	font-size:12px;
+	font-weight:620;
+	color:#1b100b;
+	background:#ff794e;
+	cursor:pointer;
+	flex:none;
+}
+.gz-generate-open:hover { background:#ff906e; }
+.light .gz-generate-open { background:#a53a1e; color:white; }
+.gz-mobile .gz-generate-open { min-height:42px; border-radius:10px; font-size:13px; }
+.gz-creation {
+	margin:0;
+	padding:0;
+	inset:0;
+	width:100%;
+	height:100dvh;
+	max-width:none;
+	max-height:none;
+	position:fixed;
+	background:var(--background,#121315);
+	color:var(--foreground,#f8f8f6);
+	overflow:hidden;
+	overscroll-behavior:contain;
+	border:0;
+}
+.gz-creation::backdrop { background:#101112; }
+.gz-creation-start {
+	display:flex; justify-content:center; gap:22px; align-items:center;
+	height:100%; font-size:15px;
+}
+.gz-creation-start button { color:var(--primary); cursor:pointer; }
+@media(max-width:480px) {
+	.gz-mobile .gz-generate-open { padding-inline:10px; }
+	.gz-mobile .gz-generate-open svg { display:none; }
+}

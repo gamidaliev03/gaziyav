@@ -3,8 +3,7 @@ import { modalGenModels } from "@/modal/gen-catalog";
 import type { TProject } from "@/project/types";
 import type { WsGenModel } from "@/wavespeed/schema";
 
-// Only the web-demo layer routes the two UI lookups here. The static edition
-// cannot start a WaveSpeed job, but an imported board can still name a model.
+// Keep the full list out of the first paint. Studio and saved boards share the same lazy module.
 type Catalog = typeof import("@/wavespeed/gen-catalog").wsCatalog;
 let savedCatalog: Catalog | undefined;
 
@@ -33,10 +32,16 @@ function needsCatalog(project?: ProjectModels): boolean {
 
 // Leave the original ids and recorded costs intact even if this optional
 // local chunk isn't cached offline. Opening the project again will retry.
+export async function studioCatalog() {
+	const catalog = await import("@/wavespeed/gen-catalog");
+	savedCatalog = catalog.wsCatalog;
+	return catalog;
+}
+
 export async function prepareSavedModels(project: ProjectModels, recovery?: ProjectModels) {
 	if (savedCatalog || !(needsCatalog(project) || needsCatalog(recovery))) return;
 	try {
-		savedCatalog = (await import("@/wavespeed/gen-catalog")).wsCatalog;
+		await studioCatalog();
 	} catch (error) {
 		console.warn("[demo] Saved model details are unavailable", error);
 	}

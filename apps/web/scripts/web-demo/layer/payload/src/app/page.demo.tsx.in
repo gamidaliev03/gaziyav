@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { sampleIntent, studioSamples } from "@/creation/samples";
+import { Launch, freshLaunch, type LaunchDraft } from "@/creation/launch";
 import { toast } from "sonner";
 import { wantsEpisode } from "@/episode/intent";
 import { isSpeechRequest } from "@/agent/director/speech-plan";
@@ -89,6 +91,7 @@ export default function Studio() {
 		}
 		return numbers;
 	}, [projects]);
+	const [launch, updateLaunch] = useState<LaunchDraft>(freshLaunch);
 	const [customBrief, setCustomBrief] = useState("");
 	const [preset, setPreset] = useState<number | null>(null);
 	const presets = PRESETS[lang];
@@ -172,7 +175,7 @@ export default function Studio() {
 					restore((current) => current === target ? { ...target, pending: false } : current);
 				});
 			} else {
-				const action = request.kind === "files" || (request.kind === "blank" && request.brief)
+				const action = request.kind === "blank" && request.creation ? "create" : request.kind === "files" || (request.kind === "blank" && request.brief)
 					? "import" : request.kind;
 				restore({ selector: `[data-start-${action}]` });
 			}
@@ -254,7 +257,7 @@ export default function Studio() {
 			entry.hash = "";
 		}
 		history.replaceState(history.state, "", withoutAction(entry.href));
-		void prepareBrowserFiles().then((limited) => {
+		void prepareBrowserFiles().then(async (limited) => {
 			temporary.current = limited;
 			setLight(limited);
 			if (limited && (saved || args.has("new") || args.has("sample")))
@@ -264,12 +267,25 @@ export default function Studio() {
 						: "Temporary storage. Save a project file before closing this window.",
 					{ duration: 10000 },
 				);
+			const example=args.get("create");
+			if (example==="circus") return run({kind:"blank",creation:{mode:"text",story:"circus",shape:"16:9",
+				prompt:locale==="ru"?"Цирк на кухне":"Kitchen Circus"}},locale==="ru");
+			if (example==="coast" || example==="tape") {
+				try {
+					const {t}=await import("@/i18n");
+					const creation=await sampleIntent(example,t(studioSamples[example].prompt),AbortSignal.timeout(15000));
+					return run({kind:"blank",creation},locale==="ru");
+				} catch {
+					note(locale==="ru"?"Не удалось открыть пример. Добавьте своё фото.":"Could not open this example. Try your own photo.");
+				}
+			}
 			if (args.has("sample")) return run({ kind: "sample" }, locale === "ru");
 			if (args.has("new")) return run({ kind: "blank" }, locale === "ru");
 			if (saved && !args.has("start"))
 				return run({ kind: "open", id: saved }, locale === "ru");
 			selectInTab(null);
 			setCustomBrief(draft);
+			if (draft || args.has("edit")) updateLaunch({ ...freshLaunch, tab:"edit" });
 			phase("home");
 			void refresh().catch(() =>
 				attempt.current === 0 && fail(
@@ -285,7 +301,7 @@ export default function Studio() {
 		const project = files.find((f) =>
 			f.name.toLowerCase().endsWith(".gaziyav"),
 		);
-		if (!project && tooLong) return;
+		if (!project && launch.tab === "edit" && tooLong) return;
 		if (project && files.length > 1) {
 			restore(null);
 			fail(
@@ -309,7 +325,7 @@ export default function Studio() {
 		void run(
 			project
 				? { kind: "archive", file: project }
-				: { kind: "files", files, brief: brief.trim() },
+				: { kind: "files", files, brief: launch.tab === "edit" ? brief.trim() : "" },
 		);
 	}
 	useEffect(() => {
@@ -424,6 +440,7 @@ export default function Studio() {
 					drag(false);
 			}}
 			onDrop={(e) => {
+				if (e.defaultPrevented) { drag(false); return; }
 				e.preventDefault();
 				drag(false);
 				if (state === "home") choose(Array.from(e.dataTransfer.files));
@@ -459,11 +476,10 @@ export default function Studio() {
 				)}
 				{state === "home" && (
 					<>
-						<div className="gz-sky" data-hover={dragging}>
-							<h1>
-								{ru ? "Что " : "What will you "}
-								<em>{ru ? "создадим?" : "make?"}</em>
-							</h1>
+						<div className="gz-start-work" data-hover={dragging}>
+							<Launch draft={launch} change={updateLaunch}
+								start={creation => void run({ kind: "blank", creation },ru)}
+								warm={reload ? undefined : prepareEditor}>
 							<p id="gz-start-hint" aria-live="polite">{hint()}</p>
 							<div className="gz-command">
 								<textarea
@@ -514,6 +530,7 @@ export default function Studio() {
 									</button>
 								</div>
 							</div>
+							</Launch>
 							<input
 								ref={input}
 								hidden
@@ -536,6 +553,7 @@ export default function Studio() {
 								}}
 							/>
 							<div className="gz-links">
+								{launch.tab !== "edit" && <button type="button" data-start-import="" onClick={() => input.current?.click()}>{ru ? "Импорт файлов" : "Import files"}</button>}
 								<button
 									data-start-sample
 									onClick={() => run({ kind: "sample" })}

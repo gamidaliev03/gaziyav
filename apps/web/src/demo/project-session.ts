@@ -87,6 +87,6 @@ export function markUnprotected(id: string) {
 
 export function withoutAction(url: string) {
 	const clean = new URL(url);
-	for (const key of ["sample", "start", "new"]) clean.searchParams.delete(key);
+	for (const key of ["sample", "start", "new", "edit", "create"]) clean.searchParams.delete(key);
 	return clean.pathname + clean.search + clean.hash;
 }

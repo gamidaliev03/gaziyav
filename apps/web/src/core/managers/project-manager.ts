@@ -2317,7 +2317,7 @@ function keepProjectWithoutClips(project: TProject): boolean {
 	const hasBoardWork = Array.isArray(boards) && (boards.length > 1 || boards.some((board) => board && (
 		(typeof board.name === "string" && board.name !== "Board 1") || board.nodes?.length > 0 || board.edges?.length > 0
 	)));
-	return !!project.metadata.renamed || Object.keys(project.settings?.defaults ?? {}).length > 0 || hasBoardWork;
+	return !!project.metadata.renamed || !!project.settings?.filmPlan || Object.keys(project.settings?.defaults ?? {}).length > 0 || hasBoardWork;
 }
 
 /** When a project went to Trash, in ms; 0 for a missing or damaged date (it sorts last). */

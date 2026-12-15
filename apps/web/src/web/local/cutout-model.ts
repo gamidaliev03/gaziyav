@@ -2,7 +2,7 @@
 // https://github.com/xuebinqin/U-2-Net/issues/208#issuecomment-847883906
 // https://huggingface.co/nfa04/u2netp-onnx/blob/8e72726f035efc3d1918c96b020d536f2b69ba0c/LICENSE
 export const CUTOUT_MODEL_BYTES = 4_574_861;
-const MODEL_URL = "https://huggingface.co/nfa04/u2netp-onnx/resolve/8e72726f035efc3d1918c96b020d536f2b69ba0c/u2netp.onnx";
+import { studioUrl } from "@/creation/samples";
 const SHA256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
 export const SIDE = 320;
 const PLANE = SIDE * SIDE;
@@ -19,6 +19,7 @@ let tabWeights: Uint8Array<ArrayBuffer> | undefined;
 export async function loadWeights(signal: AbortSignal, report: (fraction: number) => void) {
 	signal.throwIfAborted();
 	if (tabWeights) return tabWeights;
+	const MODEL_URL = new URL(studioUrl("u2netp.onnx"),document.baseURI).href;
 	const cache = await globalThis.caches?.open("gaziyav-cutout").catch(() => undefined);
 	const saved = await cache?.match(MODEL_URL).catch(() => undefined);
 	if (saved) {

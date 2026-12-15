@@ -50,6 +50,7 @@ import { type LayoutId, usePanelStore } from "@/editor/panel-store";
 import { ShareButton } from "./share-button";
 import { SectionSwitch } from "@/platform/desktop-sections";
 import { ToolSearch, ToolSearchButton } from "./tool-search/tool-search";
+import { CreateButton } from "@/creation/host";
 import { AgentPill } from "@/agentview/components/agent-view";
 import { DEMO } from "@/demo/flag";
 import { saveProjectFile } from "@/project/file-commands";
@@ -109,6 +110,7 @@ export function EditorHeader() {
 			    sit in the timeline's toolbar; home, Layout and Shortcuts are in the project menu. */}
 			<div className="flex min-w-0 items-center gap-3 pl-[73px]">
 				<SectionSwitch />
+				<CreateButton />
 				{/* (no room next to the centred project name in a small window) */}
 				<span className="hidden min-[1100px]:contents">
 					<SaveStatus />

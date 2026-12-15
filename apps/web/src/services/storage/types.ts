@@ -32,6 +32,8 @@ export interface MediaAssetData {
 	thumbnailUrl?: string;
 	/** "result" = made by the app (lipsync, voice-over, YouTube piece, AI); shown under Media → Results. */
 	origin?: "source" | "result";
+	/** Recreate a shot from its local controls. No credentials, links or input files. */
+	creation?: import("@/creation/recipe").Recipe;
 	/** The library sound/music URL this file was copied from (a library clip on the timeline shows up in Media). */
 	librarySourceUrl?: string;
 	/** Where a web image came from (title, author, license, page) — kept for credits. */

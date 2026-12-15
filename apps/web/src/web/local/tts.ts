@@ -1,3 +1,4 @@
+import { DEMO } from "@/demo/flag";
 import { openSpeechCache } from "./tts-files";
 import { normalizeVoice } from "./tts-input";
 import { TTS_MAX_CHARS, type Reading, type SpeechReply, type SpeechRequest } from "./tts-models";
@@ -41,7 +42,7 @@ export async function speakLines(scripts: string[], { signal, progress, readings
 			// In WebKit a cache opened only by a short-lived worker can disappear on termination.
 			void openSpeechCache().then(() => {
 				if (signal.aborted) return;
-				worker.postMessage({ lines, readings: readings ?? lines.map(() => 0 as const), wasmBase: new URL("ort/", document.baseURI).href } satisfies SpeechRequest);
+				worker.postMessage({ lines, readings: readings ?? lines.map(() => 0 as const), wasmBase: new URL(DEMO ? "ort/" : "/ort/", document.baseURI).href } satisfies SpeechRequest);
 			}).catch(reject);
 		});
 	} finally {

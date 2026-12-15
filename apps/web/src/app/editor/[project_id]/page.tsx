@@ -19,6 +19,7 @@ import { PreviewPanel } from "@/preview/components";
 import { ChatColumnBridge } from "@/components/editor/chat-column";
 // a duplicated project keeps its grading stills (listens for «gz:project-duplicated»)
 import "@/colour/grade/gallery/stills-duplicate";
+import { CreationHost } from "@/creation/host";
 import { EditorHeader } from "@/components/editor/editor-header";
 import { EditorProvider } from "@/components/providers/editor-provider";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
@@ -78,6 +79,7 @@ export default function Editor() {
 				{/* the colour grading window (src/colour/grade), loaded when opened */}
 				<GradingDock />
 				<CanvasHost />
+				<CreationHost projectId={projectId} />
 				{/* each AI tool in its own window, when asked (WISHES 125) */}
 				<AiToolWindows />
 				{/* a second display's windows and their surfaces (src/displays) */}

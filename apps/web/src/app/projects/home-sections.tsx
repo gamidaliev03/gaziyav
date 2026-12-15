@@ -1,8 +1,5 @@
 "use client";
 
-// Home's one control besides the projects: «New project» and its format. The owner, 13.11: «главный экран … куча лишней
-// the editor say where the key goes; AI image / video / voice / Lipsync are in its ИИ and Аудио tabs, Assemble in the
-// project menu, captions in Текст → Субтитры, Cutout and Upscale in Эффекты).
 import { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowDown01Icon, Add01Icon } from "@hugeicons/core-free-icons";
@@ -15,7 +12,7 @@ import { lastFormat, PROJECT_FORMATS, type ProjectFormat } from "./new-project";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 
-export type StartOptions = { format?: ProjectFormat; files?: File[]; /** Left-panel tab the editor opens on, and its section. */ tab?: Tab; section?: string };
+export type StartOptions = { creation?: import("@/creation/intent").CreationIntent; format?: ProjectFormat; files?: File[]; /** Left-panel tab the editor opens on, and its section. */ tab?: Tab; section?: string };
 export type StartProject = (opts?: StartOptions) => void;
 
 export const MEDIA_ACCEPT = "video/*,audio/*,image/*";

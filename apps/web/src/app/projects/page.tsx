@@ -18,7 +18,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useEditor } from "@/editor/use-editor";
 import { useProjectsStore } from "./store";
-import { createProject, formatThumbnailAspect, PROJECT_FORMATS } from "./new-project";
+import { Launch, freshLaunch } from "@/creation/launch";
+import { openCreation } from "@/creation/intent";
+import { createProject, formatThumbnailAspect } from "./new-project";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { useNativeMenu } from "@/components/editor/native-bridge";
 import type { TProjectMetadata, TProjectSortKey, TProjectSortOption } from "@/project/types";
@@ -39,7 +41,6 @@ import {
 	MoreHorizontalIcon,
 	Search01Icon,
 	Settings01Icon,
-	Upload04Icon,
 } from "@hugeicons/core-free-icons";
 import {
 	ContextMenu,
@@ -158,6 +159,7 @@ function useStartProject() {
 				await new Promise((r) => window.setTimeout(r, 400));
 				return createProject(editor, { format: opts.format, files: opts.files });
 			});
+			if (opts.creation) openCreation(id,opts.creation);
 			if (opts.tab && opts.section) useAssetsPanelStore.getState().openSection(opts.tab, opts.section);
 			else if (opts.tab) useAssetsPanelStore.getState().setActiveTab(opts.tab);
 			router.push(`/editor/${id}`);
@@ -182,6 +184,8 @@ export default function ProjectsPage() {
 	const editor = useEditor();
 	const sortOption: TProjectSortOption = `${sortKey}-${sortOrder}`;
 	const { start, starting } = useStartProject();
+	const [launch, change] = useState(freshLaunch);
+	const fileInput = useRef<HTMLInputElement>(null);
 	const projectFile = useOpenProjectFile(async () => {
 		await whenProjectsRead(editor);
 		if (!editor.project.getIsInitialized() || editor.project.getIsLoading()) throw new Error(t("Couldn't read the project list."));
@@ -258,9 +262,11 @@ export default function ProjectsPage() {
 		},
 		onDrop: (e: DragEvent) => {
 			if (!hasFiles(e)) return;
+			const consumed = e.defaultPrevented;
 			e.preventDefault();
 			dragDepth.current = 0;
 			setDragging(false);
+			if (consumed) return;
 			const files = Array.from(e.dataTransfer.files);
 			const archives = files.filter(isProjectFile);
 			if (archives.length) {
@@ -290,6 +296,17 @@ export default function ProjectsPage() {
 						) : (
 							<section aria-label={tr("Your projects")} className="flex flex-col gap-4">
 								<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} onOpenFile={projectFile.pickProjectFile} />
+								{!searchQuery && !projectListFailed && <Launch draft={launch} change={change} disabled={starting}
+									start={creation => void start({ creation, format:creation.shape })}>
+									<Button type="button" data-home-first="" disabled={starting} onClick={() => fileInput.current?.click()}>
+										{tr("Choose files")}
+									</Button>
+									<input ref={fileInput} type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => {
+										const files = Array.from(e.currentTarget.files ?? []);
+										e.currentTarget.value = "";
+										if (files.length) void start({ files });
+									}} />
+								</Launch>}
 								{projectListFailed && (
 									<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-foreground/5 px-3 py-2">
 										<p className="text-muted-foreground text-sm">{tr("Couldn't read the project list.")}</p>
@@ -298,9 +315,7 @@ export default function ProjectsPage() {
 								)}
 								{!ready ? (
 									<ProjectsSkeleton />
-								) : projectListFailed && totalProjects === 0 ? null : totalProjects === 0 ? (
-									<FirstProject onStart={start} starting={starting} />
-								) : projectsToDisplay.length === 0 ? (
+								) : totalProjects === 0 ? null : projectsToDisplay.length === 0 ? (
 									<NoResults />
 								) : viewMode === "grid" ? (
 									<div className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-6">
@@ -879,66 +894,6 @@ function ProjectsSkeleton() {
 				))}
 			</div>
 		</output>
-	);
-}
-
-/** First launch: 1.0.110 Studio AI dropzone card with format hint and quick-create aspect pills. */
-function FirstProject({ onStart, starting }: { onStart: StartProject; starting: boolean }) {
-	const t = useT();
-	const fileInput = useRef<HTMLInputElement>(null);
-	return (
-		<div
-			className="pc-rise border-foreground/15 bg-foreground/[0.025] relative flex flex-col items-center gap-5 rounded-xl border border-dashed px-6 py-12 text-center transition-colors"
-			style={{ "--pc-delay": "160ms" } as CSSProperties}
-		>
-			<button
-				type="button"
-				disabled={starting}
-				onClick={() => fileInput.current?.click()}
-				data-home-first=""
-				className="group focus-visible:ring-primary flex flex-col items-center gap-3 rounded-xl px-6 py-3 outline-none transition-colors hover:bg-foreground/[0.03] focus-visible:ring-2 disabled:opacity-50"
-			>
-				<span className="border-primary/25 bg-primary/12 text-primary flex size-12 items-center justify-center rounded-xl border transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
-					<HugeiconsIcon icon={Upload04Icon} className="size-6" />
-				</span>
-				<span className="flex flex-col items-center gap-1">
-					<span className="text-foreground text-sm font-medium" data-empty-line="">
-						{t("Drop media or click to start a project")}
-					</span>
-					<span className="text-muted-foreground text-xs">
-						{t("Supports MP4, MOV, PNG, MP3…")}
-					</span>
-				</span>
-			</button>
-			<div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label={t("Start with a format")}>
-				{PROJECT_FORMATS.map((f) => (
-					<button
-						key={f.id}
-						type="button"
-						disabled={starting}
-						data-home-quick-format={f.id}
-						title={`${t(f.label)}: ${t(f.hint)}`}
-						onClick={() => onStart({ format: f.id })}
-						className="border-border/80 bg-foreground/[0.04] hover:border-primary/40 hover:bg-primary/10 text-foreground/90 focus-visible:ring-primary flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 disabled:opacity-50"
-					>
-						<span className="font-mono tabular-nums">{f.id}</span>
-						<span className="text-muted-foreground font-normal">{t(f.label)}</span>
-					</button>
-				))}
-			</div>
-			<input
-				ref={fileInput}
-				type="file"
-				hidden
-				multiple
-				accept={MEDIA_ACCEPT}
-				onChange={(e) => {
-					const files = Array.from(e.currentTarget.files ?? []);
-					e.currentTarget.value = "";
-					if (files.length) onStart({ files });
-				}}
-			/>
-		</div>
 	);
 }
 

@@ -1,14 +1,24 @@
 # Gaziyav
 
-**Gaziyav 1.6.1 · Last Ferry**
+**Gaziyav 1.7.0 · Generation Studio**
 
-[Open the seaside film](https://gamidaliev03.github.io/gaziyav/editor/?sample). Cut from the lighthouse to the sailboat, give the gulls a little more screen time, or add captions to the narration. Export your own version.
+[Create a video](https://gamidaliev03.github.io/gaziyav/editor/?start&lang=en) · [Get the Mac app](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Русский](README.ru.md)
+
+Start with an idea, a photo or a pair of frames. Pick a model, direct the camera and compare takes in your project. Use a take’s last frame to start the next shot.
+
+[![Choosing the model, first frame and camera movement in Generation Studio](apps/web/scripts/web-demo/coast/studio-en.webp)](https://gamidaliev03.github.io/gaziyav/editor/?start&create=coast&lang=en)
+
+- [Make a product film without a key](https://gamidaliev03.github.io/gaziyav/editor/?start&create=tape&lang=en). Change the photo, pick a background and select **Make film**. A local model isolates the subject and the editor renders lighting, a title and sound on your device.
+- [Open Kitchen Circus](https://gamidaliev03.github.io/gaziyav/editor/?start&create=circus&lang=en). Rewrite a three-shot storyboard. For your own film, describe an idea and choose two to five shots. Write them yourself or use DeepSeek via WaveSpeed. Cloud writing and video generation have separate price previews and approvals.
+- [Animate a photo](https://gamidaliev03.github.io/gaziyav/editor/?start&create=coast&lang=en). Set the first frame and optionally the last one. Camera and lens directions go into the prompt. Controls depend on the model.
+
+The browser holds your WaveSpeed key in memory until you close Studio. Requesting a price sends the prompt and selected files to the provider. Prices are estimates. Confirming generation bills your account. Stopping a wait does not cancel an accepted job. Save a .gaziyav file to move your work between devices.
 
 Want us to edit it for you? [Gaziyav Studio samples and pricing](https://gaziyav-studio.nicechaff9.chatgpt.site/?lang=en).
 
 **Give your cartoon a voice**
 
-[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start) and choose **Cartoon → Preview scenes**. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
+[Open the editor](https://gamidaliev03.github.io/gaziyav/editor/?start&edit&lang=en) and choose **Cartoon → Preview scenes**. See what happened to the lights, or replace the example with your own dialogue. Give each character a line, change an action and recut the ending on the timeline. A single undo takes the whole edit back.
 
 **Working with footage?** Try “Vertical reel with music. Voice-over: Иногда нужен один вечер. Чтобы снова заметить море. И никуда не спешить.” Choose clips and a music file, then generate the Russian voice and listen before applying the cut. Every sentence, caption and shot remains editable.
 
@@ -30,11 +40,9 @@ Browser transcription runs on your device after a model download of about 144 MB
 
 **[Review with a client](https://gamidaliev03.github.io/gaziyav/review/?lang=en).** Both sides open the same video locally. Your client sends a small notes file back. Gaziyav checks the version and jumps to the right moment. For publication, save the cover and caption from the export menu.
 
-**[Start editing](https://gamidaliev03.github.io/gaziyav/editor/?start) · [Try the sample](https://gamidaliev03.github.io/gaziyav/editor/?sample) · [Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest)**
+**[Start editing](https://gamidaliev03.github.io/gaziyav/editor/?start&edit&lang=en) · [Try the sample](https://gamidaliev03.github.io/gaziyav/editor/?sample) · [Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest)**
 
 [User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
-
-[![Gaziyav in the browser](assets/showcase/web-110-en.jpg)](https://gamidaliev03.github.io/gaziyav/)
 
 ## Make your first cut
 

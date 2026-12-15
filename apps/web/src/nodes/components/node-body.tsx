@@ -1710,7 +1710,7 @@ export function NodeBody({ node, board }: { node: BoardNode; board: Board }) {
 				{(!wired || port === "idea") && (mode === "generate" || node.kind === "voice") && (
 					<Words node={node} name={port === "text" ? PARAM.text : PARAM.prompt} placeholder={port === "text" ? "Type the text" : "Prompt"} />
 				)}
-				<BrowserNodeStep {...step} />
+				<BrowserNodeStep {...step} board={board} node={node} />
 			</>
 		);
 	}

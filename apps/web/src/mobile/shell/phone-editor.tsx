@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CreateButton } from "@/creation/host";
 import { invokeAction } from "@/actions";
 import { onOpenCutDirector } from "@/agent/director/open";
 import { canvasIsChosen } from "@/canvas/first-clip";
@@ -186,6 +187,7 @@ function ProjectEditor({ tablet, projectMenu }: Props) {
 					<span data-no-translate="">Gaziyav</span>
 					<strong translate="no" title={projectName}>{projectName}</strong>
 				</div>
+				<CreateButton />
 				<button
 					type="button"
 					className="gz-hit gz-export"

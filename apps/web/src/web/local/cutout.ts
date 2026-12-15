@@ -1,3 +1,4 @@
+import { DEMO } from "@/demo/flag";
 import { loadWeights, SIDE } from "./cutout-model";
 import type { CutoutReply, CutoutRequest } from "./cutout-worker";
 
@@ -87,7 +88,7 @@ export async function cutoutPhotos(files: File[], { signal, progress }: Options)
 			stage("model");
 			const weights = await loadWeights(signal, () => signal.throwIfAborted());
 			signal.throwIfAborted();
-			init = { weights, wasmBase: new URL("ort/", document.baseURI).href };
+			init = { weights, wasmBase: new URL(DEMO ? "ort/" : "/ort/", document.baseURI).href };
 			worker = new Worker(new URL("./cutout-worker.ts", import.meta.url), { type: "module" });
 		} else stage("cut");
 		const current = worker;

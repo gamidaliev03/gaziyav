@@ -243,8 +243,8 @@ try {
 				};
 			})()`);
 			const words = copy[code];
-			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-161-" + code + ".jpg"), JSON.stringify(landing));
-			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start&lang=" + code && landing.entries === 1 && landing.sample === SITE_URL + "editor/?sample&lang=" + code && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
+			check(`landing ${code}: localized headline, preview and CSP`, landing.lang === code && landing.h1 === words.t_h1 && landing.csp && landing.og?.endsWith("/og-170-" + code + ".jpg"), JSON.stringify(landing));
+			check(`landing ${code}: start editing and open sample are distinct direct links`, landing.start === SITE_URL + "editor/?start&lang=" + code && landing.entries === 1 && landing.sample === SITE_URL + "editor/?start&create=circus&lang=" + code && landing.startLabel === words.t_start && landing.sampleLabel === words.t_sample);
 			check(`landing ${code}: under 300 KB before interaction, no video requested`, landing.bytes > 0 && landing.bytes < 300 * 1024 && !served.some(r => r.path.endsWith(".mp4")), Math.round(landing.bytes / 1024) + " KB");
 			const tourOk = [];
 			for (const href of new Set(landing.tours)) tourOk.push(href.startsWith(SITE_URL) && (await fetch(href)).ok);
@@ -260,7 +260,10 @@ try {
 	// Home must stay light until an editing action. Check the page, excluding background worker traffic.
 	await clearSite();
 	await go(`${SITE_URL}editor/?start`);
-	await waitFor(`!!document.querySelector("[data-start-brief]")`, 20000, "editing brief");
+	await waitFor(`!!document.querySelector("[data-create-prompt]")`, 20000, "video brief");
+	check("creation is available before opening an editor",await evaluate(`["video","story","image","audio","edit"].every(key=>document.querySelector('[data-launch-tab="'+key+'"]')) && !!document.querySelector("[data-start-tape]")`));
+	await click('[data-launch-tab="edit"]');
+	await waitFor(`!!document.querySelector("[data-start-brief]")`, 5000, "editing brief");
 	await sleep(2200);
 	const heavy = await evaluate(`performance.getEntriesByType("resource")
 		.filter(r => /[.]wasm|font-atlas|font-chunk-/.test(r.name)).map(r => r.name)`);
@@ -314,7 +317,7 @@ try {
 	check("AI tools have one entry per task and no edit form", await evaluate(`(() => {
 		const menu = document.querySelector("[data-assets-panel] [data-studio]");
 		const tasks = [...menu.querySelectorAll("[data-studio-task]")].map(el => el.dataset.studioTask);
-		return ["voice","cutout","video","image","dub","lipsync"].every(key => tasks.includes(key))
+		return ["voice","cutout","video","image","dub","lipsync","generate-image","generate-video","animate"].every(key => tasks.includes(key))
 			&& new Set(tasks).size === tasks.length && !document.querySelector("[data-cut-brief]");
 	})()`));
 	await click('[data-tab-group="media"]');
@@ -464,7 +467,7 @@ try {
 	const bytes = fs.statSync(archive).size;
 	check("Save project file downloads an editable .gaziyav", bytes > 0, `${bytes} bytes`);
 	await go(`${SITE_URL}editor/?start`);
-	await waitFor(`!!document.querySelector("[data-gz-start] [data-start-brief]") && !!document.querySelector("[data-start-project]")`, 60000, "project library");
+	await waitFor(`!!document.querySelector("[data-gz-start] [data-create-prompt]") && !!document.querySelector("[data-start-project]")`, 60000, "project library");
 	check("start offers import, sample, blank project and archive without opening the last edit",
 		await tabId() === null && await evaluate(`${cleanEditor} && ["import", "sample", "blank", "archive"].every(action => document.querySelector("[data-start-" + action + "]")) && !document.querySelector("[data-timeline-element-id]")`));
 	const { root } = await send("DOM.getDocument");

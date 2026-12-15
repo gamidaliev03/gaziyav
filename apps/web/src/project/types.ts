@@ -47,6 +47,8 @@ export interface TProjectSettings {
 	background: TBackground;
 	/** Project settings → Services: this project's own default of a job (job id → model or service id, src/settings/jobs.ts); a job that is absent follows Settings. */
 	defaults?: Record<string, string>;
+	/** Editable text only. Never includes a service connection, payment approval or external media. */
+	filmPlan?: { idea: string; continuity: string; shots: string[] };
 }
 
 export interface TTimelineViewState {

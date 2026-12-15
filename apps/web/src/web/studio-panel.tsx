@@ -12,27 +12,18 @@ import { canTranslate, translateHere } from "./translate";
 import { TTS_APP_FILES_ERROR } from "./local/tts-models";
 import { speakLocal, TTS_MAX_CHARS, TTS_MODEL_BYTES, TTS_RUNTIME_BYTES } from "./local/tts";
 import { cutoutPhotos, CUTOUT_MODEL_BYTES, PHOTO_LIMITS, PHOTO_TYPES, photoProblem, type PhotoResult, type PhotoStage } from "./local/cutout";
-import { WavePanel } from "./wave-panel";
+import { openCreation } from "@/creation/intent";
 import "./studio-panel.css";
 
 const tasks = {
-	wavevoice: ["Озвучка · Qwen3", "Voice-over · Qwen3"],
 	voice: ["Озвучить текст", "Russian voice-over"],
 	cutout: ["Убрать фон на фото", "Remove photo background"],
 	translate: ["Перевести текст", "Translate text"],
 	image: ["Изображение", "Image"],
 	video: ["Видео", "Video"],
-	lipsync: ["Синхронизация губ", "Lip sync"],
 	dub: ["Перевод с озвучкой", "Video dubbing"],
 } as const;
 type Task = keyof typeof tasks;
-const external = {
-	image: "https://wavespeed.ai/image-generator",
-	video: "https://wavespeed.ai/video-generator",
-	lipsync: "https://wavespeed.ai/models/wavespeed-ai/latentsync",
-	dub: "https://www.heygen.com/translate",
-} as const;
-type Outside = keyof typeof external;
 export type LocalTask = "voice" | "cutout";
 type Props = {
 	startTask?: Task;
@@ -47,6 +38,7 @@ type Props = {
 
 export default function StudioPanel(props: Props) {
 	const { ru, localTasks } = props;
+	const projectId = useEditor(e => e.project.getActiveOrNull()?.metadata.id, ["project"]);
 	const menu = useRef<HTMLElement>(null);
 	const returnTo = useRef<Task | undefined>(undefined);
 	const [task, choose] = useState<Task | undefined>(props.startTask);
@@ -56,8 +48,8 @@ export default function StudioPanel(props: Props) {
 	useLayoutEffect(() => {
 		if (!requested) return;
 		useAssetsPanelStore.getState().setSection("avatar", "");
-		if (!task) choose("lipsync");
-	}, [requested, task]);
+		if (!task && projectId) openCreation(projectId,{mode:"sync"});
+	}, [requested, task, projectId]);
 	const session = useEditor(resultScope, ["project", "media", "scenes"]);
 	useLayoutEffect(() => {
 		if (task || !returnTo.current) return;
@@ -75,6 +67,20 @@ export default function StudioPanel(props: Props) {
 		</button>
 	);
 	return <section ref={menu} data-studio="" className="gz-create">
+		{!localTasks && projectId && <>
+			<h3>{t("Generation studio")}</h3>
+			<div className="gz-create-list">
+				{([
+					["text","generate-video","From a prompt"],
+					["image","animate","Animate a photo"],
+					["picture","generate-image","Make an image"],
+					["sync","lipsync","Lip sync"],
+				] as const).map(([mode,taskId,title])=><button type="button" key={mode} data-studio-task={taskId}
+					onClick={()=>openCreation(projectId,{mode,prompt:mode==="sync"?"":props.initial})}>
+					{t(title)} <span aria-hidden="true">›</span>
+				</button>)}
+			</div>
+		</>}
 		<h3>{t("On this device")}</h3>
 		<div className="gz-create-list">
 			{(localTasks ?? ["voice", "cutout"] as const).map(row)}
@@ -84,8 +90,8 @@ export default function StudioPanel(props: Props) {
 			</button>}
 		</div>
 		{!localTasks && <>
-			<h3>WaveSpeed API</h3>
-			<div className="gz-create-list">{row("image")}{row("video")}{row("lipsync")}{row("wavevoice")}</div>
+			<h3>{t("Gaziyav for Mac")}</h3>
+			<div className="gz-create-list">{row("image")}{row("video")}</div>
 			<h3>{t("In another app")}</h3><div className="gz-create-list">{row("dub")}</div>
 			<p>{t("You choose what to send. Bring the finished file back to your project.")}</p>
 		</>}
@@ -126,9 +132,6 @@ function PhotoRow({ file, result, selected, select, number }: {
 
 function Workspace({ ru, task, initial, back, done, session, localTasks }: Props & { done: () => void; task: Task; session: string | null; back: () => void }) {
 	const editor = useEditor();
-	const [cloudBusy, lockCloud] = useState(false);
-	const wave = task === "image" || task === "video" || task === "wavevoice" || task === "lipsync" ? task : null;
-	const [mac, sendToMac] = useState(false);
 	const [script, setScript] = useState(task === "voice" ? "" : initial);
 	const [speaker, setSpeaker] = useState<0 | 1>(0);
 	const [photos, setPhotos] = useState<File[]>([]);
@@ -145,8 +148,9 @@ function Workspace({ ru, task, initial, back, done, session, localTasks }: Props
 	const picker = useRef<HTMLInputElement>(null);
 	const primary = useRef<HTMLButtonElement>(null);
 	const focusPrimary = useRef(false);
-	const outside = task in external ? task as Outside : null;
-	const kind: ResultKind = task === "voice" || task === "wavevoice" ? "audio" : task === "cutout" || task === "image" ? "image" : "video";
+	const outside = task === "dub";
+	const handoff = task === "video" || task === "image";
+	const kind: ResultKind = task === "voice" ? "audio" : task === "cutout" || task === "image" ? "image" : "video";
 	const photoTask = task === "cutout";
 	const group = photos.length > 1;
 	const pngs = cutouts.flatMap(item => "png" in item ? [item.png] : []);
@@ -257,14 +261,10 @@ function Workspace({ ru, task, initial, back, done, session, localTasks }: Props
 	const ready = !!result || pngs.length > 0;
 	return <section className="gz-create" data-studio-editor={task}>
 		<div className="gz-create-heading">
-			<button type="button" disabled={working === "placing" || cloudBusy} onClick={back}>{ru ? "Назад" : "Back"}</button>
+			<button type="button" disabled={working === "placing"} onClick={back}>{ru ? "Назад" : "Back"}</button>
 			<h3>{tasks[task][ru ? 0 : 1]}</h3>
 		</div>
-		{(task === "image" || task === "video") && <div className="gz-ratios" aria-label={t("Where to create")}>
-			<button type="button" disabled={cloudBusy} aria-pressed={!mac} onClick={() => { if (mac) { reset(); sendToMac(false); } }}>WaveSpeed</button>
-			<button type="button" disabled={cloudBusy} aria-pressed={mac} onClick={() => { if (!mac) { reset(); sendToMac(true); } }}>{t("Gaziyav for Mac")}</button>
-		</div>}
-		{outside && !mac && !wave && <p>{t("Generation runs on a separate site. Sign-in and payment may be required. Nothing is sent automatically.")}</p>}
+		{outside && <p>{t("Generation runs on a separate site. Sign-in and payment may be required. Nothing is sent automatically.")}</p>}
 		{task === "translate" && <select disabled={busy} value={toRussian ? "ru" : "en"} aria-label={ru ? "Языки" : "Languages"} onChange={e => { reset(); setDirection(e.target.value === "ru"); }}>
 			<option value="ru">{t("English → Russian")}</option><option value="en">{t("Russian → English")}</option>
 		</select>}
@@ -272,20 +272,16 @@ function Workspace({ ru, task, initial, back, done, session, localTasks }: Props
 			onChange={e => { reset(); setSpeaker(e.target.value === "1" ? 1 : 0); }}>
 			<option value="0">{t("Female voice")}</option><option value="1">{t("Male voice")}</option>
 		</select>}
-		{["voice", "wavevoice", "translate", "image", "video"].includes(task) && <textarea autoFocus={!!localTasks} data-studio-brief="" value={script} disabled={busy || cloudBusy} rows={4}
+		{["voice", "translate", "image", "video"].includes(task) && <textarea autoFocus={!!localTasks} data-studio-brief="" value={script} disabled={busy} rows={4}
 			aria-label={ru ? "Текст" : "Text"} maxLength={task === "voice" ? TTS_MAX_CHARS : 2000}
 			placeholder={task === "voice" ? t("Russian text. Spell numbers out.") : t("Enter text…")}
 			onChange={e => { reset(); setScript(e.target.value); }} />}
-		{wave && !mac && !result && <WavePanel task={wave} text={script} ru={ru} accept={accept} lock={lockCloud} />}
-		{mac && (task === "image" || task === "video") && !result &&
+		{handoff && !result &&
 			<HandoffPanel side="web" kind={task} prompt={script} ru={ru} onResult={accept} />}
-		{outside && !mac && !cloudBusy && !result && <>
-			{(task === "image" || task === "video") && script.trim() && <button type="button" onClick={() => void copy(script)}>{t("Copy prompt")}</button>}
-			<a target="_blank" rel="noreferrer noopener" href={external[outside]}>{ru ? "Открыть" : "Open"} {task === "dub" ? "HeyGen" : "WaveSpeed"} ↗</a>
-		</>}
-		{!mac && (outside || photoTask || task === "wavevoice") && !cloudBusy && !busy && <div className="gz-create-files">
+		{outside && !result && <a target="_blank" rel="noreferrer noopener" href="https://www.heygen.com/translate">{ru ? "Открыть" : "Open"} HeyGen ↗</a>}
+		{(outside || photoTask) && !busy && <div className="gz-create-files">
 			<label className="gz-create-pick">
-				{outside || task === "wavevoice" ? t("Choose the finished file") : photos.length ? t("Replace photos") : t("Choose photos")}
+				{outside ? t("Choose the finished file") : photos.length ? t("Replace photos") : t("Choose photos")}
 				<input autoFocus={!!localTasks && photoTask} ref={picker} data-studio-file="" type="file" multiple={photoTask} accept={photoTask ? PHOTO_TYPES : kind + "/*"}
 					onChange={event => {
 						const files = Array.from(event.target.files ?? []);
@@ -297,7 +293,7 @@ function Workspace({ ru, task, initial, back, done, session, localTasks }: Props
 		</div>}
 		{display && src && (kind === "audio" ? <audio src={src} controls /> :
 			kind === "image" ? <img className="gz-create-photo" src={src} alt={display.name} /> : <video src={src} controls playsInline />)}
-		{!outside && !wave && !ready && !translation && !busy && <>
+		{!outside && !handoff && !ready && !translation && !busy && <>
 			{photoTask && !photos.length && !issue && <p>{limits()}</p>}
 			<p>{task === "translate" ? t("Your browser may download a language pack.") :
 				photoTask ? t("Free on this device. First download up to {size} MB. Photos stay here.", { size }) :

@@ -13,7 +13,7 @@ interface PhoneTool {
 
 export const PHONE_TOOLS: readonly PhoneTool[] = [
 	{ id: "import", label: "Media", icon: "Add01Icon", sheet: "media" },
-	{ id: "director", label: "AI", icon: "SparklesIcon", sheet: "director" },
+	{ id: "director", label: "Auto edit", icon: "SparklesIcon", sheet: "director" },
 	{ id: "edit", label: "Edit", icon: "ScissorIcon", sheet: "edit" },
 	{ id: "text", label: "Text", icon: "TextFontIcon", sheet: "text" },
 	{ id: "audio", label: "Audio", icon: "MusicNote01Icon", sheet: "audio" },

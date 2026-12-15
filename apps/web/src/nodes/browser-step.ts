@@ -1,6 +1,6 @@
 import { type Board, type BoardNode, edgesInto, modeOf, nodeById } from "./model";
 
-/** The browser opens one editable step. Media files are selected separately in Studio. */
+/** Resolve the text input before opening one editable Studio step. */
 export function browserStep(board: Board, node: BoardNode) {
 	const task = node.kind === "voice" ? "wavevoice" : node.kind === "picture" ? "image"
 		: node.kind === "audio" || node.kind === "text" ? null : node.kind;

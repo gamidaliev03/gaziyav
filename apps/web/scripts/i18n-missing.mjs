@@ -51,6 +51,7 @@ function* files(path) {
 /** English that stays English on purpose: brands, products, codecs, formats, the fonts' and voices' own names, key
  *  caps, languages in their own spelling, demo text drawn inside effect tiles. */
 const KEEP = new Set([
+	"HeyGen ↗", "Sync Lipsync", "Tiny Voca · RU", "U²-Netp", "DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash · WaveSpeed",
 	"WaveSpeed",
 	// 1.0.74: service and model names shown as they are, and the meter word «RMS» (as in every Russian DAW)
 	"Vast.ai", "→ kie.ai", "VEED Lipsync 2", "DeepSeek V4 Flash", "Qwen 3.8 Flash", "RMS",
