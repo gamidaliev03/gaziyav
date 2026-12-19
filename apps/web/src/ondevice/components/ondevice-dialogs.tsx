@@ -24,7 +24,7 @@ import {
 	useOndeviceStore,
 } from "@/ondevice/client";
 import { BackgroundReporter } from "./background-reporter";
-import { useT } from "@/i18n";
+import { t as translate, useT } from "@/i18n";
 
 function usePolling(active: boolean) {
 	const refresh = useOndeviceStore((s) => s.refresh);
@@ -242,22 +242,23 @@ async function downloadAll() {
 }
 
 /** The background download's one line: «Speech recognition · downloading in the background · 43 %», then «ready». */
-export function backgroundLine(bg: BackgroundStatus | undefined): string {
+export function backgroundLine(bg: BackgroundStatus | undefined, tr: typeof translate = translate): string {
 	if (!bg || bg.state === "off") return "";
-	const what = bg.large ? "Models" : "Small models";
+	const what = bg.large ? tr("Models") : tr("Small models");
 	const pct = bg.progress ? ` · ${Math.round(bg.progress * 100)} %` : "";
-	if (bg.state === "downloading") return `${bg.title} · downloading in the background${pct}`;
-	if (bg.state === "paused") return `${bg.title} · paused: ${bg.reason ?? "waiting"}${pct}`;
-	if (bg.state === "done") return `${what} · ready`;
-	if (bg.state === "scheduled") return `${what} download in the background in a couple of minutes`;
-	return `${what} download in the background after you open your first project`;
+	if (bg.state === "downloading") return `${bg.title} · ${tr("downloading in the background")}${pct}`;
+	if (bg.state === "paused") return `${bg.title} · ${tr("paused: {reason}", { reason: bg.reason ?? tr("waiting") })}${pct}`;
+	if (bg.state === "done") return `${what} · ${tr("ready")}`;
+	if (bg.state === "scheduled") return tr("{what} download in the background in a couple of minutes", { what });
+	return tr("{what} download in the background after you open your first project", { what });
 }
 
 function BackgroundRow({ bg }: { bg: BackgroundStatus | undefined }) {
+	const t = useT();
 	const refresh = useOndeviceStore((s) => s.refresh);
 	const [saving, setSaving] = useState(false);
 	if (!bg || bg.state === "off") return null;
-	const line = backgroundLine(bg);
+	const line = backgroundLine(bg, t);
 	const toggle = async (on: boolean) => {
 		setSaving(true);
 		try {
@@ -269,7 +270,7 @@ function BackgroundRow({ bg }: { bg: BackgroundStatus | undefined }) {
 	return (
 		<div className="flex flex-col gap-2 pb-1" data-ondevice-background={bg.state}>
 			<div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs tabular-nums" data-ondevice-background-line>
-				<span className={`size-1.5 shrink-0 rounded-full ${bg.state === "done" ? "bg-emerald-500" : bg.state === "downloading" ? "bg-sky-500" : "bg-muted-foreground/50"}`} />
+				<span className={`size-1.5 shrink-0 rounded-full ${bg.state === "done" ? "bg-constructive" : bg.state === "downloading" ? "bg-primary" : "bg-muted-foreground/50"}`} />
 				<span className="min-w-0 truncate" title={line}>
 					{line}
 				</span>
@@ -277,7 +278,7 @@ function BackgroundRow({ bg }: { bg: BackgroundStatus | undefined }) {
 			<div className="flex items-start gap-2">
 				<Checkbox id="ondevice-large-bg" data-ondevice-large checked={bg.large} disabled={saving} onCheckedChange={(v) => void toggle(v === true)} />
 				<Label htmlFor="ondevice-large-bg" className="flex flex-col items-start gap-0.5 text-sm leading-snug font-normal">
-					Download large models in the background
+					{t("Download large models in the background")}
 					{/* the size only (the owner, 12.11: no sentences under a switch) */}
 					{bg.largeBytes ? <span className="text-muted-foreground text-xs tabular-nums">{formatBytes(bg.largeBytes)}</span> : null}
 				</Label>
@@ -304,7 +305,7 @@ export function OndeviceSection() {
 					{state.models.filter((m) => m.unsupported).map((m) => <ModelRow key={m.id} model={m} />)}
 				</div>
 			)}
-			{!state && !error && <div className="text-muted-foreground text-xs">Checking…</div>}
+			{!state && !error && <div className="text-muted-foreground text-xs">{t("Checking…")}</div>}
 			{error && <div className="text-destructive text-xs">{error}</div>}
 			{state && (
 				<div className="flex items-center gap-3 border-t pt-2" data-ondevice-footer>

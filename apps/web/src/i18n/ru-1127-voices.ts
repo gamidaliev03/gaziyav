@@ -47,6 +47,8 @@ export const RU_1127_VOICES: Record<string, string> = {
 	"Your voice from a sample, no fee: it is part of the speech price": "Ваш голос по образцу, без доплаты: входит в цену озвучки",
 	"Once per voice; it speaks on every MiniMax model afterwards": "Один раз за голос; потом он говорит на любой модели MiniMax",
 	// Modal voice and lipsync execution
+	"The first ▶ generates the sample, then it's kept on this Mac": "Первый ▶ создаёт образец и сохраняет его на этом Mac",
+	"Most play at once; the rest are generated on the first ▶, then kept": "Большинство звучит сразу; остальные создаются при первом ▶ и сохраняются",
 	"Connect Modal first: Settings → Services.": "Подключите Modal: Настройки → Сервисы.",
 	"voicing on Modal": "озвучиваем в Modal",
 	"sending the piece to Modal": "отправляем фрагмент в Modal",

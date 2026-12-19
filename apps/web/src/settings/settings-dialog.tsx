@@ -474,7 +474,7 @@ function SizeWithBin({
 				>
 					{size}
 					{stale && (
-						<span className="text-amber-600 dark:text-amber-400 ml-1.5 text-xs">
+						<span className="text-caution ml-1.5 text-xs">
 							({t("may be out of date")})
 						</span>
 					)}
@@ -495,7 +495,7 @@ function SizeWithBin({
 				<ImmediateBadge id={`clear-${kind}`} />
 			</div>
 			{status && (
-				<p className="text-emerald-600 dark:text-emerald-400 text-xs" role="status" data-settings-clear-status={kind}>
+				<p className="text-constructive text-xs" role="status" data-settings-clear-status={kind}>
 					{status}
 				</p>
 			)}

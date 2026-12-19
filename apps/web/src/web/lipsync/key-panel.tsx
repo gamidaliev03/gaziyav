@@ -1,22 +1,22 @@
-// The AI tab shows the server-managed Modal connection. There is deliberately no credential field in the browser.
+// The AI tab shows the server-managed AI connection. There is deliberately no credential field in the browser.
 import { useEffect } from "react";
 import { useFal } from "@/fal/client";
 import type { Lang } from "./sentences";
 
 const T = {
 	ru: {
-		title: "Gaziyav Modal",
-		note: "Генерация идёт через same-origin proxy. Токены Modal и STUDIO_KEY хранятся только на сервере и не попадают в браузер.",
-		connected: "Modal подключён на сервере.",
-		disconnected: "Подключение выполняется вне hosted web edition: Modal не настроен на сервере.",
-		checking: "Проверяем подключение к серверу…",
+		title: "WaveSpeed",
+		note: "Генерация выполняется через защищённый прокси. API-ключ WaveSpeed хранится в приложении и не попадает в браузер.",
+		connected: "WaveSpeed подключён.",
+		disconnected: "Подключите ключ WaveSpeed в приложении Gaziyav → Настройки → Сервисы.",
+		checking: "Проверяем подключение…",
 	},
 	en: {
-		title: "Gaziyav Modal",
-		note: "Generation uses the same-origin proxy. Modal tokens and STUDIO_KEY stay on the server and never enter the browser.",
-		connected: "Modal is connected on the server.",
-		disconnected: "Modal is not configured on the server. Hosted web edition cannot configure it from this page.",
-		checking: "Checking the server connection…",
+		title: "WaveSpeed",
+		note: "Generation runs through the local proxy. The WaveSpeed API key stays in the app and never enters the browser.",
+		connected: "WaveSpeed is connected.",
+		disconnected: "Connect your WaveSpeed API key in Gaziyav → Settings → Services.",
+		checking: "Checking connection…",
 	},
 };
 

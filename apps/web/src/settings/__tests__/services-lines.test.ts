@@ -31,7 +31,7 @@ describe("Claude's service status", () => {
 		expect(lines).toContain("Text (translation, scripts): Claude · Model claude-sonnet-5-5 [claude-sonnet-5-5]");
 		expect(lines).toContain("Stock video: pexels · Model pexels [pexels]");
 		const block = servicesBlock(rows);
-		expect(block).toContain("media runs on Modal");
-		expect(block).not.toMatch(/WaveSpeed|kie\.ai|Vast|fal\.ai/);
+		expect(block).toContain("media runs on WaveSpeed");
+		expect(block).not.toMatch(/kie\.ai|Vast|fal\.ai/);
 	});
 });

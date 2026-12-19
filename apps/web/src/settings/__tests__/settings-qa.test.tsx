@@ -73,16 +73,15 @@ describe("QA-02: Unsubmitted provider credentials across sections", () => {
 			expect(secondRender).toContain('value="ak-qa12345678"');
 			expect(secondRender).toContain('value="as-qa98765432"');
 
-			// Switching providers order (wavespeed first, modal second) keeps each provider's own value intact
-			const wsFirst = renderToStaticMarkup(
+			// GenerationSettings renders WaveSpeed only (Modal removed) and preserves its draft value intact
+			const wsOnly = renderToStaticMarkup(
 				createElement(GenerationSettings, {
 					view: { backend: "wavespeed", waveSpeedKeyHint: null },
 					setView: () => {},
-					providers: ["wavespeed", "modal"],
 				}),
 			);
-			expect(wsFirst).toContain('value="ws-qa-synthetic-key"');
-			expect(wsFirst).toContain('value="ak-qa12345678"');
+			expect(wsOnly).toContain('value="ws-qa-synthetic-key"');
+			expect(wsOnly).not.toContain("Modal");
 		});
 	});
 
@@ -221,9 +220,8 @@ describe("QA-04: Explicit Settings footer commit boundary & immediate action lab
 		const enHtml = renderToStaticMarkup(createElement(AiSection));
 		expect(enHtml).toContain('data-settings-commit-scope="immediate"');
 		expect(enHtml).toContain("Applied now");
-		expect(enHtml).toContain('data-settings-immediate-badge="generation-backend"');
-		expect(enHtml).toContain('data-settings-immediate-badge="modal"');
 		expect(enHtml).toContain('data-settings-immediate-badge="wavespeed"');
+		expect(enHtml).not.toContain('data-settings-immediate-badge="modal"');
 
 		withServerSnapshot(useLang, { lang: "ru", choice: "ru" }, () => {
 			const ruBadge = renderToStaticMarkup(createElement(ImmediateBadge, { id: "test" }));
@@ -241,10 +239,10 @@ describe("QA-04: Explicit Settings footer commit boundary & immediate action lab
 		// Reactive appearance preview state + external/system close revert
 		expect(SETTINGS_DIALOG_SRC).toContain("hasAppearancePreview");
 		expect(SETTINGS_DIALOG_SRC).toContain("revertSession()");
-		// Failed provider update clears previous success badge and never mutates view optimistically
-		expect(GENERATION_SRC).toContain('if (provider) setProviderNotice("")');
-		expect(GENERATION_SRC).toContain("data-generation-status");
-		expect(GENERATION_SRC).toContain("data-generation-error");
+		// Failed WaveSpeed key update clears previous success badge and never mutates view optimistically
+		expect(GENERATION_SRC).toContain('setKeyNotice("")');
+		expect(GENERATION_SRC).toContain("data-wavespeed-status");
+		expect(GENERATION_SRC).toContain("data-wavespeed-error");
 	});
 });
 

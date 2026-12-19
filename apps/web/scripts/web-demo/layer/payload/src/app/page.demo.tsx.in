@@ -87,11 +87,11 @@ export default function DemoPage() {
 		);
 	// the boot screen of demo-boot.js stays over this until the editor is ready
 	return (
-		<main className="flex h-screen items-center justify-center bg-[#0b0a09] p-6 text-[#f2efe9]" data-demo-booting>
+		<main className="flex h-screen items-center justify-center bg-[#0d0f14] p-6 text-[#edf0f6]" data-demo-booting>
 			<div className="w-full max-w-sm space-y-3">
 				<div className="text-[15px] font-semibold">Gaziyav</div>
 				<div className="h-1 overflow-hidden rounded bg-white/10">
-					<div id="demo-boot-bar" className="h-full w-[3%] rounded bg-[#e8a33d] transition-[width] duration-200" suppressHydrationWarning />
+					<div id="demo-boot-bar" className="h-full w-[3%] rounded bg-[#2e8bff] transition-[width] duration-200" suppressHydrationWarning />
 				</div>
 				{/* the words come from demo-boot.js as attributes (drawn by CSS), so hydration never meets changed text */}
 				<p id="demo-boot-text" className="text-[13px] text-white/60 after:content-[attr(data-text)]" suppressHydrationWarning />

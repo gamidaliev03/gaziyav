@@ -184,7 +184,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 	// the voices, the languages and the price on «Create» follow the voice model picked above
 	const tts = useChoice("tts");
 	const hasVoiceKey = useApiKey("tts");
-	const service = tts.api === "wavespeed" ? "WaveSpeed" : "Modal";
+	const service = "WaveSpeed";
 	useFal((s) => s.status?.models);
 	const platform = useVoicePlatform();
 	const canAdd = useCanAddVoice();

@@ -90,23 +90,23 @@ export function appendPromptChip(current: string, phrase: string, maxLength = 50
 
 export function EnginePill({ provider, onClick }: { provider: string | undefined; onClick: () => void }) {
 	const t = useT();
-	const label = provider === "wavespeed" ? "WaveSpeed" : provider === "own" ? t("On this Mac") : "Modal";
-	const isWaveSpeed = provider === "wavespeed";
+	const isOwn = provider === "own";
+	const label = isOwn ? t("On this Mac") : "WaveSpeed";
 	return (
 		<button
 			type="button"
 			onClick={onClick}
 			title={t("Models and API keys")}
-			data-ai-engine={provider ?? "modal"}
+			data-ai-engine={isOwn ? "own" : "wavespeed"}
 			data-ai-open-settings
 			className={cn(
 				"inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors",
-				isWaveSpeed
+				!isOwn
 					? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive hover:brightness-105"
 					: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105",
 			)}
 		>
-			<HugeiconsIcon icon={isWaveSpeed ? FlashIcon : CloudIcon} className="size-2.5 shrink-0" />
+			<HugeiconsIcon icon={!isOwn ? FlashIcon : CloudIcon} className="size-2.5 shrink-0" />
 			<span>{label}</span>
 		</button>
 	);
@@ -248,7 +248,7 @@ export function StudioWelcome({
 }) {
 	const t = useT();
 	const recipes = STUDIO_RECIPES[kind];
-	const providerName = provider === "wavespeed" ? "WaveSpeed" : provider === "own" ? t("On this Mac") : "Modal";
+	const providerName = provider === "own" ? t("On this Mac") : "WaveSpeed";
 	const steps = [
 		{
 			num: "01",

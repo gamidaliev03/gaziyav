@@ -50,10 +50,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
 					// action reads as the main choice and the cancel as the quiet other one.
 					actionButton: "bg-primary! text-primary-foreground! font-medium!",
 					cancelButton: "bg-transparent! text-muted-foreground! hover:text-foreground!",
-					success: "[&_[data-icon]]:text-emerald-400",
-					info: "[&_[data-icon]]:text-sky-400",
-					warning: "[&_[data-icon]]:text-amber-400",
-					error: "group-[.toaster]:border-red-500/50 [&_[data-icon]]:text-red-400",
+					success: "[&_[data-icon]]:text-constructive",
+					info: "[&_[data-icon]]:text-primary",
+					warning: "[&_[data-icon]]:text-caution",
+					error: "group-[.toaster]:border-destructive/50 [&_[data-icon]]:text-destructive",
 				},
 			}}
 			expand={false}

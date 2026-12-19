@@ -850,8 +850,8 @@ async function webSearch(args: Args, signal: AbortSignal) {
 async function pointReady(allowModalRecovery = false) {
 	const st = await usePoint.getState().refresh(allowModalRecovery ? "unless-modal" : true);
 	// A saved Modal result can be reopened even when the connectivity/quote service is unavailable.
-	if (!st.connected && !(allowModalRecovery && st.backend === "modal" && st.configured && st.problem !== "deploy")) {
-		fail(st.error || `${st.name || (st.backend === "wavespeed" ? "WaveSpeed" : "Modal")} is not connected: tell the user to connect it in Gaziyav → Settings → Services, then ask again.`);
+	if (!st.connected) {
+		fail(st.error || `${st.name || "WaveSpeed"} is not connected: tell the user to connect it in Gaziyav → Settings → Services, then ask again.`);
 	}
 	return st;
 }
@@ -860,7 +860,7 @@ async function pointList(args: Args) {
 	const status = await pointReady();
 	const kind = args.kind === "image" ? "image" : "video";
 	const list = (await pointModels(kind, isVideoMode(args.mode) ? args.mode : undefined, status.backend)).slice(0, 60);
-	return list.map((m) => ({ id: m.id, title: m.title, on: m.api === "wavespeed" ? "WaveSpeed" : "Modal", durations: m.limits?.supported_durations_seconds, aspects: m.limits?.supported_aspect_ratios, qualities: m.limits?.supported_qualities, usd: m.usd, unit: m.unit === "second" ? "per second" : "per generation" }));
+	return list.map((m) => ({ id: m.id, title: m.title, on: "WaveSpeed", durations: m.limits?.supported_durations_seconds, aspects: m.limits?.supported_aspect_ratios, qualities: m.limits?.supported_qualities, usd: m.usd, unit: m.unit === "second" ? "per second" : "per generation" }));
 }
 
 /** The last frame of a generated clip as a picture in Media (for the next shot's start frame). */
@@ -2270,13 +2270,13 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_models",
-		description: "Picture and video models on the selected service (Modal or WaveSpeed), with local estimates, durations, aspects and resolutions.",
+		description: "Picture and video models on WaveSpeed, with local estimates, durations, aspects and resolutions.",
 		parameters: obj({ kind: S("video | image") }, ["kind"]),
 		run: async (a) => pointList(a),
 	},
 	{
 		name: "ai_generate",
-		description: "Generate a video or picture on the service selected in Settings (Modal or WaveSpeed). The result goes in Media and on the timeline at `start` (place:false = only Media). Generate only at the user's request. Use quote:true to estimate first and model:'cheapest' to find a compatible lower-cost option.",
+		description: "Generate a video or picture on WaveSpeed (configured in Settings → Services). The result goes in Media and on the timeline at `start` (place:false = only Media). Generate only at the user's request. Use quote:true to estimate first and model:'cheapest' to find a compatible lower-cost option.",
 		parameters: obj({ kind: S("video | image"), prompt: S("What to generate, detailed"), name: S("Its name in Media in the user's interface language: 2–5 words of what it is, or the user's own words"), model: S("Model id from ai_models (optional)"), mode: S("video: text | image | frames | reference | extend"), duration: N("Seconds (video)"), aspect: S("9:16, 16:9, 1:1…"), quality: S("480p or 720p (video)"), from: S("Media id(s) of pictures to start from, comma-separated: the video's first frame (image → video) or a reference for an image"), end: S("Media picture id: the last frame (mode frames)"), refs: S("Media picture ids: references (mode reference; an image's references)"), cast: S("Cast names whose pictures are the references"), clip: S("Reference video: Media or timeline clip id"), sound: S("reference: a Media sound id, or a timeline audio clip id (only its trimmed piece is sent and billed)"), soundFrom: N("reference: seconds into the Media sound, the piece's start"), soundTo: N("reference: seconds into the Media sound, the piece's end"), seed: N("Seed"), negative: S("What to avoid"), audio: B("Video with sound"), start: N("Timeline seconds"), track: S("'new' (a new track under the titles) or a video track id"), place: B("Put it on the timeline (default true)"), again: B("A new take of a request already made (otherwise the same request returns that result, nothing charged)"), quote: B("Only the price (nothing is uploaded)") }, ["kind"]),
 		run: (a, s) => pointGenerate(a, s),
 	},

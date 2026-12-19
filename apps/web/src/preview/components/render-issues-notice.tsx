@@ -44,9 +44,9 @@ export function PreviewRenderIssuesNotice({
 			data-preview-render-issues=""
 			data-issue-kind={primary.kind}
 			data-degraded-preview="true"
-			className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} bg-background/90 text-foreground border-amber-500/40 absolute bottom-3 left-1/2 z-30 flex max-w-[min(92%,40rem)] -translate-x-1/2 items-center gap-2 rounded-md border px-3 py-1.5 text-xs shadow-md`}
+			className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} bg-background/90 text-foreground border-caution/40 absolute bottom-3 left-1/2 z-30 flex max-w-[min(92%,40rem)] -translate-x-1/2 items-center gap-2 rounded-md border px-3 py-1.5 text-xs shadow-md`}
 		>
-			<span className="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+			<span className="size-2 shrink-0 rounded-full bg-caution" aria-hidden="true" />
 			<span className="truncate" title={primary.message}>
 				{primary.message}
 			</span>

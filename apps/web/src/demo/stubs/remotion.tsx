@@ -10,6 +10,9 @@ export const AbsoluteFill = ({ children, style, className }: Props) => (
 	</div>
 );
 export const Sequence = ({ children }: Props) => <>{children}</>;
+export const Series = Object.assign(({ children }: Props) => <>{children}</>, { Sequence });
+export const Loop = ({ children }: Props) => <>{children}</>;
+export const Freeze = ({ children }: Props) => <>{children}</>;
 export const Img = (props: { src?: string; style?: CSSProperties; className?: string }) => <img alt="" {...props} />;
 export const Composition = () => null;
 export const Thumbnail = () => null;
@@ -19,6 +22,7 @@ export const useCurrentFrame = () => 0;
 export const useVideoConfig = () => ({ width: 1920, height: 1080, fps: 30, durationInFrames: 1, id: "demo" });
 export const delayRender = () => 0;
 export const continueRender = () => {};
+export const cancelRender = () => {};
 export const random = (seed: unknown) => {
 	let h = 2166136261;
 	for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
@@ -30,7 +34,9 @@ export const interpolate = (x: number, input: number[], output: number[]) => {
 	const t = b === a ? 0 : Math.min(1, Math.max(0, (x - a) / (b - a)));
 	return c + (d - c) * t;
 };
+export const interpolateColors = (_x: number, _input: number[], output: string[]) => output[0] ?? "#000000";
 export const spring = () => 1;
+export const measureSpring = () => 1;
 const id = (t: number) => t;
 export const Easing = { linear: id, ease: id, in: () => id, out: () => id, inOut: () => id, bezier: () => id, quad: id, cubic: id, sin: id, exp: id, circle: id, back: () => id, elastic: () => id, bounce: id };
 export const loadFont = () => ({ fontFamily: "sans-serif", waitUntilDone: () => Promise.resolve() });

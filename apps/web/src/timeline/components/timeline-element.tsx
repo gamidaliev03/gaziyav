@@ -1513,14 +1513,21 @@ function EffectsButton({
 	};
 
 	return (
-		<button
-			type="button"
+		<span
+			role="button"
+			tabIndex={-1}
 			className="flex shrink-0 justify-center text-white cursor-pointer"
 			onMouseDown={(event) => event.stopPropagation()}
 			onClick={handleClick}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					handleClick(event as unknown as React.MouseEvent);
+				}
+			}}
 		>
 			<HugeiconsIcon icon={MagicWand05Icon} size={12} />
-		</button>
+		</span>
 	);
 }
 

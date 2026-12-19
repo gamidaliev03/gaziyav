@@ -92,8 +92,8 @@ afterEach(() => {
 
 describe("D4 — Calm --gz-ai* accent & zero decorative error red", () => {
 	test("EnginePill, PromptComposer, StudioWelcome, and ModelPicker use D1 --gz-ai* studio tokens", () => {
-		const pill = renderToStaticMarkup(createElement(EnginePill, { provider: "modal", onClick: () => {} }));
-		expect(pill).toContain("--gz-ai");
+		const pill = renderToStaticMarkup(createElement(EnginePill, { provider: "wavespeed", onClick: () => {} }));
+		expect(pill).toContain("--gz-ok");
 
 		const prompt = renderToStaticMarkup(
 			createElement(PromptComposer, {
@@ -134,7 +134,7 @@ describe("D4 — Calm --gz-ai* accent & zero decorative error red", () => {
 	});
 
 	test("VideoTranslator replaces decorative rose/red on active Lipsync card with calm --gz-ai* accent", () => {
-		falInit.status = makeFalStatus("modal");
+		falInit.status = makeFalStatus("wavespeed");
 		useFal.setState({ status: falInit.status });
 		const fakeClip = {
 			elementId: "el-d4",
@@ -256,7 +256,7 @@ describe("D4 — Semantic AI Job States & Honest Progress (zero fake percentages
 
 describe("D4 — Disabled CTA Explanations, Empty States & Single-Scroll Footer Hardening", () => {
 	test("Disabled primary CTAs clearly explain WHY they are disabled in EN and RU", () => {
-		falInit.status = makeFalStatus("modal");
+		falInit.status = makeFalStatus("wavespeed");
 		useFal.setState({ status: falInit.status });
 
 		// Voice-over with empty draft

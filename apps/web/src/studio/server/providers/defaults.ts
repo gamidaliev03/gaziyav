@@ -134,7 +134,7 @@ const serviceOfId = (options: JobOption[], id: string | null | undefined): strin
 /** Compatibility for model lists and Claude's status: media always resolves to Modal, never a paid-provider fallback. */
 export function jobService(job: JobId): string {
 	const options = jobOptions(job);
-	return serviceOfId(options, projectPick(job)) || serviceOfId(options, appPick(job)) || (isModelJob(job) ? keysNow().backend ?? "modal" : "gaziyav");
+	return serviceOfId(options, projectPick(job)) || serviceOfId(options, appPick(job)) || (isModelJob(job) ? keysNow().backend ?? "wavespeed" : "gaziyav");
 }
 
 /** Rows with an actual choice. A one-model job needs no row, but its default still resolves through appPick(). */

@@ -9,9 +9,9 @@
    timeline with 260 clips. Nothing in the app renders `.prose` any more (site routes are gone). */
 @plugin "tailwindcss-animate";
 
-/* Gaziyav brand tokens (docs/GAZIYAV.md): night-slate surfaces like a Caucasus sky after dusk, snow-white type,
-   saffron gold #E8A33D as the one interactive colour, glacier teal #2BB3A6 as its rare partner. The logo is three
-   mountains (gold, teal, snow). Light is the same system on paper. */
+/* Gaziyav unified Studio Obsidian (dark) & Crisp Alabaster (light) design tokens:
+   neutral matte canvas around video so color grading is accurate, one studio sapphire primary accent (#2e8bff / #166ef0),
+   and one restrained indigo AI accent (#8b7cf6 / #6352d9). */
 :root {
   /* the editor's width: the window less the Claude chat column (components/ui/chat-inset.ts sets --gz-chat-w);
      a dialog or popover is sized by this, never by 100vw («--gz-room» is the look's room colour, not this) */
@@ -20,47 +20,47 @@
      window when the editor column is narrower than the controls need so destination/format never clip (QA-01) */
   --gz-export-w: clamp(min(calc(100vw - 16px), 440px), calc(var(--gz-editor-w, 100vw) * 0.94), min(800px, calc(100vw - 16px)));
   --gz-export-x: clamp(calc(var(--gz-export-w) / 2 + 8px), calc(var(--gz-editor-w, 100vw) / 2), calc(100vw - var(--gz-export-w) / 2 - 8px));
-  --background: #ffffff;
-  --foreground: #121214;
+  --background: #e6eaf2;
+  --foreground: #141821;
   --card: #ffffff;
-  --card-foreground: #121214;
+  --card-foreground: #141821;
   --popover: #ffffff;
-  --popover-hover: #f2f2f5;
-  --popover-foreground: #0b0b0d;
-  --primary: #b8741a;
+  --popover-hover: #ebeff7;
+  --popover-foreground: #141821;
+  --primary: #166ef0;
   --primary-foreground: #ffffff;
-  --secondary: #fdf4e4;
-  --secondary-border: #f3dfba;
-  --secondary-foreground: #8a5a0e;
-  --muted: #d9d9de;
-  --muted-foreground: #6b6b75;
-  --accent: #f2f2f5;
-  --accent-foreground: #0b0b0d;
-  --destructive: #e5263f;
+  --secondary: #ebeff7;
+  --secondary-border: #d3dae6;
+  --secondary-foreground: #141821;
+  --muted: #e2e7f0;
+  --muted-foreground: #555e70;
+  --accent: #ebeff7;
+  --accent-foreground: #141821;
+  --destructive: #d70015;
   --destructive-foreground: #ffffff;
-  --constructive: #16a34a;
+  --constructive: #15803d;
   --constructive-foreground: #ffffff;
-  --caution: #f59e0b;
-  --caution-foreground: #1a1a1a;
-  --border: #e8e8ec;
-  --input: #ffffff;
-  --ring: #c98a1e;
-  --brand-violet: #e8a33d;
-  --brand-pink: #2bb3a6;
-  --chart-1: #5b80f5;
-  --chart-2: #2bb3a6;
-  --chart-3: #f57830;
-  --chart-4: #f01e68;
-  --chart-5: #14b8a6;
-  --sidebar-background: #f5f5f7;
-  --sidebar-foreground: #0b0b0d;
-  --sidebar-primary: #0b0b0d;
-  --sidebar-primary-foreground: #f5f5f7;
-  --sidebar-accent: #e4e4e8;
-  --sidebar-accent-foreground: #0b0b0d;
-  --sidebar-border: #e4e4e8;
-  --sidebar-ring: #c98a1e;
-  --sidebar: #fafafb;
+  --caution: #b45309;
+  --caution-foreground: #ffffff;
+  --border: #d3dae6;
+  --input: #ecf0f6;
+  --ring: #166ef0;
+  --brand-violet: #166ef0;
+  --brand-pink: #6352d9;
+  --chart-1: #166ef0;
+  --chart-2: #236e6a;
+  --chart-3: #6352d9;
+  --chart-4: #7c4d66;
+  --chart-5: #37608a;
+  --sidebar-background: #f5f7fb;
+  --sidebar-foreground: #131720;
+  --sidebar-primary: #166ef0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e5eaf3;
+  --sidebar-accent-foreground: #131720;
+  --sidebar-border: #d5dce8;
+  --sidebar-ring: #166ef0;
+  --sidebar: #f7f9fc;
   --gz-ai: #6352d9;
   --gz-ai-fill: #5a48cf;
   --gz-ai-fg: #ffffff;
@@ -75,86 +75,88 @@
 }
 
 .panel {
-  --background: #f7f7f9;
-  --foreground: #16161a;
-  --card: #f7f7f9;
-  --card-foreground: #16161a;
+  --background: #ffffff;
+  --foreground: #131720;
+  --card: #ffffff;
+  --card-foreground: #131720;
   --primary-foreground: #ffffff;
-  --secondary: #fdf4e4;
-  --secondary-border: #f3dfba;
-  --secondary-foreground: #a86d12;
-  --muted: #d4d4da;
-  --muted-foreground: #696973;
-  --accent: #ececf0;
-  --accent-foreground: #0b0b0d;
+  --secondary: #edf1f8;
+  --secondary-border: #d5dce8;
+  --secondary-foreground: #131720;
+  --muted: #e2e7f0;
+  --muted-foreground: #535c6e;
+  --accent: #edf1f8;
+  --accent-foreground: #131720;
   --destructive-foreground: #ffffff;
   --constructive-foreground: #ffffff;
-  --border: #e2e2e7;
-  --input: #ececf0;
-  --ring: #e8a33d;
+  --border: #d5dce8;
+  --input: #eef2f7;
+  --ring: #166ef0;
 }
 
 .dark {
-  --background: #07090c;
-  --foreground: #eceef2;
-  --card: #0e1116;
-  --card-foreground: #eceef2;
-  --popover: #13171d;
-  --popover-hover: #1f252e;
-  --popover-foreground: #f7f8fa;
-  --primary: #e8a33d;
-  --primary-foreground: #1a1206;
-  --secondary: #221a0e;
-  --secondary-border: #3a2c14;
-  --secondary-foreground: #f2c47a;
-  --muted: #262c35;
-  --muted-foreground: #b0b9c6; /* APCA Lc ≥ 61 on the panels, the menus and their hover (T2 secondary ≥ 60; #8a93a0 read Lc 40–45) */
-  --accent: #171c23;
-  --accent-foreground: #f7f8fa;
-  --destructive: #f0365a;
-  --destructive-foreground: #ffffff;
-  --border: #1a1f27;
-  --input: #0e1116;
-  --ring: #e8a33d;
+  --background: #0d0f14;
+  --foreground: #f4f6fb;
+  --card: #161922;
+  --card-foreground: #f4f6fb;
+  --popover: #1a1e29;
+  --popover-hover: #212633;
+  --popover-foreground: #f4f6fb;
+  --primary: #2e8bff;
+  --primary-foreground: #ffffff;
+  --secondary: #212633;
+  --secondary-border: #2a3040;
+  --secondary-foreground: #f4f6fb;
+  --muted: #262b38;
+  --muted-foreground: #9ea7ba; /* APCA Lc >= 61 on panels, menus and hover */
+  --accent: #212633;
+  --accent-foreground: #f4f6fb;
+  --destructive: #f87171;
+  --destructive-foreground: #1a0909;
+  --constructive: #34d399;
+  --constructive-foreground: #051b14;
+  --border: #2a3040;
+  --input: #0e1118;
+  --ring: #2e8bff;
   --caution: #fbbf24;
-  --caution-foreground: #1a1a1a;
-  --sidebar-background: #0e1116;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #fafafa;
-  --sidebar-primary-foreground: #121214;
-  --sidebar-accent: #1f252e;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #1f252e;
-  --sidebar-ring: #e8a33d;
-  --sidebar: #0a0d11;
+  --caution-foreground: #1a1406;
+  --sidebar-background: #161922;
+  --sidebar-foreground: #f4f6fb;
+  --sidebar-primary: #2e8bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #212633;
+  --sidebar-accent-foreground: #f4f6fb;
+  --sidebar-border: #2a3040;
+  --sidebar-ring: #2e8bff;
+  --sidebar: #151821;
   --gz-ai: #9b87f5;
-  --gz-ai-fill: #7058e6;
+  --gz-ai-fill: #7c67e8;
   --gz-ai-fg: #ffffff;
-  --gz-ai-soft: rgb(112 88 230 / 0.16);
+  --gz-ai-soft: rgb(155 135 245 / 0.16);
   --gz-ai-border: rgb(155 135 245 / 0.36);
-  --gz-ok-soft: rgb(52 211 153 / 0.16);
-  --gz-ok-border: rgb(52 211 153 / 0.36);
-  --gz-warn-soft: rgb(251 191 36 / 0.16);
-  --gz-warn-border: rgb(251 191 36 / 0.36);
-  --gz-err-soft: rgb(248 113 113 / 0.16);
-  --gz-err-border: rgb(248 113 113 / 0.38);
+  --gz-ok-soft: rgb(52 211 153 / 0.15);
+  --gz-ok-border: rgb(52 211 153 / 0.34);
+  --gz-warn-soft: rgb(251 191 36 / 0.15);
+  --gz-warn-border: rgb(251 191 36 / 0.34);
+  --gz-err-soft: rgb(248 113 113 / 0.15);
+  --gz-err-border: rgb(248 113 113 / 0.36);
 }
 
 .dark .panel {
-  --background: #0f1217;
-  --foreground: #e4e7ec;
-  --card: #0f1217;
-  --card-foreground: #e4e7ec;
-  --secondary: #241b0f;
-  --secondary-border: #3d2e16;
-  --secondary-foreground: #f2c47a;
-  --muted: #262c35;
-  --muted-foreground: #b0b9c6; /* APCA Lc ≥ 61 on the panels, the menus and their hover (T2 secondary ≥ 60; #8a93a0 read Lc 40–45) */
-  --accent: #1a1f27;
-  --accent-foreground: #fafafa;
-  --border: #1e242c;
-  --input: #171c23;
-  --ring: #e8a33d;
+  --background: #161922;
+  --foreground: #f4f6fb;
+  --card: #161922;
+  --card-foreground: #f4f6fb;
+  --secondary: #212633;
+  --secondary-border: #2a3040;
+  --secondary-foreground: #f4f6fb;
+  --muted: #262b38;
+  --muted-foreground: #9ea7ba;
+  --accent: #212633;
+  --accent-foreground: #f4f6fb;
+  --border: #2a3040;
+  --input: #0e1118;
+  --ring: #2e8bff;
 }
 
 @layer base {

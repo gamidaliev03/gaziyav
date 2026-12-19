@@ -217,9 +217,9 @@ S = "src/settings/settings-dialog.tsx"
 edit(S, 'import { AppearanceSection } from "@/themes/appearance-section";', 'import { AppearanceSection } from "@/themes/appearance-section";\nimport { DEMO } from "@/demo/flag";', "@/demo/flag")
 edit(
     S,
-    r"const SECTIONS: Array<\{ id: SettingsSection; label: string \}> = \[(.*?)\n\];",
-    r"""const SECTIONS: Array<{ id: SettingsSection; label: string }> = ([\1
-] as Array<{ id: SettingsSection; label: string }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance");""",
+    r"const SECTIONS: Array<\{ id: SettingsSection; label: string; icon: IconSvgElement \}> = \[(.*?)\n\];",
+    r"""const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconSvgElement }> = ([\1
+] as Array<{ id: SettingsSection; label: string; icon: IconSvgElement }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance");""",
     's.id === "appearance");',
     regex=True,
 )

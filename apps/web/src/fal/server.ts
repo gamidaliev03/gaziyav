@@ -21,7 +21,7 @@ export function keyHint(): string | null {
 	return pair ? `…${pair.id.slice(-4)}` : null;
 }
 
-export const keysNow = (): Keys => ({ backend: generationBackend(), modal: hasModalKey(), fal: false, wavespeed: hasWavespeedKey(), kie: false, argo: false, own: false });
+export const keysNow = (): Keys => ({ backend: "wavespeed", modal: false, fal: false, wavespeed: hasWavespeedKey(), kie: false, argo: false, own: false });
 
 export function globalChoices(): Partial<Record<FalTask, string>> {
 	return loadSettings().falModels as Partial<Record<FalTask, string>>;

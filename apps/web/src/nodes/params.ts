@@ -39,7 +39,7 @@ export const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "
 export const unsupportedNodeModel = (id: string): string => `The saved model «${id}» is not available on the selected generation service. Pick another model.`;
 
 /** Preset/design speech only: a clone is selected by its voice, not substituted for a preset model. */
-const nodeBackend = (api?: FalModel["api"]) => api === "wavespeed" ? "wavespeed" : "modal";
+const nodeBackend = (_api?: FalModel["api"]) => "wavespeed" as const;
 export const nodeVoiceModels = (api?: FalModel["api"]): FalModel[] => modelsFor("tts", { kie: false, backend: nodeBackend(api) }).filter((m) => !!platformOf(m.id));
 export const nodeLipModels = (api?: FalModel["api"]): FalModel[] => modelsFor("lipsync", { kie: false, backend: nodeBackend(api) });
 

@@ -552,6 +552,8 @@ export function registerThumbnailScrollRoot(element: HTMLElement): () => void {
 const warmQueue: Array<{ passes: () => EffectPass[]; twoInputs: boolean }> = [];
 let warming = false;
 export function warmThumbnailShaders(jobs: Array<{ passes: () => EffectPass[]; twoInputs: boolean }>) {
+	// WebGL uses the player surface for thumbnails. Skip speculative draws and resizes there.
+	if (!engineGpuDevice()) return;
 	warmQueue.push(...jobs);
 	if (warming || typeof window === "undefined") return;
 	warming = true;

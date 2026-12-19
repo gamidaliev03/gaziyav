@@ -171,11 +171,11 @@ export interface Keys {
 	modal?: boolean;
 }
 
-export const onOffer = (keys?: Keys): AiApi[] => [keys?.backend ?? "modal"];
+export const onOffer = (keys?: Keys): AiApi[] => [keys?.backend ?? "wavespeed"];
 export const manyKeys = (_keys?: Keys): boolean => false;
-export const videoCatalog = (keys?: Keys): VideoModel[] => keys?.backend === "wavespeed" ? waveVideoModels() : ALL_MODELS;
+export const videoCatalog = (keys?: Keys): VideoModel[] => (keys?.backend ?? "wavespeed") === "wavespeed" ? waveVideoModels() : ALL_MODELS;
 export const videoDefaultsOf = (keys?: Keys): Partial<Record<VideoMode, string>> =>
-	keys?.backend === "wavespeed"
+	(keys?.backend ?? "wavespeed") === "wavespeed"
 		? Object.fromEntries(videoModes(keys).map(({ id }) => [id, videoModelsFor(id, keys)[0]?.id]))
 		: { ...VIDEO_DEFAULTS };
 

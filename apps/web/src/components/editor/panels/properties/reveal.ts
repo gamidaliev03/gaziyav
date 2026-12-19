@@ -48,6 +48,7 @@ export function revealInspectorSection(sectionId: string, ref?: { trackId: strin
 	if (!found || !section || !sectionAppliesTo(section, found.element)) return false;
 	// a compact window shows Media or the inspector in one side column: the inspector comes forward (page.tsx)
 	window.dispatchEvent(new Event("gz-reveal-inspector"));
+	window.dispatchEvent(new Event("gz-inspector-reset-effect-filter"));
 	if (!(selected.length === 1 && selected[0].elementId === target.elementId)) editor.selection.setSelectedElements({ elements: [target] });
 	// its tab comes forward (./layout-places.ts), then its row unfolds
 	openInspectorTab(placeOf(sectionId, elementKind(found.element)).block);

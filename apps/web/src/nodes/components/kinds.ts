@@ -56,79 +56,75 @@ export interface KindAccent {
 	wire: string;
 }
 
-export const KIND_ACCENT: Record<NodeKind, KindAccent> = {
-	text: {
-		stripe: "bg-gradient-to-r from-indigo-400/90 via-indigo-400/45 to-transparent",
-		headerWash: "bg-indigo-500/[0.045] dark:bg-indigo-400/[0.06]",
-		icon: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 ring-1 ring-indigo-500/25",
-		pill: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-200 border-indigo-500/25",
-		dot: "bg-indigo-400",
-		wire: "#818cf8",
-	},
-	picture: {
-		stripe: "bg-gradient-to-r from-emerald-400/90 via-teal-400/50 to-transparent",
-		headerWash: "bg-emerald-500/[0.045] dark:bg-emerald-400/[0.06]",
-		icon: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 ring-1 ring-emerald-500/25",
-		pill: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-200 border-emerald-500/25",
-		dot: "bg-emerald-400",
-		wire: "#34d399",
-	},
-	video: {
-		stripe: "bg-gradient-to-r from-violet-400/90 via-blue-400/50 to-transparent",
-		headerWash: "bg-violet-500/[0.05] dark:bg-violet-400/[0.065]",
-		icon: "bg-violet-500/15 text-violet-600 dark:text-violet-300 ring-1 ring-violet-500/25",
-		pill: "bg-violet-500/12 text-violet-700 dark:text-violet-200 border-violet-500/25",
-		dot: "bg-violet-400",
-		wire: "#a78bfa",
-	},
-	audio: {
-		stripe: "bg-gradient-to-r from-amber-400/90 via-orange-400/50 to-transparent",
-		headerWash: "bg-amber-500/[0.045] dark:bg-amber-400/[0.06]",
-		icon: "bg-amber-500/15 text-amber-600 dark:text-amber-300 ring-1 ring-amber-500/25",
-		pill: "bg-amber-500/12 text-amber-700 dark:text-amber-200 border-amber-500/25",
-		dot: "bg-amber-400",
-		wire: "#fbbf24",
-	},
-	voice: {
-		stripe: "bg-gradient-to-r from-amber-400/90 via-yellow-400/50 to-transparent",
-		headerWash: "bg-amber-500/[0.05] dark:bg-amber-400/[0.065]",
-		icon: "bg-amber-500/15 text-amber-600 dark:text-amber-300 ring-1 ring-amber-500/25",
-		pill: "bg-amber-500/12 text-amber-700 dark:text-amber-200 border-amber-500/25",
-		dot: "bg-amber-400",
-		wire: "#fbbf24",
-	},
-	lipsync: {
-		stripe: "bg-gradient-to-r from-rose-400/90 via-pink-400/50 to-transparent",
-		headerWash: "bg-rose-500/[0.05] dark:bg-rose-400/[0.065]",
-		icon: "bg-rose-500/15 text-rose-600 dark:text-rose-300 ring-1 ring-rose-500/25",
-		pill: "bg-rose-500/12 text-rose-700 dark:text-rose-200 border-rose-500/25",
-		dot: "bg-rose-400",
-		wire: "#fb7185",
-	},
-	dub: {
-		stripe: "bg-gradient-to-r from-sky-400/90 via-cyan-400/50 to-transparent",
-		headerWash: "bg-sky-500/[0.05] dark:bg-sky-400/[0.065]",
-		icon: "bg-sky-500/15 text-sky-600 dark:text-sky-300 ring-1 ring-sky-500/25",
-		pill: "bg-sky-500/12 text-sky-700 dark:text-sky-200 border-sky-500/25",
-		dot: "bg-sky-400",
-		wire: "#38bdf8",
-	},
+const PICTURE_ACCENT: KindAccent = {
+	stripe: "bg-gradient-to-r from-[var(--constructive)]/85 via-[var(--constructive)]/35 to-transparent",
+	headerWash: "bg-[var(--gz-ok-soft)]/55",
+	icon: "bg-[var(--gz-ok-soft)] text-constructive ring-1 ring-[var(--gz-ok-border)]",
+	pill: "bg-[var(--gz-ok-soft)] text-foreground border-[var(--gz-ok-border)]",
+	dot: "bg-constructive",
+	wire: "#34d399",
 };
 
-/** Port dot colors by media type: vivid against dark surfaces and crisp on light surfaces. */
+const VIDEO_ACCENT: KindAccent = {
+	stripe: "bg-gradient-to-r from-[var(--gz-ai)]/85 via-[var(--gz-ai)]/35 to-transparent",
+	headerWash: "bg-[var(--gz-ai-soft)]/55",
+	icon: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] ring-1 ring-[var(--gz-ai-border)]",
+	pill: "bg-[var(--gz-ai-soft)] text-foreground border-[var(--gz-ai-border)]",
+	dot: "bg-[var(--gz-ai)]",
+	wire: "#9b87f5",
+};
+
+const SOUND_ACCENT: KindAccent = {
+	stripe: "bg-gradient-to-r from-[var(--primary)]/85 via-[var(--primary)]/35 to-transparent",
+	headerWash: "bg-[var(--gz-accent-soft)]/55",
+	icon: "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-[var(--gz-accent-border)]",
+	pill: "bg-[var(--gz-accent-soft)] text-foreground border-[var(--gz-accent-border)]",
+	dot: "bg-primary",
+	wire: "#2e8bff",
+};
+
+const LIPSYNC_ACCENT: KindAccent = {
+	stripe: "bg-gradient-to-r from-[var(--gz-ai)]/75 via-[var(--primary)]/35 to-transparent",
+	headerWash: "bg-[var(--gz-ai-soft)]/45",
+	icon: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] ring-1 ring-[var(--gz-ai-border)]",
+	pill: "bg-[var(--gz-ai-soft)] text-foreground border-[var(--gz-ai-border)]",
+	dot: "bg-[var(--gz-ai)]",
+	wire: "#6898ff",
+};
+
+const NEUTRAL_ACCENT: KindAccent = {
+	stripe: "bg-gradient-to-r from-foreground/45 via-foreground/15 to-transparent",
+	headerWash: "bg-[var(--gz-s2)]/70",
+	icon: "bg-[var(--gz-s2)] text-foreground ring-1 ring-[var(--gz-line)]",
+	pill: "bg-[var(--gz-s2)] text-foreground border-[var(--gz-line)]",
+	dot: "bg-muted-foreground",
+	wire: "#7c8aa3",
+};
+
+export const KIND_ACCENT: Record<NodeKind, KindAccent> = {
+	text: NEUTRAL_ACCENT,
+	picture: PICTURE_ACCENT,
+	video: VIDEO_ACCENT,
+	audio: SOUND_ACCENT,
+	voice: SOUND_ACCENT,
+	lipsync: LIPSYNC_ACCENT,
+	dub: VIDEO_ACCENT,
+};
+
+/** Port dot colors by media type: unified Studio Obsidian / Alabaster semantic tokens. */
 export const TYPE_DOT: Record<PortType, string> = {
-	text: "bg-indigo-400",
-	audio: "bg-amber-400",
-	picture: "bg-emerald-400",
-	video: "bg-violet-400",
+	text: "bg-muted-foreground",
+	audio: "bg-constructive",
+	picture: "bg-primary",
+	video: "bg-[var(--gz-ai)]",
 };
 
 /** Wire stroke hex colors by output media type. */
 export const PORT_WIRE_COLOR: Record<PortType, string> = {
-	text: "#818cf8",
-	picture: "#34d399",
-	video: "#a78bfa",
-	audio: "#fbbf24",
+	text: "#7c8aa3",
+	picture: "#2e8bff",
+	video: "#8b7cf6",
+	audio: "#34d399",
 };
 
 export const wireColorForType = (type: PortType | null | undefined): string =>

@@ -238,13 +238,11 @@ function PreviewCanvas({
 		});
 	}, [nativeWidth, nativeHeight, projectSettings.fps]);
 
-	// Mount the compositor's output canvas directly into the preview. wgpu
-	// renders straight into this element, so there is no intermediate copy —
-	// the container div owns positioning/styling, the canvas itself fills it.
+	// WebGPU presents directly. WebGL keeps the player's last frame separate from effects thumbnails.
 	useEffect(() => {
 		const mount = canvasMountRef.current;
 		if (!mount) return;
-		const outputCanvas = renderer.getOutputCanvas();
+		const outputCanvas = renderer.getPreviewCanvas();
 		outputCanvas.style.display = "block";
 		outputCanvas.style.width = "100%";
 		outputCanvas.style.height = "100%";

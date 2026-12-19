@@ -178,9 +178,9 @@ function TabSignal({ tab, signal }: { tab: Tab; signal: JobSignal }) {
 			data-tab={tab}
 			className={cn(
 				"ring-background absolute -top-0.5 -right-1 size-2 rounded-full ring-2",
-				signal === "running" && "animate-pulse bg-sky-500",
-				signal === "done" && "bg-emerald-500",
-				signal === "error" && "bg-red-500",
+				signal === "running" && "animate-pulse bg-primary",
+				signal === "done" && "bg-constructive",
+				signal === "error" && "bg-destructive",
 			)}
 		/>
 	);

@@ -1034,7 +1034,7 @@ function buildMenu() {
 		applicationVersion: app.getVersion(),
 		copyright: "© Gaziyav",
 		credits:
-			"Built on OpenCut (MIT, © OpenCut contributors). Fonts: Golos Text, Unbounded (OFL). FFmpeg (LGPL), yt-dlp (Unlicense), whisper.cpp (MIT), GL Transitions (MIT), Fluent Emoji (MIT). AI layers: Remotion. AI models run on your own Modal account: Qwen3-TTS, MiniMax H3, TBDub lipsync, Qwen-Image and the rest of the models the app ships with." +
+			"Built on OpenCut (MIT, © OpenCut contributors). Fonts: Golos Text, Unbounded (OFL). FFmpeg (LGPL), yt-dlp (Unlicense), whisper.cpp (MIT), GL Transitions (MIT), Fluent Emoji (MIT). AI layers: Remotion. Cloud AI models run on your own WaveSpeed key." +
 			"",
 	});
 	const template = () => ([

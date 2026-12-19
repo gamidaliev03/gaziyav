@@ -50,7 +50,7 @@ export function SpendPermissions() {
 	return grants.length > 0 && <div className="grid gap-2 py-2">
 		<span className="text-xs font-medium">{t("Saved spending permissions")}</span>
 		{grants.map(grant => <div key={grant.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-			<span>{grant.backend === "modal" ? "Modal" : "WaveSpeed"} · {grant.account.slice(-6)} · {t("{left} of {total} left", { left: usd(grant.left), total: usd(grant.total) })}</span>
+			<span>{"WaveSpeed"} {"·"} {grant.account.slice(-6)} {"·"} {t("{left} of {total} left", { left: usd(grant.left), total: usd(grant.total) })}</span>
 			<Button variant="outline" size="sm" onClick={async () => {
 				try {
 					await revokeAllowance(grant);

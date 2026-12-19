@@ -56,13 +56,13 @@ export function Wordmark({ className, markClassName, textClassName }: { classNam
 	);
 }
 
-/** Gaziyav AI's avatar: a gold spark on night blue, the assistant's bubble. */
+/** Gaziyav AI's avatar: unified studio AI emblem. */
 export function AgentAvatar({ className }: { className?: string }) {
 	return (
 		<span
 			aria-hidden="true"
 			className={cn(
-				"inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[radial-gradient(circle_at_30%_25%,#f6d59c,#e8a33d_55%,#9a5f10)] text-[#1a1206] shadow-[0_0_0_1px_rgb(255_255_255/0.12)_inset,0_2px_8px_-2px_rgb(232_163_61/0.6)]",
+				"inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
 				className,
 			)}
 		>

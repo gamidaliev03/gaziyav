@@ -1,10 +1,10 @@
-/* The Gaziyav tour. The default look's tokens: night slate, saffron gold, glacier teal. System fonts only. */
+/* The Gaziyav tour. Studio Obsidian & Crisp Alabaster palette. System fonts only. */
 :root {
-	--bg: #07090C; --bg2: #0E1116; --line: #1C222B; --text: #ECEEF2; --soft: #B0B9C6; --accent: #E8A33D; --ink: #1A1206; --teal: #2BB3A6;
+	--bg: #0d0f14; --bg2: #141720; --line: #252a36; --text: #edf0f6; --soft: #8f96a6; --accent: #2e8bff; --ink: #ffffff; --teal: #2ea89c;
 	--font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;
 }
 @media (prefers-color-scheme: light) {
-	:root { --bg: #F7F5F0; --bg2: #FFFFFF; --line: #E2DED4; --text: #121214; --soft: #5C5C66; --accent: #B8741A; --ink: #FFFFFF; --teal: #1C8F84; }
+	:root { --bg: #eaeef5; --bg2: #ffffff; --line: #d5dce8; --text: #11141c; --soft: #5c6476; --accent: #166ef0; --ink: #ffffff; --teal: #1c8f84; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
@@ -67,7 +67,7 @@ kbd { font: 600 .82em var(--font); color: var(--text); background: var(--bg2); b
 /* Print → Save as PDF: one slide per page, 16 : 9, always the dark look. */
 @page { size: 1600px 900px; margin: 0; }
 @media print {
-	:root { --bg: #07090C; --bg2: #0E1116; --line: #1C222B; --text: #ECEEF2; --soft: #B0B9C6; --accent: #E8A33D; --ink: #1A1206; }
+	:root { --bg: #0d0f14; --bg2: #141720; --line: #252a36; --text: #edf0f6; --soft: #8f96a6; --accent: #2e8bff; --ink: #ffffff; }
 	html, body { height: auto; overflow: visible; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 	.ctl, .progress, .lang { display: none !important; }
 	.bar { position: absolute; }

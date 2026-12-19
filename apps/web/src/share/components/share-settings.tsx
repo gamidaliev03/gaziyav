@@ -106,7 +106,8 @@ export function LateKeyForm({ replacing = false }: { replacing?: boolean }) {
 						setError(null);
 					}}
 					onKeyDown={(e) => e.key === "Enter" && !busy && void save()}
-					className="flex-1"
+					containerClassName="min-w-48 flex-1"
+					className="h-9"
 					aria-label={t("Late API key")}
 					aria-invalid={!!error}
 					data-late-key-input

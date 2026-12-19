@@ -30,5 +30,5 @@ export function servicesLines(rows: JobRow[] | null | undefined, _o: { ownMode?:
 export function servicesBlock(rows: JobRow[] | null | undefined, o: { ownMode?: string } = {}): string {
 	const lines = servicesLines(rows, o);
 	if (!lines.length) return "";
-	return `Services chosen in Settings → Services (use these models by default; media runs on Modal, and another model may be chosen when the step needs a different mode, input or language):\n${lines.map((l) => `- ${l}`).join("\n")}`;
+	return `Services chosen in Settings → Services (use these models by default; media runs on WaveSpeed, and another model may be chosen when the step needs a different mode, input or language):\n${lines.map((l) => `- ${l}`).join("\n")}`;
 }

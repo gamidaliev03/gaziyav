@@ -25,7 +25,6 @@ export interface ModelOption {
 
 export function providerBadgeLabel(provider: string | undefined, t: ReturnType<typeof useT>): string {
 	if (provider === "wavespeed") return "WaveSpeed";
-	if (provider === "modal") return "Modal";
 	if (provider === "own") return t("On this Mac");
 	return "";
 }

@@ -22,80 +22,78 @@
 
 /* ───────────────────────── 1. Tokens: the app's own variable names, new values ───────────────────────── */
 .dark {
-	--background: #0b0a09;
-	--foreground: #f2efe9;
-	--card: #151412;
-	--card-foreground: #f2efe9;
-	--popover: rgb(27 25 22 / 0.97);
-	--popover-hover: #2a2723;
-	--popover-foreground: #f7f4ee;
-	--primary: #e8a33d;
-	--primary-foreground: #1a1206;
-	/* «secondary» was an amber tint (Share, pressed toolbar toggles, «Изменить»): now an ink key. Amber = the next step only. */
-	--secondary: #1d1b18;
-	--secondary-border: #322e29;
-	--secondary-foreground: #ece8e1;
-	--muted: #2e2b27;
-	--muted-foreground: #bcb5a9; /* APCA Lc ≥ 61 on its panels and menus (T2 secondary ≥ 60; #a49d92 read Lc 47–51) */
-	--accent: #1d1b18;
-	--accent-foreground: #f7f4ee;
-	--destructive: #f4586f;
-	--destructive-foreground: #1a0a0e;
-	--constructive: #3cc7a8;
-	--constructive-foreground: #06140f;
-	--caution: #f2d24b;
-	--caution-foreground: #1a1a1a;
-	--border: #211f1b;
-	--input: #151412;
-	--ring: #e8a33d;
-	--sidebar-background: #151412;
-	--sidebar-foreground: #f2efe9;
-	--sidebar-primary: #f2efe9;
-	--sidebar-primary-foreground: #151412;
-	--sidebar-accent: #262320;
-	--sidebar-accent-foreground: #f2efe9;
-	--sidebar-border: #262320;
-	--sidebar-ring: #e8a33d;
-	--sidebar: #0f0e0c;
-	--pc-card-shadow: inset 0 1px 0 rgb(255 244 230 / 0.05), 0 14px 34px -18px rgb(0 0 0 / 0.85);
-	--pc-card-shadow-hover: inset 0 1px 0 rgb(255 244 230 / 0.08), 0 22px 44px -20px rgb(0 0 0 / 0.9);
-	--pc-glass: rgb(27 25 22 / 0.7);
-	--pc-glass-border: rgb(255 244 230 / 0.08);
+	--background: #0d0f14;
+	--foreground: #f2f5fa;
+	--card: #141720;
+	--card-foreground: #f2f5fa;
+	--popover: rgb(24 28 38 / 0.97);
+	--popover-hover: #212736;
+	--popover-foreground: #f2f5fa;
+	--primary: #2e8bff;
+	--primary-foreground: #ffffff;
+	--secondary: #1c202c;
+	--secondary-border: #2b3244;
+	--secondary-foreground: #f2f5fa;
+	--muted: #242937;
+	--muted-foreground: #9da7ba;
+	--accent: #1c202c;
+	--accent-foreground: #f2f5fa;
+	--destructive: #f87171;
+	--destructive-foreground: #1a0909;
+	--constructive: #34d399;
+	--constructive-foreground: #051b14;
+	--caution: #fbbf24;
+	--caution-foreground: #1a1406;
+	--border: #252b3a;
+	--input: #0d1017;
+	--ring: #2e8bff;
+	--sidebar-background: #141720;
+	--sidebar-foreground: #f2f5fa;
+	--sidebar-primary: #2e8bff;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #1c202c;
+	--sidebar-accent-foreground: #f2f5fa;
+	--sidebar-border: #252b3a;
+	--sidebar-ring: #2e8bff;
+	--sidebar: #11141c;
+	--pc-card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 14px 34px -18px rgb(0 0 0 / 0.85);
+	--pc-card-shadow-hover: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 22px 44px -20px rgb(0 0 0 / 0.9);
+	--pc-glass: rgb(24 28 38 / 0.7);
+	--pc-glass-border: rgb(255 255 255 / 0.08);
 
-	/* the skin's own names (nothing in the app reads them; the rules below do) */
-	--gz-light: 255 244 230; /* the lamp's colour, as r g b */
-	--gz-well: #0d0c0b;
-	--gz-key-top: #37332d;
-	--gz-key: #2b2824;
+	--gz-light: 255 255 255;
+	--gz-well: #0d1017;
+	--gz-key-top: #2d3446;
+	--gz-key: #262c3b;
 }
 .dark .panel {
-	--background: #151412;
-	--foreground: #ece8e1;
-	--card: #151412;
-	--card-foreground: #ece8e1;
-	--secondary: #1f1d1a;
-	--secondary-border: #35312b;
-	--secondary-foreground: #ece8e1;
-	--muted: #2e2b27;
-	--muted-foreground: #bcb5a9; /* APCA Lc ≥ 61 on its panels and menus (T2 secondary ≥ 60; #a49d92 read Lc 47–51) */
-	--accent: #1f1d1a;
-	--accent-foreground: #faf7f2;
-	--border: #26231f;
-	--input: #1c1a17;
-	--ring: #e8a33d;
+	--background: #141720;
+	--foreground: #f2f5fa;
+	--card: #141720;
+	--card-foreground: #f2f5fa;
+	--secondary: #1c202c;
+	--secondary-border: #2b3244;
+	--secondary-foreground: #f2f5fa;
+	--muted: #242937;
+	--muted-foreground: #9da7ba;
+	--accent: #1c202c;
+	--accent-foreground: #f2f5fa;
+	--border: #252b3a;
+	--input: #0d1017;
+	--ring: #2e8bff;
 }
 
 /* ───────────────────────── 2. The room: canvas and header ───────────────────────── */
 .dark body {
 	-webkit-font-smoothing: antialiased;
-	background-color: #0b0a09;
+	background-color: #0d0f14;
 }
-/* Home may have atmosphere: no film is judged there. The editor's canvas stays plain. */
+/* Home stays clean and unified with Studio Obsidian. */
 .dark .pc-canvas {
-	background-color: #0b0a09;
+	background-color: #0d0f14;
 	background-image:
-		radial-gradient(1000px 440px at 62% -150px, rgb(232 163 61 / 0.085), transparent 70%),
-		radial-gradient(760px 520px at -8% 108%, rgb(60 199 168 / 0.045), transparent 70%);
+		radial-gradient(1000px 440px at 62% -150px, rgb(46 139 255 / 0.06), transparent 70%),
+		radial-gradient(760px 520px at -8% 108%, rgb(139 124 246 / 0.045), transparent 70%);
 }
 .dark .pc-header {
 	background-color: transparent;
@@ -188,8 +186,8 @@
 /* ───────────────────────── 5. The one amber button: a lit thing ───────────────────────── */
 .dark button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled),
 .dark a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10) {
-	background-image: linear-gradient(180deg, #f4b759, #e0952c);
-	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.36), inset 0 -1px 0 rgb(120 70 0 / 0.25), 0 6px 16px -6px rgb(232 150 40 / 0.5);
+	background-image: linear-gradient(180deg, #3b95ff, #237ae8);
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 -1px 0 rgb(0 0 0 / 0.2), 0 4px 14px -4px rgb(46 139 255 / 0.45);
 }
 .dark button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled):hover,
 .dark a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):hover {
@@ -283,11 +281,11 @@
 /* ───────────────────────── 8. The timeline: colour only (no transition, shadow or gradient in its scroll area) ───────────────────────── */
 /* Clips: one hue per kind, as editors know them (titles violet, sound teal), deep enough for the white label —
    white on the old mint was 2.3:1, on the blue 3.3:1; every label here is 4.5:1 or more. */
-.dark .bg-\[\#33404d\], .dark .group-data-\[narrow\]\/clip\:bg-\[\#33404d\] { background-color: #3d3a35; } /* picture: the name bar */
-.dark .bg-\[\#5DBAA0\] { background-color: #7566b5; } /* words: titles, captions */
-.dark .bg-\[\#2E8C84\] { background-color: #2f8279; } /* sound */
-.dark .bg-\[\#BA5D7A\] { background-color: #a3566f; } /* graphics: stickers, shapes, templates */
-.dark .bg-\[\#5d93ba\] { background-color: #46779f; } /* effect and adjustment layers */
+.dark .bg-\[\#33404d\], .dark .group-data-\[narrow\]\/clip\:bg-\[\#33404d\] { background-color: #2c3547; } /* picture: the name bar */
+.dark .bg-\[\#5DBAA0\] { background-color: #5d5499; } /* words: titles, captions */
+.dark .bg-\[\#2E8C84\] { background-color: #236e6a; } /* sound */
+.dark .bg-\[\#BA5D7A\] { background-color: #7c4d66; } /* graphics: stickers, shapes, templates */
+.dark .bg-\[\#5d93ba\] { background-color: #37608a; } /* effect and adjustment layers */
 /* the toolbar's dividers: shorter and softer, the groups read by rhythm */
 .dark [data-timeline-toolbar] .bg-border.w-px {
 	height: 14px;

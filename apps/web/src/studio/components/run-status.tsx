@@ -245,7 +245,7 @@ export function RunStatus({
 				</div>
 			)}
 			{run.done && (
-				<div className="flex items-start gap-2 text-emerald-500">
+				<div className="flex items-start gap-2 text-constructive">
 					<span>✓</span>
 					<span className="flex-1">{sayStudio(run.done)}</span>
 					{onWatch && (
@@ -267,7 +267,7 @@ export function RunStatus({
 function StageIcon({ status }: { status: string }) {
 	if (status === "running") return <Spinner className="size-3.5" />;
 	const map: Record<string, [string, string]> = {
-		done: ["✓", "text-emerald-500"],
+		done: ["✓", "text-constructive"],
 		skipped: ["–", "text-muted-foreground"],
 		failed: ["✕", "text-destructive"],
 		pending: ["○", "text-muted-foreground"],

@@ -41,19 +41,17 @@ Change your mind about the look of a shot? Open **Inspector → Effects**, switc
 
 ## What cloud generation actually cost in our tests
 
-Gaziyav is free to install and edit with. Cloud jobs use the Modal or WaveSpeed account you connect. The app shows an estimate before you submit, and supported jobs can use an allowance you set for that account. [Connect a provider and set an allowance](docs/guide.md#connect-cloud-generation)
+Gaziyav is free to install and edit with. Cloud jobs use your own WaveSpeed account connected in **Settings → Services**. The app shows an estimate before you submit, and supported jobs can use a spend limit you set for that account. [Connect WaveSpeed and set a limit](docs/guide.md#connect-cloud-generation)
 
-| Measured job | Modal job meter | WaveSpeed debit |
-| --- | ---: | ---: |
-| MiniMax H3 · 5 seconds at 480p | **$0.0463** · 159 s | $0.10 · **41 s** |
-| Qwen3 TTS · 48 characters | $0.0083 · 51 s | **$0.005 · 15 s** |
-| Lip sync · same 4.48-second input | **$0.052** · 225 s · TBDub Student | $0.25 · **55 s** · Sync Lipsync 2 |
+| Measured job | WaveSpeed debit |
+| --- | ---: |
+| MiniMax H3 · 5 seconds at 480p | $0.10 · **41 s** |
+| Qwen3 TTS · 48 characters | **$0.005 · 15 s** |
+| Lip sync · 4.48-second input | $0.25 · **55 s** · Sync Lipsync 2 |
 
-![Three frames from each measured MiniMax H3 run. Modal above, WaveSpeed below.](assets/h3-provider-comparison.jpg)
+[WaveSpeed sample video](assets/showcase/minimax-h3-wavespeed.mp4) · [Inputs, timing and cost details](docs/guide.md#choose-a-service-for-your-first-take)
 
-[Modal sample video](assets/showcase/minimax-h3-modal.mp4) · [WaveSpeed sample video](assets/showcase/minimax-h3-wavespeed.mp4) · [Inputs, timing and cost details](docs/guide.md#choose-a-service-for-your-first-take)
-
-Times include delivery to the editor. The Modal video and speech tests used cached weights. The lip-sync runs used different models. Other workspace charges, such as storage, can affect the Modal bill.
+Times include delivery to the editor.
 
 ## Join the project
 

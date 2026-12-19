@@ -154,7 +154,7 @@ function Picked({
 			<span className="truncate" title={title}>{label}</span>
 			{needs ? (
 				<span
-					className="shrink-0 text-amber-500"
+					className="text-caution shrink-0"
 					data-default-needs={o.needs ?? ""}
 				>
 					{needs}
@@ -260,7 +260,7 @@ function ModelPick({
 		const needs = current ? serviceNeeds(current, t) : "";
 		return needs ? (
 			<span
-				className="text-xs text-amber-500"
+				className="text-caution text-xs"
 				data-default-needs={current?.needs ?? ""}
 			>
 				{needs}

@@ -305,12 +305,7 @@ export async function POST(req: Request, ctx: Ctx) {
 			return json({ ok: true });
 		}
 		if (head === "generation") {
-			if (body.action === "first-wavespeed-key") {
-				if (serviceKeyView("wavespeed").key && !hasModalConnection() && !pendingModalPairing().pendingPairing) selectFirstWaveSpeed();
-				return json(generationView());
-			}
-			if (body.backend !== "modal" && body.backend !== "wavespeed") throw new StudioError("Choose Modal or WaveSpeed.");
-			saveGenerationBackend(body.backend);
+			saveGenerationBackend("wavespeed");
 			return json(generationView());
 		}
 		if (head === "modal") {

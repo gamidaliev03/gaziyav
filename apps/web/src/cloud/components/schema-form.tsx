@@ -371,7 +371,7 @@ function migrateLegacyFiles(legacy: Record<string, LegacyPickedSource[]>): Attac
 /** The row of the list as the model the schema helpers read. */
 export const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({
 	id: m.id,
-	api: m.api === "wavespeed" ? "wavespeed" : "modal",
+	api: m.api === "modal" ? "modal" : "wavespeed",
 	kind: kind === "image" ? "image" : "video",
 	type: "",
 	mode: m.mode ?? mode,

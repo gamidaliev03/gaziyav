@@ -49,15 +49,14 @@ export function SpendDialog() {
 	const checking = !!manual && !generation && funds?.id !== ask.id;
 	const remaining = funds?.id === ask.id ? funds.remaining : null;
 	const short = !generation && (manual ? remaining != null && ask.cost != null && remaining + 1e-9 < ask.cost : shortOf(balances, ask.cost));
-	const modal = (ask.scope?.backend ?? manual) === "modal" || (!ask.scope && !manual && generation);
 	const n = Number(budget);
-	const service = ask.scope?.backend === "modal" ? "Modal" : "WaveSpeed";
+	const service = "WaveSpeed";
 	return (
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
-				<DialogTitle>{ask.cost != null ? t(modal ? "Allow up to {cost} on Modal?" : "Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
+				<DialogTitle>{ask.cost != null ? t("Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
 				<DialogDescription>{ask.description ?? (generation && manual ? ask.what : manual
-					? t("Create a new variant with {model} on {service}.", { model: ask.what, service: manual === "modal" ? "Modal" : "WaveSpeed" })
+					? t("Create a new variant with {model} on {service}.", { model: ask.what, service })
 					: t("The agent wants to make: {what}", { what: ask.what }))}</DialogDescription>
 				{ask.prompt && <p tabIndex={0} className="bg-muted max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md px-2 py-1.5 text-xs [overflow-wrap:anywhere]">{ask.prompt}</p>}
 				{forecast != null ? (
@@ -66,15 +65,15 @@ export function SpendDialog() {
 					<div data-point-spend-balance>
 						{manual ? (
 							<p className="text-muted-foreground text-xs tabular-nums" data-generation-funds={manual}>
-								{checking ? t("Checking…") : remaining == null ? t("The available amount is not reported.") : t(manual === "modal" ? "Modal daily limit remaining: {usd}" : "WaveSpeed balance: {usd}", { usd: bolt(remaining) })}
-								{short && <span className="text-amber-500"> · {t("Not enough on the balance")}</span>}
+								{checking ? t("Checking…") : remaining == null ? t("The available amount is not reported.") : t("WaveSpeed balance: {usd}", { usd: bolt(remaining) })}
+								{short && <span className="text-caution"> · {t("Not enough on the balance")}</span>}
 							</p>
 						) : <BalanceNote cost={ask.cost} />}
 					</div>
 				)}
 				<div className="flex flex-col gap-2 pt-1">
 					<Button disabled={short || checking} onClick={() => answerSpend("once")} data-point-spend-once>
-						{ask.cost != null ? t(modal ? "Allow up to {cost}" : "Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
+						{ask.cost != null ? t("Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
 					</Button>
 					{ask.canRemember && ask.scope && ask.cost != null && (
 						<div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5">

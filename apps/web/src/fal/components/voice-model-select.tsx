@@ -30,7 +30,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 	useEffect(() => {
 		if (!useFal.getState().status) void useFal.getState().refresh();
 	}, []);
-	const service = apiOf(current) === "wavespeed" ? "WaveSpeed" : "Modal";
+	const service = "WaveSpeed";
 	const title = current.title.includes(service) ? current.title : `${current.title} · ${service}`;
 	const choose = (id: string) => void chooseHere("tts", id).catch((e) => toast.error((e as Error).message));
 	const listed = modelsFor("tts", keysOf(status));
@@ -52,7 +52,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 							<span className="flex w-full min-w-0 items-baseline gap-2">
 								<span className="font-medium">{m.title}</span>
 								{noKey ? (
-									<span className="truncate text-amber-500">{t("needs a {api} key", { api: KEY_NAMES[noKey] ?? noKey })}</span>
+									<span className="text-caution truncate">{t("needs a {api} key", { api: KEY_NAMES[noKey] ?? noKey })}</span>
 								) : (
 									clone !== null && (
 										<span className="text-muted-foreground truncate" data-voice-model-clone={clone}>

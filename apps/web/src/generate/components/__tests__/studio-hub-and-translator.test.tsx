@@ -170,12 +170,11 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 			expect(wsHtml).toContain(tool.chip!.replaceAll("&", "&amp;"));
 		}
 
-		// Modal connected
+		// Modal backend is removed: stale modal backend snapshots must show Connect AI instead of Modal
 		setFalStatus(makeFalStatus("modal"));
 		setPointStatus({ connected: true, backend: "modal" });
 		const modalHtml = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
-		expect(modalHtml).toContain("Modal");
-		expect(modalHtml).not.toContain("Connect AI");
+		expect(modalHtml).not.toContain(">Modal<");
 
 		// Disconnected
 		setFalStatus(makeFalStatus(null));
@@ -185,8 +184,8 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		expect(offHtml).toContain("data-hub-key");
 	});
 
-	test("mixed-backend counterexamples: unconfigured active backend never displays the other stored backend as connected", () => {
-		// Active backend is Modal (unconfigured), while an old WaveSpeed key is stored
+	test("mixed-backend counterexamples: only WaveSpeed is resolved as connected (Modal is never shown)", () => {
+		// Stale modal backend with WaveSpeed configured resolves cleanly to WaveSpeed, never Modal
 		const modalUnconfigured: FalStatus = {
 			...makeFalStatus("modal"),
 			key: false,
@@ -197,16 +196,9 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		setFalStatus(modalUnconfigured);
 		setPointStatus({ connected: false, backend: "modal" });
 		const modalOff = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
-		expect(modalOff).toContain("Connect AI");
-		expect(modalOff).not.toContain(">WaveSpeed<");
+		expect(modalOff).not.toContain(">Modal<");
 
-		// Even with a stale connected WaveSpeed point snapshot, explicit backend="modal" must stay disconnected
-		setPointStatus({ connected: true, backend: "wavespeed" });
-		const modalStalePoint = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
-		expect(modalStalePoint).toContain("Connect AI");
-		expect(modalStalePoint).not.toContain(">WaveSpeed<");
-
-		// Symmetric case: active backend is WaveSpeed (unconfigured), while Modal is configured
+		// Unconfigured WaveSpeed with stale Modal point snapshot must stay disconnected and never show Modal
 		const wsUnconfigured: FalStatus = {
 			...makeFalStatus("wavespeed"),
 			key: false,
@@ -220,16 +212,14 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		expect(wsOff).toContain("Connect AI");
 		expect(wsOff).not.toContain(">Modal<");
 
-		// Even with a stale connected Modal point snapshot, explicit backend="wavespeed" must stay disconnected
 		setPointStatus({ connected: true, backend: "modal" });
 		const wsStalePoint = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
 		expect(wsStalePoint).toContain("Connect AI");
 		expect(wsStalePoint).not.toContain(">Modal<");
 
-		// Direct pure-function matrix including undefined-backend fallback
-		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: false, backend: "modal" })).toEqual({ service: null, connected: false });
-		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: true, backend: "wavespeed" })).toEqual({ service: null, connected: false });
-		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: true, backend: "modal" })).toEqual({ service: "Modal", connected: true });
+		// Direct pure-function matrix: WaveSpeed-only engine status
+		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: false, kie: false }, { connected: false, backend: "modal" })).toEqual({ service: null, connected: false });
+		expect(resolveAiEngineStatus({ backend: "modal", modal: true, wavespeed: false, kie: false }, { connected: true, backend: "modal" })).toEqual({ service: null, connected: false });
 		expect(resolveAiEngineStatus({ backend: "wavespeed", wavespeed: false, modal: true, kie: false }, { connected: true, backend: "modal" })).toEqual({ service: null, connected: false });
 		expect(resolveAiEngineStatus({ backend: "wavespeed", wavespeed: false, modal: true, kie: false }, { connected: true, backend: "wavespeed" })).toEqual({ service: "WaveSpeed", connected: true });
 		expect(resolveAiEngineStatus(undefined, { connected: true, backend: "wavespeed" })).toEqual({ service: "WaveSpeed", connected: true });
@@ -360,8 +350,8 @@ describe("Video Translator full responsive studio (video-translator.tsx)", () =>
 			expect(html).toContain("data-translator-lipsync");
 			expect(html).toContain("data-translator-dub");
 			expect(html).toContain("data-translator-price=");
-			expect(html).toContain('data-studio-engine="modal"');
-			expect(html).toContain("Modal");
+			expect(html).toContain('data-studio-engine="wavespeed"');
+			expect(html).not.toContain(">Modal<");
 		} finally {
 			blobSpy.mockRestore();
 			draftSpy.mockRestore();
@@ -430,7 +420,7 @@ describe("Unified Studio Polish — Voice-over (generate-view.tsx)", () => {
 
 		setFalStatus(makeFalStatus("modal"));
 		const modalHtml = renderToStaticMarkup(<LocalGenerator kind="voice" />);
-		expect(modalHtml).toContain('data-studio-engine="modal"');
-		expect(modalHtml).toContain("Modal");
+		expect(modalHtml).not.toContain('data-studio-engine="modal"');
+		expect(modalHtml).not.toContain(">Modal<");
 	});
 });

@@ -206,9 +206,9 @@ function KeyRow({ row }: { row: KeyRowState }) {
 				: (line?.state ?? "saved");
 	const tone =
 		word === "works" || word === "busy"
-			? "bg-emerald-500"
+			? "bg-constructive"
 			: word === "refused" || word === "empty" || word === "offline"
-				? "bg-amber-500"
+				? "bg-caution"
 				: "bg-muted-foreground/40";
 	const site = (() => {
 		try {
@@ -224,7 +224,7 @@ function KeyRow({ row }: { row: KeyRowState }) {
 		    34rem, not 40: Settings' list is 37.5rem wide (42rem dialog − its insets), where one line still leaves the key
 		    field 8.5rem — at 40rem every row of the dialog was two lines */}
 			<div
-				className="grid min-h-11 grid-cols-[8.5rem_minmax(0,1fr)_19rem] items-center gap-3 py-1.5 @max-[34rem]/keys:grid-cols-[8.5rem_minmax(0,1fr)] @max-[34rem]/keys:[&>:nth-child(3)]:col-span-2"
+				className="grid min-h-11 grid-cols-[7.5rem_minmax(0,1fr)_15.5rem] items-center gap-2.5 py-1.5 @max-[34rem]/keys:grid-cols-[7.5rem_minmax(0,1fr)] @max-[34rem]/keys:[&>:nth-child(3)]:col-span-2"
 				data-service-key={row.id}
 				data-key-state={word}
 				{...h.row}
@@ -268,7 +268,7 @@ function KeyRow({ row }: { row: KeyRowState }) {
 				<span className="flex min-w-0 items-center justify-end gap-1">
 					<button
 						type="button"
-						className="text-muted-foreground hover:text-foreground min-w-[5.5rem] truncate text-right text-xs tabular-nums disabled:pointer-events-none"
+						className="text-muted-foreground hover:text-foreground min-w-[4.25rem] truncate text-right text-xs tabular-nums disabled:pointer-events-none"
 						title={detail}
 						disabled={!row.key || checking}
 						onClick={() => void check()}

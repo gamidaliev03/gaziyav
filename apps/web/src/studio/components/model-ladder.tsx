@@ -104,7 +104,7 @@ export function ModelLadder({
 									)}
 									<span className="ml-auto shrink-0 tabular-nums">{usd != null ? money(usd) : ""}</span>
 								</span>
-								<span className={cn("leading-tight", why ? "text-amber-500" : "text-muted-foreground")}>{why || (m.note ? t(m.note) : "")}</span>
+								<span className={cn("leading-tight", why ? "text-caution" : "text-muted-foreground")}>{why || (m.note ? t(m.note) : "")}</span>
 							</span>
 						</SelectItem>
 					);

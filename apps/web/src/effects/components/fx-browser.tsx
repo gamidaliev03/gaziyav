@@ -174,7 +174,7 @@ export function FxBrowser<T>({
 				aria-label="Categories"
 				data-fx-categories
 				style={navMax ? { maxHeight: navMax } : undefined}
-				className="scrollbar-hidden sticky top-0 flex w-[7.25rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5 @max-[20rem]/fx:hidden"
+				className="scrollbar-hidden sticky top-0 flex w-[8.5rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5 @max-[20rem]/fx:hidden"
 			>
 				{/* no group header (polish3 D, 13.11): the tab's switch above already names the group — «Переходы» twice */}
 				{!flat && ["All", ...categories].map((name) => {

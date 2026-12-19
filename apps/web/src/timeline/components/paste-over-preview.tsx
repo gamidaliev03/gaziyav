@@ -90,7 +90,7 @@ export function PasteOverwriteOverlayBoxes({
 							"pointer-events-none absolute overflow-hidden rounded-sm border-2",
 							isFullRange
 								? "border-destructive"
-								: "border-dashed border-amber-500",
+								: "border-caution border-dashed",
 						)}
 						style={{
 							left,
@@ -106,7 +106,7 @@ export function PasteOverwriteOverlayBoxes({
 									"absolute top-0.5 left-1 rounded-xs px-1 py-px text-[9px] leading-tight font-semibold tracking-tight whitespace-nowrap",
 									isFullRange
 										? "bg-destructive text-destructive-foreground"
-										: "bg-amber-500 text-black",
+										: "bg-caution text-caution-foreground",
 								)}
 							>
 								{isFullRange ? t("Replace Range") : t("Paste Over")}
@@ -281,7 +281,7 @@ export function PasteOverwritePreviewBar() {
 				"flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs",
 				isFullRange
 					? "bg-destructive/10 border-destructive/30"
-					: "bg-amber-500/10 border-amber-500/30",
+					: "bg-caution/10 border-caution/30",
 			)}
 		>
 			<div className="flex flex-wrap items-center gap-2">
@@ -294,7 +294,7 @@ export function PasteOverwritePreviewBar() {
 						className={cn(
 							"rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
 							!isFullRange
-								? "bg-amber-500 text-black"
+								? "bg-caution text-caution-foreground"
 								: "text-muted-foreground hover:text-foreground",
 						)}
 					>

@@ -269,8 +269,8 @@ export function useVoiceGroups(cards: VoiceCard[]) {
 		const noteOf = (_g: VoiceGroup, items: VoiceCard[]): string => {
 			const made = items.filter((c) => c.make).length;
 			if (!made) return "Samples are in Gaziyav: ▶ plays at once";
-			if (made === items.length) return "The first ▶ makes the sample on Modal, then it's kept on this Mac";
-			return "Most play at once; the rest are made by the first ▶ on Modal, then kept";
+			if (made === items.length) return "The first ▶ generates the sample, then it's kept on this Mac";
+			return "Most play at once; the rest are generated on the first ▶, then kept";
 		};
 		return [
 			{ key: "mine", label: "My voices (clones)", items: of("mine"), raw: false, note: "" },

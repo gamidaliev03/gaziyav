@@ -19,6 +19,7 @@ import {
 	type CSSProperties,
 	type ReactNode,
 } from "react";
+import { cn } from "@/utils/ui";
 import { PanelHeader } from "@/components/ui/panel-header";
 import { useT, t as translate } from "@/i18n";
 import { useEditor } from "@/editor/use-editor";
@@ -323,9 +324,32 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
  * so there is one place to look for «+», right over the list it adds to.
  */
 function BlockView({ block, element, trackId, panelId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string; panelId: string }) {
+	const t = useT();
+	const [effectCategory, setEffectCategory] = useState<GroupId | "all">("all");
+	useEffect(() => {
+		if (block.id !== "effects") return;
+		const reset = () => setEffectCategory("all");
+		window.addEventListener("gz-inspector-reset-effect-filter", reset);
+		return () => window.removeEventListener("gz-inspector-reset-effect-filter", reset);
+	}, [block.id]);
+
+	const availableGroups: GroupId[] = [];
+	if (block.id === "effects") {
+		for (const item of block.sections) {
+			if (item.group && !availableGroups.includes(item.group)) availableGroups.push(item.group);
+		}
+	}
+	const activeGroup = effectCategory === "all" || availableGroups.includes(effectCategory) ? effectCategory : "all";
+	const appliedCount = isEffectTarget(element) ? (element.effects?.length ?? 0) : 0;
+
+	const visibleSections =
+		block.id === "effects" && activeGroup !== "all"
+			? block.sections.filter((item) => item.group === activeGroup)
+			: block.sections;
+
 	const rows: ReactNode[] = [];
 	let group: GroupId | undefined;
-	for (const { section, folded, fresh, group: own } of block.sections) {
+	for (const { section, folded, fresh, group: own } of visibleSections) {
 		if (own && own !== group) rows.push(<GroupCaption key={`group:${own}`} group={own} element={element} trackId={trackId} />);
 		group = own;
 		rows.push(
@@ -339,6 +363,54 @@ function BlockView({ block, element, trackId, panelId }: { block: InspectorBlock
 	}
 	return (
 		<div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${block.id}`} data-inspector-block={block.id} data-gz-tab-panel="">
+			{block.id === "effects" && availableGroups.length > 1 && (
+				<div
+					role="tablist"
+					aria-label={t("Effect categories")}
+					data-inspector-effect-categories=""
+					className="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-1 border-b border-[var(--gz-divider)] px-3 py-1.5 backdrop-blur-xs"
+				>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={activeGroup === "all"}
+						data-inspector-effect-cat="all"
+						onClick={() => setEffectCategory("all")}
+						className={cn(
+							"focus-visible:ring-ring shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2",
+							activeGroup === "all"
+								? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+								: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
+						)}
+					>
+						{t("All")}
+					</button>
+					{availableGroups.map((gid) => {
+						const selected = activeGroup === gid;
+						return (
+							<button
+								key={gid}
+								type="button"
+								role="tab"
+								aria-selected={selected}
+								data-inspector-effect-cat={gid}
+								onClick={() => setEffectCategory(selected ? "all" : gid)}
+								className={cn(
+									"focus-visible:ring-ring flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2",
+									selected
+										? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+										: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
+								)}
+							>
+								<span>{t(gid === "applied" ? "Applied" : GROUP_TITLE[gid])}</span>
+								{gid === "applied" && appliedCount > 0 && (
+									<span className="bg-primary/15 text-primary rounded-full px-1 text-[10px] leading-3.5 tabular-nums">{appliedCount}</span>
+								)}
+							</button>
+						);
+					})}
+				</div>
+			)}
 			<GroupDefaultsContext.Provider value={foldedIds(block)}>{rows}</GroupDefaultsContext.Provider>
 		</div>
 	);

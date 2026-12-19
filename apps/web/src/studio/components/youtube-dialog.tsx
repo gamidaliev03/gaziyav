@@ -436,7 +436,7 @@ export function YouTubeDialog() {
 						</div>
 					)}
 					{isBotCheck(error) && (
-						<div className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm" data-youtube-signin>
+						<div className="flex flex-col gap-2 rounded-md border border-caution/30 bg-caution/10 p-3 text-sm" data-youtube-signin>
 							<p className="font-medium">YouTube wants to make sure you're a person</p>
 							<p className="text-muted-foreground text-xs leading-relaxed">
 								{signInBrowser

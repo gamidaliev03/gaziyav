@@ -994,7 +994,7 @@ export function LipsyncView() {
 	const confirmationApi = falModel(confirmationVoiceOnly ? tts.id : confirmationModel)?.api;
 	const confirmationService = confirmationApi && confirmationApi !== "own" ? CONFIRMATION_SERVICES[confirmationApi] : undefined;
 	const activeServiceApi = falModel(audioOnly ? tts.id : model.id)?.api;
-	const studioService = activeServiceApi === "wavespeed" ? "WaveSpeed" : "Modal";
+	const studioService = "WaveSpeed";
 	const hasServiceKey = useApiKey(audioOnly ? "tts" : "lipsync");
 	const confirmationAudio =
 		source === "timeline"
@@ -1781,7 +1781,7 @@ export function LipsyncView() {
 								<div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5">
 									<label className="flex items-center justify-between gap-2 text-sm">
 										{t("Allow future steps on {service} up to", {
-											service: confirmation.scope.backend === "modal" ? "Modal" : "WaveSpeed",
+											service: "WaveSpeed",
 										})}
 										<span className="flex items-center gap-1">
 											$

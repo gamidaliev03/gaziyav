@@ -3,7 +3,7 @@
 // The clip's effects in the inspector's one list, Premiere's way: each effect a section of its own in the order they
 // apply — fx (off keeps it), its settings with ◆ keys, ↺ (back to its defaults), ⋯ (onto other clips, copy; ⌘V pastes
 // onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder.
-import { Fragment, useState, useSyncExternalStore } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
 import { useT } from "@/i18n";
 import {
 	buildEffectParamPath,
@@ -36,20 +36,20 @@ import { InspectorGroup } from "@/components/editor/panels/properties/components
 import { HugeiconsIcon } from "@/components/ui/icon";
 import type { IconSvgElement } from "@/components/ui/icon";
 import {
+	ArrowDown01Icon,
 	Cancel01Icon,
 	MoreHorizontalIcon,
 	ClipboardPaste,
-	Add01Icon,
 	ArrowTurnBackwardIcon,
 	ViewIcon,
 	ViewOffIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { COLOR_EFFECT_TYPE, colorComponentEnabled } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { ColorControls } from "./adjustment-view";
 import { FxSwitch } from "./fx-switch";
+import { QuickAddEffectPopover, categoryRank } from "./quick-add-effect";
 import { CHROMA_KEY_EFFECT_TYPE, clipEffectRows, effectCategory, isFilterParam } from "../clip-effect-list";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { familyOf, neuralEffect } from "@/neural/catalog";
@@ -187,12 +187,12 @@ export function PasteEffectButton({ target }: { target?: ElementRef }) {
 	);
 }
 
-/** «Paste effect» (when one is copied) and «+» (the Effects panel) on the list's heading. */
+/** «Paste effect» (when one is copied) and categorized «+» picker on the list's heading. */
 export function EffectsHeaderButtons({ element, trackId }: { element: { id: string }; trackId: string }) {
 	return (
 		<div className="flex items-center">
 			<PasteEffectButton target={{ trackId, elementId: element.id }} />
-			<ItemButton icon={Add01Icon} label="Add effect" title="Add effect" data-add-effect="" onClick={() => useAssetsPanelStore.getState().setActiveTab("effects")} />
+			<QuickAddEffectPopover triggerVariant="icon" />
 		</div>
 	);
 }
@@ -201,6 +201,8 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 	const t = useT();
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [dropId, setDropId] = useState<string | null>(null);
+	const [categoryFilter, setCategoryFilter] = useState<string>("All");
+	const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
 	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
 
@@ -210,8 +212,33 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		const category = row.kind === "filter" ? "Filters" : row.kind === "adjustment" || row.effect.type === GRADE_EFFECT_TYPE ? "Color" : effectCategory(row.effect.type, definition?.category);
 		return { ...row, definition, category };
 	});
+	const groupedRows = useMemo(() => {
+		const groups = new Map<string, typeof rows>();
+		for (const row of rows) {
+			const list = groups.get(row.category) ?? [];
+			list.push(row);
+			groups.set(row.category, list);
+		}
+		return [...groups.entries()]
+			.sort(([a], [b]) => categoryRank(a) - categoryRank(b) || a.localeCompare(b))
+			.map(([category, items]) => ({ category, items }));
+	}, [rows]);
+	const activeFilter = categoryFilter === "All" || groupedRows.some((g) => g.category === categoryFilter) ? categoryFilter : "All";
+	// Group consecutive effects of the same category while strictly preserving non-destructive GPU execution order.
+	const visibleRuns = useMemo(() => {
+		const filtered = activeFilter === "All" ? rows : rows.filter((row) => row.category === activeFilter);
+		const runs: Array<{ key: string; category: string; items: typeof rows }> = [];
+		for (const row of filtered) {
+			const last = runs.at(-1);
+			if (last && last.category === row.category) {
+				last.items.push(row);
+			} else {
+				runs.push({ key: `${row.category}:${runs.length}`, category: row.category, items: [row] });
+			}
+		}
+		return runs;
+	}, [rows, activeFilter]);
 	const compactStack = rows.length > 3;
-	const showCategories = rows.some((row) => row.category !== rows[0]?.category);
 	const primaryColorId = element.type !== "effect" ? effects.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.id : undefined;
 	const primaryChromaId = element.type === "video" || element.type === "image" ? effects.find((effect) => effect.type === CHROMA_KEY_EFFECT_TYPE)?.id : undefined;
 	const dragIndex = effects.findIndex((effect) => effect.id === dragId);
@@ -294,9 +321,12 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 	if (!rows.length && !aiSteps.length && !trackers.length && !settings.length) {
 		if (element.type === "effect" && element.effectType) return null;
 		return (
-			<p className="text-muted-foreground mx-4 mb-2 rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-2.5 text-xs leading-snug" data-effects-empty>
-				{t("No effects applied to this clip.")}
-			</p>
+			<div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-2" data-effects-empty>
+				<p className="text-muted-foreground min-w-0 text-xs leading-snug">
+					{t("No effects applied to this clip.")}
+				</p>
+				<QuickAddEffectPopover triggerVariant="button" />
+			</div>
 		);
 	}
 	return (
@@ -339,127 +369,190 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 					))}
 				</>
 			)}
-			{rows.length > 0 && <EffectSectionLabel label={t("Live effects")} />}
-			{rows.map((row, rowIndex) => {
-				const index = effects.indexOf(row.effect);
-				const { effect, category, definition } = row;
-				const name = row.kind === "filter" ? t("Filter") + " · " + t(row.name) : row.kind === "adjustment" ? t("Color adjustment") : t(definition?.name ?? effect.type);
-				const enabled = effect.enabled !== false && (row.kind === "effect" || colorComponentEnabled(effect.params, row.kind));
-				const opensGrading = effect.type === GRADE_EFFECT_TYPE && (element.type !== "effect" || isAdjustmentLayer(element));
-				const settingsSection = effect.id === primaryColorId ? "adjust.color" : effect.id === primaryChromaId ? "cutout.chroma" : undefined;
-				const params = settingsSection || opensGrading ? [] : (definition?.params ?? []).filter((param) => row.kind === "effect" || (row.kind === "filter") === isFilterParam(param.key));
-				const isDropTarget = dropId === effect.id && dragIndex >= 0 && dragIndex !== index;
-				const applyToTrack = () => {
-					const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, "track");
-					if (changed > 0) {
-						toast.success(`${name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
-					} else {
-						toast.info(t("No other clips on this track"));
-					}
-				};
-				return (
-					<Fragment key={`${effect.id}:${row.kind}`}>
-						{showCategories && category !== rows[rowIndex - 1]?.category && <EffectSectionLabel label={t(category)} />}
-						<InspectorGroup
-							id={row.kind === "effect" ? `effect.${effect.id}` : `effect.${effect.id}.${row.kind}`}
-							title={name}
-							defaultOpen={!compactStack || rowIndex === rows.length - 1}
-							muted={!enabled}
-							leading={<FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />}
-							sectionProps={{
-								"data-clip-effect": effect.type,
-								"data-clip-effect-id": effect.id,
-								"data-clip-effect-kind": row.kind,
-								"data-effect-category": category,
-								onDragOver: (event: React.DragEvent) => {
-									if (dragIndex < 0) return;
-									event.preventDefault();
-									if (effect.id !== dropId) setDropId(effect.id);
-								},
-								onDrop: (event) => {
-									if (!dragId) return;
-									event.preventDefault();
-									drop(effect.id);
-								},
-								className: cn(
-									dragIndex === index && "opacity-40",
-									isDropTarget && index < dragIndex && "border-t-2 border-t-primary",
-									isDropTarget && index > dragIndex && "border-b-2 border-b-primary",
-								),
-							}}
-							headerProps={{
-								draggable: true,
-								onDragStart: (event) => {
-									event.dataTransfer.effectAllowed = "move";
-									setDragId(effect.id);
-								},
-								onDragEnd: () => {
-									setDragId(null);
-									setDropId(null);
-								},
-								className: "cursor-grab active:cursor-grabbing @max-[20rem]/insp:gap-1 @max-[20rem]/insp:pl-2",
-							}}
-							trailing={
-								<>
-									{row.kind === "effect" && !settingsSection && !opensGrading && definition && !isDefaultEffect(effect) && (
-										<ItemButton
-											icon={ArrowTurnBackwardIcon}
-											label={isEffectAnimated(effect) ? t("Reset {effect} and clear keyframes", { effect: name }) : t("Reset {effect}", { effect: name })}
-											title={isEffectAnimated(effect) ? t("Reset & clear keys") : t("Reset")}
-											data-reset-effect=""
-											onClick={() => resetEffect(effect)}
-										/>
-									)}
-									{(settingsSection || opensGrading) && (
-										<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {
-											if (settingsSection) revealInspectorSection(settingsSection, { trackId, elementId: element.id });
-											else {
-												const grading = useGrading.getState();
-												grading.setRow(effect.id);
-												grading.setOpen(true);
-											}
-										}}>{t("Open")}</button>
-									)}
-									{row.kind === "effect" && <DropdownMenu>
-										<DropdownMenuTrigger asChild>
-											<ItemButton icon={MoreHorizontalIcon} label={`Apply ${name} to other clips`} title="More" data-effect-apply-menu="" />
-										</DropdownMenuTrigger>
-										<DropdownMenuContent align="end">
-											<DropdownMenuItem data-effect-apply="track" onSelect={applyToTrack}>
-												{t("Apply to all clips on the track")}
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												data-copy-effect={effect.type}
-												onSelect={() => {
-													if (editor.clipboard.copyEffect({ element, effectId: effect.id })) toast.success(`${name} copied: select clips and press ⌘V`);
+			{rows.length > 0 && (
+				<div className="flex flex-col" data-effect-section={t("Live effects")} data-live-effects-categorized="">
+					{groupedRows.length > 1 && (
+						<div className="scrollbar-hidden flex items-center gap-1 overflow-x-auto border-b border-[var(--gz-divider)] px-4 py-1.5" role="tablist" aria-label={t("Categories")} data-applied-effect-filters="">
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeFilter === "All"}
+								data-applied-category-chip="All"
+								onClick={() => setCategoryFilter("All")}
+								className={cn(
+									"focus-visible:ring-ring shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2",
+									activeFilter === "All"
+										? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+										: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
+								)}
+							>
+								{t("All")} <span className="ml-0.5 tabular-nums opacity-70">{rows.length}</span>
+							</button>
+							{groupedRows.map(({ category, items }) => {
+								const selected = activeFilter === category;
+								return (
+									<button
+										key={category}
+										type="button"
+										role="tab"
+										aria-selected={selected}
+										data-applied-category-chip={category}
+										onClick={() => setCategoryFilter(selected ? "All" : category)}
+										className={cn(
+											"focus-visible:ring-ring shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2",
+											selected
+												? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+												: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
+										)}
+									>
+										{t(category)} <span className="ml-0.5 tabular-nums opacity-70">{items.length}</span>
+									</button>
+								);
+							})}
+						</div>
+					)}
+					{visibleRuns.map(({ key: runKey, category, items }) => {
+						const collapsed = Boolean(collapsedCategories[runKey]);
+						const toggleCategory = () => setCollapsedCategories((prev) => ({ ...prev, [runKey]: !prev[runKey] }));
+						return (
+							<div key={runKey} className="flex flex-col" data-effect-category-group={category}>
+								<button
+									type="button"
+									aria-expanded={!collapsed}
+									onClick={toggleCategory}
+									data-effect-section={t(category)}
+									className="border-border/70 bg-[var(--gz-s1)]/60 text-muted-foreground hover:text-foreground flex h-7 w-full items-center justify-between gap-2 border-b px-4 text-left text-[11px] font-medium transition-colors"
+								>
+									<span className="flex min-w-0 items-center gap-1.5">
+										<span className="truncate">{t(category)}</span>
+										<span className="bg-[var(--gz-s2)] text-muted-foreground rounded-full px-1.5 py-px text-[10px] tabular-nums">{items.length}</span>
+									</span>
+									<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0 transition-transform duration-150", collapsed && "-rotate-90")} />
+								</button>
+								{!collapsed && items.map((row, itemIndex) => {
+									const index = effects.indexOf(row.effect);
+									const { effect, definition } = row;
+									const name = row.kind === "filter" ? t("Filter") + " · " + t(row.name) : row.kind === "adjustment" ? t("Color adjustment") : t(definition?.name ?? effect.type);
+									const enabled = effect.enabled !== false && (row.kind === "effect" || colorComponentEnabled(effect.params, row.kind));
+									const opensGrading = effect.type === GRADE_EFFECT_TYPE && (element.type !== "effect" || isAdjustmentLayer(element));
+									const settingsSection = effect.id === primaryColorId ? "adjust.color" : effect.id === primaryChromaId ? "cutout.chroma" : undefined;
+									const params = settingsSection || opensGrading ? [] : (definition?.params ?? []).filter((param) => row.kind === "effect" || (row.kind === "filter") === isFilterParam(param.key));
+									const isDropTarget = dropId === effect.id && dragIndex >= 0 && dragIndex !== index;
+									const applyToTrack = () => {
+										const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, "track");
+										if (changed > 0) {
+											toast.success(`${name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
+										} else {
+											toast.info(t("No other clips on this track"));
+										}
+									};
+									return (
+										<Fragment key={`${effect.id}:${row.kind}`}>
+											<InspectorGroup
+												id={row.kind === "effect" ? `effect.${effect.id}` : `effect.${effect.id}.${row.kind}`}
+												title={name}
+												defaultOpen={!compactStack || itemIndex === items.length - 1}
+												muted={!enabled}
+												leading={<FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />}
+												sectionProps={{
+													"data-clip-effect": effect.type,
+													"data-clip-effect-id": effect.id,
+													"data-clip-effect-kind": row.kind,
+													"data-effect-category": category,
+													onDragOver: (event: React.DragEvent) => {
+														if (dragIndex < 0) return;
+														event.preventDefault();
+														if (effect.id !== dropId) setDropId(effect.id);
+													},
+													onDrop: (event) => {
+														if (!dragId) return;
+														event.preventDefault();
+														drop(effect.id);
+													},
+													className: cn(
+														dragIndex === index && "opacity-40",
+														isDropTarget && index < dragIndex && "border-t-2 border-t-primary",
+														isDropTarget && index > dragIndex && "border-b-2 border-b-primary",
+													),
 												}}
+												headerProps={{
+													draggable: true,
+													onDragStart: (event) => {
+														event.dataTransfer.effectAllowed = "move";
+														setDragId(effect.id);
+													},
+													onDragEnd: () => {
+														setDragId(null);
+														setDropId(null);
+													},
+													className: "cursor-grab active:cursor-grabbing @max-[20rem]/insp:gap-1 @max-[20rem]/insp:pl-2",
+												}}
+												trailing={
+													<>
+														{row.kind === "effect" && !settingsSection && !opensGrading && definition && !isDefaultEffect(effect) && (
+															<ItemButton
+																icon={ArrowTurnBackwardIcon}
+																label={isEffectAnimated(effect) ? t("Reset {effect} and clear keyframes", { effect: name }) : t("Reset {effect}", { effect: name })}
+																title={isEffectAnimated(effect) ? t("Reset & clear keys") : t("Reset")}
+																data-reset-effect=""
+																onClick={() => resetEffect(effect)}
+															/>
+														)}
+														{(settingsSection || opensGrading) && (
+															<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {
+																if (settingsSection) revealInspectorSection(settingsSection, { trackId, elementId: element.id });
+																else {
+																	const grading = useGrading.getState();
+																	grading.setRow(effect.id);
+																	grading.setOpen(true);
+																}
+															}}>{t("Open")}</button>
+														)}
+														{row.kind === "effect" && <DropdownMenu>
+															<DropdownMenuTrigger asChild>
+																<ItemButton icon={MoreHorizontalIcon} label={`Apply ${name} to other clips`} title="More" data-effect-apply-menu="" />
+															</DropdownMenuTrigger>
+															<DropdownMenuContent align="end">
+																<DropdownMenuItem data-effect-apply="track" onSelect={applyToTrack}>
+																	{t("Apply to all clips on the track")}
+																</DropdownMenuItem>
+																<DropdownMenuItem
+																	data-copy-effect={effect.type}
+																	onSelect={() => {
+																		if (editor.clipboard.copyEffect({ element, effectId: effect.id })) toast.success(`${name} copied: select clips and press ⌘V`);
+																	}}
+																>
+																	{t("Copy effect")}
+																</DropdownMenuItem>
+															</DropdownMenuContent>
+														</DropdownMenu>}
+														<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: name })} title={t("Remove")} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />
+													</>
+												}
 											>
-												{t("Copy effect")}
-											</DropdownMenuItem>
-										</DropdownMenuContent>
-									</DropdownMenu>}
-									<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: name })} title={t("Remove")} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />
-								</>
-							}
-						>
-							{params.length > 0 && <div className={cn("flex flex-col gap-2", !enabled && "opacity-50")}>
-								{params.map((param) => (
-									<EffectParamRow
-										key={param.key}
-										element={element}
-										trackId={trackId}
-										effectId={effect.id}
-										param={param}
-										base={renderParamsOf(effect.id)[param.key] ?? param.default}
-										onPreviewBase={previewParamOf(effect.id)(param.key)}
-										onCommit={commit}
-									/>
-								))}
-							</div>}
-						</InspectorGroup>
-					</Fragment>
-				);
-			})}
+												{params.length > 0 && <div className={cn("flex flex-col gap-2", !enabled && "opacity-50")}>
+													{params.map((param) => (
+														<EffectParamRow
+															key={param.key}
+															element={element}
+															trackId={trackId}
+															effectId={effect.id}
+															param={param}
+															base={renderParamsOf(effect.id)[param.key] ?? param.default}
+															onPreviewBase={previewParamOf(effect.id)(param.key)}
+															onCommit={commit}
+														/>
+													))}
+												</div>}
+											</InspectorGroup>
+										</Fragment>
+									);
+								})}
+							</div>
+						);
+					})}
+				</div>
+			)}
 		</div>
 	);
 }

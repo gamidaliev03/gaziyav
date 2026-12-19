@@ -51,6 +51,33 @@ export const RU_1127_SETTINGS: Record<string, string> = {
 		"Modal подключён, но проверка его работы не прошла.",
 	// Settings immediate action badges & confirmations
 	"Applied now": "Применяется сразу",
+	"Generation runs through the local proxy. The WaveSpeed API key stays in the app and never enters the browser.":
+		"Генерация выполняется через локальный прокси. API-ключ WaveSpeed хранится в приложении и не попадает в браузер.",
+	"WaveSpeed is connected.": "WaveSpeed подключён.",
+	"Connect your WaveSpeed API key in Gaziyav → Settings → Services.":
+		"Подключите ключ WaveSpeed в приложении Gaziyav → Настройки → Сервисы.",
+	"Checking connection…": "Проверяем подключение…",
+	"Effect categories": "Категории эффектов",
+	"Applied": "Наложенные",
+	"Connect WaveSpeed first: Settings → Services.":
+		"Сначала подключите WaveSpeed: Настройки → Сервисы.",
+	"Search effects": "Поиск эффектов",
+	"Open full library": "Открыть всю библиотеку",
+	"{name} applied": "Эффект «{name}» применён",
+	"Dynamics": "Динамика",
+	"Space & Reverb": "Пространство и эхо",
+	"Small models": "Лёгкие модели",
+	"downloading in the background": "загружается в фоне",
+	"paused: {reason}": "пауза: {reason}",
+	"waiting": "ожидание",
+	"ready": "готово",
+	"{what} download in the background in a couple of minutes":
+		"{what} начнут загружаться в фоне через пару минут",
+	"{what} download in the background after you open your first project":
+		"{what} начнут загружаться в фоне после открытия первого проекта",
+	"Download large models in the background": "Загружать большие модели в фоне",
+	"Account connections and API keys apply immediately — Cancel does not undo them or delete saved keys.":
+		"Подключения и ключи API применяются сразу — «Отмена» не откатывает их и не удаляет сохранённые ключи.",
 	"Provider selection, account connections, and API keys apply immediately — Cancel does not undo them or delete saved keys.":
 		"Выбор сервиса, подключения и ключи API применяются сразу — «Отмена» не откатывает их и не удаляет сохранённые ключи.",
 	"WaveSpeed key removed — applied now.": "Ключ WaveSpeed удалён — применено сразу.",

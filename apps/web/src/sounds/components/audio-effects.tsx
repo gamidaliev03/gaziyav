@@ -11,7 +11,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { useRef, useState } from "react";
 import { InspectorGroup, InspectorRow, InspectorSlider, Split } from "@/components/editor/panels/properties/components/inspector-ui";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
@@ -187,7 +187,13 @@ function AppliedSoundRows({ element, trackId, params, write }: {
 	);
 }
 
-/** «+» on the sound's heading: the audio effects not on the clip yet; one is added switched on (one undo step). */
+const AUDIO_FX_CATEGORIES: Array<{ label: string; ids: readonly AudioFxId[] }> = [
+	{ label: "Tone", ids: ["voice", "deesser"] },
+	{ label: "Dynamics", ids: ["compressor", "normalize", "limiter"] },
+	{ label: "Space & Reverb", ids: ["reverb"] },
+];
+
+/** «+» on the sound's heading: categorized audio effects not on the clip yet; one is added switched on (one undo step). */
 export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const t = useT();
 	const { params, write } = useFxWriter(element, trackId);
@@ -195,6 +201,13 @@ export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement
 	// the browser edition renders no audio effects (they are the app's job; its inspector hides audio.effects too)
 	if (DEMO) return null;
 	if (free.length === 0) return null;
+	const freeIds = new Set(free.map((d) => d.id));
+	const groups = AUDIO_FX_CATEGORIES
+		.map((cat) => ({ label: cat.label, items: cat.ids.filter((id) => freeIds.has(id)).map((id) => free.find((d) => d.id === id)!) }))
+		.filter((g) => g.items.length > 0);
+	const covered = new Set(groups.flatMap((g) => g.items.map((d) => d.id)));
+	const extra = free.filter((d) => !covered.has(d.id));
+	if (extra.length) groups.push({ label: "Other", items: extra });
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
@@ -208,11 +221,19 @@ export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement
 					<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
 				</button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end">
-				{free.map((def) => (
-					<DropdownMenuItem key={def.id} data-audio-fx-add-item={def.id} onSelect={() => write({ [def.param]: true, [fxAppliedKey(def.id)]: true })}>
-						{t(def.label)}
-					</DropdownMenuItem>
+			<DropdownMenuContent align="end" className="min-w-44">
+				{groups.map((group, idx) => (
+					<div key={group.label}>
+						{idx > 0 && <DropdownMenuSeparator />}
+						<DropdownMenuLabel className="text-muted-foreground px-2 py-1 text-[10px] font-semibold tracking-wider uppercase">
+							{t(group.label)}
+						</DropdownMenuLabel>
+						{group.items.map((def) => (
+							<DropdownMenuItem key={def.id} data-audio-fx-add-item={def.id} onSelect={() => write({ [def.param]: true, [fxAppliedKey(def.id)]: true })}>
+								{t(def.label)}
+							</DropdownMenuItem>
+						))}
+					</div>
 				))}
 			</DropdownMenuContent>
 		</DropdownMenu>

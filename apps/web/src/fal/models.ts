@@ -67,16 +67,16 @@ export const FAL_ONLY: FalTask[] = WS_TASKS;
 export const IMAGE_EDIT: Record<string, string> = {};
 
 export const FAL_DEFAULTS: Record<FalTask, string> = {
-	lipsync: "modal/tbdub-teacher",
-	tts: MODAL_TTS,
-	clone: MODAL_CLONE,
-	image: "modal/h3-image-quick",
-	video: "modal/h3-video-quick/text",
+	lipsync: PAID_SPEECH_DEFAULTS.lipsync,
+	tts: PAID_SPEECH_DEFAULTS.tts,
+	clone: PAID_SPEECH_DEFAULTS.clone,
+	image: wsCatalog("wavespeed").find((m) => m.kind === "image")?.id ?? "wavespeed-ai/flux-dev",
+	video: wsCatalog("wavespeed").find((m) => m.kind === "video" && m.mode === "text")?.id ?? "wavespeed-ai/wan-2.1/t2v-480p",
 	llm: WS_LLM_DEFAULT,
 };
 
-/** The API a model runs on. All media defaults to Modal; legacy ids are migrated by the provider. */
-export const apiOf = (m: Pick<FalModel, "api"> | undefined): AiApi => m?.api ?? "modal";
+/** The API a model runs on. All media defaults to WaveSpeed. */
+export const apiOf = (m: Pick<FalModel, "api"> | undefined): AiApi => m?.api ?? "wavespeed";
 
 /** One comparable amount per task: a second of video, a picture, 1,000 characters, a 10 s piece (lipsync). */
 const UNIT_AMOUNT: Partial<Record<FalTask, number>> = { video: 1, image: 1, tts: 1000, lipsync: 10, clone: 30 };
@@ -90,13 +90,14 @@ export function comparable(m: FalModel, unitUsd = m.usd): number {
 /** Cheapest first; equal prices keep the registry's order. */
 export const byPrice = <T,>(list: T[], of: (m: T) => number): T[] => [...list].sort((a, b) => of(a) - of(b) || 0);
 
-/** One Modal catalog for every media task. The text-agent catalog remains separate from media generation. */
+/** One WaveSpeed catalog for every media task. The text-agent catalog remains separate from media generation. */
 export function modelsFor(task: FalTask, keys?: Keys): FalModel[] {
 	if (task === "llm") return WS_MODELS.filter((m) => m.task === "llm");
-	if (keys?.backend === "wavespeed" && task in PAID_SPEECH_DEFAULTS) {
+	const backend = keys?.backend ?? "wavespeed";
+	if (backend === "wavespeed" && task in PAID_SPEECH_DEFAULTS) {
 		return byPrice(PAID_SPEECH_MODELS.filter((m) => m.task === task), comparable);
 	}
-	const media = keys?.backend === "wavespeed" ? wsCatalog("wavespeed").map(modalGenAsFal) : [...modalTableModels(), ...wsCatalog().map(modalGenAsFal)];
+	const media = backend === "wavespeed" ? wsCatalog("wavespeed").map(modalGenAsFal) : [...modalTableModels(), ...wsCatalog().map(modalGenAsFal)];
 	return byPrice(media.filter((m) => m.task === task), (m) => comparable(m));
 }
 export const falModel = (id: string | undefined): FalModel | undefined => {
@@ -131,18 +132,19 @@ export function chosenModel(task: FalTask, choices: Partial<Record<FalTask, stri
 	// platform that can't clone (ElevenLabs) has no clone model: callers ask platformOf(model).clone first; the Qwen row
 	// stands in here only so the answer is always a model.
 	if (task === "clone") {
-		const model = falModel(platformOf(chosenModel("tts", choices, keys).id)?.clone?.endpoint ?? MODAL_CLONE);
-		if (!model) throw new Error("No voice-cloning model is available on Modal.");
+		const model = falModel(platformOf(chosenModel("tts", choices, keys).id)?.clone?.endpoint ?? PAID_SPEECH_DEFAULTS.clone);
+		if (!model) throw new Error("No voice-cloning model is available.");
 		return model;
 	}
-	const paidDefault = keys?.backend === "wavespeed" && task in PAID_SPEECH_DEFAULTS
+	const backend = keys?.backend ?? "wavespeed";
+	const paidDefault = backend === "wavespeed" && task in PAID_SPEECH_DEFAULTS
 		? PAID_SPEECH_DEFAULTS[task as keyof typeof PAID_SPEECH_DEFAULTS]
 		: undefined;
-	const paidGeneration = keys?.backend === "wavespeed" && (task === "image" || task === "video");
-	const fallback = paidGeneration ? modelsFor(task, keys)[0] : falModel(paidDefault ?? FAL_DEFAULTS[task]) ?? modelsFor(task, keys)[0];
+	const paidGeneration = backend === "wavespeed" && (task === "image" || task === "video");
+	const fallback = paidGeneration ? modelsFor(task, { ...keys, kie: keys?.kie ?? false, backend })[0] : falModel(paidDefault ?? FAL_DEFAULTS[task]) ?? modelsFor(task, { ...keys, kie: keys?.kie ?? false, backend })[0];
 	if (!fallback) throw new Error(`No ${task} model is available.`);
 	const picked = pickOf(task, choices);
-	if (task !== "llm" && picked && picked.api !== (keys?.backend ?? "modal")) return fallback;
+	if (task !== "llm" && picked && picked.api !== backend) return fallback;
 	return picked ?? fallback;
 }
 

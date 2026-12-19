@@ -1238,7 +1238,7 @@ function TextTimelinePick({ node }: { node: BoardNode }) {
 }
 
 /** The schema helpers read a Modal catalog row in the AI panels' established form shape. */
-const asModel = (m: PointModel, kind: Kind): WsGenModel => ({ id: m.id, api: m.api === "wavespeed" ? "wavespeed" : "modal", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
+const asModel = (m: PointModel, kind: Kind): WsGenModel => ({ id: m.id, api: m.api === "modal" ? "modal" : "wavespeed", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
 
 const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
 const rangeOf = (f: WsField): number[] | null =>
@@ -1305,7 +1305,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 	const t = useT();
 	const kind: Kind = node.kind === "picture" ? "image" : "video";
 	const mode = kind === "video" ? videoModeOf(board, node.id) : undefined;
-	const backend = usePoint((state) => state.status?.backend ?? "modal");
+	const backend = usePoint((state) => state.status?.backend ?? "wavespeed");
 	const [loaded, setLoaded] = useState<{ backend: typeof backend; mode: typeof mode; models: PointModel[] } | null>(null);
 	const models = loaded?.backend === backend && loaded.mode === mode ? loaded.models : null;
 	const [more, setMore] = useState(false);

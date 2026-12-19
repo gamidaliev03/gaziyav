@@ -192,7 +192,7 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	}
 
 	const startAndReveal: typeof start = async (input, options) => {
-		const result = await start(input, { ...options, confirmModal: (input.backend ?? status.backend ?? "modal") === "modal" });
+		const result = await start(input, { ...options, confirmModal: false });
 		if (result.same?.state === "succeeded") toast.info(t("Showing the existing result"));
 		revealGeneration(result.id);
 		return result;
@@ -273,7 +273,7 @@ function Composer({
 	const [loaded, setModels] = useState<{ kind: Kind; backend: "modal" | "wavespeed"; rows: PointModel[] } | null>(null);
 	const keys = useKeys();
 	const connected = usePoint((state) => state.status?.backend);
-	const backend = connected ?? keys?.backend ?? "modal";
+	const backend = connected ?? keys?.backend ?? "wavespeed";
 	const [modelId, setModelId] = useDraft(backend === "modal" ? `point.${kind}.model` : `point.${kind}.wavespeed-model`, "");
 	const models = loaded?.backend === backend && loaded.kind === kind ? loaded.rows : [];
 	const job = kind === "video" ? "video" : "image";
@@ -532,6 +532,7 @@ function Composer({
 			composerMode="unified"
 			resultsState={resultsState}
 			resultsCount={resultsCount}
+			footerPlacement={resultsState === "empty" ? "content" : "edge"}
 			form={
 				<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
 					{!fixed && (
@@ -606,7 +607,7 @@ function Composer({
 											id: row.id,
 											title: row.title,
 											note: row.note,
-											provider: row.api ?? "modal",
+											provider: row.api ?? "wavespeed",
 											usd: row.usd,
 											maker: row.maker,
 											priceLabel: unitPrice,

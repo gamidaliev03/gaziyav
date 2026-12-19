@@ -233,7 +233,7 @@ export function VideoComposer({
 
 	const keys = useKeys();
 	const connected = usePoint((state) => state.status?.backend);
-	const backend = connected ?? keys?.backend ?? "modal";
+	const backend = connected ?? keys?.backend ?? "wavespeed";
 	const [available, setAvailable] = useState<{ backend: typeof backend; rows: PointModel[] } | null>(null);
 	const savedMode: VideoMode = prefs.mode ?? "text";
 	const liveModels = available?.backend === backend ? available.rows : null;
@@ -588,7 +588,7 @@ export function VideoComposer({
 		: `${model.id}|${options.duration ?? ""}|${options.resolution ?? ""}|${cost.total.toFixed(4)}`;
 	const pricePulse = useChangePulse(priceSignature);
 
-	const providerName = backend === "wavespeed" ? "WaveSpeed" : "Modal";
+	const providerName = "WaveSpeed";
 	const unsupportedReason = unsupportedModeMeta
 		? t("{mode} is unavailable on {provider}.", { mode: t(unsupportedModeMeta.label), provider: providerName })
 		: "";
@@ -632,6 +632,7 @@ export function VideoComposer({
 			composerMode="unified"
 			resultsState={effectiveResultsState}
 			resultsCount={effectiveResultsCount}
+			footerPlacement={effectiveResultsState === "empty" ? "content" : "edge"}
 			className="shrink-0"
 			attrs={{
 				"data-video-composer": "",
@@ -825,7 +826,7 @@ export function VideoComposer({
 															id: row.id,
 															title: row.title,
 															note: row.note,
-															provider: row.api ?? "modal",
+															provider: row.api ?? "wavespeed",
 															usd: row.usd,
 															maker: row.maker,
 															priceLabel,

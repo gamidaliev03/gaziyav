@@ -119,8 +119,8 @@ export function startOfService(row: Pick<JobRow, "services" | "options">, servic
 	return row.services.find((s) => s.id === service)?.start ?? null;
 }
 
-/** The credential name associated with an API; media defaults to the Modal connection rather than a legacy media key. */
-export const keyOfApi = (api: string | undefined): string => api || "modal";
+/** The credential name associated with an API; media defaults to WaveSpeed. */
+export const keyOfApi = (api: string | undefined): string => api || "wavespeed";
 
 /** One row of «API keys» as the server reports it. */
 export interface KeyRowState {

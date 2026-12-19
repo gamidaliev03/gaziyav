@@ -186,7 +186,7 @@ describe("progressive port disclosure (anti-Boeing cockpit)", () => {
 		expect(html).toContain("5 optional inputs");
 		expect(html).not.toContain("+ 5 optional inputs");
 		// Video kind accent stripe & icon tint present, clipped inside full-height header chrome matching --radius-2xl - 1px (never a thin 2.5px or 1rem rounded-t strip that pokes past 1.25rem rounded-2xl)
-		expect(html).toContain("from-violet-400/90");
+		expect(html).toContain("from-[var(--gz-ai)]/85");
 		expect(html).toContain("data-node-header-chrome");
 		expect(html).toContain("rounded-t-[calc(var(--radius-2xl)-1px)]");
 		expect(html).not.toContain('class="h-[2.5px] w-full shrink-0 overflow-hidden rounded-t-[calc(1rem-1px)]"');
@@ -222,9 +222,9 @@ describe("progressive port disclosure (anti-Boeing cockpit)", () => {
 		expect(html).toContain('data-node-in="face"');
 		expect(html).toContain('data-node-in="sound"');
 		expect(html).not.toContain("data-node-more-ports");
-		// Selected ring glow & rose accent stripe
+		// Selected ring glow & unified AI accent stripe
 		expect(html).toContain("ring-primary/50");
-		expect(html).toContain("from-rose-400/90");
+		expect(html).toContain("from-[var(--gz-ai)]/75");
 		// Calm ready-to-fill notice on fresh Lipsync (never destructive red!)
 		expect(html).toContain('data-node-need-tone="hint"');
 		expect(html).not.toContain("text-destructive");
@@ -349,10 +349,10 @@ describe("distinctive node kind identity, colored wires, and provider badges", (
 			expect(idle.glow).toBe(false);
 			expect(idle.flowing).toBe(false);
 		}
-		expect(wireColorForType(OUT_TYPE.picture)).toBe("#34d399");
-		expect(wireColorForType(OUT_TYPE.video)).toBe("#a78bfa");
-		expect(wireColorForType(OUT_TYPE.voice)).toBe("#fbbf24");
-		expect(wireColorForType(OUT_TYPE.text)).toBe("#818cf8");
+		expect(wireColorForType(OUT_TYPE.picture)).toBe(PORT_WIRE_COLOR.picture);
+		expect(wireColorForType(OUT_TYPE.video)).toBe(PORT_WIRE_COLOR.video);
+		expect(wireColorForType(OUT_TYPE.voice)).toBe(PORT_WIRE_COLOR.audio);
+		expect(wireColorForType(OUT_TYPE.text)).toBe(PORT_WIRE_COLOR.text);
 
 		const sel = wireVisuals({ outType: "video", selected: true });
 		expect(sel.strokeWidth).toBeCloseTo(2.8, 2);
@@ -369,9 +369,9 @@ describe("distinctive node kind identity, colored wires, and provider badges", (
 		expect(replacing.flowing).toBe(false);
 	});
 
-	test("NodeModelSelect displays provider badge (WaveSpeed / Modal) alongside model name and price", () => {
+	test("NodeModelSelect displays WaveSpeed provider badge alongside model name and price (never Modal)", () => {
 		expect(providerBadge("wavespeed")).toBe("WaveSpeed");
-		expect(providerBadge("modal")).toBe("Modal");
+		expect(providerBadge("modal")).toBeUndefined();
 		expect(providerBadge(undefined, "wavespeed")).toBe("WaveSpeed");
 		expect(providerBadge("unknown")).toBeUndefined();
 
@@ -404,11 +404,10 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 			expect(html).toContain(`data-canvas-recipe="${recipe.id}"`);
 			expect(html).toContain(recipe.title);
 		}
-		// Talking video chain shows Picture, Video, Voice, Lipsync pills with distinct kind accents
-		expect(html).toContain("bg-emerald-500/12");
-		expect(html).toContain("bg-violet-500/12");
-		expect(html).toContain("bg-amber-500/12");
-		expect(html).toContain("bg-rose-500/12");
+		// Talking video chain shows Picture, Video, Voice, Lipsync pills with unified studio semantic tokens
+		expect(html).toContain("bg-[var(--gz-ok-soft)]");
+		expect(html).toContain("bg-[var(--gz-ai-soft)]");
+		expect(html).toContain("bg-[var(--gz-accent-soft)]");
 		// Valid HTML5 phrasing content: no <div> nested inside any recipe <button>
 		const recipeButtons = html.match(/<button[^>]*data-canvas-recipe="[^"]+"[\s\S]*?<\/button>/g) ?? [];
 		expect(recipeButtons.length).toBe(RECIPES.length);
@@ -491,7 +490,7 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 		expect(html).toContain("data-node-upload");
 		expect(html).toContain("Drop a file or browse");
 		expect(html).toContain("PNG · JPG · WebP");
-		expect(html).toContain("from-emerald-400/90");
+		expect(html).toContain("from-[var(--constructive)]/85");
 	});
 
 	test("CanvasWindow studio toolbar preserves all toolbar contracts with Add step and Run chain", () => {

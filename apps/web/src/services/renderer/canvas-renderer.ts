@@ -100,6 +100,7 @@ export class CanvasRenderer {
 	videoCache: VideoCache;
 	private capDecodeSize: boolean;
 	private background = false;
+	private presentation: CanvasRenderingContext2D | null = null;
 
 	constructor({
 		width,
@@ -129,6 +130,20 @@ export class CanvasRenderer {
 			width: Math.round(this.width * s),
 			height: Math.round(this.height * s),
 		});
+	}
+
+	/** WebGL draws effects thumbnails on the same canvas. Present only this renderer's frames. */
+	getPreviewCanvas(): HTMLCanvasElement {
+		const surface = this.getOutputCanvas();
+		if (wasmCompositor.getOwnerDevice()) return surface;
+		if (!this.presentation) {
+			const canvas = document.createElement("canvas");
+			canvas.width = this.width;
+			canvas.height = this.height;
+			this.presentation = canvas.getContext("2d");
+			if (this.presentation) this.presentation.globalCompositeOperation = "copy";
+		}
+		return this.presentation?.canvas ?? surface;
 	}
 
 	getOutputCanvas(): HTMLCanvasElement {
@@ -246,6 +261,16 @@ export class CanvasRenderer {
 				// The export draws every pass; the player's frames don't wait for a compile.
 				fn: () => compositor.render(frame, { complete: strict }),
 			});
+			// Copy in the same task, before the browser can discard the WebGL drawing buffer.
+			if (!this.background && this.presentation) {
+				this.presentation.drawImage(
+					compositor.getCanvas(),
+					0,
+					0,
+					this.presentation.canvas.width,
+					this.presentation.canvas.height,
+				);
+			}
 			// Surface compositor shader compile/registration failures to preview diagnostics (RF-05).
 			if (compositor.lastFrameShaderIssues.length > 0) {
 				for (const issue of compositor.lastFrameShaderIssues) {

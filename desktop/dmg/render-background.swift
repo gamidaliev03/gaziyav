@@ -19,9 +19,9 @@ func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> NSColor {
 /// Points from the top-left (like Finder's icon positions) → AppKit's bottom-left pixels.
 func y(_ top: Double) -> Double { H - top * 2 }
 
-// Canvas: warm paper with a soft gold glow behind the wordmark.
-NSGradient(starting: rgb(0xFFFCF6), ending: rgb(0xF6F1E7))!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
-NSGradient(colors: [rgb(0xE8A33D, 0.16), rgb(0xE8A33D, 0)])!.draw(fromCenter: NSPoint(x: W / 2, y: y(70)), radius: 0, toCenter: NSPoint(x: W / 2, y: y(70)), radius: 520, options: [])
+// Canvas: crisp alabaster with a soft studio blue glow behind the wordmark.
+NSGradient(starting: rgb(0xF8FAFD), ending: rgb(0xEAEFF6))!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
+NSGradient(colors: [rgb(0x2E8BFF, 0.14), rgb(0x2E8BFF, 0)])!.draw(fromCenter: NSPoint(x: W / 2, y: y(70)), radius: 0, toCenter: NSPoint(x: W / 2, y: y(70)), radius: 520, options: [])
 
 // The Gaziyav mark: the app's own icon (icon.icns — the mountains tile since 1.0.65; the wing master is icon.krylo.icns;
 // make_icon.swift draws the wing and would overwrite it),
@@ -33,14 +33,14 @@ func mark(cx: Double, cy: Double, size: Double) {
 	icon.draw(in: NSRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1)
 }
 let wordFont = NSFont(name: "Unbounded", size: 64) ?? NSFont.systemFont(ofSize: 64, weight: .bold)
-let word = NSAttributedString(string: "Gaziyav", attributes: [.font: wordFont, .foregroundColor: rgb(0x14110A)])
+let word = NSAttributedString(string: "Gaziyav", attributes: [.font: wordFont, .foregroundColor: rgb(0x11141C)])
 let markSize = 70.0, gap = 18.0
 let total = markSize + gap + word.size().width
 let left = (W - total) / 2
 mark(cx: left + markSize / 2, cy: y(78), size: markSize)
 word.draw(at: NSPoint(x: left + markSize + gap, y: y(78) - word.size().height / 2 + 4))
 
-// Arrow from the app (170, 200) to Applications (490, 200): a gold→teal stroke with a round head.
+// Arrow from the app (170, 200) to Applications (490, 200): a studio blue→indigo stroke with a round head.
 let ay = y(200), ax0 = 270.0 * 2, ax1 = 392.0 * 2
 let shaft = NSBezierPath()
 shaft.move(to: NSPoint(x: ax0, y: ay))
@@ -58,7 +58,7 @@ ctx.setLineCap(.round)
 ctx.setLineJoin(.round)
 ctx.replacePathWithStrokedPath()
 ctx.clip()
-NSGradient(starting: rgb(0xE8A33D), ending: rgb(0x2BB3A6))!.draw(in: NSRect(x: ax0 - 10, y: ay - 30, width: ax1 - ax0 + 20, height: 60), angle: 0)
+NSGradient(starting: rgb(0x166EF0), ending: rgb(0x6352D9))!.draw(in: NSRect(x: ax0 - 10, y: ay - 30, width: ax1 - ax0 + 20, height: 60), angle: 0)
 ctx.restoreGState()
 
 // The "How to open" lines, centred, between y = 296 and 352 pt.

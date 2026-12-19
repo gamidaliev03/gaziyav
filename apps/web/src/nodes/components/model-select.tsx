@@ -23,11 +23,10 @@ interface NodeModelSelectProps {
 	voice?: boolean;
 }
 
-/** Human-readable provider badge for WaveSpeed / Modal backends (stays English as a brand name). */
+/** Human-readable provider badge for WaveSpeed backend (stays English as a brand name). */
 export function providerBadge(api: string | undefined, fallback?: string): string | undefined {
 	const raw = api ?? fallback;
 	if (raw === "wavespeed") return "WaveSpeed";
-	if (raw === "modal") return "Modal";
 	return undefined;
 }
 

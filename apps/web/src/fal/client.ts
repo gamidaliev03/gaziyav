@@ -72,9 +72,7 @@ export const checkKieKey = () => api<{ ok: boolean; error?: string; credits?: nu
 // The status's own `key` is WaveSpeed's. `wavespeed` says so by name (the page never learned that key was in:
 // `keys.wavespeed` was undefined everywhere); `fal` stays the same flag for the callers that still read it.
 export const keysOf = (s: FalStatus | null | undefined): Keys | undefined => s
-	? s.backend
-		? { backend: s.backend, modal: s.modal, wavespeed: s.wavespeed, kie: s.kie.key, argo: s.argo.key }
-		: { wavespeed: s.key, fal: s.key, kie: s.kie.key }
+	? { backend: "wavespeed", modal: false, wavespeed: s.wavespeed ?? s.key, fal: s.wavespeed ?? s.key, kie: s.kie.key, argo: s.argo.key }
 	: undefined;
 export function useKeys(): Keys | undefined {
 	const status = useFal((s) => s.status);
@@ -103,8 +101,7 @@ export function useApiKey(task: FalTask): boolean | null {
 		if (!s.status) return null;
 		if (api === "kie") return s.status.kie.key;
 		if (api === "argo") return s.status.argo.key;
-		if (api === "wavespeed") return s.status.wavespeed ?? s.status.key;
-		return s.status.modal ?? s.status.key;
+		return s.status.wavespeed ?? s.status.key;
 	});
 }
 

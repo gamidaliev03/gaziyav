@@ -71,8 +71,9 @@ build() {
 	cd "$WEB"
 	rm -rf out
 	loop=""; [[ -f "$DOCS/loops/lipsync-en.mp4" ]] && loop=1
+	NEXT_BIN="./node_modules/.bin/next"; [[ -x "$NEXT_BIN" ]] || NEXT_BIN="../../node_modules/.bin/next"
 	env NEXT_PUBLIC_GAZIYAV_DEMO=1 NEXT_PUBLIC_GAZIYAV_DEMO_LOOP="$loop" NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production \
-		nice -n 10 ./node_modules/.bin/next build
+		nice -n 10 "$NEXT_BIN" build
 	[[ -f out/index.html ]] || { echo "FAILED: no out/index.html"; exit 1; }
 	echo "BUILT $WEB/out"
 }

@@ -17,7 +17,7 @@ import { platformOf } from "@/wavespeed/voice-platforms";
 function otherLanguages(modelId: string): Array<{ code: string; en: string; ru: string; model: string; title: string }> {
 	const own = new Set(languagesOf(modelId).map((l) => l.code));
 	const api = apiOf(falModel(modelId));
-	const models = modelsFor("tts", { kie: false, backend: api === "wavespeed" ? "wavespeed" : "modal" })
+	const models = modelsFor("tts", { kie: false, backend: "wavespeed" })
 		.filter((m) => platformOf(m.id) && apiOf(m) === api && m.id !== modelId)
 		.sort((a, b) => unitPrice(a) - unitPrice(b));
 	const out = new Map<string, { code: string; en: string; ru: string; model: string; title: string }>();

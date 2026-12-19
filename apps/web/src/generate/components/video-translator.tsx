@@ -758,7 +758,7 @@ export function VideoTranslator() {
 
 	const target = dubLanguage(language);
 	const running = isRunning(lipRun) ? lipRun : isRunning(voiceRun) ? voiceRun : undefined;
-	const service = ttsModel.api === "wavespeed" ? "WaveSpeed" : "Modal";
+	const service = "WaveSpeed";
 	const hasVoiceKey = useApiKey("tts");
 	const previewUrl = canonicalUrl || (fallback?.file === fallbackFile ? fallback.url : null);
 	const languageChanged = !!heard && heard.language !== language;

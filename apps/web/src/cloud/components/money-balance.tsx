@@ -28,7 +28,7 @@ export function BalanceNote({ cost, className }: { cost?: number | null; classNa
 	return (
 		<p className={className ?? "text-muted-foreground text-xs tabular-nums"} data-money-balance data-balance-wavespeed={b?.wavespeed ?? ""} data-balance-kie={b?.kie ?? ""} data-balance-short={short ? "1" : "0"}>
 			{t("Balance: {usd}", { usd: parts.join(" · ") })}
-			{short ? <span className="text-amber-500"> · {t("Not enough on the balance")}</span> : null}
+			{short ? <span className="text-caution"> · {t("Not enough on the balance")}</span> : null}
 		</p>
 	);
 }

@@ -124,9 +124,7 @@ export function MediaClipToolDialog({
 	const problem = !wantsLips
 		? ""
 		: connected === false
-			? keys?.backend === "wavespeed"
-				? t("Connect {api} in Settings → Services first.", { api: "WaveSpeed" })
-				: t("Connect Modal in Settings → Services first.")
+			? t("Connect {api} in Settings → Services first.", { api: "WaveSpeed" })
 			: lipsyncModels.length === 0
 				? t("No lipsync model is available in this build.")
 				: !models.length
