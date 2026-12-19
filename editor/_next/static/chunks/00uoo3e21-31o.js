@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,652150,t=>t.a(async(a,c)=>{try{var i=t.i(737025);t.i(480528);var o=a([i]);[i]=o.then?(await o)():o,t.s(["watchHistory",()=>i.watchHistory]),c()}catch(t){c(t)}},!1)]);
