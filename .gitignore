@@ -8,7 +8,7 @@ dist/
 target/
 *.tsbuildinfo
 next-env.d.ts
-desktop/vendor/
+desktop/vendor
 desktop/dist/
 apps/web/public/montage-bundle/
 apps/web/public/montage-fonts/
