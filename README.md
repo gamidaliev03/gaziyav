@@ -13,7 +13,7 @@ Gaziyav is a free, open-source video editor with a multitrack timeline, color gr
 ## Edit anywhere — no account, no watermark
 
 - **Full browser editor (Windows, Linux, Mac):** Open [gamidaliev03.github.io/gaziyav/editor/](https://gamidaliev03.github.io/gaziyav/editor/) directly in Chrome or Edge. Import your footage, edit across unlimited tracks, apply effects, transitions, keyframes and color grading, and export MP4, WebM, WAV, still PNG or SRT without watermarks. Projects save locally in your browser or as portable `.gaziyav` files.
-- **WaveSpeed AI in the browser & on Mac:** Connect your own WaveSpeed API key in **Settings → Services** (stored only in your browser or local app, talking directly to `api.wavespeed.ai`). Generate images, videos, voice-overs, cloned voices and lipsync right inside the timeline, and edit with the floating **AI Editor** assistant powered by WaveSpeed LLM.
+- **WaveSpeed AI in the browser & on Mac:** Connect your own WaveSpeed API key in **Settings → Services** (stored locally and talking directly to `api.wavespeed.ai`). Generate images, videos, Qwen3 TTS voice-overs, cloned voices, lipsync, and Node Canvas chains right inside your project, and edit with the draggable floating **AI Editor** chat (`⌃⌘K`) powered by WaveSpeed LLM.
 - **Native macOS app (Apple silicon, macOS 14+):** Download the latest `.dmg` from [Releases](https://github.com/gamidaliev03/gaziyav/releases/latest) for ProRes / FFmpeg export, local hardware-accelerated tools and Claude / Codex integration.
 
 ## Core capabilities
@@ -21,7 +21,7 @@ Gaziyav is a free, open-source video editor with a multitrack timeline, color gr
 - **Timeline & editing:** Frame-accurate cutting, trimming, ripple/magnetic timeline (`P`), snapping (`N`), linked audio, speed curves, freeze frame (`⌥F`), reverse, compound clips, scenes and single-step undo (`⌘Z`).
 - **Categorized Inspector & Effects:** Color adjustments, Auto Color, LUTs, scopes, masks, transitions, filters, keyframes with easing (`F9`), and per-effect bypass/removal without losing later edits.
 - **Titles, Audio & Media:** Ready-made text styles and animations, built-in music and sound effects library, volume keyframes, fades and audio mixing.
-- **WaveSpeed AI & Floating AI Editor:** Generate missing shots, voice-overs and lipsync with upfront cost estimates, or open the bottom-right **AI Editor** chat to cut clips, add titles, adjust effects/color and run generations by describing what you want.
+- **WaveSpeed AI & Floating AI Editor:** Generate missing shots, voice-overs, lipsync, and Node Canvas flows with upfront cost estimates, or open the draggable **AI Editor** chat (`⌃⌘K`) to cut clips, add titles, adjust effects/color, write scripts, and run generations.
 
 ## Contributing
 

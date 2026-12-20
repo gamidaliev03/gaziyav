@@ -26,6 +26,8 @@ jobs:
 
       - name: TypeScript typecheck
         working-directory: apps/web
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: ./node_modules/.bin/tsc --noEmit
 
       - name: Russian localization check (strict)

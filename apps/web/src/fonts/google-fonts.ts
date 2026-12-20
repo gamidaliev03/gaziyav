@@ -1,6 +1,6 @@
 import type { FontAtlas } from "@/fonts/types";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
-import { isBundledFont, isRemoteFont, loadBundledFont, primeFont } from "@/fonts/bundled";
+import { isBundledFont, isRemoteFont, loadBundledFont, notifyFontReady, primeFont } from "@/fonts/bundled";
 
 const GOOGLE_FONTS_CSS = "https://fonts.googleapis.com/css2";
 const FONT_ATLAS_PATH = "/fonts/font-atlas.json";
@@ -64,7 +64,7 @@ export async function loadFullFont({
 	// Bundled fonts never touch the network (offline-first); a downloaded one shows its stand-in at once and is
 	// fetched in the background (a project opens without waiting for the internet; the preview redraws when it's here).
 	if (isBundledFont(family)) {
-		if (isRemoteFont(family)) await primeFont(family, 0);
+		if (isRemoteFont(family)) await primeFont(family, 1500);
 		else await loadBundledFont(family);
 		fullLoaded.add(family);
 		return;
@@ -81,10 +81,11 @@ export async function loadFullFont({
 	});
 	await Promise.all(
 		weights.map((weight) =>
-			document.fonts.load(`${weight} 16px "${family.replace(/"/g, '\\"')}"`),
+			document.fonts.load(`${weight} 16px "${family.replace(/"/g, '\\"')}"`).catch(() => null),
 		),
 	);
 	fullLoaded.add(family);
+	notifyFontReady(family);
 }
 
 export async function loadFonts({

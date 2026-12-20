@@ -5,6 +5,7 @@
 // screen. What came stays for the session, so a list opened again draws its waves at once; the next launch has them
 // in the index itself. A sound found on the web hands over the wave the page read from the file it played.
 import { useEffect, useSyncExternalStore } from "react";
+import { DEMO } from "@/demo/flag";
 import { isBars } from "./bars";
 
 const known = new Map<string, string>();
@@ -85,6 +86,7 @@ async function run() {
 }
 
 function requestPeaks(id: string) {
+	if (DEMO) return;
 	if (known.has(id) || dead.has(id) || asking.has(id) || queue.has(id) || id.includes(",")) return;
 	if (Date.now() < quietUntil) return;
 	queue.add(id);
@@ -104,7 +106,7 @@ export function rememberPeaks(id: string, peaks: string, keep = false) {
 		dead.delete(id);
 		emit();
 	}
-	if (keep) {
+	if (keep && !DEMO) {
 		void fetch("/api/library/peaks", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify({ id, peaks }) }).catch(() => {});
 	}
 }

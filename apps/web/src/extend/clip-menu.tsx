@@ -114,7 +114,7 @@ const AI_SECTIONS: ReadonlyArray<{
 	label: string;
 	icon: typeof SparklesIcon;
 }> = [
-	{ id: "fix.enhance", label: "Picture quality…", icon: SparklesIcon },
+	{ id: "quality.picture", label: "Picture quality…", icon: SparklesIcon },
 	{ id: "cutout.remove", label: "Remove background…", icon: AiMagicIcon },
 	// a sound's AI tools (an audio clip: «@basic»; a video's own sound: «@audio») — the inspector's own sections
 	{ id: "audio.enhanceVoice@basic", label: "Clean up the sound…", icon: SparklesIcon },

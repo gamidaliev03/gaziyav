@@ -13,7 +13,7 @@ import { loadFullFont } from "@/fonts/google-fonts";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 import type { FontAtlas, FontAtlasEntry } from "@/fonts/types";
 import { useFontAtlas } from "@/fonts/use-font-atlas";
-import { BUNDLED_FONT_GROUPS, BUNDLED_FONTS, isBundledFont } from "@/fonts/bundled";
+import { BUNDLED_FONT_GROUPS, BUNDLED_FONTS, isBundledFont, loadBundledFont, onFontReady } from "@/fonts/bundled";
 import { cn } from "@/utils/ui";
 import { ArrowDown01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -277,6 +277,11 @@ function BundledFontList({
 	selectedFont: string | undefined;
 	onFontSelect: (params: { family: string }) => void;
 }) {
+	const [, setLoadedTick] = useState(0);
+	const listRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => onFontReady(() => setLoadedTick((n) => n + 1)), []);
+
 	const query = search.trim().toLowerCase();
 	const groups = BUNDLED_FONT_GROUPS.map((group) => ({
 		group,
@@ -287,6 +292,27 @@ function BundledFontList({
 		),
 	})).filter((entry) => entry.fonts.length > 0);
 
+	// Load visible built-in fonts on demand so previews in the picker show their actual typefaces.
+	useEffect(() => {
+		const root = listRef.current;
+		if (!root || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					const family = (entry.target as HTMLElement).dataset.fontFamily;
+					if (family) {
+						void loadBundledFont(family);
+						observer.unobserve(entry.target);
+					}
+				}
+			},
+			{ root, rootMargin: "120px" },
+		);
+		for (const el of root.querySelectorAll<HTMLElement>("[data-font-family]")) observer.observe(el);
+		return () => observer.disconnect();
+	}, [query]);
+
 	if (groups.length === 0) {
 		return (
 			<div className="py-6 text-center text-sm text-muted-foreground">
@@ -296,7 +322,7 @@ function BundledFontList({
 	}
 
 	return (
-		<div className="overflow-y-auto py-1" style={{ maxHeight: MAX_LIST_HEIGHT }}>
+		<div ref={listRef} className="overflow-y-auto py-1" style={{ maxHeight: MAX_LIST_HEIGHT }}>
 			{groups.map(({ group, fonts }) => (
 				<div key={group}>
 					<div className="text-muted-foreground px-3 pt-2 pb-1 text-[11px]">
@@ -306,10 +332,12 @@ function BundledFontList({
 						<button
 							key={font.family}
 							type="button"
+							data-font-family={font.family}
 							className={cn(
 								"flex h-9 w-full cursor-pointer items-center px-3 text-left outline-hidden hover:bg-popover-hover",
 								selectedFont === font.family && "bg-popover-hover",
 							)}
+							onMouseEnter={() => void loadBundledFont(font.family)}
 							onClick={() => onFontSelect({ family: font.family })}
 							aria-label={font.family}
 						>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { DEMO } from "@/demo/flag";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { Alert02Icon, ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
@@ -2175,13 +2176,14 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const alphaCodec = transparentProject === projectId ? alphaAvailable : undefined;
 	// Bigger than the project → the AI upscaler (MetalFX) instead of stretching; a higher frame rate → frame
 	// interpolation instead of repeated frames. Both run on this Mac after the frames are drawn, each can be turned off.
+	// In the static browser edition (DEMO), export stays 100% client-side WebCodecs (per-clip AI upscale runs via WaveSpeed in Inspector).
 	const growth = Math.max(width / canvasSize.width, height / canvasSize.height);
-	const upscaling = growth > 1.01;
+	const upscaling = !DEMO && growth > 1.01;
 	const aiUpscale = upscaling && !compactPlan && !alphaCodec && (prefs.aiUpscale ?? true);
-	const smoothing = fps > projectFps + 0.5;
+	const smoothing = !DEMO && fps > projectFps + 0.5;
 	const smoothFps = smoothing && !compactPlan && !alphaCodec && (prefs.smoothFps ?? true);
 	const serverJob: TranscodeJob | undefined =
-		!alphaCodec && (aiUpscale || smoothFps || !encodedInPage(target))
+		!DEMO && !alphaCodec && (aiUpscale || smoothFps || !encodedInPage(target))
 			? {
 					target,
 					...(aiUpscale ? { upscale: { scale: growth > 2.01 ? 4 : 2 } as const } : {}),

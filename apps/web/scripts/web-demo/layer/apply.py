@@ -225,17 +225,14 @@ for rel, old in (("src/services/storage/migrations/runner.ts", 'dbName: "video-e
     edit(rel, old, f'dbName: demoName("{name}"),', f'demoName("{name}")')
     edit(rel, "", 'import { demoName } from "@/demo/flag";\n', 'import { demoName } from "@/demo/flag";')
 
-# 7. fonts: only the fonts shipped with the site (no server to fetch one on first use), from its own folder
+# 7. fonts: local bundled fonts load from the editor's own folder; remote bundled fonts load directly from face.url (raw.githubusercontent.com)
 F = "src/fonts/bundled.ts"
 edit(F, 'import { REMOTE_FONTS } from "./remote-catalog";', 'import { REMOTE_FONTS } from "./remote-catalog";\nimport { DEMO } from "@/demo/flag";', "@/demo/flag")
-edit(F, "export const BUNDLED_FONTS: BundledFont[] = [", "const ALL_FONTS: BundledFont[] = [", "const ALL_FONTS")
 edit(
     F,
     'const BUNDLED_FONT_PATH = "/fonts/bundled/";',
-    '''// The browser edition has no server to fetch a font on first use: only the fonts shipped with it, from its own folder.
-export const BUNDLED_FONTS: BundledFont[] = DEMO ? ALL_FONTS.filter((font) => !REMOTE_FONTS[font.family]) : ALL_FONTS;
-const BUNDLED_FONT_PATH = DEMO ? "fonts/bundled/" : "/fonts/bundled/";''',
-    "DEMO ? ALL_FONTS",
+    'const BUNDLED_FONT_PATH = DEMO ? "fonts/bundled/" : "/fonts/bundled/";',
+    'DEMO ? "fonts/bundled/"',
 )
 
 # 8. the Russian lines of the browser edition

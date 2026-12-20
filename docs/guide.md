@@ -17,7 +17,7 @@ Gaziyav runs in your browser (Chrome / Edge on Windows, Linux, or macOS) and as 
    - **AI Image** & **AI Video** — text, image, first/last frame, and reference workflows with upfront cost estimates.
    - **Voice-over & Cloning** — Qwen3 TTS preset voices, custom voice design, and voice cloning from samples.
    - **Lipsync** — Sync Lipsync 2 / 3 matched to your clip and audio track.
-   - **Floating AI Editor Chat** — click the **AI Editor** bubble in the bottom-right corner (`⌃⌘K`) to ask WaveSpeed LLM to edit the timeline, add titles/animations, adjust color/effects, write scripts, or run generations. Every change is undoable with `⌘Z`.
+   - **Floating AI Editor Chat** — click the draggable **AI Editor** bubble (`⌃⌘K`) to ask WaveSpeed LLM to edit the timeline, add titles/animations, adjust color/effects, write scripts, or run generations. Drag the button or chat window anywhere on screen; every change is undoable with `⌘Z`.
 
 ## Links
 

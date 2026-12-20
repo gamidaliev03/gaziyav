@@ -10,9 +10,9 @@ Fifteen slides, two minutes. One idea per slide.
 
 <img src="../../assets/brand/banner-en-dark.png" width="100%" alt="Gaziyav: a bubble says «remove the pauses» and the timeline closes up">
 
-- Import a clip, trim your first cut and export without a watermark on Mac or in a browser.
-- On Mac, you can also edit the open project by chatting with ChatGPT or Claude.
-- The editor is open source. You can start cutting without creating an account.
+- Import a clip, trim your first cut and export without a watermark right in your browser or on Mac.
+- Edit by describing what you want with the draggable floating **AI Editor** chat in your browser (WaveSpeed) or **Claude / Codex** on Mac.
+- The editor is open source. Start local editing with no account required.
 
 ---
 
@@ -36,23 +36,23 @@ Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 4 · Edit with ChatGPT or Claude
+### 4 · Edit with the AI assistant
 
-<img src="../../assets/loops/claude-en.gif" width="100%" alt="The request «remove the pauses» appears over the editor; through the connector the two silent pieces are cut out of the clip and the rest closes up on the timeline (12 s → 8.8 s); one ⌘Z would bring them back">
+<img src="../../assets/loops/claude-en.gif" width="100%" alt="The request «remove the pauses» appears over the editor; the two silent pieces are cut out of the clip and the rest closes up on the timeline (12 s → 8.8 s); one ⌘Z brings them back">
 
-- Open the assistant at the top right of the Mac editor. Try “Lower the music under the voice.”
-- Both assistants use the editor’s tools and the skills you enable for editing, motion design and social posts.
-- Review the result on the timeline. Use <kbd>⌘Z</kbd> to undo a timeline edit.
+- **In the browser:** open the compact floating **AI Editor** chat (`⌃⌘K`) — drag the button or chat window anywhere on screen.
+- **On Mac:** open the assistant panel at the top right (Claude or Codex). Try “Lower the music under the voice.”
+- Review the result on the timeline. Press <kbd>⌘Z</kbd> to undo any edit.
 
 ---
 
-### 5 · Connect your editing assistant
+### 5 · Connect WaveSpeed or Claude / Codex
 
-<img src="../../apps/web/scripts/web-demo/site/tour/img/en-05.jpg" width="100%" alt="Assistant settings with Claude and ChatGPT through Codex">
+<img src="../../apps/web/scripts/web-demo/site/tour/img/en-05.jpg" width="100%" alt="Settings → Services: WaveSpeed API key setup">
 
-- Open **Settings → Claude / Codex**. For ChatGPT, choose **Connect Codex through ChatGPT** and sign in.
-- For Claude, sign in to Claude Code on your Mac, then select Claude in the sidebar.
-- Chat uses your account’s plan and limits. Cloud video, voice and lipsync use your WaveSpeed account.
+- **For browser & AI generation everywhere:** open **Settings → Services** and paste your **WaveSpeed** API key. It stays local and unlocks AI Image, AI Video, Voice-over, Lipsync, Node Canvas, and the floating **AI Editor** chat.
+- **Also on Mac:** open **Settings → Claude / Codex** to connect Claude Code or Codex in the side panel.
+- You pay your chosen provider directly; Gaziyav adds nothing.
 
 ---
 
@@ -136,13 +136,13 @@ Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 14 · Start in your browser
+### 14 · Full editing in your browser
 
-<img src="../../assets/screens/en/t-web.jpg" width="100%" alt="Gaziyav in a browser tab: the sample project on the timeline, Media, the player and the inspector">
+<img src="../../assets/screens/en/t-web.jpg" width="100%" alt="Gaziyav in a browser tab: Media, player, timeline, inspector, and floating AI Editor chat">
 
-- Open the demo, drag in a clip and trim it. Your project stays in this browser on this device.
-- Add titles, effects and transitions. Download the speech model once to make captions locally.
-- For the editing chat, cloud video or lipsync, open the Mac app.
+- Open the editor on Windows, Linux or Mac, import your clips and cut across unlimited tracks. Projects stay locally in your browser or export as portable `.gaziyav` files.
+- Titles, categorized effects, transitions, color grading, Auto Color, watermark-free MP4/WebM/WAV/PNG export, and local captions all run in the browser.
+- Add your **WaveSpeed** key to unlock AI Image, AI Video, Voice-over, Lipsync, Node Canvas, and the draggable floating **AI Editor** chat right in your browser.
 
 ---
 

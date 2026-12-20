@@ -1,8 +1,8 @@
 "use client";
 
-// Floating support-chat-style AI Editor widget ("ИИ-монтажёр") anchored cleanly in the bottom-right corner.
-// Never squishes the editor into half-screen; expands smoothly as an overlay popup powered by WaveSpeed LLM + Gaziyav's built-in editing tools.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+// Floating support-chat-style AI Editor widget ("ИИ-монтажёр") — freely draggable in both collapsed and expanded states,
+// and smartly positioned clear of the Vertical mode player bar and timeline VU meter by default.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
 	AiChat02Icon,
@@ -19,13 +19,69 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { type LayoutId, usePanelStore } from "@/editor/panel-store";
 import { useLang } from "@/i18n";
 import { openSettings } from "@/settings/settings-store";
 import { cn } from "@/utils/ui";
 import { BROWSER_LLM_MODELS, onKeyChange, readBrowserLlm, readKey, saveBrowserLlm } from "@/web/lipsync/key";
 import { KeyPanel } from "@/web/lipsync/key-panel";
 import { runBrowserChatTurn, undoLastBrowserChatEdit } from "./browser-agent";
-import { type ToolTrace, useBrowserChat } from "./store";
+import { type FloatingPoint, type ToolTrace, useBrowserChat } from "./store";
+
+const EDGE_MARGIN = 10;
+const TOP_SAFE = 48;
+const DRAG_THRESHOLD_PX = 4;
+
+function clampPoint(x: number, y: number, w: number, h: number, topMin = EDGE_MARGIN): FloatingPoint {
+	const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+	const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+	const maxX = Math.max(EDGE_MARGIN, vw - w - EDGE_MARGIN);
+	const maxY = Math.max(topMin, vh - h - EDGE_MARGIN);
+	return {
+		x: Math.min(Math.max(EDGE_MARGIN, x), maxX),
+		y: Math.min(Math.max(topMin, y), maxY),
+	};
+}
+
+/**
+ * Default non-overlapping anchor:
+ * - In Vertical layout, the full-height player & its bottom transport bar occupy the right column (~27%):
+ *   anchor cleanly at the bottom-right of the timeline column (to the left of the player and timeline VU meter).
+ * - In Default / Media / Attributes layouts, clear the timeline's right VU meter (44px) and bottom edge (22px).
+ */
+function defaultAnchor(w: number, h: number, layout: LayoutId, isPanel: boolean): FloatingPoint {
+	const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+	const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+	const topMin = isPanel ? TOP_SAFE : EDGE_MARGIN;
+	if (layout === "vertical") {
+		const playerEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>('[data-panel-id="player"]') : null;
+		const timelineEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>('[data-panel-id="timeline"]') : null;
+		const rightEdge = timelineEl
+			? timelineEl.getBoundingClientRect().right
+			: playerEl
+				? playerEl.getBoundingClientRect().left
+				: vw * 0.73;
+		const x = rightEdge - w - 44;
+		const y = vh - h - 22;
+		return clampPoint(x, y, w, h, topMin);
+	}
+	const x = vw - w - (isPanel ? 18 : 46);
+	const y = vh - h - (isPanel ? 18 : 22);
+	return clampPoint(x, y, w, h, topMin);
+}
+
+function DragGripIcon({ className }: { className?: string }) {
+	return (
+		<svg viewBox="0 0 8 14" fill="currentColor" aria-hidden="true" className={className}>
+			<circle cx="2" cy="2.5" r="1.1" />
+			<circle cx="6" cy="2.5" r="1.1" />
+			<circle cx="2" cy="7" r="1.1" />
+			<circle cx="6" cy="7" r="1.1" />
+			<circle cx="2" cy="11.5" r="1.1" />
+			<circle cx="6" cy="11.5" r="1.1" />
+		</svg>
+	);
+}
 
 const STARTERS_RU = [
 	"Добавь стильный титр в начале ролика на 3 секунды",
@@ -52,15 +108,138 @@ export function BrowserAiChat() {
 	const status = useBrowserChat((s) => s.status);
 	const calloutDismissed = useBrowserChat((s) => s.calloutDismissed);
 	const messages = useBrowserChat((s) => s.messages);
+	const fabPos = useBrowserChat((s) => s.fabPos);
+	const panelPos = useBrowserChat((s) => s.panelPos);
+	const layout = usePanelStore((s) => s.layout);
+	const panelSizes = usePanelStore((s) => s.sizes);
 
 	const hasKey = useSyncExternalStore(onKeyChange, () => Boolean(readKey()), () => false);
 	const llmModel = useSyncExternalStore(onKeyChange, () => readBrowserLlm(), () => BROWSER_LLM_MODELS[0].id);
 
 	const [input, setInput] = useState("");
 	const [liveTraces, setLiveTraces] = useState<ToolTrace[]>([]);
+	const [dragging, setDragging] = useState(false);
+	const [livePos, setLivePos] = useState<FloatingPoint | null>(null);
+	const [autoPos, setAutoPos] = useState<FloatingPoint | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
+	const fabRef = useRef<HTMLDivElement>(null);
+	const panelRef = useRef<HTMLElement>(null);
+	const dragRef = useRef<{
+		mode: "fab" | "panel";
+		pointerId: number;
+		startX: number;
+		startY: number;
+		originX: number;
+		originY: number;
+		width: number;
+		height: number;
+		moved: boolean;
+		lastX: number;
+		lastY: number;
+	} | null>(null);
+	const suppressClickRef = useRef(false);
+
+	// Recompute non-overlapping anchor / clamp saved coordinates on mount, open toggle, layout switch, wide toggle, or viewport resize
+	const syncPosition = useCallback(() => {
+		if (typeof window === "undefined") return;
+		const el = open ? panelRef.current : fabRef.current;
+		const rect = el?.getBoundingClientRect();
+		const fallbackW = open ? (wide ? Math.min(560, window.innerWidth - 32) : Math.min(420, window.innerWidth - 32)) : 168;
+		const fallbackH = open ? Math.min(580, Math.round(window.innerHeight * 0.78)) : 44;
+		const w = rect && rect.width > 0 ? rect.width : fallbackW;
+		const h = rect && rect.height > 0 ? rect.height : fallbackH;
+		const saved = open ? useBrowserChat.getState().panelPos : useBrowserChat.getState().fabPos;
+		if (saved) {
+			setAutoPos(clampPoint(saved.x, saved.y, w, h, open ? TOP_SAFE : EDGE_MARGIN));
+		} else {
+			setAutoPos(defaultAnchor(w, h, usePanelStore.getState().layout, open));
+		}
+	}, [open, wide]);
+
+	useLayoutEffect(() => {
+		syncPosition();
+		// Re-measure one frame later once panel layout/splitters settle (e.g. switching to Vertical mode)
+		const raf = requestAnimationFrame(syncPosition);
+		return () => cancelAnimationFrame(raf);
+	}, [syncPosition, layout, panelSizes, fabPos, panelPos]);
+
+	useEffect(() => {
+		const onResize = () => syncPosition();
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, [syncPosition]);
+
+	const beginDrag = (mode: "fab" | "panel", e: React.PointerEvent<HTMLElement>) => {
+		if (e.button !== 0) return;
+		if (mode === "panel" && (e.target as HTMLElement | null)?.closest("button, input, select, textarea, a, [role='combobox'], [data-no-drag]")) {
+			return;
+		}
+		const targetEl = mode === "panel" ? panelRef.current : fabRef.current;
+		if (!targetEl) return;
+		const rect = targetEl.getBoundingClientRect();
+		dragRef.current = {
+			mode,
+			pointerId: e.pointerId,
+			startX: e.clientX,
+			startY: e.clientY,
+			originX: rect.left,
+			originY: rect.top,
+			width: rect.width,
+			height: rect.height,
+			moved: false,
+			lastX: rect.left,
+			lastY: rect.top,
+		};
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+	};
+
+	const moveDrag = (e: React.PointerEvent<HTMLElement>) => {
+		const d = dragRef.current;
+		if (!d || d.pointerId !== e.pointerId) return;
+		const dx = e.clientX - d.startX;
+		const dy = e.clientY - d.startY;
+		if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+		if (!d.moved) {
+			d.moved = true;
+			setDragging(true);
+		}
+		const next = clampPoint(d.originX + dx, d.originY + dy, d.width, d.height, EDGE_MARGIN);
+		d.lastX = next.x;
+		d.lastY = next.y;
+		setLivePos(next);
+	};
+
+	const endDrag = (e: React.PointerEvent<HTMLElement>) => {
+		const d = dragRef.current;
+		if (!d || d.pointerId !== e.pointerId) return;
+		dragRef.current = null;
+		try {
+			if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+				e.currentTarget.releasePointerCapture(e.pointerId);
+			}
+		} catch {}
+		if (d.moved) {
+			suppressClickRef.current = true;
+			const finalPos = { x: d.lastX, y: d.lastY };
+			if (d.mode === "panel") useBrowserChat.getState().setPanelPos(finalPos);
+			else useBrowserChat.getState().setFabPos(finalPos);
+			setAutoPos(finalPos);
+			setLivePos(null);
+			setDragging(false);
+			requestAnimationFrame(() => {
+				suppressClickRef.current = false;
+			});
+		}
+	};
+
+	const effectivePos = livePos ?? autoPos;
+	const viewportW = typeof window !== "undefined" ? window.innerWidth : 1280;
+	const calloutBelow = (effectivePos?.y ?? 400) < 140;
+	const calloutAlignLeft = (effectivePos?.x ?? 800) < viewportW / 2;
 
 	// Global shortcut ⌃⌘K (Ctrl+Meta+K) toggles the floating AI Editor chat cleanly
 	useEffect(() => {
@@ -143,16 +322,25 @@ export function BrowserAiChat() {
 
 	if (!open) {
 		return (
-			<div className="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col items-end gap-2" data-floating-ai-chat>
-				{!calloutDismissed && (
+			<div
+				ref={fabRef}
+				style={effectivePos ? { left: effectivePos.x, top: effectivePos.y } : { right: 46, bottom: 22 }}
+				className="fixed z-50"
+				data-floating-ai-chat
+			>
+				{!calloutDismissed && !dragging && (
 					<div
-						className="pointer-events-auto flex max-w-[260px] items-start gap-2 rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-s1)]/95 px-3 py-2 text-[11.5px] leading-snug text-foreground shadow-lg backdrop-blur-md"
+						className={cn(
+							"pointer-events-auto absolute flex w-[248px] items-start gap-2 rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-s1)]/95 px-3 py-2 text-[11.5px] leading-snug text-foreground shadow-lg backdrop-blur-md",
+							calloutBelow ? "top-full mt-2" : "bottom-full mb-2",
+							calloutAlignLeft ? "left-0" : "right-0",
+						)}
 						data-floating-ai-callout
 					>
 						<span className="min-w-0 flex-1">
 							{ru
-								? "Нужны правки, титры или эффекты? Откройте ИИ-монтажёра."
-								: "Need edits, titles or effects? Open the AI Editor."}
+								? "Нужны правки, титры или эффекты? Откройте ИИ-монтажёра — кнопку можно перетащить."
+								: "Need edits, titles or effects? Open AI Editor — you can drag this button anywhere."}
 						</span>
 						<button
 							type="button"
@@ -166,13 +354,24 @@ export function BrowserAiChat() {
 				)}
 				<button
 					type="button"
-					onClick={() => useBrowserChat.getState().setOpen(true)}
+					onPointerDown={(e) => beginDrag("fab", e)}
+					onPointerMove={moveDrag}
+					onPointerUp={endDrag}
+					onPointerCancel={endDrag}
+					onClick={() => {
+						if (suppressClickRef.current) return;
+						useBrowserChat.getState().setOpen(true);
+					}}
 					data-floating-ai-chat-trigger
-					aria-label={ru ? "Открыть чат ИИ-монтажёра" : "Open AI Editor chat"}
-					title={ru ? "ИИ-монтажёр (⌃⌘K)" : "AI Editor (⌃⌘K)"}
-					className="pointer-events-auto group focus-visible:ring-ring flex h-11 cursor-pointer items-center gap-2.5 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-s1)]/95 pr-4 pl-2.5 text-[13px] font-semibold text-foreground shadow-[0_10px_30px_rgba(0,0,0,0.38)] backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--gz-ai)] hover:bg-[var(--gz-s2)] focus-visible:ring-2 outline-none"
+					aria-label={ru ? "Открыть или перетащить чат ИИ-монтажёра" : "Open or drag AI Editor chat"}
+					title={ru ? "ИИ-монтажёр (⌃⌘K) · можно перетаскивать" : "AI Editor (⌃⌘K) · drag to move"}
+					className={cn(
+						"pointer-events-auto group focus-visible:ring-ring flex h-11 touch-none select-none items-center gap-2 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-s1)]/95 pr-4 pl-2 text-[13px] font-semibold text-foreground shadow-[0_10px_30px_rgba(0,0,0,0.38)] backdrop-blur-md transition-[border-color,background-color,box-shadow] duration-150 hover:border-[var(--gz-ai)] hover:bg-[var(--gz-s2)] focus-visible:ring-2 outline-none",
+						dragging ? "cursor-grabbing shadow-[0_16px_42px_rgba(0,0,0,0.55)] ring-1 ring-[var(--gz-ai)]" : "cursor-grab",
+					)}
 				>
-					<span className="relative grid size-7 place-items-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
+					<DragGripIcon className="text-muted-foreground/60 group-hover:text-muted-foreground ml-0.5 h-3.5 w-2 shrink-0 transition-colors" />
+					<span className="relative grid size-7 shrink-0 place-items-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 						<HugeiconsIcon icon={SparklesIcon} className="size-3.5" />
 						<span
 							className={cn(
@@ -181,7 +380,7 @@ export function BrowserAiChat() {
 							)}
 						/>
 					</span>
-					<span>{ru ? "ИИ-монтажёр" : "AI Editor"}</span>
+					<span className="whitespace-nowrap">{ru ? "ИИ-монтажёр" : "AI Editor"}</span>
 				</button>
 			</div>
 		);
@@ -189,16 +388,36 @@ export function BrowserAiChat() {
 
 	return (
 		<aside
+			ref={panelRef}
+			style={effectivePos ? { left: effectivePos.x, top: effectivePos.y } : { right: 18, bottom: 18 }}
 			aria-label={ru ? "Чат ИИ-монтажёра" : "AI Editor chat"}
 			data-floating-ai-chat-panel
 			className={cn(
-				"fixed right-4 bottom-4 z-50 flex h-[min(580px,78vh)] flex-col overflow-hidden rounded-2xl border border-[var(--gz-line)] bg-[var(--gz-s1)]/98 text-foreground shadow-[0_20px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl transition-[width] duration-150",
+				"fixed z-50 flex h-[min(580px,78vh)] flex-col overflow-hidden rounded-2xl border border-[var(--gz-line)] bg-[var(--gz-s1)]/98 text-foreground shadow-[0_20px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl",
+				!dragging && "transition-[width] duration-150",
+				dragging && "ring-1 ring-[var(--gz-ai)]/70 shadow-[0_26px_72px_rgba(0,0,0,0.62)]",
 				wide ? "w-[min(560px,calc(100vw-2rem))]" : "w-[min(420px,calc(100vw-2rem))]",
 			)}
 		>
-			{/* Header */}
-			<div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--gz-line)] bg-[var(--gz-s2)]/80 px-3 py-2.5">
-				<div className="flex shrink-0 items-center gap-2">
+			{/* Draggable Header */}
+			<div
+				data-floating-ai-chat-handle
+				title={ru ? "Перетащить окно · двойной клик — вернуть на место" : "Drag window · double-click to reset position"}
+				onPointerDown={(e) => beginDrag("panel", e)}
+				onPointerMove={moveDrag}
+				onPointerUp={endDrag}
+				onPointerCancel={endDrag}
+				onDoubleClick={(e) => {
+					if ((e.target as HTMLElement | null)?.closest("button, input, select, [role='combobox'], [data-no-drag]")) return;
+					useBrowserChat.getState().setPanelPos(null);
+				}}
+				className={cn(
+					"flex shrink-0 touch-none select-none items-center justify-between gap-1.5 border-b border-[var(--gz-line)] bg-[var(--gz-s2)]/80 px-2.5 py-2.5",
+					dragging ? "cursor-grabbing" : "cursor-grab",
+				)}
+			>
+				<div className="flex shrink-0 items-center gap-1.5">
+					<DragGripIcon className="text-muted-foreground/55 h-3.5 w-2 shrink-0" />
 					<span className="grid size-7 shrink-0 place-items-center rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 						<HugeiconsIcon icon={AiChat02Icon} className="size-4" />
 					</span>

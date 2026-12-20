@@ -34,8 +34,11 @@ Take a track from **Audio → Music** or a sound from **Audio → Sound effects*
 
 Press <kbd>⌘E</kbd>. The defaults suit the project (1080 × 1920, H.264, your project's frame rate). Click **Export** and choose where to save. There is no watermark.
 
-## Make an edit with ChatGPT or Claude
+## Make an edit with the AI assistant
 
-On Mac, open **Settings → Claude / Codex** and connect the assistant you use. Open **Editing assistant** at the top right and ask “Add the title ‘Morning swim’ for the first three seconds.” Play the opening and press ⌘Z to undo the edit. [Connect the editing assistant](manual/claude.md)
+- **In the browser:** paste your WaveSpeed key in **Settings → Services**, open the draggable **AI Editor** chat (`⌃⌘K`), and ask “Add the title ‘Morning swim’ for the first three seconds.”
+- **On Mac:** open **Settings → Claude / Codex**, connect Claude or Codex, and open the assistant panel at the top right.
+
+Play the opening and press `⌘Z` to undo the edit. [Assistant setup](manual/claude.md)
 
 To give a clip a new line, select it on the timeline and open **Lipsync…** from its context menu. [Make a lip-sync take](lipsync.md)

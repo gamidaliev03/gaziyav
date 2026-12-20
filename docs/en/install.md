@@ -25,8 +25,8 @@ To update, download the new `.dmg` and replace the app in Applications; your pro
 
 ## Any other computer: the browser edition
 
-Open the editor in a recent browser with WebCodecs on Windows, Linux, a Chromebook or an Intel Mac. The sample project lets you try a cut, add a title and export MP4. Once the editor finishes saving its offline files, those actions are available offline. Speech recognition downloads its model separately the first time you use it. The browser's optional cloud tools use a fal.ai key. [Open the editor](https://gamidaliev03.github.io/gaziyav/editor/) · [Browser guide](manual/browser.md)
+Open the full multitrack editor in Chrome or Edge with WebCodecs on Windows, Linux, a Chromebook, or any Mac — nothing to install. It includes unlimited tracks, categorized effects, color grading, Auto Color, LUTs, titles, captions, watermark-free MP4/WebM/WAV/PNG export, and portable `.gaziyav` project files. Local editing also works offline once loaded. Connect your own **WaveSpeed** API key in **Settings → Services** to unlock AI Image, AI Video, Qwen3 TTS voice-over & cloning, Lipsync, Node Canvas, and the draggable floating **AI Editor** chat (`⌃⌘K`) directly in your browser. [Open the editor](https://gamidaliev03.github.io/gaziyav/editor/) · [Browser guide](manual/browser.md)
 
-The Mac app adds ChatGPT and Claude, generation through WaveSpeed, more local models and longer high-resolution exports. [Mac guide](../guide.md)
+The native Apple silicon Mac app adds FFmpeg/ProRes/HEVC/AV1 export, on-device Apple silicon AI models (voice clean-up, pause/object removal, MetalFX upscale, tracking, 9:16 reframe), Remotion motion graphics, and local Claude / Codex integration. [User guide](../guide.md)
 
 Projects in the browser live in that browser's storage. Before clearing the site's data, use **File → Save project file…** to keep an editable copy. Export MP4 separately when you need a finished video. More: [the browser edition](manual/browser.md). The tour as slides: `https://gamidaliev03.github.io/gaziyav/tour/`.

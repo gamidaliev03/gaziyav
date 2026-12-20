@@ -4,6 +4,7 @@
  * so the canvas renderer (preview and export) and the UI use the same files.
  * Licences: public/fonts/bundled/licenses/*-OFL.txt.
  */
+import { DEMO } from "@/demo/flag";
 import { REMOTE_FONTS } from "./remote-catalog";
 
 export type BundledFontGroup =
@@ -160,6 +161,11 @@ export function onFontReady(listener: (family: string) => void): () => void {
 	return () => listeners.delete(listener);
 }
 
+/** Notify canvas renderers when any dynamically loaded font (e.g. Google Fonts) finishes loading. */
+export function notifyFontReady(family: string): void {
+	for (const listener of listeners) listener(family);
+}
+
 /** A downloaded family that could not be fetched (offline, the source is down): its text shows the stand-in. */
 export const fontFailed = (family: string) => failed.has(family);
 
@@ -193,9 +199,10 @@ function loadRemote(font: BundledFont): Promise<void> {
 	const stand = standInFaces(font);
 	pendingRemote.add(font.family);
 	statusChanged();
-	const real = remote.faces.map(
-		(face) => new FontFace(font.family, `url("/api/fonts/${encodeURIComponent(face.file)}") format("truetype")`, { weight: face.weight, style: "normal", display: "block" }),
-	);
+	const real = remote.faces.map((face) => {
+		const src = DEMO && face.url ? face.url : `/api/fonts/${encodeURIComponent(face.file)}`;
+		return new FontFace(font.family, `url("${src}") format("truetype")`, { weight: face.weight, style: "normal", display: "block" });
+	});
 	return Promise.all([...stand.map((face) => face.load().catch(() => null)), ...real.map((face) => face.load())])
 		.then(() => {
 			for (const face of stand) document.fonts.delete(face);

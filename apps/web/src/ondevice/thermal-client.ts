@@ -3,6 +3,7 @@
 // /api/ondevice/thermal. While the Mac is hot the job list says so on every running AI task («paused until it cools
 // down», with the time) and on an export (it goes on, just slower); when it cools, «continuing» for a moment.
 import { create } from "zustand";
+import { DEMO } from "@/demo/flag";
 
 export type ThermalLevel = "nominal" | "fair" | "serious" | "critical";
 
@@ -33,7 +34,7 @@ let watching = false;
 
 /** Once, from the editor: the current level, then every change the shell reports. */
 export function watchThermal(): void {
-	if (watching || typeof window === "undefined") return;
+	if (watching || DEMO || typeof window === "undefined") return;
 	watching = true;
 	fetch("/api/ondevice/thermal")
 		.then((res) => (res.ok ? res.json() : null))

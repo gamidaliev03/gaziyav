@@ -66,7 +66,6 @@ export type Place = {
  */
 const NEEDS_THE_APP: ReadonlySet<string> = new Set([
 	"adjust.colorMatch",
-	"cutout.remove",
 	"motion.tracker",
 	"text.tracking",
 	"motion.follow",
@@ -77,7 +76,6 @@ const NEEDS_THE_APP: ReadonlySet<string> = new Set([
 	"audio.voiceChanger",
 	"audio.separate",
 	"audio.parts",
-	"quality.picture",
 	"cleanup",
 	"retouch.face",
 	"stabilize",

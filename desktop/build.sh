@@ -12,20 +12,6 @@ set -euo pipefail
 HERE="${0:A:h}"
 # WEB_SRC / OUT_DIR let each developer build their own branch into their own folder.
 WEB="${WEB_SRC:-$HERE/../apps/web}"
-# One Modal backend, one source of truth: ../modal-studio (the copy that carries the tests). The two mirrors — the one
-# this shell packages and the one the editor's own dev server finds — are written from it here, and proven identical,
-# so a build can never ship a backend that differs from the one that was tested (v85 shipped two different ones).
-BACKEND_SRC="${BACKEND_SRC:-$HERE/../modal-studio}"
-if [[ -d "$BACKEND_SRC/studio" ]]; then
-	sync_backend() {
-		local dst="$1"
-		mkdir -p "$dst"
-		rsync -a --delete --exclude 'tests' --exclude 'research' --exclude '.data' --exclude '.venv*' \
-			--exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' "$BACKEND_SRC/" "$dst/"
-	}
-	sync_backend "$HERE/modal-backend"
-	[[ -d "$WEB/../../modal-backend" ]] && sync_backend "$WEB/../../modal-backend"
-fi
 ARCH="${ARCH:-arm64}"
 OUT="${OUT_DIR:-$HERE/dist}"
 NAME="Gaziyav"
@@ -98,8 +84,7 @@ swiftc -O -target $SWIFT_TARGET -o "$RES/bin/framejudge" "$HERE/native/framejudg
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/displayinfo" "$HERE/native/displayinfo.swift"
 # Atomic no-replace rename on drives that do not support hard links (exFAT, some network shares).
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/move-exclusive" "$HERE/native/move-exclusive.swift"
-# Gaziyav: generative speech and lipsync run on Modal. These helpers belong to the remaining local audio and Retouch tools.
-# The offline voice helper remains for the local speech path when its model is installed.
+# Local audio and Retouch helper scripts (offline voice, face swap, cleanup, stem separation, beat grid).
 cp "$HERE/native/local-tts.py" "$RES/bin/"
 cp "$HERE/native/local-voices.py" "$HERE/native/local-faceswap.py" "$HERE/native/local-cleanup.py" "$HERE/native/local-separate.py" "$HERE/native/local-voicechange.py" "$RES/bin/"
 # music (11.11): the beat model's helper and its one-time converter (a part of Separate: ondevice/manifest.ts PARTS)
@@ -139,44 +124,6 @@ fi
 mkdir -p "$RES/app"
 cp "$HERE/main.js" "$HERE/preload.js" "$HERE/leveldb-copy.js" "$HERE/package.json" "$RES/app/"
 rm -rf "$RES/app/modules" && cp -R "$HERE/modules" "$RES/app/modules"
-# Gaziyav's own Modal backend: the editor can deploy it from the user's two Modal tokens, never from a developer path.
-if [[ -d "$HERE/modal-backend" ]]; then rm -rf "$RES/modal-backend"; ditto "$HERE/modal-backend" "$RES/modal-backend"; fi
-# Stage a self-contained Modal CLI. Each release carries an architecture-matched interpreter and locked SDK;
-# passing an existing stage is useful for an offline developer build.
-MODAL_STAGE="$V/modal"
-MODAL_RUNTIME="${MODAL_PYTHON_HOME:-}"
-MODAL_PACKAGES="${MODAL_PYTHON_PACKAGES:-$MODAL_STAGE/packages}"
-case $ARCH in
-	arm64) MODAL_TRIPLE=aarch64 ;;
-	x64) MODAL_TRIPLE=x86_64 ;;
-esac
-if [[ -z "$MODAL_RUNTIME" ]]; then
-	MODAL_TARGET="cpython-3.12.15-macos-$MODAL_TRIPLE-none"
-	MODAL_RUNTIME="$MODAL_STAGE/python/$MODAL_TARGET"
-	if [[ ! -x "$MODAL_RUNTIME/bin/python3" ]]; then
-		"$V/bin/uv" python install --install-dir "$MODAL_STAGE/python" --no-bin "$MODAL_TARGET"
-	fi
-fi
-[[ -x "$MODAL_RUNTIME/bin/python3" ]] || { echo "Modal runtime is missing bin/python3" >&2; exit 1; }
-/usr/bin/lipo "$MODAL_RUNTIME/bin/python3" -verify_arch "${SWIFT_TARGET%%-*}" || { echo "Modal runtime architecture differs from $ARCH" >&2; exit 1; }
-MODAL_LOCK="$HERE/modal-requirements.txt"
-MODAL_LOCK_SUM="$(shasum -a 256 "$MODAL_LOCK" | cut -d' ' -f1)"
-if [[ -z "${MODAL_PYTHON_PACKAGES:-}" && "$(cat "$MODAL_PACKAGES/.lock" 2>/dev/null || true)" != "$MODAL_LOCK_SUM" ]]; then
-	mkdir -p "$MODAL_STAGE"
-	MODAL_TEMP="$(mktemp -d "$MODAL_STAGE/packages.XXXXXXXX")"
-	"$V/bin/uv" pip install --target "$MODAL_TEMP" --python-version 3.12 --python-platform "$MODAL_TRIPLE-apple-darwin" --only-binary :all: --requirement "$MODAL_LOCK"
-	print -r -- "$MODAL_LOCK_SUM" > "$MODAL_TEMP/.lock"
-	rm -rf "$MODAL_PACKAGES"
-	mv "$MODAL_TEMP" "$MODAL_PACKAGES"
-fi
-if [[ -d "$HERE/modal-backend" && -f "$MODAL_PACKAGES/modal/__init__.py" ]]; then
-	rm -rf "$RES/modal-runtime" "$RES/modal-python-packages"
-	ditto "$MODAL_RUNTIME" "$RES/modal-runtime"
-	ditto "$MODAL_PACKAGES" "$RES/modal-python-packages"
-	if [[ "$ARCH" == arm64 || "$(uname -m)" == x86_64 ]]; then
-		(cd "$RES/modal-backend" && PYTHONPATH="$RES/modal-python-packages" PYTHONDONTWRITEBYTECODE=1 "$RES/modal-runtime/bin/python3" -c 'import modal, requests; import app; assert app.app.name')
-	fi
-fi
 # the Claude chat's skills (modules/agent-host.js: its official skills): Gaziyav's editing skill and the ported ones
 [[ -d "$HERE/skills-gaziyav" ]] && { rm -rf "$RES/app/modules/agent/skills"; cp -R "$HERE/skills-gaziyav" "$RES/app/modules/agent/skills"; }
 # app.getVersion() (logs, About, update checks) reads this file: the build's version, not the one in the repo.
@@ -186,10 +133,6 @@ fi
 ditto "$WEB/.next/standalone" "$RES/web"
 ditto "$WEB/.next/static" "$RES/web/apps/web/.next/static"
 ditto "$WEB/public" "$RES/web/apps/web/public"
-# The editor looks for the backend at Resources/web/modal-backend before Resources/modal-backend (src/modal/manager.ts),
-# so a second copy inside the server output could differ from the packaged one. A Gaziyav.app carries exactly one
-# backend: Resources/modal-backend, written from ../modal-studio above.
-rm -rf "$RES/web/modal-backend" "$RES/web/apps/web/modal-backend"
 
 # Stickers from the content cloud (tools/make-cloud-content.py): the app keeps each set's catalog, cloud.json, licence
 # and its 64 px previews (<set>-preview); the full files come down on first use. EMBED_LIBRARY=1 keeps them inside.
@@ -300,7 +243,8 @@ done
 KL="${GRAPHICS_LIBRARY:-/nonexistent}"
 # Music and sound effects: Gaziyav's own library (tools/make-library.py) — the files are inside the app, each with its
 # author, source and licence (Kevin MacLeod CC BY 4.0, OpenGameArt CC0, Gaziyav's own CC0 sounds); LIBRARY.md lists them.
-CAT="${MEDIA_CATALOG:-$HERE/vendor/library-pc}"
+CAT="${MEDIA_CATALOG:-$HERE/library-catalog}"
+[[ -f "$CAT/Music/library.json" ]] || CAT="$HERE/vendor/library-pc"
 if [[ ! -f "$CAT/Music/library.json" || ! -f "$CAT/Sound Effects/library.json" ]]; then
 	echo "note: no music / sound catalog at $CAT (MEDIA_CATALOG=<a folder with Music/ and Sound Effects/library.json>) — the library is empty"
 	CAT="$(mktemp -d)"; for part in Music "Sound Effects"; do mkdir -p "$CAT/$part"; echo "[]" > "$CAT/$part/library.json"; done
@@ -425,7 +369,6 @@ sign_helper() {
 # Every loose binary in Resources (tools, renderer, headless browser, native modules of the web server).
 binDirs=("$RES/remotion" "$RES/web")
 [[ -d "$RES/yt-dlp" ]] && binDirs+=("$RES/yt-dlp")
-[[ -d "$RES/modal-runtime" ]] && binDirs+=("$RES/modal-runtime")
 {
 	find "$RES/bin" -type f -perm +111
 	find "${binDirs[@]}" -type f \( -name "*.node" -o -name "*.dylib" -o -perm +111 \) -print0 | xargs -0 file | grep "Mach-O" | cut -d: -f1

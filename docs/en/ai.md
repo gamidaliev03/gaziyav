@@ -6,4 +6,4 @@ Gaziyav is free and open source for all local editing and export. Optional cloud
 - **AI Image & AI Video:** Generate images and clips from text, start/end frames, or references, or chain multiple steps visually on the **Node canvas**.
 - **Voice-over & Voice Cloning:** Qwen3 TTS voices, custom voice styling, and cloning from your own audio sample.
 - **Lipsync:** Sync Lipsync 2 / 3 matched to your timeline clip and voice track.
-- **Floating AI Editor Chat (`⌃⌘K`):** Click the **AI Editor** pill in the bottom-right corner to edit the timeline, add titles/effects/transitions, grade color, write scripts/prompts, or trigger generations via WaveSpeed LLM. Every edit is undoable with `⌘Z`.
+- **Floating AI Editor Chat (`⌃⌘K`):** Draggable button and compact chat window powered by WaveSpeed LLM — cuts clips, adds titles/effects/transitions, grades color, writes scripts/prompts, and runs generations. Stays clear of the Vertical player bar; every edit is undoable with `⌘Z`.

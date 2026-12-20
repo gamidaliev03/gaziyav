@@ -19,10 +19,8 @@ This page is written from the code. If you find a request it does not list, plea
 
 | You… | What is sent | To |
 |---|---|---|
-| switch the own card on or off | your Vast.ai key's requests to rent and return the card | Vast.ai |
-| run a model on the own card | the prompt and the pictures, clip piece or sound that job needs; the result comes back | the card you rented, on a Vast.ai host; the model downloads there from Hugging Face (with your Hugging Face token for the gated ones) |
-| run cloud lipsync, voice, image or video | the prompt, selected references, clip selection, sound or voice sample needed by that job | the connected WaveSpeed service |
-| use the editing assistant or an AI text job | your request and the context made available to the assistant, such as a transcript, project details or attached references | the ChatGPT or Claude account you connected, or the text provider selected in settings |
+| run cloud lipsync, voice, image or video | the prompt, selected references, clip selection, sound or voice sample needed by that job | WaveSpeed (`api.wavespeed.ai`) |
+| use the AI editing assistant or AI text tools | your request and project context (transcript, timeline summary or references) | in the browser: WaveSpeed LLM on your own key; on Mac: your connected Claude / Codex account or WaveSpeed |
 | import by link | the link (and the site's normal requests) | the site, through yt-dlp |
 | use the link downloader for the first time, or YouTube starts failing | a check for a newer yt-dlp, accepted only if signed by yt-dlp's own key, at most once a day | github.com (yt-dlp's releases) |
 | use a library track or sound for the first time | a download request | the author's Hugging Face; Mixkit items from mixkit.co; every file checked by SHA-256 |
@@ -45,4 +43,4 @@ Only the clip piece and the sound the lips follow are sent, never the rest of th
 - **Offline editing** is available after the browser has saved the editor's files. Some assets and models need a separate first download.
 - **Music and sounds:** each file downloads from the author's Hugging Face (Mixkit items from mixkit.co) the first time you use it, then stays in this browser.
 - **Captions from speech:** on the first «Generate» the page downloads the open Whisper speech model from Hugging Face (a download; nothing is sent there) and recognises the speech itself, inside the tab.
-- **Lipsync (beta), AI image and AI video on your own key:** the fal.ai key you paste is kept only in this browser's storage and is sent only to fal.ai, with what the job needs (the clip piece and the sound for lipsync; the description and the pictures you picked for a generation), and only when you press the button. Nobody else receives it, not this site and not GitHub.
+- **WaveSpeed AI and floating AI Editor chat on your own key:** your WaveSpeed API key stays strictly in local browser storage and talks directly to `https://api.wavespeed.ai/api/v3/`, sending only the inputs needed for the action you trigger (prompt, references, clip segment, audio, or timeline context for chat). Neither this site nor GitHub ever sees your key.

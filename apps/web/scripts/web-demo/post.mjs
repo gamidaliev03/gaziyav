@@ -149,9 +149,19 @@ for (const file of walk(editor)) {
 		if (TEST_PROVIDER) s = s.split(PLACEHOLDER).join(TEST_PROVIDER);
 		// the runtime's blob workers load chunks from the site's origin + the page's chunk path: from the editor's folder
 		s = s.split("self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(location.origin)}").join('self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(new URL("./", location.href).href)}');
-		// Next.js 16.2+ Turbopack URL workers (R.b + turbopack-worker-*.js): resolve relative ./_next/... against the editor's base folder, not location.origin
+		// Next.js 16.2+ Turbopack URL workers (R.b + turbopack-worker-*.js): resolve relative ./_next/... against the editor's base folder, not location.origin,
+		// AND update TURBOPACK_NEXT_CHUNK_URLS with the same full resolved URLs so registerChunk's Map key matches N(e) inside the worker (otherwise Promise.all deadlocks forever!).
 		s = s.replace(/new URL\(N\(([a-zA-Z_$][\w$]*)\),location\.origin\)/g, 'new URL(N($1),new URL("./",location.href))');
-		s = s.replace(/new URL\(([a-zA-Z_$][\w$]*\[[a-zA-Z_$][\w$]*\]),location\.origin\)/g, 'new URL($1,(function(h){var i=h.indexOf("/_next/");return i>=0?h.slice(0,i+1):location.origin})(location.href))');
+		if (s.includes("TURBOPACK_NEXT_CHUNK_URLS")) {
+			s = s.replace(
+				/new URL\(([a-zA-Z_$][\w$]*\[[a-zA-Z_$][\w$]*\]),location\.origin\)/g,
+				'new URL($1,(function(h){var i=h.indexOf("/_next/");return i>=0?h.slice(0,i+1):location.origin})(location.href))',
+			);
+			s = s.replace(
+				/([a-zA-Z_$][\w$]*)\.reverse\(\),importScripts\.apply\(self,([a-zA-Z_$][\w$]*)\)/g,
+				'self.TURBOPACK_NEXT_CHUNK_URLS=$2.slice().reverse(),importScripts.apply(self,$2)',
+			);
+		}
 		// the caption style «karaoke» reads «word highlight» in Russian here (the public edition's word list)
 		s = s.replace(/\u041a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u041f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432").replace(/\u043a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u043f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432");
 	} else if (file.endsWith(".css")) {
@@ -165,18 +175,19 @@ for (const file of walk(editor)) {
 }
 
 // 3. the page: manifest, Content-Security-Policy with the hashes of its inline scripts
-const connect = ["'self'", "blob:", "data:", ...hosts].join(" ");
+const FONT_ORIGINS = ["https://fonts.googleapis.com", "https://fonts.gstatic.com", "https://raw.githubusercontent.com"];
+const connect = ["'self'", "blob:", "data:", ...hosts, ...FONT_ORIGINS].join(" ");
 function cspFor(html, { editorPage }) {
 	const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha(m[1]));
 	return [
 		"default-src 'self'",
 		// the editor: its WebAssembly engine, and the sound meters' audio worklet (a module the page writes itself, as a blob)
 		`script-src 'self' ${[...new Set(inline)].join(" ")}${editorPage ? " 'wasm-unsafe-eval' blob:" : ""}`,
-		"style-src 'self' 'unsafe-inline'",
+		`style-src 'self' 'unsafe-inline'${editorPage ? " https://fonts.googleapis.com" : ""}`,
 		`img-src ${connect}`,
 		// library files and generated WaveSpeed outputs stream/download directly over HTTPS (connect-hosts.json)
 		`media-src ${connect}`,
-		"font-src 'self' blob: data:",
+		`font-src 'self' blob: data:${editorPage ? " https://fonts.gstatic.com https://raw.githubusercontent.com" : ""}`,
 		`connect-src ${connect}`,
 		"worker-src 'self' blob:",
 		"manifest-src 'self'",

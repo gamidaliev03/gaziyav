@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { InspectorRow, Segmented } from "@/components/editor/panels/properties/components/inspector-ui";
 import { Button } from "@/components/ui/button";
 import { useEditor } from "@/editor/use-editor";
+import { DEMO } from "@/demo/flag";
 import { useT } from "@/i18n";
 import { jobCenter, useJobsStore } from "@/jobs/store";
 import type { MediaAsset } from "@/media/types";
@@ -166,7 +167,7 @@ export function QualityForm({ targets, element, trackId, onStarted }: { targets:
 				</span>
 			)}
 			{element && trackId && <ToolStatus element={element} trackId={trackId} tools={["quality"]} steps={QUALITY_FAMILIES} />}
-			<Button size="sm" disabled={doable.length === 0 || busy} title={t("Less noise, more detail, more pixels: a new file made on this Mac, the original is kept.")} onClick={run} data-ai-tool-run="quality">
+			<Button size="sm" disabled={doable.length === 0 || busy} title={DEMO ? t("Upscale and enhance via your WaveSpeed API key; original is kept.") : t("Less noise, more detail, more pixels: a new file made on this Mac, the original is kept.")} onClick={run} data-ai-tool-run="quality">
 				{t("Improve")}
 			</Button>
 		</div>

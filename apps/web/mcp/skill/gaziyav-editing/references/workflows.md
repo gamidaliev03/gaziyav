@@ -149,11 +149,10 @@ user (YouTube needs ≥ 3 chapters, the first at 00:00, each ≥ 10 s). No expor
 | 5 | AI picture / AI video (`generate`, on the chosen service) | the scene must show something specific that stock does not have, a consistent cast across shots, fantasy that must look filmed | 1–4 already fit (it costs money) |
 
 The plan's «Assumed: …» line says for each shot which source it uses and why, in a few words («shot 3: stock — a
-beach at sunset; shot 5: AI video on the own card — the two leads together, cast»).
+beach at sunset; shot 5: AI video on WaveSpeed — the two leads together, cast»).
 
-**Services.** Every generate / voice / lipsync call runs on the service and the default model chosen for that job in
+**Services.** Every generate / voice / lipsync call runs on WaveSpeed using the default model chosen for that job in
 Settings → Services (the project's pick over Settings'); `status` and `get_project` list them («Services chosen…»).
 Leave `model` out to use the chosen one. Switch only when the chosen one cannot do the step (that mode, that input,
-that language), and then say in one line what you used instead and why. The own card chosen and OFF → say so in one
-line; never move to another service by yourself. `model:"cheapest"` only when the user asks to save money. price_plan,
+that language), and then say in one line what you used instead and why. `model:"cheapest"` only when the user asks to save money. price_plan,
 the cost lines and the report name the service actually used.

@@ -5,7 +5,7 @@
 <details>
 <summary><b>Is it really free?</b></summary>
 
-The editor is open source and free to use. Editing and local AI tools such as captions and voice clean-up run on your Mac. For chat, connect an account with access to ChatGPT or Claude. For cloud generation, you pay the service you connect. [Third-party licences](../../THIRD-PARTY-NOTICES.md) · [Cloud setup and costs](../guide.md#connect-cloud-generation)
+The editor is free and open source under MIT. Editing and export run locally in your browser (Windows, Linux, Mac) and in the Mac app; the Mac app also adds free on-device AI models (captions, voice clean-up, pause/object removal, upscaling). Cloud generation and the browser AI Editor chat use your own WaveSpeed key, and on Mac you can also connect Claude or Codex. [Third-party licences](../../THIRD-PARTY-NOTICES.md) · [User guide](../guide.md)
 
 Motion-graphics layers are rendered with [Remotion](https://www.remotion.dev/license), which has its own licence: free for individuals, organisations of up to three people and non-profits; larger companies need Remotion's company licence.
 </details>

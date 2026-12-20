@@ -13,8 +13,7 @@
    the model and the service and what it cost.
 3. The user's rule: the balance is the limit. Don't show estimates, don't ask to confirm; build, and report the spend
    per provider at the end. Ask only when the balances can't cover the plan (say how much is missing, once).
-4. A provider marked EMPTY (or «balance is empty») → the model the refusal names, or the same kind on the other provider: kie.ai and fal.ai both do
-   pictures, image→video, avatars and lipsync. A model id from another mode is mapped to its sibling and the answer
+4. If a provider balance is empty, tell the user and stop paid calls (or switch only if the user configured another option). A model id from another mode is mapped to its sibling and the answer
    says so; an unknown id is refused with the list — read it, don't guess ids.
 5. A failed generation: read why. A safety refusal names what tripped (the picture or the words): change that one.
    A provider timeout: another model. Never a third identical call. A repeat of a paid call within 30 min returns
@@ -27,18 +26,14 @@
   text (nothing) · image `from` (the first frame) · frames `from` + `end` · reference `refs`/`cast` (several pictures
   of the subject) · motion `from` (a photo) + `clip` (a person moving) · edit `clip` (+ refs for the style) · avatar
   `from` (a photo) + `sound` (a timeline audio clip: only its trimmed piece is sent and billed; or a Media id with
-  `soundFrom`/`soundTo`) · extend `clip` (the scene goes on, kie.ai). A video's answer ends with `next: from:"<media id>@last"`: `from:"<clip or media
+  `soundFrom`/`soundTo`) · extend `clip` (the scene goes on). A video's answer ends with `next: from:"<media id>@last"`: `from:"<clip or media
   id>@last"` (its last frame as it plays, made when used) starts the next shot, so a scene goes on in one look;
   `seed` repeats a look.
 - voice `{text, speaker | cast, start?}` (paid by characters: cents) · lipsync `{id, sound:"timeline", model?}` (one clip a call; no `model` = the one chosen in Settings; another only when it cannot do it; the result keeps the clip's place and length) — the lips follow the sound under the clip
   (a song, a recorded line) · `{id, sound:<Media audio id>}` · `{id, text, speaker}` (a ready voice says it) ·
   `{id, text}` (the person's own voice, cloned from the clip's sound) · revoice `{id, text, speaker?}` · dub `{id,
   language, speaker?, lipsync?}`.
-- The service: each job runs on ONE service chosen for it in Settings → Services (or for this project): WaveSpeed or
-  kie.ai (paid on the user's key) or the user's own rented card (paid by the minutes the card exists; `price_plan`
-  says each result's ≈ price and adds the start once while the card is off, so a batch of shots in one call is
-  cheapest there; `service:"own"` with `model:"own/…"` runs on it, and this project's Services pick for the job becomes that model). A model of another service is refused; when
-  WaveSpeed is out of money a picture or video moves to kie.ai's nearest model and says so.
+- The service: each paid job runs on WaveSpeed (configured in Settings → Services) using the model chosen for that job. A model from an unsupported service is refused.
 - `options`: a WaveSpeed model's own settings by their names, from `price_plan {kind, mode, model}` (e.g.
   `{shot_type:"multi", resolution:"1080p"}`). `name`: the result's name in Media in the user's interface language
   (2–5 words, or the user's own words; the prompt may stay English).

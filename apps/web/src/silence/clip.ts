@@ -3,6 +3,7 @@
 // activity list stops it, a failure stays there with ↻); only the result, with its Undo, is a toast.
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import { jobCenter, useJobsStore } from "@/jobs/store";
 import { SEAM_FADE } from "@/hear/cuts";
 import { findSounding, planPauses } from "@/hear/client";
@@ -17,6 +18,7 @@ import { applyCuts, captureCutTimeline, isCutTimelineCurrent, requireCutTimeline
  * the clip can't be heard there (then the plain detector below decides).
  */
 async function seamlessCuts(elementId: string, signal?: AbortSignal): Promise<Array<{ start: number; end: number }> | null> {
+	if (DEMO) return null;
 	const clip = findSounding(elementId);
 	if (!clip) return null;
 	try {

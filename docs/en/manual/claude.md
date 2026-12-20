@@ -1,10 +1,13 @@
-# ChatGPT and Claude in Gaziyav
+# AI Assistant in Gaziyav (Browser & Mac)
 
 [← Manual](README.md)
 
-The assistant in the right panel can read your open project and edit it with Gaziyav's own tools. Choose ChatGPT through Codex or Claude. Timeline edits appear in the editor and can be undone.
+Gaziyav supports chat-driven editing in both the browser and the Mac app:
 
-The Mac app has the built-in chat. You can also edit the same project from the separate Claude app through Gaziyav's connector.
+- **In the browser:** the draggable floating **AI Editor** chat (`⌃⌘K`) runs on your own **WaveSpeed** API key (WaveSpeed LLM), editing the timeline, adding titles/effects/transitions, grading color, writing scripts, and triggering generations. Drag either the collapsed pill or expanded chat window anywhere on screen.
+- **On Mac:** in addition to WaveSpeed, you can connect your local **Claude Code / Claude Desktop** or **Codex** in the right sidebar (toggled from the top-right icon or <kbd>⌃⌘K</kbd>; closed by default).
+
+Every edit goes through Gaziyav's normal undo stack and reverts cleanly with <kbd>⌘Z</kbd>.
 
 ## The chat in the editor
 
@@ -60,6 +63,6 @@ Every call is ordinary editing: one <kbd>⌘Z</kbd> per step in Gaziyav, or ask 
 
 ## What it cannot do
 
-- Work without Gaziyav. It edits the open project in the app on this Mac; the browser edition has no chat and no connector.
-- Post when you did not ask for posting, or spend on paid models beyond the limit you set.
+- Work without an open editor. In the browser, use the built-in floating **AI Editor** chat powered by WaveSpeed LLM; the local Claude / Codex connector runs in the Mac app.
+- Post without explicit UI confirmation, or spend on paid models beyond the limit you set.
 - In the Claude app: see pictures you paste there. Save them to a folder and ask Claude to import them, or attach them in Gaziyav's chat.

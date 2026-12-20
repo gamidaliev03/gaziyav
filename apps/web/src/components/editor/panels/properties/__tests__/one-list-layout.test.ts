@@ -150,6 +150,8 @@ describe("Picture quality (WISHES 98)", () => {
 		for (const old of ["fix.enhance", "ai.upscale", "fix.denoise"]) expect(placeOf(old, "video")).toEqual(q);
 	});
 	test("it needs the Mac app (the helper runs on this Mac)", () => {
-		expect(worksInABrowser("quality.picture")).toBe(false);
+		expect(worksInABrowser("quality.picture")).toBe(true);
+		expect(worksInABrowser("cutout.remove")).toBe(true);
+		expect(worksInABrowser("retouch.face")).toBe(false);
 	});
 });

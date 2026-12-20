@@ -2,6 +2,7 @@
 // put on every beat inside the clip. Clips snap to markers while moving and trimming (snap-to-beat), so cuts
 // land on the beat. One ⌘Z adds them all; "Remove beat markers" takes them away again.
 import { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import type { Bookmark } from "@/timeline";
 import { type BeatAnalysis, detectBeatsFromEnvelope, EnvelopeBuilder, hopFor } from "./beats";
 import { SetBookmarksCommand } from "./commands";
@@ -24,6 +25,7 @@ export const isBeatMarker = (b: Bookmark) => {
  * in the window. Timeline seconds. Null when the server can't hear it (the window's own tracker decides then).
  */
 async function heardBeats(clip: ResolvedClip, signal: AbortSignal): Promise<{ beats: number[]; bars: number[]; bpm: number } | null> {
+	if (DEMO) return null;
 	try {
 		const { findSounding, mapClip } = await import("@/hear/client");
 		const s = findSounding(clip.element.id);

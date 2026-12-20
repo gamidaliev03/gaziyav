@@ -107,7 +107,7 @@ name. Use the service and cost returned by the actual job when reporting spend.
 | 4 | A drawn cartoon (Remotion / motion drawing) | the brief asks for animation, a character, a fairy tale, a kids' story, or the thing cannot exist on camera and a drawing is enough | the brief wants a filmed look |
 | 5 | AI picture / AI video (`generate`, on the chosen service) | the scene must show something specific that stock does not have, a consistent cast across shots, fantasy that must look filmed | 1–4 already fit (it costs money) |
 The plan's «Assumed: …» line says for each shot which source it uses and why, in a few words («shot 3: stock — a
-beach at sunset; shot 5: AI video on the own card — the two leads together, cast»).
+beach at sunset; shot 5: AI video on WaveSpeed — the two leads together, cast»).
 
 ## Money and long steps
 Everything generated is paid on the user's key — a voice too (cents). The balance is the limit unless the user names

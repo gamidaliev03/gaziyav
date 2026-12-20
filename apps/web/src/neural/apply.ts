@@ -4,6 +4,7 @@
 // (Properties → Effects) brings it back. Progress, ETA and Cancel are in the job center.
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import { BatchCommand, Command } from "@/commands";
 import { createElementSelectionResult } from "@/commands/base-command";
 import { DeleteElementsCommand, InsertElementCommand, UpdateElementsCommand } from "@/commands/timeline";
@@ -201,14 +202,28 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 	try {
 		let result = await cachedResult(editor, projectId, key);
 		if (!result) {
-			const query = new URLSearchParams({ key, params: JSON.stringify(params) });
-			const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
-			if (!res.ok) {
-				const data = await res.json().catch(() => null);
-				throw new Error(data?.error || "Remove background failed");
+			let outBlob: Blob;
+			if (DEMO) {
+				const { runBrowserWaveSpeedNeural } = await import("@/web/neural/wavespeed-neural");
+				const ws = await runBrowserWaveSpeedNeural({
+					file: source.file,
+					family: "background",
+					values,
+					isVideo: false,
+					onProgress: (stage, progress) => jobCenter.update(jobId, { stage, progress }),
+				});
+				outBlob = ws.blob;
+			} else {
+				const query = new URLSearchParams({ key, params: JSON.stringify(params) });
+				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
+				if (!res.ok) {
+					const data = await res.json().catch(() => null);
+					throw new Error(data?.error || "Remove background failed");
+				}
+				outBlob = await res.blob();
 			}
 			jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.9 });
-			const file = new File([await res.blob()], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
+			const file = new File([outBlob], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
 			result = await addResult(editor, projectId, file, {
 				effect: effect.id,
 				key,
@@ -288,11 +303,25 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 	try {
 		let result = await cachedResult(editor, projectId, key);
 		if (!result) {
-			const query = new URLSearchParams({ key, params: JSON.stringify(params) });
-			const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
-			if (!res.ok) throw new Error("This photo couldn't be improved.");
+			let outBlob: Blob;
+			if (DEMO) {
+				const { runBrowserWaveSpeedNeural } = await import("@/web/neural/wavespeed-neural");
+				const ws = await runBrowserWaveSpeedNeural({
+					file: source.file,
+					family: "quality",
+					values,
+					isVideo: false,
+					onProgress: (stage, progress) => jobCenter.update(jobId, { stage, progress }),
+				});
+				outBlob = ws.blob;
+			} else {
+				const query = new URLSearchParams({ key, params: JSON.stringify(params) });
+				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
+				if (!res.ok) throw new Error("This photo couldn't be improved.");
+				outBlob = await res.blob();
+			}
 			jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.9 });
-			const file = new File([await res.blob()], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
+			const file = new File([outBlob], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
 			result = await addResult(editor, projectId, file, {
 				effect: effect.id,
 				key,
@@ -673,7 +702,8 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		// model · 504 MB · 3 %»), Cancel stops it — no question first. Started in Settings → Services, it is the same download.
 		// The bar never goes back: the work after a download fills what the download left.
 		let floor = 0;
-		const model = modelFor(family, values);
+		const browserWaveSpeed = DEMO && (family.id === "quality" || family.id === "background");
+		const model = browserWaveSpeed ? null : modelFor(family, values);
 		if (model && params.engine !== "apple") {
 			await requireModel(model, {
 				signal: controller.signal,
@@ -692,30 +722,46 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			params: values as NeuralAssetInfo["params"],
 			sourceId: source.id,
 			originalId: source.neural?.originalId ?? source.id,
-			offset: start,
-			...(twoPass ? { quality: "balanced" as const } : {}),
+			offset: browserWaveSpeed ? 0 : start,
+			...(!browserWaveSpeed && twoPass ? { quality: "balanced" as const } : {}),
 		};
 		// The same clip and settings were processed before in this project: reuse that media.
 		let result = await cachedResult(editor, projectId, key);
 		let stats: ServerResult | null = null;
 		if (!result) {
-			stats = await processOnServer({
-				source,
-				effect: { op: request.op, name: label },
-				params: twoPass ? { ...params, quality: "balanced" } : params,
-				key,
-				start,
-				length,
-				signal: controller.signal,
-				report: (progress, stage) => jobCenter.update(jobId, { progress: floor + (1 - floor) * progress, stage }),
-				onServerJob: (id) => {
-					serverJob = id;
-				},
-			});
-			jobCenter.update(jobId, { stage: "Applying to the clip", progress: floor + (1 - floor) * 0.96 });
-			const file = await download(key, names ? names.voiceFile : `${baseName(source.name)} · ${effect.done}.mov`, soundOnly);
-			if (controller.signal.aborted) throw new Cancelled();
-			result = await addResult(editor, projectId, file, info);
+			if (browserWaveSpeed) {
+				const { runBrowserWaveSpeedNeural } = await import("@/web/neural/wavespeed-neural");
+				const ws = await runBrowserWaveSpeedNeural({
+					file: source.file,
+					family: family.id === "quality" ? "quality" : "background",
+					values,
+					isVideo: true,
+					signal: controller.signal,
+					onProgress: (stage, progress) => jobCenter.update(jobId, { stage, progress }),
+				});
+				jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.96 });
+				const file = new File([ws.blob], `${baseName(source.name)} · ${effect.done}.${ws.ext}`, { type: ws.mime });
+				if (controller.signal.aborted) throw new Cancelled();
+				result = await addResult(editor, projectId, file, info);
+			} else {
+				stats = await processOnServer({
+					source,
+					effect: { op: request.op, name: label },
+					params: twoPass ? { ...params, quality: "balanced" } : params,
+					key,
+					start,
+					length,
+					signal: controller.signal,
+					report: (progress, stage) => jobCenter.update(jobId, { progress: floor + (1 - floor) * progress, stage }),
+					onServerJob: (id) => {
+						serverJob = id;
+					},
+				});
+				jobCenter.update(jobId, { stage: "Applying to the clip", progress: floor + (1 - floor) * 0.96 });
+				const file = await download(key, names ? names.voiceFile : `${baseName(source.name)} · ${effect.done}.mov`, soundOnly);
+				if (controller.signal.aborted) throw new Cancelled();
+				result = await addResult(editor, projectId, file, info);
+			}
 		}
 		// Separate: the music as media of its own (made in the same run, under its own key).
 		if (musicKey) {
@@ -734,7 +780,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		const now = context.current();
 		const sameClip = now != null;
 		const clipPatch: AiClipPatch = {
-			...mediaPatch(element, result, shift - start, undefined),
+			...mediaPatch(element, result, browserWaveSpeed ? shift : shift - start, undefined),
 			...(names && !options.detached && now?.name === element.name ? { name: names.voice } : {}),
 		};
 		patch = clipPatch;
@@ -749,7 +795,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		jobCenter.finish(jobId, sameClip || options.detached ? `${effect.done}${parts}${speed}` : `${effect.done} — the clip changed meanwhile`);
 		jobCenter.update(jobId, { messageDetail: "An effect on the clip: its eye or 🗑 in the clip's Effects tab (or ⌘Z) brings the original back" });
 
-		if (twoPass && (sameClip || options.detached) && result.neural && !result.neural.exportId) {
+		if (!browserWaveSpeed && twoPass && (sameClip || options.detached) && result.neural && !result.neural.exportId) {
 			qualityWork = refineForExport({ editor, projectId, elementId: element.id, preview: result, source, effect, family, params, label, start, length, keyFor, values });
 		}
 	} catch (error) {

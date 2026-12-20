@@ -78,7 +78,7 @@ Other sound: `analyze {what:"audio"}` (pauses, levels, «Heard: …»); own ques
 
 ## Services and material — the order of choice
 Every generate / voice / lipsync runs on the service and default model chosen for the job in Settings → Services (leave
-`model` out; switch only when it cannot do the step and say why in one line; the own card OFF → say so, never switch by
+`model` out; switch only when it cannot do the step and say why in one line; never switch services by
 yourself). Material per shot, the first that fits: own files → stock / library → motion graphics → a drawn cartoon →
 AI; the «Assumed» line names each shot's source. The table and the rules: `editing_guide {topic:"workflows"}`.
 

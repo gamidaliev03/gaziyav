@@ -38,6 +38,16 @@ class TranscriptionService {
 				return;
 			}
 
+			const cleanup = () => {
+				this.worker?.removeEventListener("message", handleMessage);
+				this.worker?.removeEventListener("error", handleError);
+			};
+
+			const handleError = (event: ErrorEvent) => {
+				cleanup();
+				reject(new Error(event.message || "Transcription worker failed"));
+			};
+
 			const handleMessage = (event: MessageEvent<WorkerResponse>) => {
 				const response = event.data;
 
@@ -51,7 +61,7 @@ class TranscriptionService {
 						break;
 
 					case "transcribe-complete":
-						this.worker?.removeEventListener("message", handleMessage);
+						cleanup();
 						resolve({
 							text: response.text,
 							segments: response.segments,
@@ -60,18 +70,19 @@ class TranscriptionService {
 						break;
 
 					case "transcribe-error":
-						this.worker?.removeEventListener("message", handleMessage);
+						cleanup();
 						reject(new Error(response.error));
 						break;
 
 					case "cancelled":
-						this.worker?.removeEventListener("message", handleMessage);
+						cleanup();
 						reject(new Error("Transcription cancelled"));
 						break;
 				}
 			};
 
 			this.worker.addEventListener("message", handleMessage);
+			this.worker.addEventListener("error", handleError);
 
 			this.worker.postMessage({
 				type: "transcribe",
@@ -122,6 +133,18 @@ class TranscriptionService {
 				return;
 			}
 
+			const cleanup = () => {
+				this.worker?.removeEventListener("message", handleMessage);
+				this.worker?.removeEventListener("error", handleError);
+			};
+
+			const handleError = (event: ErrorEvent) => {
+				cleanup();
+				this.isInitializing = false;
+				this.terminate();
+				reject(new Error(event.message || "Failed to start transcription worker"));
+			};
+
 			const handleMessage = (event: MessageEvent<WorkerResponse>) => {
 				const response = event.data;
 
@@ -135,7 +158,7 @@ class TranscriptionService {
 						break;
 
 					case "init-complete":
-						this.worker?.removeEventListener("message", handleMessage);
+						cleanup();
 						this.isInitialized = true;
 						this.isInitializing = false;
 						this.currentModelId = modelId;
@@ -143,7 +166,7 @@ class TranscriptionService {
 						break;
 
 					case "init-error":
-						this.worker?.removeEventListener("message", handleMessage);
+						cleanup();
 						this.isInitializing = false;
 						this.terminate();
 						reject(new Error(response.error));
@@ -152,6 +175,7 @@ class TranscriptionService {
 			};
 
 			this.worker.addEventListener("message", handleMessage);
+			this.worker.addEventListener("error", handleError);
 
 			this.worker.postMessage({
 				type: "init",

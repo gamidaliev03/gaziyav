@@ -285,7 +285,7 @@ export function quickTools(): Tool[] {
 	]);
 	return QUICK_TOOL_IDS.flatMap((id) => {
 		const tool = byId.get(id);
-		return tool ? [tool] : [];
+		return tool && availableInBrowser(tool) ? [tool] : [];
 	});
 }
 
