@@ -24,12 +24,10 @@ function groupSignal(jobs: Job[], members: readonly Tab[]): JobSignal {
 	return (["running", "error", "done"] as const).find((s) => signals.includes(s)) ?? null;
 }
 
-/** Narrower than this, the tabs are icons with tooltips: at a 1280 px window the labelled row overflowed and the AI tab
- * hid behind «›» (design review 05.11). The icons are 36 px wide so that all seven, AI last, fit the 305 px panel of a
- * 1024 px window with no arrow (at 40 px the row was 300 px and the arrow took the AI tab, 06.11). */
-const COMPACT_BELOW_PX = 420;
-/** The tabs are icons at every width (their names in the tooltip). */
-const ICONS_ONLY = true;
+/** Narrower than this, the tabs collapse to icon-only with tooltips so all 5 primary sections remain visible without clipping. */
+const COMPACT_BELOW_PX = 260;
+/** Show concise labels under the 5 primary navigation icons so every section is self-explanatory at a glance. */
+const ICONS_ONLY = false;
 
 /**
  * The tab strip of the materials panel as in CapCut: one row across the top, each tab an icon over its label (only the
@@ -50,8 +48,7 @@ export function TabBar() {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useState(false);
 	const [less, setLess] = useState(false);
-	// Icons only, the name on hover (the owner, 12.11: Apple-minimal — no word under every tab icon).
-	const [compact, setCompact] = useState(true);
+	const [compact, setCompact] = useState(false);
 	const check = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
@@ -117,7 +114,7 @@ export function TabBar() {
 			)}
 			<div
 				ref={scrollRef}
-				className="scrollbar-hidden flex min-w-0 flex-1 gap-0.5 overflow-x-auto px-1 py-1"
+				className="scrollbar-hidden flex min-w-0 flex-1 gap-0.5 overflow-x-auto px-1.5 py-1"
 				onWheel={(event) => {
 					if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
 				}}
@@ -127,25 +124,28 @@ export function TabBar() {
 					const tab = tabs[tabKey];
 					const isActive = activeGroup === tabKey;
 					const signal = groupSignal(jobs, group.tabs);
+					const labelText = t(tab.label);
 					return (
-						<Hint key={tabKey} label={compact ? t(tab.label) : undefined} side="bottom">
+						<Hint key={tabKey} label={compact ? labelText : undefined} side="bottom">
 							<button
 								type="button"
-								aria-label={t(tab.label)}
+								aria-label={labelText}
 								aria-pressed={isActive}
 								data-tab-group={tabKey}
 								onClick={() => openGroup(tabKey)}
 								className={cn(
-									"focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-									compact ? "h-10 min-w-9 px-1.5" : "h-12 min-w-[3.25rem] flex-col gap-1 px-1.5",
-									isActive ? "text-primary" : "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
+									"focus-visible:ring-ring relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+									compact ? "h-9 min-w-9 shrink-0 flex-none px-1.5" : "h-11 min-w-[3rem] flex-col gap-1 px-1",
+									isActive
+										? "bg-[var(--gz-accent-soft)] font-medium text-primary after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-primary"
+										: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
 								)}
 							>
-								<span className="relative">
-									<tab.icon className="size-[18px]" />
+								<span className="relative flex items-center justify-center">
+									<tab.icon className="size-[17px]" />
 									<TabSignal tab={tabKey} signal={isActive ? running(signal) : signal} />
 								</span>
-								{!compact && <span className="text-[11px] leading-none whitespace-nowrap">{t(tab.label)}</span>}
+								{!compact && <span className="max-w-full truncate text-[10.5px] leading-none">{labelText}</span>}
 							</button>
 						</Hint>
 					);
@@ -193,16 +193,17 @@ export function hasSubTabs(tab: Tab): boolean {
 
 /** The sections of the open group as the panel header's segmented switch (it replaces the title there). */
 export function SubTabs() {
+	const t = useT();
 	const activeTab = useAssetsPanelStore((s) => s.activeTab);
 	const setActiveTab = useAssetsPanelStore((s) => s.setActiveTab);
 	const group = groupOf(activeTab);
 	if (group.tabs.length < 2) return null;
 	return (
 		<Segmented
-			aria-label={`${tabs[group.key].label} sections`}
+			aria-label={t("{label} sections", { label: t(tabs[group.key].label) })}
 			value={activeTab}
 			onValueChange={setActiveTab}
-			items={group.tabs.map((tab) => ({ value: tab, label: tabs[tab].label }))}
+			items={group.tabs.map((tab) => ({ value: tab, label: t(tabs[tab].label) }))}
 			itemProps={(tab) => ({ "data-sub-tab": tab })}
 		/>
 	);

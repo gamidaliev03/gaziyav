@@ -19,7 +19,7 @@ export async function renderStillFrame(
 	if (!tree || !project || editor.timeline.getTotalDuration() === 0) throw new Error("Add a clip to the timeline first.");
 	const { canvasSize, fps } = project.settings;
 	const time = Math.min(at ?? editor.playback.getCurrentTime(), editor.timeline.getLastFrameTime());
-	const renderer = new CanvasRenderer({ width: canvasSize.width, height: canvasSize.height, fps, videoCache: new VideoCache() });
+	const renderer = new CanvasRenderer({ width: canvasSize.width, height: canvasSize.height, fps, videoCache: new VideoCache({ prefetch: false }) });
 	const canvas = document.createElement("canvas");
 	canvas.width = size?.width ?? canvasSize.width;
 	canvas.height = size?.height ?? canvasSize.height;
@@ -72,7 +72,7 @@ export function stillFramePainter(editor: EditorCore, { width }: { width: number
 	const canvasSize = project?.settings.canvasSize;
 	const renderer =
 		project && canvasSize
-			? new CanvasRenderer({ width: canvasSize.width, height: canvasSize.height, fps: project.settings.fps, videoCache: new VideoCache(), capDecodeSize: true })
+			? new CanvasRenderer({ width: canvasSize.width, height: canvasSize.height, fps: project.settings.fps, videoCache: new VideoCache({ prefetch: false }), capDecodeSize: true })
 			: null;
 	if (renderer && canvasSize) renderer.setDecodeScale(width / canvasSize.width);
 	let last: Promise<void> = Promise.resolve();

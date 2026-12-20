@@ -20,7 +20,11 @@ html[data-gz-theme] {
 	/* unified motion tokens from globals.css */
 	--default-transition-duration: var(--gz-dur-fast);
 	--default-transition-timing-function: var(--gz-ease-out);
+	--track: rgba(18, 22, 31, 0.18);
 	-webkit-font-smoothing: antialiased;
+}
+html[data-gz-theme].dark {
+	--track: rgba(255, 255, 255, 0.16);
 }
 /* Legacy panel defaults use white labels. The theme engine chooses ink for bright fills, including custom accents;
    inherit that checked pairing instead of overriding it inside a panel. */

@@ -104,6 +104,11 @@ export class VideoCache {
 	private inFlight = new Map<string, number>();
 	private lastEvictionCheck = 0;
 	private maxDecodeSize: { width: number; height: number } | null = null;
+	private readonly prefetchEnabled: boolean;
+
+	constructor(options?: { prefetch?: boolean }) {
+		this.prefetchEnabled = options?.prefetch ?? true;
+	}
 
 	private snapshotRevision(key: string): RevisionSnapshot {
 		return {
@@ -453,6 +458,8 @@ export class VideoCache {
 			}
 		} catch (error) {
 			reportDecodeFailure({ mediaId: sinkData.key, time, stage: "decode", error });
+		} finally {
+			await iterator.return().catch(() => {});
 		}
 		sinkData.back = frames.length ? frames : null;
 		sinkData.lastTime = -1;
@@ -511,6 +518,11 @@ export class VideoCache {
 					const result = await iterator.next();
 					if (result.done || !result.value) break;
 					sample = result.value;
+					if (sinkData.iterator !== iterator) {
+						sample.close();
+						best?.close();
+						return null;
+					}
 					sinkData.lastTime = sample.timestamp;
 				}
 
@@ -554,12 +566,29 @@ export class VideoCache {
 			}
 			this.dropIterator({ sinkData });
 
+			// Single-frame callers (still frames, export cover thumbnails) disable prefetch: use getSample(time) so
+			// mediabunny never buffers extra lookahead VideoSamples that get abandoned on immediate dispose.
+			if (!this.prefetchEnabled) {
+				const sample = await sinkData.samples.getSample(time);
+				if (sample) {
+					sinkData.lastTime = sample.timestamp;
+					sinkData.currentFrame = this.draw({ sinkData, sample });
+					return sinkData.currentFrame;
+				}
+				return null;
+			}
+
 			// Starts at the key frame before `time` and skips the samples before it without drawing them.
-			sinkData.iterator = sinkData.samples.samples(time);
+			const iterator = sinkData.samples.samples(time);
+			sinkData.iterator = iterator;
 			sinkData.lastTime = time;
 
-			const { value: sample } = await sinkData.iterator.next();
+			const { value: sample } = await iterator.next();
 			if (sample) {
+				if (sinkData.iterator !== iterator) {
+					sample.close();
+					return null;
+				}
 				sinkData.lastTime = sample.timestamp;
 				sinkData.currentFrame = this.draw({ sinkData, sample });
 				return sinkData.currentFrame;
@@ -572,13 +601,13 @@ export class VideoCache {
 		return null;
 	}
 
-	private dropIterator({ sinkData }: { sinkData: VideoSinkData }): void {
+	private dropIterator({ sinkData }: { sinkData: VideoSinkData }): Promise<unknown> {
 		sinkData.nextSample?.close();
 		sinkData.nextSample = null;
-		if (sinkData.iterator) {
-			void sinkData.iterator.return().catch(() => {});
-			sinkData.iterator = null;
-		}
+		const iterator = sinkData.iterator;
+		sinkData.iterator = null;
+		if (!iterator) return Promise.resolve();
+		return iterator.return().catch(() => {});
 	}
 
 	/** Draws a sample into the next pool canvas (contain fit, track rotation) and closes the sample. */
@@ -627,7 +656,7 @@ export class VideoCache {
 	}
 
 	private startPrefetch({ sinkData }: { sinkData: VideoSinkData }): void {
-		if (sinkData.prefetching || !sinkData.iterator || sinkData.nextSample) {
+		if (!this.prefetchEnabled || sinkData.prefetching || !sinkData.iterator || sinkData.nextSample) {
 			return;
 		}
 
@@ -649,6 +678,7 @@ export class VideoCache {
 				sample.close();
 				return;
 			}
+			sinkData.nextSample?.close();
 			sinkData.nextSample = sample;
 			sinkData.lastTime = sample.timestamp;
 		} catch (error) {
@@ -927,9 +957,19 @@ export class VideoCache {
 	private closeSink({ key }: { key: string }): void {
 		const sinkData = this.sinks.get(key);
 		if (sinkData) {
-			this.dropIterator({ sinkData });
-			sinkData.input.dispose();
 			this.sinks.delete(key);
+			const pendingPrefetch = sinkData.prefetchPromise;
+			const returnPromise = this.dropIterator({ sinkData });
+			const dispose = () => {
+				sinkData.nextSample?.close();
+				sinkData.nextSample = null;
+				sinkData.input.dispose();
+			};
+			if (pendingPrefetch) {
+				void pendingPrefetch.catch(() => {}).then(() => returnPromise).finally(dispose);
+			} else {
+				void returnPromise.finally(dispose);
+			}
 		}
 
 		this.initPromises.delete(key);

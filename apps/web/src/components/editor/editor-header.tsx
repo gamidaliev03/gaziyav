@@ -109,6 +109,7 @@ export function EditorHeader() {
 			    sit in the timeline's toolbar; home, Layout and Shortcuts are in the project menu. */}
 			<div className="flex min-w-0 items-center gap-3 pl-[73px]">
 				<SectionSwitch />
+				{!DEMO && <HeaderHomeButton />}
 				{/* (no room next to the centred project name in a small window) */}
 				<span className="hidden min-[1100px]:contents">
 					<SaveStatus />
@@ -120,9 +121,10 @@ export function EditorHeader() {
 			>
 				<ProjectMenu />
 			</div>
-			<nav className="flex shrink-0 items-center gap-2">
+			<nav className="flex shrink-0 items-center gap-1.5">
 				{/*
 				    are in the project menu (and ⌘K, ⌘/); Claude shows in the activity icon. */}
+				<HeaderSettingsButton />
 				<JobsChip />
 				<ToolSearchButton />
 				<AgentPill />
@@ -138,6 +140,43 @@ export function EditorHeader() {
 			<ProjectDialogs />
 			<ToolSearch />
 		</header>
+	);
+}
+
+/** Visible back-to-projects button on the left of the header so returning to the library is never hidden in a menu. */
+function HeaderHomeButton() {
+	const t = useT();
+	const { exit, isExiting } = useExitProject();
+	return (
+		<button
+			type="button"
+			disabled={isExiting}
+			onClick={exit}
+			data-header-home=""
+			aria-label={t("Back to projects")}
+			title={`${t("Back to projects")} (⌥⌘Q)`}
+			className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 disabled:opacity-50"
+		>
+			<HugeiconsIcon icon={Home01Icon} className="size-3.5 shrink-0" />
+			<span className="hidden min-[1160px]:inline">{t("Projects")}</span>
+		</button>
+	);
+}
+
+/** Direct Settings gear button in the header (mirrors the Projects screen so Settings is always one click away). */
+function HeaderSettingsButton() {
+	const t = useT();
+	return (
+		<button
+			type="button"
+			onClick={() => openSettings()}
+			data-header-settings=""
+			aria-label={t("Settings")}
+			title={`${t("Settings")} (⌘,)`}
+			className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2"
+		>
+			<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+		</button>
 	);
 }
 
@@ -261,7 +300,7 @@ function ProjectMenu() {
 				<Button
 					variant="ghost"
 					size="sm"
-					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
+					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 rounded-md px-2 text-[14px] font-semibold hover:bg-[var(--gz-hover)] focus-visible:ring-2"
 					title={projectName}
 					onDoubleClick={() => setRenaming(true)}
 					data-testid="project-menu"

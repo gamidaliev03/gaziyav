@@ -114,7 +114,7 @@ export function InspectorTabs({
 						onClick={() => onTabChange(block.id)}
 						onKeyDown={(event) => navigate({ event, index })}
 						className={cn(
-							"relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5",
+							"relative flex h-7 shrink-0 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5",
 							selected
 								? "bg-[var(--gz-accent-soft)] text-foreground"
 								: "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",

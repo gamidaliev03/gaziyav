@@ -110,14 +110,20 @@ export function DetailsView() {
 				<ProjectTab />
 			) : (
 			<>
-			<div data-inspector-body data-inspector-empty data-project-details className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2">
+			<div data-inspector-body data-inspector-empty data-project-details className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+				<div
+					data-details-guide=""
+					className="border-[var(--gz-divider)] bg-[var(--gz-s2)] text-muted-foreground mb-3 rounded-lg border px-3 py-2.5 text-xs leading-relaxed"
+				>
+					{t("Select a clip on the timeline to edit its video, audio, speed, color, or effects.")}
+				</div>
 				<Rows rows={projectRows} />
 				<div className="border-foreground/[0.08] my-2 border-t" />
 				<Rows rows={timelineRows} />
 			</div>
-			<div className="flex shrink-0 justify-end border-t px-4 py-2">
-				<Button size="sm" variant="secondary" className="h-7 px-4" data-project-modify onClick={() => setDialog("settings")}>
-					{t("Modify")}
+			<div className="flex shrink-0 justify-end border-t border-[var(--gz-divider)] px-4 py-2">
+				<Button size="sm" variant="secondary" className="h-7 px-3.5 text-xs" data-project-modify onClick={() => setDialog("settings")}>
+					{t("Project settings")}
 				</Button>
 			</div>
 			</>

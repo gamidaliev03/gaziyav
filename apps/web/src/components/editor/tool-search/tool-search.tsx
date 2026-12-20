@@ -263,7 +263,7 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 	);
 }
 
-/** The header's magnifier: the same search, for those who don't know ⌘K. */
+/** The header's quick search trigger: immediately communicates ⌘K tool/effect search without cluttering narrow widths. */
 export function ToolSearchButton() {
 	const t = useT();
 	return (
@@ -273,10 +273,11 @@ export function ToolSearchButton() {
 			title={t("Find a tool (⌘K)")}
 			aria-label={t("Find a tool (⌘K)")}
 			onClick={() => useToolSearch.getState().setOpen(true)}
-			className="text-muted-foreground hover:text-foreground hover:bg-accent flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px]"
+			className="border-[var(--gz-input-border)] bg-[var(--gz-well)] text-muted-foreground hover:border-[var(--gz-input-border-hover)] hover:text-foreground hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2"
 		>
-			<HugeiconsIcon icon={Search01Icon} className="size-3.5" />
-			<span className="hidden @min-[900px]:inline">⌘K</span>
+			<HugeiconsIcon icon={Search01Icon} className="size-3.5 shrink-0" />
+			<span className="hidden min-[1140px]:inline">{t("Search")}</span>
+			<kbd className="bg-[var(--gz-s2)] text-muted-foreground/85 hidden rounded px-1 py-px font-mono text-[10px] leading-none min-[960px]:inline" data-no-translate="">⌘K</kbd>
 		</button>
 	);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { t } from "@/i18n";
+import { useT } from "@/i18n";
 import { Add01Icon, ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import type { CSSProperties } from "react";
@@ -49,6 +49,7 @@ export function ListHeading({
 	onToggle?: () => void;
 	className?: string;
 }) {
+	const t = useT();
 	const line = "text-muted-foreground flex h-6 w-full min-w-0 items-center gap-1 text-left text-xs font-medium";
 	if (!onToggle) {
 		return (
@@ -93,6 +94,7 @@ export function TileAddButton({
 	/** The thumbnail's height when it is not the 76 px square (the 9:16 template covers). */
 	thumbHeight?: number;
 }) {
+	const t = useT();
 	return (
 		<button
 			type="button"

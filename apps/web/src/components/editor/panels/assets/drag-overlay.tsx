@@ -71,11 +71,16 @@ export function MediaDragOverlay({
 					<Progress value={progress} className="w-full" />
 				</div>
 			) : (
-				<div className="flex flex-col items-center gap-1">
+				<div className="flex flex-col items-center gap-1.5">
 					<p className={cn("text-xs font-medium", isDragOver ? "text-foreground" : "text-foreground/90")} data-empty-line>
 						{isDragOver ? t("Drop files") : t("Drop media or press ⌘I")}
 					</p>
 					<p className="text-muted-foreground text-[11px]">{t("Supports MP4, MOV, PNG, MP3…")}</p>
+					{!isDragOver && (
+						<span className="border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary mt-1 inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-medium">
+							{t("Import files…")}
+						</span>
+					)}
 				</div>
 			)}
 		</button>

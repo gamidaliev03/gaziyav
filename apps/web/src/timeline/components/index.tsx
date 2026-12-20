@@ -142,6 +142,7 @@ import { toggleTrackLock, useLockedTrackSelectionGuard } from "@/timeline/track-
 import { TrackMenuItems, TrackSoloButton } from "@/complete/track-menu";
 import { trackLabel } from "@/complete/track-actions";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import { useScrollBucket } from "@/timeline/hooks/use-scroll-position";
 import { useRenderWindow } from "@/timeline/hooks/use-render-window";
 import { useTimelinePlayhead } from "@/timeline/hooks/use-timeline-playhead";
@@ -1100,6 +1101,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	trackLayout: TrackLayoutMetrics;
 	tracksTopOffset: number;
 }) {
+	const t = useT();
 	const editor = useEditor();
 	const { selectedElements } = useElementSelection();
 	const tracksWithSelection = useMemo(
@@ -1186,9 +1188,9 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 										<div
 											data-track-header={track.id}
 											data-track-name={trackLabel(track) ?? undefined}
-											className="flex shrink-0 cursor-default items-center gap-1 px-2"
+											className="flex shrink-0 cursor-default items-center gap-0.5 px-2"
 											style={{ height: `${baseHeight}px` }}
-											title={`${trackLabels[index]} — click to select its clips, ⌘-click to add them`}
+											title={t("{name} — click to select its clips, ⌘-click to add them", { name: t(trackLabels[index]) })}
 											onClick={(event) => {
 												if ((event.target as HTMLElement).closest("button")) return;
 												selectTrackClips(editor, track, event.metaKey || event.ctrlKey || event.shiftKey);
@@ -1212,7 +1214,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 													onClick={() => editor.timeline.toggleTrackVisibility({ trackId: track.id })}
 												/>
 											) : (
-												<span className="size-5 shrink-0" />
+												<span className="size-6 shrink-0" />
 											)}
 											{canTrackHaveAudio(track) ? (
 												<TrackHeaderButton
@@ -1222,10 +1224,10 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 													onClick={() => editor.timeline.toggleTrackMute({ trackId: track.id })}
 												/>
 											) : (
-												<span className="size-5 shrink-0" />
+												<span className="size-6 shrink-0" />
 											)}
 											{/* S: the mixer's Solo, beside the sound (DaVinci's header) */}
-											{canTrackHaveAudio(track) ? <TrackSoloButton track={track} /> : <span className="size-5 shrink-0" />}
+											{canTrackHaveAudio(track) ? <TrackSoloButton track={track} /> : <span className="size-6 shrink-0" />}
 											{/* CapCut: ⋯ only on the main track's header (overlay and sticker tracks end with the eye). */}
 											{track.id === mainTrackId && <TrackOptionsMenu track={track} shown={trackLabels[index]} />}
 											{/* a name the person gave: in the room left after the buttons (the columns stay where they are), whole on hover */}
@@ -1471,6 +1473,7 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set();
  * gaps / Select / Paste. (Its Range › and Render › aren't here: Gaziyav has no render cache.)
  */
 function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number }) {
+	const t = useT();
 	const editor = useEditor();
 	const track = useEditor((e) => e.timeline.getTrackById({ trackId }), ["scenes", "timeline"]);
 	if (!track) return null;
@@ -1562,19 +1565,21 @@ function TrackIcon({ track }: { track: TimelineTrack }) {
 
 /** CapCut ⋯ on the main track: the track's own rows (its header menu's), Track height and Audio waveform size. */
 function TrackOptionsMenu({ track, shown }: { track: TimelineTrack; shown: string }) {
+	const t = useT();
 	const trackHeight = useTimelineStore((s) => s.trackHeight);
 	const setTrackHeight = useTimelineStore((s) => s.setTrackHeight);
 	const waveformSize = useTimelineStore((s) => s.waveformSize);
 	const setWaveformSize = useTimelineStore((s) => s.setWaveformSize);
+	const optionsLabel = t("Track options");
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<button
 					type="button"
-					aria-label="Track options"
-					title="Track options"
+					aria-label={optionsLabel}
+					title={optionsLabel}
 					data-track-button="Track options"
-					className="hover:bg-accent text-muted-foreground hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']"
+					className="hover:bg-[var(--gz-hover)] text-muted-foreground hover:text-foreground focus-visible:ring-ring flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
 				>
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
 				</button>
@@ -1583,17 +1588,17 @@ function TrackOptionsMenu({ track, shown }: { track: TimelineTrack; shown: strin
 				<TrackMenuItems kind="dropdown" track={track} shown={shown} isMain />
 				<DropdownMenuSeparator />
 				<DropdownMenuSub>
-					<DropdownMenuSubTrigger>Track height</DropdownMenuSubTrigger>
+					<DropdownMenuSubTrigger>{t("Track height")}</DropdownMenuSubTrigger>
 					<DropdownMenuSubContent>
 						<DropdownMenuRadioGroup value={trackHeight} onValueChange={(value) => setTrackHeight(value as TrackHeightChoice)}>
-							<DropdownMenuRadioItem value="short" data-track-height="short">Short</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem value="default" data-track-height="default">Default</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem value="tall" data-track-height="tall">Tall</DropdownMenuRadioItem>
+							<DropdownMenuRadioItem value="short" data-track-height="short">{t("Short")}</DropdownMenuRadioItem>
+							<DropdownMenuRadioItem value="default" data-track-height="default">{t("Default")}</DropdownMenuRadioItem>
+							<DropdownMenuRadioItem value="tall" data-track-height="tall">{t("Tall")}</DropdownMenuRadioItem>
 						</DropdownMenuRadioGroup>
 					</DropdownMenuSubContent>
 				</DropdownMenuSub>
 				<DropdownMenuSub>
-					<DropdownMenuSubTrigger>Audio waveform size</DropdownMenuSubTrigger>
+					<DropdownMenuSubTrigger>{t("Audio waveform size")}</DropdownMenuSubTrigger>
 					<DropdownMenuSubContent>
 						<DropdownMenuRadioGroup
 							value={String(waveformSize)}
@@ -1625,17 +1630,19 @@ function TrackHeaderButton({
 	/** Opens a menu: no on/off state. */
 	menu?: boolean;
 }) {
+	const t = useT();
+	const localizedLabel = t(label);
 	return (
 		<button
 			type="button"
-			aria-label={label}
+			aria-label={localizedLabel}
 			aria-pressed={menu ? undefined : isOff}
 			aria-haspopup={menu ? "menu" : undefined}
-			title={label}
+			title={localizedLabel}
 			data-track-button={label}
 			className={cn(
-				"hover:bg-accent flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']",
-				isOff ? "text-destructive" : "text-muted-foreground hover:text-foreground",
+				"hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2",
+				isOff ? "bg-destructive/15 text-destructive" : "text-muted-foreground hover:text-foreground",
 			)}
 			onClick={(event) => onClick?.(event)}
 		>

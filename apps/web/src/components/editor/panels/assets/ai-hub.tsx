@@ -90,7 +90,7 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 				onClick={() => openCanvas()}
 				data-hub-canvas="shelf"
 				aria-label={t("Node canvas")}
-				className="group focus-visible:ring-ring mb-2.5 flex w-full min-w-0 items-center gap-3 rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-ai-soft)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+				className="group focus-visible:ring-ring mb-2.5 flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-ai-soft)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 			>
 				<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 					<HugeiconsIcon icon={WorkflowSquare03Icon} className="size-4" />
@@ -114,18 +114,19 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 		);
 	}
 	return (
-		<button
-			type="button"
-			onClick={() => openCanvas()}
-			data-hub-canvas={where}
-			aria-label={t("Node canvas")}
-			title={t("Node canvas")}
-			className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
-		>
-			<HugeiconsIcon icon={WorkflowSquare03Icon} className="size-4" />
-			{/* in a tool's header the name folds away first when the row is short (the icon and its tooltip stay) */}
-			<span className="hidden @[26rem]/hub:inline">{t("Node canvas")}</span>
-		</button>
+		<Hint label={t("Node canvas")} side="bottom">
+			<button
+				type="button"
+				onClick={() => openCanvas()}
+				data-hub-canvas={where}
+				aria-label={t("Node canvas")}
+				className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+			>
+				<HugeiconsIcon icon={WorkflowSquare03Icon} className="size-4" />
+				{/* in a tool's header the name folds away first when the row is short (the icon and its tooltip stay) */}
+				<span className="hidden @[26rem]/hub:inline">{t("Node canvas")}</span>
+			</button>
+		</Hint>
 	);
 }
 
@@ -226,7 +227,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 									data-hub-card={tool.key}
 									onClick={() => setSection(tab, tool.key)}
 									className={cn(
-										"group focus-visible:ring-ring flex min-w-0 items-start gap-3 rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+										"group focus-visible:ring-ring flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 										style.hover,
 									)}
 								>

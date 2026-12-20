@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
+import { Hint, TooltipProvider } from "@/components/ui/tooltip";
 import { EditorCore } from "@/core";
 import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
@@ -71,23 +72,23 @@ function fitReadable(rf: ReactFlowInstance, o: { padding: number; duration?: num
 }
 
 function IconButton({ icon, label, onClick, disabled, on, data }: { icon: IconSvgElement; label: string; onClick: () => void; disabled?: boolean; on?: boolean; data?: string }) {
-	return (
+	const button = (
 		<button
 			type="button"
 			aria-label={label}
-			title={label}
 			disabled={disabled}
 			onClick={onClick}
 			aria-pressed={on}
 			className={cn(
-				"text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-35",
-				on && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary",
+				"text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-35",
+				on && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
 			)}
 			{...(data ? { [`data-${data}`]: "" } : {})}
 		>
 			<HugeiconsIcon icon={icon} className="size-4" />
 		</button>
 	);
+	return <Hint label={label} side="bottom">{disabled ? <span className="inline-flex">{button}</span> : button}</Hint>;
 }
 
 /** The boards of the project: pick one, add one, rename the shown one in place, delete it (asked first). */
@@ -453,12 +454,13 @@ function CanvasContent() {
 	}, []);
 	return (
 		<ReactFlowProvider>
+			<TooltipProvider delayDuration={200} skipDelayDuration={400} disableHoverableContent>
 			<div className="flex size-full min-h-0 flex-col" data-node-canvas>
 				<header className="studio-titlebar pc-header flex h-11 shrink-0 items-center gap-2 pr-2.5 pl-[73px]">
 					<button
 						type="button"
 						onClick={() => useNodesStore.getState().close()}
-						className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors"
+						className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2"
 						data-canvas-close
 					>
 						<HugeiconsIcon icon={ArrowLeft01Icon} className="size-3.5" />
@@ -467,19 +469,19 @@ function CanvasContent() {
 					<span className="bg-border/80 h-4 w-px" />
 					<BoardSwitch />
 					<span className="flex-1" />
-					<div className="border-border/70 bg-background/60 flex items-center gap-0.5 rounded-lg border p-0.5">
+					<div className="border-[var(--gz-divider)] bg-[var(--gz-well)]/80 flex items-center gap-0.5 rounded-lg border p-0.5">
 						<IconButton icon={Folder01Icon} label={t("Media")} on={drawer} onClick={() => setDrawer((v) => !v)} data="canvas-media-toggle" />
-						<span className="bg-border/70 mx-0.5 h-4 w-px" />
+						<span className="bg-[var(--gz-divider)] mx-0.5 h-4 w-px" />
 						<IconButton icon={Undo02Icon} label={t("Undo")} disabled={!undoable} onClick={() => useNodesStore.getState().undo()} data="canvas-undo" />
 						<IconButton icon={Redo02Icon} label={t("Redo")} disabled={!redoable} onClick={() => useNodesStore.getState().redo()} data="canvas-redo" />
-						<span className="bg-border/70 mx-0.5 h-4 w-px" />
+						<span className="bg-[var(--gz-divider)] mx-0.5 h-4 w-px" />
 						<IconButton icon={FitToScreenIcon} label={t("Show all")} onClick={() => window.dispatchEvent(new Event("gz-canvas-fit"))} data="canvas-fit" />
 						<IconButton icon={MagicWand01Icon} label={t("Tidy: lay the chains out left to right")} onClick={() => window.dispatchEvent(new Event("gz-canvas-tidy"))} data="canvas-tidy" />
 					</div>
 					<button
 						type="button"
 						onClick={(e) => window.dispatchEvent(new CustomEvent("gz-canvas-add", { detail: e.currentTarget.getBoundingClientRect() }))}
-						className="border-border/80 bg-background/70 hover:bg-accent flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						className="border-[var(--gz-input-border)] bg-[var(--gz-s2)] hover:bg-[var(--gz-hover)] focus-visible:ring-ring flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2"
 						data-canvas-add
 					>
 						<HugeiconsIcon icon={Add01Icon} className="size-3.5" />
@@ -489,6 +491,7 @@ function CanvasContent() {
 				</header>
 				<CanvasBody drawer={drawer} />
 			</div>
+			</TooltipProvider>
 		</ReactFlowProvider>
 	);
 }

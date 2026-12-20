@@ -122,8 +122,8 @@ export function TrackSoloButton({ track }: { track: TimelineTrack }) {
 			title={title}
 			data-track-button="Solo"
 			className={cn(
-				"relative flex size-5 shrink-0 items-center justify-center rounded-sm text-[11px] leading-none font-semibold after:absolute after:-inset-0.5 after:content-['']",
-				on ? "bg-caution/25 text-caution" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+				"focus-visible:ring-ring flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[11px] leading-none font-semibold outline-none transition-colors focus-visible:ring-2",
+				on ? "bg-caution/25 text-caution" : "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
 			)}
 			onClick={(event) => soloTrack(editor, track.id, event.altKey)}
 		>

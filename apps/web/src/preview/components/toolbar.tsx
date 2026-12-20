@@ -126,7 +126,7 @@ export function PreviewToolbar({
 		: formatToolbarHint({ label: t("Preview full screen"), shortcut: fullscreenKey });
 
 	return (
-		<div className="@container/ptb w-full min-w-0" data-player-bar-container="">
+		<div className="@container/ptb w-full min-w-0 border-t border-[var(--gz-divider)]" data-player-bar-container="">
 			<div
 				className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1 @max-[31rem]/ptb:px-2 @max-[24rem]/ptb:grid-cols-[auto_1fr_auto] @max-[24rem]/ptb:gap-1 @max-[24rem]/ptb:px-1"
 				data-player-bar=""
@@ -300,7 +300,7 @@ function QualitySelect() {
 				)}
 				// both words through t(): a composed English tooltip stayed English in Russian (check-edit RU, 13.11)
 				title={`${t("Playback resolution")}: ${t(QUALITY_LABEL[quality])}`}
-				aria-label="Playback resolution"
+				aria-label={t("Playback resolution")}
 				data-quality-select
 				data-quality-value={quality}
 			>
@@ -309,7 +309,7 @@ function QualitySelect() {
 			<SelectContent>
 				{(Object.keys(QUALITY_LABEL) as PlaybackQuality[]).map((q) => (
 					<SelectItem key={q} value={q} data-quality={q}>
-						{QUALITY_LABEL[q]}
+						{t(QUALITY_LABEL[q])}
 					</SelectItem>
 				))}
 			</SelectContent>
@@ -364,7 +364,7 @@ function ZoomSelect() {
 				</span>
 			</SelectTrigger>
 			<SelectContent>
-				<SelectItem value="fit">Fit</SelectItem>
+				<SelectItem value="fit">{t("Fit")}</SelectItem>
 				<SelectSeparator />
 				{PREVIEW_ZOOM_PRESETS.map((preset) => (
 					<SelectItem key={preset} value={String(preset)}>
@@ -403,8 +403,8 @@ function FormatSelect() {
 		<Select value={current ?? "custom"} onValueChange={onValueChange}>
 			<SelectTrigger
 				className={BAR_TRIGGER}
-				title={`Ratio: ${label}`}
-				aria-label={`Video format: ${label}`}
+				title={t("Ratio: {label}", { label })}
+				aria-label={t("Video format: {label}", { label })}
 				data-format-select
 				data-format-value={current ?? "custom"}
 			>
@@ -421,7 +421,7 @@ function FormatSelect() {
 					<SelectItem key={format.id} value={format.id}>
 						<span className="tabular-nums">{format.id}</span>
 						<span className="text-muted-foreground ml-2 text-xs">
-							{format.label} · {format.hint}
+							{t(format.label)} · {t(format.hint)}
 						</span>
 					</SelectItem>
 				))}
@@ -431,7 +431,7 @@ function FormatSelect() {
 					</SelectItem>
 				)}
 				<SelectSeparator />
-				<SelectItem value="more">More sizes…</SelectItem>
+				<SelectItem value="more">{t("More sizes…")}</SelectItem>
 			</SelectContent>
 		</Select>
 	);
@@ -498,8 +498,11 @@ function PlayPauseButton() {
 			data-play-toggle=""
 			data-play-state={isPlaying ? "playing" : "paused"}
 			className={cn(
-				"size-7 rounded-md transition-none",
-				isPlaying && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
+				"size-8 rounded-full border transition-none",
+				isPlaying
+					? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary"
+					: "border-[var(--gz-line)] bg-[var(--gz-s2)] text-foreground hover:bg-[var(--gz-hover)]",
+				empty && !isPlaying && "border-transparent bg-transparent opacity-45",
 			)}
 		>
 			<HugeiconsIcon icon={isPlaying ? PauseIcon : PlayIcon} />

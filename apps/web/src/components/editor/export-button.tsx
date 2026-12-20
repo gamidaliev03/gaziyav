@@ -1587,13 +1587,14 @@ function ExportSection({
 				<Checkbox
 					id={`export-section-${id}-box`}
 					data-testid={`export-section-${id}`}
+					aria-label={t(label)}
 					checked={checked}
 					disabled={disabled}
 					title={hint ?? undefined}
 					onCheckedChange={(c) => onCheckedChange(c === true)}
 				/>
 				<Label id={`export-section-${id}`} htmlFor={`export-section-${id}-box`} className="text-sm font-medium">
-					{label}
+					{t(label)}
 				</Label>
 				<button
 					type="button"
@@ -2730,15 +2731,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											{folder ? shortFolder(folder) : t("Asked when saving")}
 										</p>
 										{app?.pickFolder && (
-											<Hint label="Choose a folder">
-												<Button variant="outline" size="icon" className="size-7 shrink-0" onClick={() => void chooseFolder()} data-testid="export-choose-folder" aria-label="Choose a folder">
+											<Hint label={t("Choose a folder")}>
+												<Button variant="outline" size="icon" className="size-7 shrink-0" onClick={() => void chooseFolder()} data-testid="export-choose-folder" aria-label={t("Choose a folder")}>
 													<HugeiconsIcon icon={FolderOpenIcon} className="size-3.5" />
 												</Button>
 											</Hint>
 										)}
 										{folder && (
-											<Hint label="Ask where to save each time">
-												<Button variant="ghost" size="sm" className="h-7 shrink-0 px-1.5 text-[11px]" onClick={() => update({ folder: undefined })} aria-label="Ask where to save each time" data-testid="export-folder-clear">
+											<Hint label={t("Ask where to save each time")}>
+												<Button variant="ghost" size="sm" className="h-7 shrink-0 px-1.5 text-[11px]" onClick={() => update({ folder: undefined })} aria-label={t("Ask where to save each time")} data-testid="export-folder-clear">
 													×
 												</Button>
 											</Hint>
@@ -2771,9 +2772,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</ExportField>
 								{upscaling && (
 									<div className="flex items-start gap-2">
-										<Checkbox id="export-ai-upscale" data-testid="export-ai-upscale" checked={aiUpscale} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ aiUpscale: checked === true })} />
+										<Checkbox id="export-ai-upscale" data-testid="export-ai-upscale" aria-label={t("AI upscale")} checked={aiUpscale} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ aiUpscale: checked === true })} />
 										<Label htmlFor="export-ai-upscale" className="text-xs leading-snug font-normal">
-											AI upscale
+											{t("AI upscale")}
 											<span className="text-muted-foreground block text-[11px] tabular-nums">
 												{`${canvasSize.width}×${canvasSize.height} → ${width}×${height}`}
 											</span>
@@ -2785,7 +2786,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</ExportField>
 								{alphaAvailable && (
 									<div className="flex items-start gap-2">
-										<Checkbox id="export-transparent" data-testid="export-transparent" checked={!!alphaCodec} aria-describedby={alphaCodec ? "export-transparent-help" : undefined} onCheckedChange={(checked) => setTransparentProject(checked === true ? projectId : null)} />
+										<Checkbox id="export-transparent" data-testid="export-transparent" aria-label={t("Transparent background")} checked={!!alphaCodec} aria-describedby={alphaCodec ? "export-transparent-help" : undefined} onCheckedChange={(checked) => setTransparentProject(checked === true ? projectId : null)} />
 										<div>
 											<Label htmlFor="export-transparent" className="text-xs leading-snug font-normal">{t("Transparent background")}</Label>
 											{alphaCodec && <p id="export-transparent-help" className="text-muted-foreground text-[11px]">{t("AI upscale and Smooth frames are off for transparent exports.")}</p>}
@@ -2854,9 +2855,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</ExportField>
 								{smoothing && (
 									<div className="flex items-start gap-2">
-										<Checkbox id="export-smooth" data-testid="export-smooth" checked={smoothFps} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ smoothFps: checked === true })} />
+										<Checkbox id="export-smooth" data-testid="export-smooth" aria-label={t("Smooth frames (optical flow)")} checked={smoothFps} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ smoothFps: checked === true })} />
 										<Label htmlFor="export-smooth" className="text-xs leading-snug font-normal">
-											Smooth frames (optical flow)
+											{t("Smooth frames (optical flow)")}
 											<span className="text-muted-foreground block text-[11px]">
 												{t("{from} → {to} fps: the frames in between are drawn by Apple frame interpolation, no repeated frames.", { from: projectFps, to: fps })}{" "}
 												{t("Several times slower than a plain export.")}
@@ -2887,12 +2888,12 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{!clipMode && (
 								<button
 									type="button"
-									className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex items-center justify-between rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2 text-left text-xs font-medium transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-2 focus-visible:outline-hidden"
+									className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex cursor-pointer items-center justify-between rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2 text-left text-xs font-medium transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-2 focus-visible:outline-hidden"
 									onClick={() => setMoreOpen((open) => !open)}
 									aria-expanded={moreOpen}
 									data-testid="export-more"
 								>
-									More options
+									{t("More options")}
 									<HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" className={cn("size-3.5", fold(moreOpen))} />
 								</button>
 							)}
@@ -2934,14 +2935,14 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{moreOpen && !clipMode && (
 								<div className="flex flex-col gap-3.5">
 									<div className="flex items-start gap-2">
-										<Checkbox id="normalize-loudness" checked={shouldNormalize} onCheckedChange={(checked) => update({ normalizeLoudness: !!checked })} />
+										<Checkbox id="normalize-loudness" aria-label={t("Even loudness ({lufs} LUFS)", { lufs: targetLufs })} checked={shouldNormalize} onCheckedChange={(checked) => update({ normalizeLoudness: !!checked })} />
 										<Label htmlFor="normalize-loudness" className="text-xs leading-snug">
 											{t("Even loudness ({lufs} LUFS)", { lufs: targetLufs })}
-											<span className="text-muted-foreground block text-[11px] font-normal">Settings → Edit → Target loudness</span>
+											<span className="text-muted-foreground block text-[11px] font-normal">{t("Settings → Edit → Target loudness")}</span>
 										</Label>
 									</div>
-									<Button variant="outline" size="sm" className="h-7 w-fit text-xs" onClick={() => void handleStillFrame()} disabled={isEmpty} data-testid="export-still-frame" title="The frame under the playhead as a PNG">
-										Export still frame
+									<Button variant="outline" size="sm" className="h-7 w-fit text-xs" onClick={() => void handleStillFrame()} disabled={isEmpty} data-testid="export-still-frame" title={t("The frame under the playhead as a PNG")}>
+										{t("Export still frame")}
 									</Button>
 									{videoOn && (
 										<ExportRow
@@ -2988,27 +2989,27 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											))}
 										</div>
 										<div className="flex items-center gap-2">
-											<Checkbox id="export-manifest" data-testid="export-manifest" checked={prefs.manifest ?? false} onCheckedChange={(checked) => update({ manifest: !!checked })} />
+											<Checkbox id="export-manifest" data-testid="export-manifest" aria-label={t("Save a manifest beside it (.json + exports.csv)")} checked={prefs.manifest ?? false} onCheckedChange={(checked) => update({ manifest: !!checked })} />
 											<Label htmlFor="export-manifest" className="text-xs">
-												Save a manifest beside it (.json + exports.csv)
+												{t("Save a manifest beside it (.json + exports.csv)")}
 											</Label>
 										</div>
 									</ExportRow>
 									{videoOn && (
 										<div className="flex items-start gap-2">
-											<Checkbox id="export-captions" data-testid="export-captions" checked={burnCaptions} onCheckedChange={(checked) => setBurnCaptions(!!checked)} />
+											<Checkbox id="export-captions" data-testid="export-captions" aria-label={t("Burn in captions from speech")} checked={burnCaptions} onCheckedChange={(checked) => setBurnCaptions(!!checked)} />
 											<Label htmlFor="export-captions" className="text-xs leading-snug">
-												Burn in captions from speech
-												<span className="text-muted-foreground block text-[11px] font-normal">On this Mac. Adds an editable captions track first (⌘Z removes it)</span>
+												{t("Burn in captions from speech")}
+												<span className="text-muted-foreground block text-[11px] font-normal">{t("On this Mac. Adds an editable captions track first (⌘Z removes it)")}</span>
 											</Label>
 										</div>
 									)}
 									{videoOn && (
 										<ExportRow label="Ad marking (Russia)">
 											<div className="flex items-center gap-2">
-												<Checkbox id="export-ad" data-testid="export-ad" checked={adMarked} onCheckedChange={(checked) => setAdMarked(!!checked)} />
+												<Checkbox id="export-ad" data-testid="export-ad" aria-label={t("This video is an ad")} checked={adMarked} onCheckedChange={(checked) => setAdMarked(!!checked)} />
 												<Label htmlFor="export-ad" className="text-xs">
-													This video is an ad
+													{t("This video is an ad")}
 												</Label>
 											</div>
 											{adMarked && (

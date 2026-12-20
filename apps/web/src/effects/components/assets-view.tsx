@@ -121,7 +121,7 @@ export function EffectsView() {
 					getTopic={(i) => themesOfItem(i)[0]}
 					topicOrder={THEMES}
 					topicLabel={(topic) => themeName(topic as Theme)}
-					placeholder={`Search ${items.length} effects`}
+					placeholder={t("Search {n} effects", { n: items.length })}
 					renderTile={(i) =>
 						i.kind === "set" ? (
 							<SetTile set={i.set} photo={photoOf(i)} />
@@ -160,7 +160,7 @@ function EffectItem({ effect, photo }: { effect: EffectDefinition; photo: string
 	const apply = useCallback(() => {
 		const applied = applyEffectToSelection({ effectType: effect.type });
 		if (applied > 0) {
-			toast.success(`${effect.name} applied`, { duration: 1500 });
+			toast.success(t("{name} applied", { name: t(effect.name) }), { duration: 1500 });
 			return;
 		}
 		if (editor.selection.getSelectedElements().length) {
@@ -168,7 +168,7 @@ function EffectItem({ effect, photo }: { effect: EffectDefinition; photo: string
 			return;
 		}
 		addAsLayer();
-		toast.success(`${effect.name} added as an effect layer at the playhead`, { duration: 2000 });
+		toast.success(t("{name} added as an effect layer at the playhead", { name: t(effect.name) }), { duration: 2000 });
 	}, [effect, addAsLayer, editor, t]);
 
 	// time-based effects play on hover; static ones (grades, styles) show a before → after wipe

@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Hint } from "@/components/ui/tooltip";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
+import { useEditor } from "@/editor/use-editor";
 import { effectsRegistry } from "@/effects";
 import { EFFECT_CATEGORY_ORDER } from "@/effects/definitions";
 import { effectCategory } from "@/effects/clip-effect-list";
@@ -55,6 +56,27 @@ export function QuickAddEffectPopover({
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [activeCategory, setActiveCategory] = useState<string>("All");
+	const appliedEffectTypes = useEditor(
+		(e) => {
+			if (!open) return "";
+			const selected = e.selection.getSelectedElements();
+			if (selected.length === 0) return "";
+			const types = new Set<string>();
+			for (const { element } of e.timeline.getElementsWithTracks({ elements: selected })) {
+				if ("effects" in element && Array.isArray(element.effects)) {
+					for (const fx of element.effects) {
+						if (fx.enabled) types.add(fx.type);
+					}
+				}
+			}
+			return [...types].sort().join("\0");
+		},
+		["selection", "timeline"],
+	);
+	const appliedSet = useMemo(
+		() => new Set(appliedEffectTypes ? appliedEffectTypes.split("\0") : []),
+		[appliedEffectTypes],
+	);
 
 	const catalog = useMemo(() => {
 		const all = effectsRegistry.getAll().filter((def) => !def.hidden);
@@ -216,18 +238,30 @@ export function QuickAddEffectPopover({
 								<span className="tabular-nums opacity-70">{items.length}</span>
 							</div>
 							<div className="grid grid-cols-2 gap-1">
-								{items.map((def) => (
-									<button
-										key={def.type}
-										type="button"
-										data-effect-picker-item={def.type}
-										onClick={() => handleApply(def.type, def.name)}
-										className="hover:bg-[var(--gz-hover)] focus-visible:ring-ring text-foreground flex min-w-0 items-center justify-between gap-1 rounded-lg border border-transparent bg-[var(--gz-s2)]/70 px-2 py-1.5 text-left text-xs transition-colors outline-none hover:border-[var(--gz-line)] focus-visible:ring-2"
-										title={t(def.name)}
-									>
-										<span className="min-w-0 truncate">{t(def.name)}</span>
-									</button>
-								))}
+								{items.map((def) => {
+									const isApplied = appliedSet.has(def.type);
+									return (
+										<button
+											key={def.type}
+											type="button"
+											data-effect-picker-item={def.type}
+											data-effect-applied={isApplied ? "true" : undefined}
+											onClick={() => handleApply(def.type, def.name)}
+											className={cn(
+												"hover:bg-[var(--gz-hover)] focus-visible:ring-ring text-foreground flex min-w-0 cursor-pointer items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2",
+												isApplied
+													? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)]/70"
+													: "border-transparent bg-[var(--gz-s2)]/70 hover:border-[var(--gz-line)]",
+											)}
+											title={isApplied ? `${t(def.name)} · ${t("Applied on clip")}` : t(def.name)}
+										>
+											<span className="min-w-0 truncate">{t(def.name)}</span>
+											{isApplied && (
+												<HugeiconsIcon icon={Tick02Icon} className="text-primary size-3 shrink-0" aria-hidden="true" />
+											)}
+										</button>
+									);
+								})}
 							</div>
 						</div>
 					))}

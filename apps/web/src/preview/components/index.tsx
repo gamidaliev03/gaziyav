@@ -6,6 +6,7 @@ import { useLayerProxies } from "@/montage/layer-proxies";
 import { playbackTracks } from "@/montage/compositions";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import { useContainerSize } from "@/hooks/use-container-size";
 import { usePlayerFullscreen } from "@/preview/hooks/use-player-fullscreen";
 import { cn } from "@/utils/ui";
@@ -621,6 +622,7 @@ const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
 	canvasSize: { width: number; height: number };
 	fps: Parameters<typeof frameRateToFloat>[0];
 }) {
+	const t = useT();
 	const isEmpty = useEditor((e) => {
 		const scene = e.scenes.getActiveSceneOrNull();
 		if (!scene) return true;
@@ -631,18 +633,34 @@ const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
 	if (!isEmpty) return null;
 
 	return (
-		<div
-			data-preview-empty-format=""
-			aria-hidden="true"
-			className="pointer-events-none absolute z-[1] max-w-[calc(100%-1rem)] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide text-white/65 tabular-nums select-none"
-			style={{
-				left: centerX,
-				top: centerY,
-				maxWidth: sceneWidth > 16 ? sceneWidth - 16 : undefined,
-			}}
-		>
-			{formatEmptyPreviewLabel({ canvasSize, fps })}
-		</div>
+		<>
+			<div
+				data-preview-empty-format=""
+				aria-hidden="true"
+				className="pointer-events-none absolute z-[1] max-w-[calc(100%-1rem)] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide text-white/65 tabular-nums select-none"
+				style={{
+					left: centerX,
+					top: centerY,
+					maxWidth: sceneWidth > 16 ? sceneWidth - 16 : undefined,
+				}}
+			>
+				{formatEmptyPreviewLabel({ canvasSize, fps })}
+			</div>
+			{sceneWidth >= 220 && (
+				<div
+					data-preview-empty-hint=""
+					aria-hidden="true"
+					className="pointer-events-none absolute z-[1] max-w-[calc(100%-2rem)] -translate-x-1/2 truncate text-center text-[11px] text-white/45 select-none"
+					style={{
+						left: centerX,
+						top: centerY + 24,
+						maxWidth: sceneWidth - 24,
+					}}
+				>
+					{t("Drop media or add text to the timeline")}
+				</div>
+			)}
+		</>
 	);
 });
 

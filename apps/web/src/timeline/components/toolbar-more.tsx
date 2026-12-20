@@ -126,12 +126,12 @@ export function TimelineMoreMenu() {
 				<Tooltip delayDuration={200}>
 					<TooltipTrigger asChild>
 						<DropdownMenuTrigger asChild>
-							<Button variant="text" size="icon" className="size-7 rounded-sm" aria-label="More" data-toolbar-more="" data-assist-menu="">
+							<Button variant="text" size="icon" className="size-7 rounded-sm" aria-label={t("More")} data-toolbar-more="" data-assist-menu="">
 								<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 							</Button>
 						</DropdownMenuTrigger>
 					</TooltipTrigger>
-					<TooltipContent>More</TooltipContent>
+					<TooltipContent>{t("More")}</TooltipContent>
 				</Tooltip>
 				{/* never past the window's edge (a 1024×640 window put «Extract audio» above the screen — pro-core K): at most
 				    the room there is, the rest scrolls */}
@@ -150,12 +150,12 @@ export function TimelineMoreMenu() {
 						<Shortcut action="split-right" />
 					</DropdownMenuItem>
 					<DropdownMenuItem icon={icon(Bookmark02Icon)} onSelect={run("toggle-bookmark")} data-toolbar-id="toggle-bookmark">
-						{isBookmarked ? "Remove marker" : "Add marker"}
+						{t(isBookmarked ? "Remove marker" : "Add marker")}
 						<Shortcut action="toggle-bookmark" />
 					</DropdownMenuItem>
 					{/* The pointer's path to the keyboard's steps (tlc2): the menu stays open, so each click is one more step. */}
 					<DropdownMenuSub>
-						<DropdownMenuSubTrigger data-toolbar-id="navigate">Navigate</DropdownMenuSubTrigger>
+						<DropdownMenuSubTrigger data-toolbar-id="navigate">{t("Navigate")}</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent data-toolbar-navigate="">
 							{STEP_ITEMS.map((action, index) => (
 								<Fragment key={action}>
@@ -167,7 +167,7 @@ export function TimelineMoreMenu() {
 											invokeAction(action);
 										}}
 									>
-										{ACTIONS[action].description}
+										{t(ACTIONS[action].description)}
 										<Shortcut action={action} />
 									</DropdownMenuItem>
 								</Fragment>
@@ -201,14 +201,14 @@ export function TimelineMoreMenu() {
 								disabled={!hasMedia}
 								title={why(!hasMedia, "Select a video or photo to crop it")}
 								onSelect={() => {
-									if (!openCropForSelection(editor)) toast.info("Select a video or photo to crop it");
+									if (!openCropForSelection(editor)) toast.info(t("Select a video or photo to crop it"));
 								}}
 								data-toolbar-id="crop"
 							>
-								Crop
+								{t("Crop")}
 							</DropdownMenuItem>
 							<DropdownMenuItem icon={icon(soundApart ? Unlink02Icon : Link02Icon)} disabled={!canSound} title={why(!canSound, "Select a clip with sound")} onSelect={run("toggle-source-audio")} data-toolbar-id="toggle-source-audio">
-								{soundLabel}
+								{t(soundLabel)}
 								<Shortcut action="toggle-source-audio" />
 							</DropdownMenuItem>
 						</>
@@ -217,14 +217,14 @@ export function TimelineMoreMenu() {
 					{/* the browser edition: Split scenes is a job of the app; Auto color is done in the page */}
 					{!DEMO && (
 						<DropdownMenuItem icon={icon(FilmRoll01Icon)} disabled={!video} onSelect={() => video && void splitScenes({ trackId: video.trackId, elementId: video.element.id })} data-assist="split-scenes">
-							Split scenes
+							{t("Split scenes")}
 						</DropdownMenuItem>
 					)}
 					<DropdownMenuItem icon={icon(AiMagicIcon)} disabled={!picture} onSelect={() => void autoColor()} data-assist="auto-color">
-						AI color correction
+						{t("AI color correction")}
 					</DropdownMenuItem>
 					<DropdownMenuItem icon={icon(MusicNote01Icon)} disabled={!sound} onSelect={() => sound && void markBeats({ trackId: sound.trackId, elementId: sound.element.id })} data-assist="beat-markers">
-						Beat markers
+						{t("Beat markers")}
 					</DropdownMenuItem>
 					{beatCount > 0 && (
 						<DropdownMenuItem
@@ -239,7 +239,7 @@ export function TimelineMoreMenu() {
 					)}
 					<DropdownMenuSeparator />
 					<DropdownMenuItem icon={icon(recording ? StopIcon : Mic01Icon)} onSelect={run("record-voiceover")} data-toolbar-id="record-voiceover">
-						{recording ? "Stop recording" : "Record voiceover"}
+						{t(recording ? "Stop recording" : "Record voiceover")}
 						<Shortcut action="record-voiceover" />
 					</DropdownMenuItem>
 					<DropdownMenuCheckboxItem
@@ -248,7 +248,7 @@ export function TimelineMoreMenu() {
 						data-toolbar-id="preview-axis"
 					>
 						<HugeiconsIcon icon={CursorInWindowIcon} className="size-4" />
-						Preview axis
+						{t("Preview axis")}
 						<Shortcut action="toggle-preview-axis" />
 					</DropdownMenuCheckboxItem>
 					{previewAxis !== "off" && (
@@ -258,11 +258,11 @@ export function TimelineMoreMenu() {
 							onCheckedChange={(on) => useTimelineStore.getState().setPreviewAxis((on ? "video" : "av") as PreviewAxisMode)}
 							data-preview-axis-option="video"
 						>
-							Preview video only
+							{t("Preview video only")}
 						</DropdownMenuCheckboxItem>
 					)}
 					<DropdownMenuSub>
-						<DropdownMenuSubTrigger data-linkage-settings="">Follow main-track clips</DropdownMenuSubTrigger>
+						<DropdownMenuSubTrigger data-linkage-settings="">{t("Follow main-track clips")}</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent>
 							{/* stickers left the editor (12.11): their kind is not offered any more (register E1) */}
 							{LINKAGE_KINDS.filter((kind) => kind.id !== "sticker").map((kind) => (
@@ -276,7 +276,7 @@ export function TimelineMoreMenu() {
 										useTimelineStore.getState().setLinkageKinds(checked ? [...current, kind.id] : current);
 									}}
 								>
-									{kind.label}
+									{t(kind.label)}
 								</DropdownMenuCheckboxItem>
 							))}
 						</DropdownMenuSubContent>

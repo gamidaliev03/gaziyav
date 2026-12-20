@@ -171,7 +171,7 @@ export function FxBrowser<T>({
 			<nav
 				ref={navRef}
 				hidden={flat}
-				aria-label="Categories"
+				aria-label={t("Categories")}
 				data-fx-categories
 				style={navMax ? { maxHeight: navMax } : undefined}
 				className="scrollbar-hidden sticky top-0 flex w-[8.5rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5 @max-[20rem]/fx:hidden"

@@ -227,13 +227,25 @@ function ToolSelector() {
 	const tool = useRateStretchTool((s) => s.on) ? "rate" : storeTool;
 	useKeybindingsStore((state) => state.keybindings);
 	const label = (action: TActionWithOptionalArgs) => getActionShortcutLabel({ action });
+	const shortLabel =
+		tool === "rate"
+			? t("Rate")
+			: tool === "trim"
+				? t("Trim")
+				: tool === "split"
+					? t("Blade")
+					: t("Select");
+	const isModeActive = tool !== "select";
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="text"
 					size="sm"
-					className="h-7 shrink-0 gap-0.5 rounded-sm px-1.5"
+					className={cn(
+						"h-7 shrink-0 gap-1 rounded-sm px-1.5 text-xs",
+						isModeActive && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
+					)}
 					aria-label={t(tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool")}
 					title={t(
 						tool === "rate"
@@ -247,6 +259,7 @@ function ToolSelector() {
 					data-timeline-tool={tool}
 				>
 					{tool === "rate" ? <RateStretchIcon /> : tool === "trim" ? <TrimToolIcon /> : <HugeiconsIcon icon={tool === "split" ? ScissorIcon : Cursor01Icon} />}
+					<span className="hidden text-[11px] font-medium @min-[56rem]:inline">{shortLabel}</span>
 					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3 opacity-70" />
 				</Button>
 			</DropdownMenuTrigger>
@@ -371,36 +384,38 @@ const ToolbarModes = memo(function ToolbarModes() {
 				/>
 			)}
 
-			<ToolbarButton
-				icon={<OcRippleIcon size={24} className="scale-110" />}
-				isActive={rippleEditingEnabled}
-				tooltip="Main track magnet"
-				shortcutAction="toggle-ripple-editing"
-				dataId="magnet"
-				onClick={({ event }) => handleToolbarAction({ action: "toggle-ripple-editing", event })}
-			/>
+			<div className="bg-[var(--gz-well)]/75 flex h-7 items-center gap-0.5 rounded-md px-0.5">
+				<ToolbarButton
+					icon={<OcRippleIcon size={24} className="scale-110" />}
+					isActive={rippleEditingEnabled}
+					tooltip="Main track magnet"
+					shortcutAction="toggle-ripple-editing"
+					dataId="magnet"
+					onClick={({ event }) => handleToolbarAction({ action: "toggle-ripple-editing", event })}
+				/>
 
-			<ToolbarButton
-				icon={<HugeiconsIcon icon={MagnetIcon} />}
-				isActive={snappingEnabled}
-				tooltip="Auto snapping (hold ⌘ to drag freely)"
-				label="Auto snapping"
-				shortcutAction="toggle-snapping"
-				dataId="snapping"
-				onClick={({ event }) => handleToolbarAction({ action: "toggle-snapping", event })}
-			/>
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={MagnetIcon} />}
+					isActive={snappingEnabled}
+					tooltip="Auto snapping (hold ⌘ to drag freely)"
+					label="Auto snapping"
+					shortcutAction="toggle-snapping"
+					dataId="snapping"
+					onClick={({ event }) => handleToolbarAction({ action: "toggle-snapping", event })}
+				/>
 
-			<ToolbarButton
-				icon={<HugeiconsIcon icon={Link02Icon} />}
-				isActive={linkageEnabled}
-				tooltip="Linkage"
-				shortcutAction="toggle-linkage"
-				dataId="linkage"
-				onClick={({ event }) => handleToolbarAction({ action: "toggle-linkage", event })}
-			/>
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={Link02Icon} />}
+					isActive={linkageEnabled}
+					tooltip="Linkage"
+					shortcutAction="toggle-linkage"
+					dataId="linkage"
+					onClick={({ event }) => handleToolbarAction({ action: "toggle-linkage", event })}
+				/>
 
-			{/* the mixer (src/sound/mixer): docks at the right of the timeline */}
-			<MixerToolbarButton />
+				{/* the mixer (src/sound/mixer): docks at the right of the timeline */}
+				<MixerToolbarButton />
+			</div>
 		</TooltipProvider>
 	);
 });
@@ -417,14 +432,19 @@ function ZoomControls({
 	onZoomChange: (zoom: number) => void;
 	onZoom: (options: { direction: "in" | "out" }) => void;
 }) {
+	const t = useT();
+	useKeybindingsStore((state) => state.keybindings);
+	const zoomFitLabel = t("Zoom to fit");
+	const zoomOutLabel = t("Zoom out");
+	const zoomInLabel = t("Zoom in");
 	return (
 		<div className="flex h-[calc(2rem-1px)] shrink-0 items-center gap-1">
 			<Button
 				variant="text"
 				size="icon"
-				aria-label="Zoom to fit"
+				aria-label={zoomFitLabel}
 				data-testid="timeline-zoom-fit"
-				title={`Zoom to fit${shortcutSuffix("timeline-zoom-fit")}`}
+				title={`${zoomFitLabel}${shortcutSuffix("timeline-zoom-fit")}`}
 				onClick={(event) => handleToolbarAction({ action: "timeline-zoom-fit", event })}
 			>
 				<HugeiconsIcon icon={FitToScreenIcon} />
@@ -432,14 +452,14 @@ function ZoomControls({
 			<Button
 				variant="text"
 				size="icon"
-				aria-label="Zoom out"
-				title={`Zoom out${shortcutSuffix("timeline-zoom-out")}`}
+				aria-label={zoomOutLabel}
+				title={`${zoomOutLabel}${shortcutSuffix("timeline-zoom-out")}`}
 				onClick={() => onZoom({ direction: "out" })}
 			>
 				<HugeiconsIcon icon={SearchMinusIcon} />
 			</Button>
 			<Slider
-				aria-label="Zoom"
+				aria-label={t("Zoom")}
 				className="w-28 @max-[420px]:w-16"
 				value={[zoomToSlider({ zoomLevel, minZoom })]}
 				onValueChange={(values) =>
@@ -452,8 +472,8 @@ function ZoomControls({
 			<Button
 				variant="text"
 				size="icon"
-				aria-label="Zoom in"
-				title={`Zoom in${shortcutSuffix("timeline-zoom-in")}`}
+				aria-label={zoomInLabel}
+				title={`${zoomInLabel}${shortcutSuffix("timeline-zoom-in")}`}
 				onClick={() => onZoom({ direction: "in" })}
 			>
 				<HugeiconsIcon icon={SearchAddIcon} />
@@ -495,16 +515,19 @@ function ToolbarButton({
 	isActive?: boolean;
 	buttonWrapper?: (button: React.ReactElement) => React.ReactElement;
 }) {
-	// Re-render when the keymap changes (preset switch, rebinding).
+	// Re-render when the keymap or language changes (preset switch, rebinding, locale switch).
+	const t = useT();
 	useKeybindingsStore((state) => state.keybindings);
 	const shortcut = shortcutAction
 		? getActionShortcutLabel({ action: shortcutAction })
 		: "";
+	const tooltipText = t(tooltip);
+	const accessibleLabel = label ? t(label) : tooltipText;
 	const button = (
 		<Button
 			variant="text"
 			size="icon"
-			aria-label={label ?? tooltip}
+			aria-label={accessibleLabel}
 			aria-pressed={isActive}
 			data-toolbar-button={dataId}
 			disabled={disabled}
@@ -533,7 +556,7 @@ function ToolbarButton({
 			<TooltipTrigger asChild>{trigger}</TooltipTrigger>
 			<TooltipContent>
 				<span className="flex items-center gap-2">
-					{tooltip}
+					{tooltipText}
 					{shortcut && <kbd className="font-sans opacity-60">{shortcut}</kbd>}
 				</span>
 			</TooltipContent>

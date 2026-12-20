@@ -370,7 +370,7 @@ export function MediaView() {
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					{/* Source scope: with the focus here, Space / J K L / I O act on the source preview. */}
-					<div className="group/source h-full" {...{ [SOURCE_SCOPE_ATTR]: "" }}>
+					<div className="group/source @container/media h-full" {...{ [SOURCE_SCOPE_ATTR]: "" }}>
 			<PanelView
 				title="Media"
 				headerContent={
@@ -483,20 +483,20 @@ export function MediaView() {
 				</ContextMenuTrigger>
 				<ContextMenuContent>
 					<ContextMenuItem onSelect={openFilePicker}>
-						Import files…
+						{t("Import files…")}
 						<ContextMenuShortcut>⌘I</ContextMenuShortcut>
 					</ContextMenuItem>
 					{/* the browser edition has neither (a clip by link and web pictures need the app) */}
 					{!DEMO && (
 						<>
 							<ContextMenuItem onSelect={() => useStudioStore.getState().setYoutubeOpen(true)}>
-								YouTube link…
+								{t("YouTube link…")}
 								<ContextMenuShortcut>⇧⌘Y</ContextMenuShortcut>
 							</ContextMenuItem>
 							<ContextMenuItem
 								onSelect={() => window.setTimeout(() => openWebSearch(), 50)}
 							>
-								Web images…
+								{t("Web images…")}
 							</ContextMenuItem>
 						</>
 					)}
@@ -813,7 +813,7 @@ function MediaItemMenuActions({ item, onRemove, onCloneVoice, onMediaTool }: {
 			)}
 			{/* Show in Finder · Rename… · Replace file… (complete/media-file-rows.tsx) */}
 			<MediaFileRows item={item} />
-			<ContextMenuItem onSelect={saveCopy}>Save a copy…</ContextMenuItem>
+			<ContextMenuItem onSelect={saveCopy}>{t("Save a copy…")}</ContextMenuItem>
 			<ContextMenuItem
 				variant="destructive"
 				onClick={(event: React.MouseEvent<HTMLDivElement>) =>
@@ -994,6 +994,7 @@ export function MediaPreview({
 	item: MediaAsset;
 	variant?: "grid" | "compact";
 }) {
+	const t = useT();
 	const shouldShowDurationBadge = variant === "grid";
 
 	if (item.type === "image") {
@@ -1009,7 +1010,7 @@ export function MediaPreview({
 					unoptimized
 				/>
 				{/* A still has no duration badge: without a mark a flat photo read as a broken placeholder. */}
-				<div className="absolute bottom-1 left-1 grid size-5 place-items-center rounded bg-black/70 text-white" title="Image">
+				<div className="absolute bottom-1 left-1 grid size-5 place-items-center rounded bg-black/70 text-white" title={t("Image")}>
 					<HugeiconsIcon icon={Image02Icon} className="size-3" />
 				</div>
 			</div>
@@ -1041,7 +1042,7 @@ export function MediaPreview({
 		return (
 			<MediaTypePlaceholder
 				icon={Video01Icon}
-				label="Video"
+				label={t("Video")}
 				duration={item.duration}
 				variant="muted"
 			/>
@@ -1061,7 +1062,7 @@ export function MediaPreview({
 		return (
 			<MediaTypePlaceholder
 				icon={MusicNote01Icon}
-				label="Audio"
+				label={t("Audio")}
 				duration={item.duration}
 				variant="bordered"
 			/>
@@ -1069,7 +1070,7 @@ export function MediaPreview({
 	}
 
 	return (
-		<MediaTypePlaceholder icon={Image02Icon} label="Unknown" variant="muted" />
+		<MediaTypePlaceholder icon={Image02Icon} label={t("Unknown")} variant="muted" />
 	);
 }
 
@@ -1094,9 +1095,10 @@ function MediaActions({
 	onImport: () => void;
 	onWeb: () => void;
 }) {
+	const t = useT();
 	return (
-		// The search, «+» (every way to add) and one menu for the view and the order (the owner, 12.11: nothing twice).
-		<div className="flex gap-1">
+		// The search, «+ Add» (every way to add) and one menu for the view and the order (nothing twice).
+		<div className="flex items-center gap-1">
 			<AddMediaMenu isProcessing={isProcessing} onImport={onImport} onWeb={onWeb} />
 			<TooltipProvider>
 				<Tooltip>
@@ -1107,7 +1109,7 @@ function MediaActions({
 									size="icon"
 									variant="ghost"
 									disabled={isProcessing}
-									aria-label="View and sort"
+									aria-label={t("View and sort")}
 									data-media-view-menu
 									className="items-center justify-center"
 								>
@@ -1118,7 +1120,7 @@ function MediaActions({
 						<DropdownMenuContent align="end">
 							<DropdownMenuItem onSelect={() => setMediaViewMode(mediaViewMode === "grid" ? "list" : "grid")}>
 								<HugeiconsIcon icon={mediaViewMode === "grid" ? LeftToRightListDashIcon : GridViewIcon} />
-								{mediaViewMode === "grid" ? "List" : "Grid"}
+								{t(mediaViewMode === "grid" ? "List" : "Grid")}
 							</DropdownMenuItem>
 							<GroupByKindItem />
 							<DropdownMenuSeparator />
@@ -1156,7 +1158,7 @@ function MediaActions({
 						</DropdownMenuContent>
 					</DropdownMenu>
 					<TooltipContent>
-						<p>View and sort</p>
+						<p>{t("View and sort")}</p>
 					</TooltipContent>
 				</Tooltip>
 			</TooltipProvider>
@@ -1166,16 +1168,17 @@ function MediaActions({
 
 /** «Group by kind»: a switch in the «View and sort» menu, on from the start (WISHES 110). The menu stays open. */
 function GroupByKindItem() {
+	const t = useT();
 	const on = useMediaGroupStore((s) => s.groupByKind);
 	const set = useMediaGroupStore((s) => s.setGroupByKind);
 	return (
 		<DropdownMenuCheckboxItem checked={on} onCheckedChange={(value) => set(value === true)} data-media-group-switch="">
-			Group by kind
+			{t("Group by kind")}
 		</DropdownMenuCheckboxItem>
 	);
 }
 
-/** Every way to add media behind one compact button (fits the narrowest panel); same items as the right-click menu. */
+/** Every way to add media behind one clear primary-tinted pill (collapses to icon in narrow panels); same items as the right-click menu. */
 function AddMediaMenu({
 	isProcessing,
 	onImport,
@@ -1185,6 +1188,7 @@ function AddMediaMenu({
 	onImport: () => void;
 	onWeb: () => void;
 }) {
+	const t = useT();
 	// "Search images on the web" focuses the search field: the menu must not take the focus back when it closes.
 	const keepFocus = useRef(false);
 	// 14.11, «зачем вообще это нужно». The files on that shelf stay on disk untouched; the editor imports from Finder.)
@@ -1194,13 +1198,14 @@ function AddMediaMenu({
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="ghost"
-					size="icon"
-					className="shrink-0 items-center justify-center"
-					title="Add"
-					aria-label="Add"
+					size="sm"
+					className="border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary hover:bg-[var(--gz-accent-soft)]/80 hover:text-primary h-7 shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium"
+					title={t("Add")}
+					aria-label={t("Add")}
 					data-testid="media-add"
 				>
-					<HugeiconsIcon icon={Add01Icon} className="size-4" />
+					<HugeiconsIcon icon={Add01Icon} className="size-3.5 shrink-0" />
+					<span className="hidden @min-[19rem]/media:inline">{t("Add")}</span>
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
@@ -1214,7 +1219,7 @@ function AddMediaMenu({
 			>
 				<DropdownMenuItem onSelect={onImport} disabled={isProcessing}>
 					<HugeiconsIcon icon={CloudUploadIcon} />
-					Import files…
+					{t("Import files…")}
 					<DropdownMenuShortcut>⌘I</DropdownMenuShortcut>
 				</DropdownMenuItem>
 				{/* the browser edition has neither (a clip by link and web pictures need the app): they opened nothing there */}
@@ -1222,7 +1227,7 @@ function AddMediaMenu({
 					<>
 						<DropdownMenuItem onSelect={() => useStudioStore.getState().setYoutubeOpen(true)}>
 							<HugeiconsIcon icon={YoutubeIcon} />
-							YouTube link…
+							{t("YouTube link…")}
 							<DropdownMenuShortcut>⇧⌘Y</DropdownMenuShortcut>
 						</DropdownMenuItem>
 						<DropdownMenuItem
@@ -1232,17 +1237,17 @@ function AddMediaMenu({
 							}}
 						>
 							<HugeiconsIcon icon={Image02Icon} />
-							Web images…
+							{t("Web images…")}
 						</DropdownMenuItem>
 					</>
 				)}
 				<DropdownMenuItem onSelect={() => useAssetsPanelStore.getState().openSection("media", "ai-image")} data-media-add="ai-image">
 					<HugeiconsIcon icon={AiImageIcon} />
-					AI photo…
+					{t("AI photo…")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onSelect={() => useAssetsPanelStore.getState().openSection("media", "ai-video")} data-media-add="ai-video">
 					<HugeiconsIcon icon={AiVideoIcon} />
-					AI video…
+					{t("AI video…")}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import type { IconSvgElement } from "@/components/ui/icon";
@@ -25,6 +26,7 @@ export function HandleButton({
 	hitAreaSize,
 	className,
 	name,
+	ariaLabel,
 	onPointerDown,
 	onPointerMove,
 	onPointerUp,
@@ -36,14 +38,19 @@ export function HandleButton({
 	className?: string;
 	/** Which handle (`data-transform-handle`): a corner, an edge or «rotate». */
 	name?: string;
+	ariaLabel?: string;
 	onPointerDown: (event: React.PointerEvent) => void;
 	onPointerMove: (event: React.PointerEvent) => void;
 	onPointerUp: (event: React.PointerEvent) => void;
 	children: React.ReactNode;
 }) {
+	const t = useT();
+	const label = ariaLabel ?? (name === "rotate" ? t("Rotate") : name ? t("Resize") : t("Move handle"));
 	return (
 		<button
 			type="button"
+			aria-label={label}
+			title={label}
 			data-transform-handle={name}
 			className={cn(
 				"absolute flex items-center justify-center outline-none",

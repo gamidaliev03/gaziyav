@@ -210,7 +210,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 				<span
 					data-orientation="horizontal"
 					data-disabled={state}
-					className={cn("bg-accent relative h-1.5 w-full grow overflow-hidden rounded-full", trackClassName)}
+					className={cn("bg-[var(--track,rgba(128,128,128,0.22))] relative h-1.5 w-full grow overflow-hidden rounded-full", trackClassName)}
 				>
 					<span
 						data-orientation="horizontal"

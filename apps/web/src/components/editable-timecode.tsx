@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FrameRate, TimeCodeFormat } from "opencut-wasm";
 import { formatEditorTimecode, parseEditorTimecode } from "@/fps/timecode";
 import { parseTimeInput } from "@/fps/time-input";
+import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { mediaTime, snapSeekMediaTime, TICKS_PER_SECOND, type MediaTime } from "@/wasm";
 
@@ -38,6 +39,7 @@ export function EditableTimecode({
 	disabled = false,
 	onEditingChange,
 }: EditableTimecodeProps) {
+	const t = useT();
 	const [isEditing, setIsEditing] = useState(false);
 	const [inputValue, setInputValue] = useState("");
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -182,7 +184,7 @@ export function EditableTimecode({
 				disabled && "cursor-default hover:bg-transparent",
 				className,
 			)}
-			title={disabled ? undefined : "Click to edit time"}
+			title={disabled ? undefined : t("Click to edit time")}
 		>
 			{formattedTime}
 		</button>

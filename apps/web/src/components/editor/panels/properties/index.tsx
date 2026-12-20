@@ -368,7 +368,7 @@ function BlockView({ block, element, trackId, panelId }: { block: InspectorBlock
 					role="tablist"
 					aria-label={t("Effect categories")}
 					data-inspector-effect-categories=""
-					className="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-1 border-b border-[var(--gz-divider)] px-3 py-1.5 backdrop-blur-xs"
+					className="bg-background/95 scrollbar-hidden sticky top-0 z-10 flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--gz-divider)] px-3 py-1.5 backdrop-blur-xs"
 				>
 					<button
 						type="button"

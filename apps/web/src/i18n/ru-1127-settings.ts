@@ -114,6 +114,29 @@ export const RU_1127_SETTINGS: Record<string, string> = {
 	"Help": "Справка",
 	"Help: {label}": "Справка: {label}",
 	"Freed {freed}, retained {retained}": "Освобождено {freed}, осталось {retained}",
+	// 1.0.122 Design clarity, discoverability & full localization pass
+	"Ratio: {label}": "Соотношение: {label}",
+	"Video format: {label}": "Формат видео: {label}",
+	"Resize": "Изменить размер",
+	"Move handle": "Переместить маркер",
+	"Blade": "Лезвие",
+	"Rate": "Скорость",
+	"Search tools": "Поиск инструментов",
+	"Drop media or add text to the timeline": "Перетащите медиа или добавьте текст на таймлайн",
+	"Select a clip on the timeline to edit its video, audio, speed, color, or effects.":
+		"Выберите клип на таймлайне, чтобы настроить видео, звук, скорость, цвет или эффекты.",
+	"{label} sections": "Разделы: {label}",
+	"Applied on clip": "Уже наложен",
+	"Vertical": "Вертикальное",
+	"Wide": "Широкое",
+	"Square": "Квадрат",
+	"Portrait": "Портрет",
+	"Feed posts": "Посты в ленте",
+	"Instagram feed": "Лента Instagram",
+	"TikTok, Reels, Shorts": "TikTok, Reels, Shorts",
+	"YouTube": "YouTube",
+	"Search {n} effects": "Поиск среди {n} эффектов",
+	"{name} — click to select its clips, ⌘-click to add them": "{name} — нажмите, чтобы выделить клипы, ⌘-клик — добавить к выделению",
 };
 
 export const RU_1127_SETTINGS_PATTERNS: Array<[RegExp, string]> = [
