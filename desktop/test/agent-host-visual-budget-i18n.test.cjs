@@ -596,7 +596,17 @@ describe("SVC-14: Require evidence before answering a visual AI task", () => {
 			assert.equal(r.status, 0, `ffmpeg gen failed: ${String(r.stderr)}`);
 			return r.stdout;
 		};
-		const animWebp = gen(["-f", "lavfi", "-i", "testsrc=size=16x16:rate=2", "-frames:v", "2", "-c:v", "libwebp_anim", "-f", "webp"]);
+		// Some CI ffmpeg builds omit libwebp_anim; fall back to a real 16x16 2-frame VP8X animated WebP produced by ffmpeg -c:v libwebp_anim.
+		const fallbackAnimWebp = Buffer.from(
+			"UklGRr4BAABXRUJQVlA4WAoAAAACAAAADwAADwAAQU5JTQYAAAD/////AABBTk1GGgEAAAAAAAAAAA8AAA8AAPQBAAJWUDggAgEAAPAFAJ0BKhAAEAACADQlsAJ0cgD7ZrlJ/WbfVeAA6Rj9Vf9V6sdyArgFRtzRN8A/UAtnmTLeu8AAAP75Z+J4tyh/ll5vUubBNnKC3h+TRC8d3OlT9HMHMPe5jME4HNecbGvfJM5YIvH0vi3w65/+/8zqoTj5u59BXUnz/r/sZsxMN/QdU1rRF44o7qxT3PYA3GtOrPnEz4BnqchxCSnm/MQKixA8ZLv/x2fvTl1a63WYn/zIbfoZbNePaJGb+MTmR/WvInXyz/eXB0v4xHB2Py96doyn10X8/7qdcV/mm29B7zPZwnf15Qf1yqDb/9GtcS76Um2jFuKZ/6PTRW6q4roAAEFOTUZwAAAAAAAABgAADwAAAgAA9AEAAFZQOCBYAAAAFAQAnQEqEAADAAAANCWwAnS6AfgBSgP4B+QH8A3//OAP8B/AALdTZMAA/vP/O8jOEz9t0Drn+o19/5/bdRq1gZK59jO146UV//Nsk6Ly759iD0dhthQAAA==",
+			"base64",
+		);
+		const animWebpRun = spawnSync(
+			"ffmpeg",
+			["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=16x16:rate=2", "-frames:v", "2", "-c:v", "libwebp_anim", "-f", "webp", "pipe:1"],
+			{ maxBuffer: 16 * 1024 * 1024 },
+		);
+		const animWebp = animWebpRun.status === 0 && animWebpRun.stdout.length > 0 ? animWebpRun.stdout : fallbackAnimWebp;
 		const animGif = gen(["-f", "lavfi", "-i", "testsrc=size=16x16:rate=2", "-frames:v", "2", "-f", "gif"]);
 		const optJpg = gen(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=1", "-frames:v", "1", "-huffman", "optimal", "-f", "mjpeg"]);
 		assert.deepEqual(agentHost._testing.verifyDecodableImage(animWebp, "image/webp"), { width: 16, height: 16 });
