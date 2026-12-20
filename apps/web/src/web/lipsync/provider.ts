@@ -105,6 +105,7 @@ export function createProvider(o: ProviderOptions = {}) {
 	const getKey = o.getKey ?? (() => readKey());
 
 	let cachedBalance: { key: string; value: number | null; at: number } | null = null;
+	let cachedStatus: { key: string; ok: boolean; balance: number | null; error?: string; at: number } | null = null;
 
 	async function callApi<T = Record<string, unknown>>(
 		url: string,
@@ -234,13 +235,26 @@ export function createProvider(o: ProviderOptions = {}) {
 			if (!key) {
 				return { connected: false, backend: "wavespeed", name: "WaveSpeed", balance: null, hint: null, error: "Connect your WaveSpeed API key in Settings → Services." };
 			}
-			let bal: number | null = null;
-			if (cachedBalance && cachedBalance.key === key && Date.now() - cachedBalance.at < 60_000) {
-				bal = cachedBalance.value;
-			} else {
-				bal = await fetchBalance().catch(() => null);
+			const ttl = cachedStatus?.ok ? 60_000 : 10_000;
+			if (cachedStatus && cachedStatus.key === key && Date.now() - cachedStatus.at < ttl) {
+				return {
+					connected: cachedStatus.ok,
+					backend: "wavespeed",
+					name: "WaveSpeed",
+					balance: cachedStatus.balance,
+					hint: keyHint(key),
+					...(cachedStatus.error ? { error: cachedStatus.error } : {}),
+				};
 			}
-			return { connected: true, backend: "wavespeed", name: "WaveSpeed", balance: bal, hint: keyHint(key) };
+			try {
+				const bal = await fetchBalance();
+				cachedStatus = { key, ok: true, balance: bal, at: Date.now() };
+				return { connected: true, backend: "wavespeed", name: "WaveSpeed", balance: bal, hint: keyHint(key) };
+			} catch (error) {
+				const msg = error instanceof WebLipError ? error.details || error.key : (error as Error)?.message || "WaveSpeed rejected this key.";
+				cachedStatus = { key, ok: false, balance: null, error: msg, at: Date.now() };
+				return { connected: false, backend: "wavespeed", name: "WaveSpeed", balance: null, hint: keyHint(key), error: msg };
+			}
 		},
 
 		async checkConnection(candidateKey?: string): Promise<{ ok: boolean; balance?: number | null; error?: string }> {
@@ -248,9 +262,11 @@ export function createProvider(o: ProviderOptions = {}) {
 			if (!key) return { ok: false, error: "Paste your WaveSpeed API key first." };
 			try {
 				const bal = await fetchBalance(undefined, key);
+				cachedStatus = { key, ok: true, balance: bal, at: Date.now() };
 				return { ok: true, balance: bal };
 			} catch (error) {
 				const msg = error instanceof WebLipError ? error.details || error.key : (error as Error)?.message || "Could not verify WaveSpeed key.";
+				cachedStatus = { key, ok: false, balance: null, error: msg, at: Date.now() };
 				return { ok: false, error: msg };
 			}
 		},
@@ -287,8 +303,10 @@ export function createProvider(o: ProviderOptions = {}) {
 			prompt: string;
 			temperature?: number;
 			maxTokens?: number;
+			timeoutMs?: number;
 			signal?: AbortSignal;
 		}): Promise<string> {
+			const deadline = Date.now() + Math.max(5_000, opts.timeoutMs ?? 90_000);
 			const req = await this.submit(
 				"wavespeed-ai/any-llm",
 				{
@@ -301,7 +319,7 @@ export function createProvider(o: ProviderOptions = {}) {
 				opts.signal,
 				{ output: "text" },
 			);
-			for (let attempt = 0; attempt < 120; attempt++) {
+			for (let attempt = 0; attempt < 50; attempt++) {
 				if (opts.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 				const st = await this.status(req, opts.signal);
 				if (st.state === "done") {
@@ -314,7 +332,12 @@ export function createProvider(o: ProviderOptions = {}) {
 				if (st.state === "stopped") {
 					throw new WebLipError("web.cancelled", st.status);
 				}
-				const delay = attempt < 10 ? 700 : attempt < 30 ? 1200 : 2000;
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) {
+					void this.cancel(req);
+					throw new WebLipError("web.network", "WaveSpeed LLM timed out after 90 s. Please try again.");
+				}
+				const delay = Math.min(remaining, attempt < 6 ? 800 : attempt < 18 ? 1500 : 2500);
 				await new Promise<void>((resolve, reject) => {
 					const stop = () => {
 						clearTimeout(timer);
@@ -327,7 +350,8 @@ export function createProvider(o: ProviderOptions = {}) {
 					opts.signal?.addEventListener("abort", stop, { once: true });
 				});
 			}
-			throw new WebLipError("web.network", "WaveSpeed LLM timed out.");
+			void this.cancel(req);
+			throw new WebLipError("web.network", "WaveSpeed LLM timed out after 90 s. Please try again.");
 		},
 	};
 }

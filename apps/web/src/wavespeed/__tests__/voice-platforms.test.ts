@@ -10,7 +10,8 @@ describe("the single Modal voice platform", () => {
 	test("only Qwen is offered for speech; Chatterbox with mandatory reference audio is not a preset", () => {
 		expect(WS_SPEECH_MODELS.map((m) => m.id)).toEqual([MODAL_TTS]);
 		expect(WS_MODELS.filter((m) => m.task === "tts").map((m) => m.id)).toEqual([MODAL_TTS]);
-		expect(modelsFor("tts").filter((m) => platformOf(m.id)).map((m) => m.id)).toEqual([MODAL_TTS]);
+		expect(modelsFor("tts", { backend: "modal", kie: false }).filter((m) => platformOf(m.id)).map((m) => m.id)).toEqual([MODAL_TTS]);
+		expect(modelsFor("tts").filter((m) => platformOf(m.id)).map((m) => m.id)).toEqual([PAID_QWEN_TTS]);
 		expect(VOICE_PLATFORMS.map((p) => p.id)).toEqual(["own", "wavespeed-qwen"]);
 		expect(modelsFor("tts", { backend: "wavespeed", kie: false }).map((m) => m.id)).toEqual([PAID_QWEN_TTS]);
 		expect(platformOf("modal/chatterbox-mtl")).toBeUndefined();

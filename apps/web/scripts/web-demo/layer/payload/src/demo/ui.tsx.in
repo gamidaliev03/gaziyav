@@ -37,7 +37,7 @@ import { importThroughPaste } from "@/mobile/shell/photos-button";
 import { setLanguage, useLang, useT } from "@/i18n";
 import { downloadBuffer, type ExportFileWriter, type ExportFormat, type ExportQuality } from "@/export";
 import { renderStillFrame } from "@/export/still-frame";
-import { renderTimelineWav } from "@/components/editor/export/audio-wav";
+import { renderTimelineWav, renderTimelineWavStream } from "@/components/editor/export/audio-wav";
 import { captionCues, captionFileText, type CaptionFileFormat } from "@/subtitles/export-file";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { frameRateToFloat } from "@/fps/utils";
@@ -513,17 +513,49 @@ export function DemoExportButton() {
 	const runAudioExport = async () => {
 		if (busy) return;
 		setBusy(true);
+		const name = `${safeBase}.wav`;
+		const range = rangeOnly && activeRange ? activeRange : undefined;
 		try {
-			const buf = await renderTimelineWav({
-				editor,
-				range: rangeOnly && activeRange ? activeRange : undefined,
-				normalize: normalizeLoudness,
-			});
+			const pick = (window as unknown as {
+				showSaveFilePicker?: (o: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<{ createWritable: () => Promise<{ write: (d: unknown) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }> }>;
+			}).showSaveFilePicker;
+			if (pick) {
+				let handle: Awaited<ReturnType<typeof pick>>;
+				try {
+					handle = await pick({ suggestedName: name, types: [{ description: "WAV audio", accept: { "audio/wav": [".wav"] } }] });
+				} catch (error) {
+					if ((error as Error)?.name === "AbortError") return;
+					throw error;
+				}
+				const writable = await handle.createWritable();
+				try {
+					const wrote = await renderTimelineWavStream({
+						editor,
+						range,
+						normalize: normalizeLoudness,
+						write: async (position, data) => {
+							await writable.write({ type: "write", position, data });
+						},
+					});
+					if (!wrote) {
+						await writable.abort();
+						toast(tr("No audio on the timeline."));
+						return;
+					}
+					await writable.close();
+					toast.success(tr("Exported: {name}", { name }));
+					setOpen(false);
+					return;
+				} catch (error) {
+					await writable.abort().catch(() => {});
+					throw error;
+				}
+			}
+			const buf = await renderTimelineWav({ editor, range, normalize: normalizeLoudness });
 			if (!buf) {
 				toast(tr("No audio on the timeline."));
 				return;
 			}
-			const name = `${safeBase}.wav`;
 			const saved = await saveBlob(new Blob([buf], { type: "audio/wav" }), name, "WAV audio", ".wav", "audio/wav");
 			if (saved) {
 				toast.success(tr("Exported: {name}", { name }));

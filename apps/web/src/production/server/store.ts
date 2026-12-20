@@ -141,15 +141,42 @@ export function writeProject(id: string, record: ProjectRecord) {
 
 // ───────────────────────── quiet: nothing runs while the user plays or exports ─────────────────────────
 
-const quiet = { playing: false, exporting: false, until: 0 };
+const QUIET_PLAYING_TTL_MS = 20 * 60_000;
+const QUIET_EXPORTING_TTL_MS = 60 * 60_000;
+const quiet = { playing: false, playingAt: 0, exporting: false, exportingAt: 0, until: 0 };
 const running = new Set<number>();
 
-export const isQuiet = () => quiet.playing || quiet.exporting || Date.now() < quiet.until;
+function normalizeQuiet(now = Date.now()) {
+	if (quiet.playing && quiet.playingAt > 0 && now - quiet.playingAt > QUIET_PLAYING_TTL_MS) {
+		quiet.playing = false;
+		quiet.playingAt = 0;
+	}
+	if (quiet.exporting && quiet.exportingAt > 0 && now - quiet.exportingAt > QUIET_EXPORTING_TTL_MS) {
+		quiet.exporting = false;
+		quiet.exportingAt = 0;
+	}
+}
+
+export const isQuiet = () => {
+	const now = Date.now();
+	normalizeQuiet(now);
+	return quiet.playing || quiet.exporting || now < quiet.until;
+};
 
 /** The window's state; analysis processes stop (SIGSTOP) while it plays or exports and go on after. */
-export function setQuiet(state: { playing?: boolean; exporting?: boolean }) {
-	if (typeof state.playing === "boolean") quiet.playing = state.playing;
-	if (typeof state.exporting === "boolean") quiet.exporting = state.exporting;
+export function setQuiet(state: { playing?: boolean; exporting?: boolean; holdMs?: number }) {
+	const now = Date.now();
+	if (typeof state.playing === "boolean") {
+		quiet.playing = state.playing;
+		quiet.playingAt = state.playing ? now : 0;
+	}
+	if (typeof state.exporting === "boolean") {
+		quiet.exporting = state.exporting;
+		quiet.exportingAt = state.exporting ? now : 0;
+	}
+	if (typeof state.holdMs === "number" && state.holdMs > 0) {
+		quiet.until = Math.max(quiet.until, now + Math.min(state.holdMs, QUIET_PLAYING_TTL_MS));
+	}
 	const q = isQuiet();
 	for (const pid of running) {
 		try {
@@ -184,7 +211,9 @@ export function runQuiet(tool: string, args: string[], { timeout = 600, signal }
 		const out: Buffer[] = [];
 		let err = "";
 		let ran = 0;
-		let last = Date.now();
+		const startedAt = Date.now();
+		let last = startedAt;
+		const maxWallMs = Math.max(timeout * 3, 1800) * 1000;
 		if (child.pid) running.add(child.pid);
 		if (child.pid && isQuiet()) {
 			try {
@@ -197,12 +226,20 @@ export function runQuiet(tool: string, args: string[], { timeout = 600, signal }
 				process.kill(-child.pid, "SIGKILL");
 			} catch {}
 		};
-		// The time limit counts only the time it ran (a long playback doesn't fail it).
+		// Count active CPU time, plus a hard wall-clock ceiling so a SIGSTOPped ffmpeg can never wedge the queue forever.
 		const tick = setInterval(() => {
 			const now = Date.now();
-			if (!isQuiet()) ran += now - last;
+			const q = isQuiet();
+			if (!q) {
+				ran += now - last;
+				if (child.pid) {
+					try {
+						process.kill(-child.pid, "SIGCONT");
+					} catch {}
+				}
+			}
 			last = now;
-			if (ran > timeout * 1000) abort();
+			if (ran > timeout * 1000 || now - startedAt > maxWallMs) abort();
 		}, 500);
 		signal?.addEventListener("abort", abort, { once: true });
 		child.stdout.on("data", (d: Buffer) => out.push(d));

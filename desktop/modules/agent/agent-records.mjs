@@ -41,10 +41,26 @@ export const RECORDED_AGENTS = Object.freeze(['claude', 'codex', 'kimi', 'copilo
 /** a record longer than this is not read: one turn's requests are not worth reading hundreds of megabytes */
 const RECORD_MAX = 256 * 1024 * 1024;
 
+const RECORD_CACHE_MAX = 16;
+const recordLineCache = new Map();
+
 const lines = (file) => {
   try {
-    if (statSync(file).size > RECORD_MAX) return [];
-    return readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
+    const st = statSync(file);
+    if (st.size > RECORD_MAX) return [];
+    const hit = recordLineCache.get(file);
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+      recordLineCache.delete(file);
+      recordLineCache.set(file, hit);
+      return hit.parsed;
+    }
+    const parsed = readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
+    recordLineCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, parsed });
+    if (recordLineCache.size > RECORD_CACHE_MAX) {
+      const oldest = recordLineCache.keys().next().value;
+      if (oldest !== undefined) recordLineCache.delete(oldest);
+    }
+    return parsed;
   } catch { return []; }
 };
 const ms = (iso) => { const t = Date.parse(String(iso ?? '')); return Number.isFinite(t) ? t : null; };

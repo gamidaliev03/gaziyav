@@ -392,6 +392,14 @@ function PreviewCanvas({
 				if (owner && event && event.device !== owner) return;
 				scheduler.onShaderReady();
 			}),
+			(() => {
+				const onGpuLost = () => {
+					scheduler.invalidatePresented();
+					schedule();
+				};
+				window.addEventListener("gz-gpu-device-lost", onGpuLost);
+				return () => window.removeEventListener("gz-gpu-device-lost", onGpuLost);
+			})(),
 		];
 		return () => {
 			scheduler.dispose();

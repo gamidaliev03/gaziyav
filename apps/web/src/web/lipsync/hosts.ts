@@ -8,7 +8,7 @@ export const CONNECT_HOSTS: readonly string[] = [...KEY_HOSTS, ...STORAGE_HOSTS]
 export function mayCarryKey(url: string): boolean {
 	try {
 		const u = new URL(url);
-		return u.protocol === "https:" && u.hostname === "api.wavespeed.ai";
+		return u.protocol === "https:" && u.hostname === "api.wavespeed.ai" && !u.username && !u.password && !u.port;
 	} catch {
 		return false;
 	}
@@ -18,7 +18,7 @@ export function mayCarryKey(url: string): boolean {
 export function isProviderUrl(url: string): boolean {
 	try {
 		const u = new URL(url);
-		if (u.protocol !== "https:") return false;
+		if (u.protocol !== "https:" || u.username || u.password || u.port) return false;
 		const h = u.hostname;
 		return h === "api.wavespeed.ai" || h === "wavespeed.ai" || h.endsWith(".wavespeed.ai") || h.endsWith(".cloudfront.net") || h.endsWith(".amazonaws.com");
 	} catch {

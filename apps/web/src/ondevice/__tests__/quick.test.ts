@@ -14,6 +14,7 @@ const DATA = crypto.randomBytes(3_000_000);
 const SHA = crypto.createHash("sha256").update(DATA).digest("hex");
 let mode: "ok" | "hang" | "silent" | "drop" = "ok";
 const served: Array<{ from: number; bytes: number }> = [];
+const sockets = new Set<import("node:net").Socket>();
 const server = http.createServer((req, res) => {
 	if (mode === "hang") return; // never answers
 	const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
@@ -25,8 +26,17 @@ const server = http.createServer((req, res) => {
 	const entry = { from, bytes: 0 };
 	served.push(entry);
 	let at = from;
+	let closed = false;
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const stop = () => {
+		closed = true;
+		if (timer) clearTimeout(timer);
+		timer = null;
+	};
+	req.on("close", stop);
+	res.on("close", stop);
 	const step = () => {
-		if (res.destroyed) return;
+		if (closed || res.destroyed || res.writableEnded) return;
 		if (at >= DATA.length) return void res.end();
 		if (mode === "hang") return; // the bytes stop, the connection stays open
 		if (mode === "drop" && entry.bytes >= 384_000) {
@@ -38,14 +48,21 @@ const server = http.createServer((req, res) => {
 		at += piece.length;
 		entry.bytes += piece.length;
 		res.write(piece);
-		setTimeout(step, 5);
+		timer = setTimeout(step, 5);
 	};
 	step();
+});
+server.on("connection", (socket) => {
+	sockets.add(socket);
+	socket.on("close", () => sockets.delete(socket));
 });
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
 const URL1 = `http://127.0.0.1:${(server.address() as AddressInfo).port}/m/model.bin`;
 const DEAD = "http://127.0.0.1:9/m/model.bin"; // refused at once
 afterAll(() => {
+	for (const socket of sockets) socket.destroy();
+	sockets.clear();
+	server.closeAllConnections?.();
 	server.close();
 	fs.rmSync(dir, { recursive: true, force: true });
 });

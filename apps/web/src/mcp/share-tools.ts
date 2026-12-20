@@ -138,6 +138,12 @@ export async function postTool(args: Args): Promise<string> {
 	if (args.confirm !== true) {
 		return `Ready to post — nothing is posted yet:\n${summary.join("\n")}\nShow this to the user and ask once («Post it?»). After their yes call post again with the same arguments and confirm:true.`;
 	}
+	if (typeof window !== "undefined" && typeof window.confirm === "function") {
+		const approved = window.confirm(`Publish to social media?\n\n${summary.join("\n")}`);
+		if (!approved) {
+			throw new Error("Publishing was cancelled by the user in Gaziyav. Nothing was posted.");
+		}
+	}
 	const cover = plan ? null : await coverImage(args.cover);
 	const made = await startPost(editor, { platforms, targets, text, privacy, at: when, vertical, ...(cover ? { cover } : {}), ...(plan ? { smm: { entries: plan.entries } } : {}) });
 	const ids = new Set(made.map((p) => p.id));

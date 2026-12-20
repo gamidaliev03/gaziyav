@@ -437,7 +437,7 @@ export class VideoCache {
 		} catch {}
 		if (sinkData.prefetching && sinkData.prefetchPromise) await sinkData.prefetchPromise;
 		// The decoder goes back to the key frame: the forward iterator and its frame decoded ahead are dropped.
-		this.dropIterator({ sinkData });
+		await this.dropIterator({ sinkData });
 		const capacity = backCapacity({ width: sinkData.width, height: sinkData.height, budgetBytes: backBudgetBytes() });
 		const onScreen = sinkData.currentFrame?.canvas;
 		const spare = (sinkData.back ?? []).map((f) => f.canvas).filter((c) => c !== onScreen && c.width === sinkData.width && c.height === sinkData.height);
@@ -544,7 +544,7 @@ export class VideoCache {
 			sinkData.lastDecodeError = error;
 			reportDecodeFailure({ mediaId: sinkData.key, time, stage: "decode", error });
 			best?.close();
-			this.dropIterator({ sinkData });
+			await this.dropIterator({ sinkData });
 			return null;
 		}
 
@@ -564,7 +564,7 @@ export class VideoCache {
 			if (sinkData.prefetching && sinkData.prefetchPromise) {
 				await sinkData.prefetchPromise;
 			}
-			this.dropIterator({ sinkData });
+			await this.dropIterator({ sinkData });
 
 			// Single-frame callers (still frames, export cover thumbnails) disable prefetch: use getSample(time) so
 			// mediabunny never buffers extra lookahead VideoSamples that get abandoned on immediate dispose.

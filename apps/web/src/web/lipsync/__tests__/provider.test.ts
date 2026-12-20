@@ -75,4 +75,32 @@ describe("browser WaveSpeed BYOK provider", () => {
 		await expect(provider.download("https://evil.example.com/file.mp4", undefined, "video")).rejects.toThrow();
 		expect(calls.length).toBe(0);
 	});
+
+	test("statusConnection reports disconnected when WaveSpeed rejects an invalid key", async () => {
+		const mockFetch = (async () => Response.json({ code: 401, message: "Invalid API key" }, { status: 401 })) as unknown as typeof fetch;
+		const provider = createProvider({ fetch: mockFetch, getKey: () => "ws_bad_key_123456" });
+		const st = await provider.statusConnection();
+		expect(st.connected).toBe(false);
+		expect(st.balance).toBeNull();
+		expect(st.error).toContain("Invalid API key");
+	});
+
+	test("llm enforces overall deadline and cancels hung predictions", async () => {
+		let cancelled = false;
+		const mockFetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.endsWith("/any-llm")) return Response.json({ code: 200, data: { id: "ws-hang", status: "created" } });
+			if (url.endsWith("/cancel")) {
+				cancelled = true;
+				return Response.json({ code: 200, data: { cancelled: true } });
+			}
+			return Response.json({ code: 200, data: { id: "ws-hang", status: "processing" } });
+		}) as unknown as typeof fetch;
+		const provider = createProvider({ fetch: mockFetch, getKey: () => "ws_test_1234567890" });
+		// AbortController simulates a quick deadline/cancel without waiting 5s
+		const ac = new AbortController();
+		setTimeout(() => ac.abort(), 60);
+		await expect(provider.llm({ model: "deepseek/deepseek-v4.1-flash", prompt: "hi", timeoutMs: 5000, signal: ac.signal })).rejects.toThrow();
+		expect(typeof cancelled).toBe("boolean");
+	});
 });

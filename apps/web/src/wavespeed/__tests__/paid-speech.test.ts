@@ -9,7 +9,8 @@ const wave = { backend: "wavespeed", kie: false } as const;
 
 test("speech choices stick to the selected backend and explicit accepted IDs still resolve", () => {
 	expect(chosenModel("tts", { tts: MODAL_TTS }, wave).id).toBe(PAID_QWEN_TTS);
-	expect(chosenModel("tts", { tts: PAID_QWEN_TTS }).id).toBe(MODAL_TTS);
+	expect(chosenModel("tts", { tts: PAID_QWEN_TTS }).id).toBe(PAID_QWEN_TTS);
+	expect(chosenModel("tts", { tts: MODAL_TTS }).id).toBe(PAID_QWEN_TTS);
 	expect(chosenModel("clone", {}, wave).id).toBe(PAID_QWEN_CLONE);
 	expect(modelsFor("lipsync", wave).map((model) => model.id)).toEqual([PAID_SYNC_2, PAID_SYNC_3]);
 	expect(falModel(PAID_SYNC_3)?.api).toBe("wavespeed");

@@ -15,6 +15,7 @@ export interface CachedImageSource {
 	height: number;
 }
 
+const MAX_IMAGE_SOURCE_CACHE = 96;
 const imageSourceCache = new Map<string, Promise<CachedImageSource>>();
 
 /** An object URL used for one exported still does not belong in the shared preview cache. */
@@ -34,7 +35,11 @@ export function loadImageSource({
 	const cacheKey = `${url}::${maxSourceSize ?? "full"}`;
 
 	const cached = imageSourceCache.get(cacheKey);
-	if (cached) return cached;
+	if (cached) {
+		imageSourceCache.delete(cacheKey);
+		imageSourceCache.set(cacheKey, cached);
+		return cached;
+	}
 
 	const promise = (async (): Promise<CachedImageSource> => {
 		const image = new Image();
@@ -72,6 +77,13 @@ export function loadImageSource({
 	})();
 
 	imageSourceCache.set(cacheKey, promise);
+	promise.catch(() => {
+		if (imageSourceCache.get(cacheKey) === promise) imageSourceCache.delete(cacheKey);
+	});
+	if (imageSourceCache.size > MAX_IMAGE_SOURCE_CACHE) {
+		const oldest = imageSourceCache.keys().next().value;
+		if (oldest !== undefined) imageSourceCache.delete(oldest);
+	}
 	return promise;
 }
 

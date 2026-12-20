@@ -200,11 +200,19 @@ export function WorkspaceTransport({ name, extra }: { name?: string | null; extr
 	const fps = useEditor((e) => e.project.getActiveOrNull()?.settings.fps ?? null, ["project"]);
 	const time = usePlayheadTime();
 	const bar = useRef<HTMLDivElement>(null);
+	const resumeAfterScrub = useRef(false);
 	const seekAt = (clientX: number) => {
 		const r = bar.current?.getBoundingClientRect();
 		if (!r || r.width <= 0 || total <= 0) return;
 		const at = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
 		editor.playback.seek({ time: Math.round(at * total) as never });
+	};
+	const endScrub = () => {
+		editor.playback.setScrubbing({ isScrubbing: false });
+		if (resumeAfterScrub.current) {
+			resumeAfterScrub.current = false;
+			editor.playback.play();
+		}
 	};
 	const share = total > 0 ? Math.min(1, Math.max(0, Number(time) / Number(total))) : 0;
 	return (
@@ -225,14 +233,17 @@ export function WorkspaceTransport({ name, extra }: { name?: string | null; extr
 				onPointerDown={(event) => {
 					if (event.button !== 0) return;
 					event.currentTarget.setPointerCapture(event.pointerId);
+					resumeAfterScrub.current = editor.playback.getIsPlaying();
+					if (resumeAfterScrub.current) editor.playback.pause();
 					editor.playback.setScrubbing({ isScrubbing: true });
 					seekAt(event.clientX);
 				}}
 				onPointerMove={(event) => {
 					if (event.currentTarget.hasPointerCapture(event.pointerId)) seekAt(event.clientX);
 				}}
-				onPointerUp={() => editor.playback.setScrubbing({ isScrubbing: false })}
-				onLostPointerCapture={() => editor.playback.setScrubbing({ isScrubbing: false })}
+				onPointerUp={endScrub}
+				onPointerCancel={endScrub}
+				onLostPointerCapture={endScrub}
 			>
 				<div className="bg-foreground/15 absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full" />
 				<div className="bg-primary absolute top-1/2 left-0 h-[3px] -translate-y-1/2 rounded-full" style={{ width: `${share * 100}%` }} />

@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.18"
+
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: bun install
+
+      - name: TypeScript typecheck
+        working-directory: apps/web
+        run: ./node_modules/.bin/tsc --noEmit
+
+      - name: Russian localization check (strict)
+        working-directory: apps/web
+        run: bun scripts/i18n-missing.mjs --strict
+
+      - name: Service worker tests (Node)
+        run: node --test apps/web/scripts/web-demo/service-worker.test.mjs
+
+      - name: Ensure ffmpeg for Desktop tests
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+
+      - name: Desktop unit tests (Node)
+        run: node --test desktop/test/*.test.cjs
+
+      - name: Core web, timeline, WaveSpeed & recovery unit tests (Bun)
+        working-directory: apps/web
+        run: |
+          bun test \
+            src/wavespeed/__tests__/ \
+            src/web/lipsync/__tests__/provider.test.ts \
+            src/web/__tests__/models.test.ts \
+            src/web/generate/__tests__/generate.test.ts \
+            src/demo/__tests__/ \
+            src/generate/components/__tests__/studio-hub-and-translator.test.tsx \
+            src/components/editor/tool-search/__tests__/every-action.test.ts \
+            src/ondevice/__tests__/quick.test.ts \
+            src/services/renderer/compositor/__tests__/rf-06-compositor-device-ownership.test.ts \
+            src/timeline/controllers/__tests__/ \
+            src/timeline/group-move/__tests__/

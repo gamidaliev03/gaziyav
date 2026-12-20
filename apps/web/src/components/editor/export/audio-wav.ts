@@ -117,3 +117,31 @@ export async function renderTimelineWav({
 	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 	return mix ? encodeWav(mix) : null;
 }
+
+/** Streams 24-bit WAV straight to a sink in 1-second chunks instead of allocating a second full-file ArrayBuffer in RAM. */
+export async function renderTimelineWavStream({
+	editor,
+	range,
+	normalize,
+	targetLufs,
+	signal,
+	write,
+}: {
+	editor: EditorCore;
+	range?: { start: number; end: number };
+	normalize: boolean;
+	targetLufs?: number;
+	signal?: AbortSignal;
+	write: (position: number, data: Uint8Array) => Promise<void>;
+}): Promise<boolean> {
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+	const tracks = playbackTracks(editor, range ? sliceActiveSceneToRange({ editor, range }) : null);
+	const duration = range ? range.end - range.start : editor.timeline.getTotalDuration();
+	const mediaAssets = await editor.media.withExportOriginals(editor.media.getAssets());
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+	const mix = await createTimelineAudioBuffer({ tracks, mediaAssets, duration, normalize, targetLufs, signal });
+	if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+	if (!mix) return false;
+	await writeWav(mix, 0, write, () => Boolean(signal?.aborted));
+	return true;
+}

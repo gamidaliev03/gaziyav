@@ -132,7 +132,7 @@ export async function runProjectTool(name: string, args: Args, page: "editor" | 
 			if (result.cancelled || !result.success || !(result.buffer || result.bytes)) disk?.discard();
 			if (result.cancelled) throw new Error("The export was cancelled (in the app). Call export again if the user wants it.");
 			if (!result.success || !(result.buffer || result.bytes)) throw new Error(`${result.error || "The export failed."} Check the timeline with get_project, then try again.`);
-			const folder = String(args.folder || (await defaultFolder()));
+			const folder = validateExportFolder(args.folder) ?? (await defaultFolder());
 			const base = String(args.name || open.metadata.name || "Gaziyav").replace(/[/:\\]+/g, "_").slice(0, 80);
 			const ext = options.format === "mov" ? "mov" : options.format === "webm" ? "webm" : "mp4";
 			if (result.buffer) disk?.discard();
@@ -154,7 +154,7 @@ export async function runProjectTool(name: string, args: Args, page: "editor" | 
 				.media.getAssets()
 				.find((a) => a.id === id || (id.length >= 6 && a.id.startsWith(id)));
 			if (!asset?.file) throw new Error("No Media item with that id in the open project. Call get_project for the ids.");
-			const folder = String(args.folder || (await defaultFolder()));
+			const folder = validateExportFolder(args.folder) ?? (await defaultFolder());
 			const fromName = /\.([a-z0-9]{2,5})$/i.exec(asset.file.name || "")?.[1];
 			const ext = (fromName || (asset.type === "audio" ? "wav" : asset.type === "image" ? "png" : "mp4")).toLowerCase();
 			const base = String(args.name || asset.name || "media")
@@ -170,6 +170,20 @@ export async function runProjectTool(name: string, args: Args, page: "editor" | 
 		default:
 			throw new Error(`Unknown tool ${name}.`);
 	}
+}
+
+const FORBIDDEN_FOLDER_RE = /^\/(?:System|Library|etc|usr|bin|sbin|var|private\/etc|private\/var\/root)(?:\/|$)|\/(?:\.ssh|\.aws|\.gnupg|\.kube)(?:\/|$)/i;
+
+function validateExportFolder(raw: unknown): string | null {
+	if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+	const folder = String(raw).trim();
+	if (!folder.startsWith("/") || folder.includes("\0") || folder.split("/").includes("..")) {
+		throw new Error("Invalid export folder: provide an absolute folder path without '..'.");
+	}
+	if (FORBIDDEN_FOLDER_RE.test(folder)) {
+		throw new Error("Refusing to export into a protected system or credential folder.");
+	}
+	return folder;
 }
 
 async function defaultFolder(): Promise<string> {

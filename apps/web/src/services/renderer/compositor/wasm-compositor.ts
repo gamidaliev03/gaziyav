@@ -90,6 +90,8 @@ export interface WasmCompositorBackend {
 
 export class WasmCompositor {
 	private canvas: HTMLCanvasElement | null = null;
+	/** Previous mounted canvas preserved across GPU device loss so ensureInitialized swaps the recreated canvas into the DOM. */
+	private replacedCanvas: HTMLCanvasElement | null = null;
 	private initializedSize: { width: number; height: number } | null = null;
 	private cache = new Map<string, RenderedCacheEntry | ExternalCacheEntry>();
 	private ownerDevice: GpuDevice | null = null;
@@ -185,6 +187,12 @@ export class WasmCompositor {
 		if (!this.canvas) {
 			initCompositor(width, height, this.background);
 			this.canvas = getCompositorCanvas(this.background);
+			if (this.replacedCanvas && this.replacedCanvas !== this.canvas && this.replacedCanvas.parentNode) {
+				this.canvas.className = this.replacedCanvas.className;
+				this.canvas.style.cssText = this.replacedCanvas.style.cssText;
+				this.replacedCanvas.replaceWith(this.canvas);
+			}
+			this.replacedCanvas = null;
 			this.initializedSize = { width, height };
 			return;
 		}
@@ -238,6 +246,9 @@ export class WasmCompositor {
 
 	/** Clears device-bound caches after WebGPU device loss so the next frame reinitializes cleanly. */
 	resetDeviceState() {
+		if (this.canvas?.parentNode) {
+			this.replacedCanvas = this.canvas;
+		}
 		this.cache.clear();
 		this.canvas = null;
 		this.initializedSize = null;
@@ -525,8 +536,11 @@ export const wasmCompositor = new WasmCompositor();
 export const exportCompositor = new WasmCompositor(true);
 
 onGpuDeviceLost((lostDevice) => {
-	wasmCompositor.handleDeviceLost(lostDevice);
+	const resetPreview = wasmCompositor.handleDeviceLost(lostDevice);
 	exportCompositor.handleDeviceLost(lostDevice);
+	if (resetPreview && typeof window !== "undefined") {
+		window.dispatchEvent(new Event("gz-gpu-device-lost"));
+	}
 });
 
 /** Frames composited so far (read by the app's self-tests to measure fps). */

@@ -30,15 +30,32 @@ export class AudioFxPreview {
 		private readonly debounceMs = 300,
 	) {}
 
+	private static readonly MAX_READY_CACHE = 48;
+
 	render(request: AudioFxRequest): Promise<AudioFxRender> {
 		const cached = this.ready.get(request.key);
-		if (cached) return Promise.resolve(cached);
+		if (cached) {
+			this.ready.delete(request.key);
+			this.ready.set(request.key, cached);
+			return Promise.resolve(cached);
+		}
 		const pending = this.pending.get(request.key);
 		if (pending) return pending;
 		const job = Promise.resolve().then(request.render).then(
 			(file) => {
 				const result = { key: request.key, file };
 				this.ready.set(request.key, result);
+				if (this.ready.size > AudioFxPreview.MAX_READY_CACHE) {
+					const pinned = new Set<string>();
+					for (const state of this.active.values()) {
+						pinned.add(state.request.key);
+						if (state.playing) pinned.add(state.playing.key);
+					}
+					for (const key of this.ready.keys()) {
+						if (this.ready.size <= AudioFxPreview.MAX_READY_CACHE) break;
+						if (!pinned.has(key)) this.ready.delete(key);
+					}
+				}
 				this.pending.delete(request.key);
 				this.settle(request.key, result);
 				return result;

@@ -547,11 +547,17 @@ export class ElementInteractionController {
 		}
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.addEventListener("blur", this.handleWindowBlur);
+		document.addEventListener("pointercancel", this.handleWindowBlur);
 		document.addEventListener("keydown", this.handleModifierKey);
 		document.addEventListener("keyup", this.handleModifierKey);
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = registerCanceller({ fn: () => this.cancel() });
 	}
+
+	private handleWindowBlur = (): void => {
+		this.cancel();
+	};
 
 	private deactivate(): void {
 		this.clearPendingPreview();
@@ -559,6 +565,8 @@ export class ElementInteractionController {
 		this.unsubscribeContext = null;
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.removeEventListener("blur", this.handleWindowBlur);
+		document.removeEventListener("pointercancel", this.handleWindowBlur);
 		document.removeEventListener("keydown", this.handleModifierKey);
 		document.removeEventListener("keyup", this.handleModifierKey);
 		this.unregisterCanceller?.();
@@ -797,7 +805,12 @@ export class ElementInteractionController {
 		return true;
 	}
 
-	private handleMouseMove = ({ clientX, clientY }: MouseEvent): void => {
+	private handleMouseMove = (event: MouseEvent): void => {
+		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && event.type === "mousemove" && (event as { isTrusted?: boolean }).isTrusted) {
+			this.handleMouseUp(event);
+			return;
+		}
+		const { clientX, clientY } = event;
 		const scrollContainer = this.deps.viewport.getTracksScrollEl();
 		if (!scrollContainer) return;
 

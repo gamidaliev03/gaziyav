@@ -176,6 +176,9 @@ export class CommandManager {
 			selectionAfter: this.getSelectionSnapshot(),
 			fitBefore,
 		});
+		if (this.history.length > 500) {
+			this.history.splice(0, this.history.length - 500);
+		}
 		this.redoStack = [];
 		this.timelineRevision++;
 		this.lastCommitStatus = "committed";

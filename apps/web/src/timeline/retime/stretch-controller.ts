@@ -160,9 +160,15 @@ export class RateStretchController {
 		document.documentElement.setAttribute("data-rate-drag", "");
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.addEventListener("blur", this.handleWindowBlur);
+		document.addEventListener("pointercancel", this.handleWindowBlur);
 		this.notify();
 		return true;
 	}
+
+	private handleWindowBlur = (): void => {
+		this.cancel();
+	};
 
 	/** Esc, or the timeline going away: the clip as it was. */
 	cancel(): void {
@@ -190,6 +196,8 @@ export class RateStretchController {
 		document.documentElement.removeAttribute("data-rate-drag");
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.removeEventListener("blur", this.handleWindowBlur);
+		document.removeEventListener("pointercancel", this.handleWindowBlur);
 		this.host.onSnapPointChange?.(null);
 		this.notify();
 	}
@@ -218,8 +226,12 @@ export class RateStretchController {
 		return snap.snapPoint ? snap.snappedTime - edge : raw;
 	}
 
-	private handleMouseMove({ clientX }: MouseEvent): void {
-		this.dragTo(clientX);
+	private handleMouseMove(event: MouseEvent): void {
+		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && (event as { isTrusted?: boolean }).isTrusted) {
+			this.handleMouseUp();
+			return;
+		}
+		this.dragTo(event.clientX);
 	}
 
 	private dragTo(clientX: number): void {

@@ -372,8 +372,14 @@ export class SaveManager {
 
 		const run = (async () => {
 			let ok = false;
+			let saveTimeout: ReturnType<typeof setTimeout> | undefined;
 			try {
-				await this.editor.project.saveCurrentProject();
+				await Promise.race([
+					this.editor.project.saveCurrentProject(),
+					new Promise<never>((_, reject) => {
+						saveTimeout = setTimeout(() => reject(new Error("Project autosave timed out after 25s")), 25_000);
+					}),
+				]);
 				ok = true;
 				this.failedAttempts = 0;
 			} catch (error) {
@@ -393,6 +399,7 @@ export class SaveManager {
 				}
 				this.failedAttempts += 1;
 			} finally {
+				if (saveTimeout) clearTimeout(saveTimeout);
 				this.isSaving = false;
 				this.currentSave = null;
 				this.tellDirty();

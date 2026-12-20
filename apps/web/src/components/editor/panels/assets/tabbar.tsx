@@ -24,8 +24,8 @@ function groupSignal(jobs: Job[], members: readonly Tab[]): JobSignal {
 	return (["running", "error", "done"] as const).find((s) => signals.includes(s)) ?? null;
 }
 
-/** Narrower than this, the tabs collapse to icon-only with tooltips so all 5 primary sections remain visible without clipping. */
-const COMPACT_BELOW_PX = 260;
+/** Narrower than this, the tabs collapse to icon-only with tooltips so Russian labels like «Эффекты» never clip to «Эффе…». */
+const COMPACT_BELOW_PX = 296;
 /** Show concise labels under the 5 primary navigation icons so every section is self-explanatory at a glance. */
 const ICONS_ONLY = false;
 
@@ -135,7 +135,7 @@ export function TabBar() {
 								onClick={() => openGroup(tabKey)}
 								className={cn(
 									"focus-visible:ring-ring relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-									compact ? "h-9 min-w-9 shrink-0 flex-none px-1.5" : "h-11 min-w-[3rem] flex-col gap-1 px-1",
+									compact ? "h-9 min-w-9 shrink-0 flex-none px-1.5" : "h-11 min-w-[3rem] flex-col gap-1 px-0.5",
 									isActive
 										? "bg-[var(--gz-accent-soft)] font-medium text-primary after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-primary"
 										: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",

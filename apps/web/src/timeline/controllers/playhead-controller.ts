@@ -246,15 +246,27 @@ export class PlayheadController {
 	// --- Private ---
 
 	private activate(): void {
-		window.addEventListener("mousemove", this.handleMouseMove);
-		window.addEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") {
+			window.addEventListener("mousemove", this.handleMouseMove);
+			window.addEventListener("mouseup", this.handleMouseUp);
+			window.addEventListener("blur", this.handleWindowBlur);
+			window.addEventListener("pointercancel", this.handleWindowBlur);
+		}
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = registerCanceller({ fn: () => this.cancel() });
 	}
 
+	private handleWindowBlur = (): void => {
+		this.cancel();
+	};
+
 	private deactivate(): void {
-		window.removeEventListener("mousemove", this.handleMouseMove);
-		window.removeEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") {
+			window.removeEventListener("mousemove", this.handleMouseMove);
+			window.removeEventListener("mouseup", this.handleMouseUp);
+			window.removeEventListener("blur", this.handleWindowBlur);
+			window.removeEventListener("pointercancel", this.handleWindowBlur);
+		}
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = null;
 	}
@@ -326,6 +338,10 @@ export class PlayheadController {
 
 	private handleMouseMove(event: MouseEvent): void {
 		if (this.session.kind !== "scrubbing") return;
+		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && (event as { isTrusted?: boolean }).isTrusted) {
+			this.handleMouseUp(event);
+			return;
+		}
 		this.scrub({ event, isElementSnappingEnabled: true });
 		if (this.session.didStartFromRuler) {
 			this.session.hasMoved = true;

@@ -61,6 +61,8 @@ interface ResizeSession {
 	followers: GroupResizeUpdate[];
 	/** The magnet's head: the left edge pulled out grows the clip to the right, its start stays (see withFollowers). */
 	pinHead: boolean;
+	/** Cached sorted snap points for the active drag gesture (invalidates automatically if tracks or playhead change). */
+	cachedSnap?: { tracks: SceneTracks; playheadTime: MediaTime; points: SnapPoint[] };
 }
 
 type Session = { kind: "idle" } | ResizeSession;
@@ -287,14 +289,22 @@ export class ResizeController {
 	private activate(): void {
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.addEventListener("blur", this.handleWindowBlur);
+		document.addEventListener("pointercancel", this.handleWindowBlur);
 		document.addEventListener("keydown", this.handleKeyChange);
 		document.addEventListener("keyup", this.handleKeyChange);
 		document.addEventListener("scroll", this.handleScroll, true);
 	}
 
+	private handleWindowBlur = (): void => {
+		this.cancel();
+	};
+
 	private deactivate(): void {
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		if (typeof window !== "undefined") window.removeEventListener("blur", this.handleWindowBlur);
+		document.removeEventListener("pointercancel", this.handleWindowBlur);
 		document.removeEventListener("keydown", this.handleKeyChange);
 		document.removeEventListener("keyup", this.handleKeyChange);
 		document.removeEventListener("scroll", this.handleScroll, true);
@@ -356,26 +366,37 @@ export class ResizeController {
 		const physicalLimitHit =
 			rawDeltaTime < minDeltaTime || (maxDeltaTime !== null && rawDeltaTime > maxDeltaTime);
 
-		let candidateSnapPoint: SnapPoint | null = null;
-		let candidateDeltaTime: MediaTime = rawDeltaTime;
+		const picked: { snap: SnapPoint | null; delta: MediaTime } = {
+			snap: null,
+			delta: rawDeltaTime,
+		};
 
 		if (snappingEnabled && !shiftHeld) {
 			const tracks = this.config.getSceneTracks();
 			const playheadTime = this.config.getCurrentPlayheadTime();
-			const excludeElementIds = new Set(session.members.map((m) => m.elementId));
-
-			const snapPoints = buildTimelineSnapPoints({
-				sources: [
-					() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
-					() => getPlayheadSnapPoints({ playheadTime }),
-					getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
-					() =>
-						getAnimationKeyframeSnapPointsForTimeline({
-							tracks,
-							excludeElementIds,
-						}),
-				],
-			});
+			let snapPoints: SnapPoint[];
+			if (
+				session.cachedSnap &&
+				session.cachedSnap.tracks === tracks &&
+				session.cachedSnap.playheadTime === playheadTime
+			) {
+				snapPoints = session.cachedSnap.points;
+			} else {
+				const excludeElementIds = new Set(session.members.map((m) => m.elementId));
+				snapPoints = buildTimelineSnapPoints({
+					sources: [
+						() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
+						() => getPlayheadSnapPoints({ playheadTime }),
+						getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
+						() =>
+							getAnimationKeyframeSnapPointsForTimeline({
+								tracks,
+								excludeElementIds,
+							}),
+					],
+				});
+				session.cachedSnap = { tracks, playheadTime, points: snapPoints };
+			}
 			const maxSnapDistance = getTimelineSnapThresholdInTicks({ zoomLevel });
 
 			let closestSnapDistance = Infinity;
@@ -385,36 +406,43 @@ export class ResizeController {
 					session.side === "left"
 						? member.startTime
 						: addMediaTime({ a: member.startTime, b: member.duration });
+				const targetTime = addMediaTime({ a: baseEdgeTime, b: rawDeltaTime });
+				const effectiveMinDelta =
+					session.pinHead && session.side === "left" && minDeltaTime < ZERO_MEDIA_TIME
+						? ZERO_MEDIA_TIME
+						: minDeltaTime;
 
-				// Filter candidates strictly to deltas achievable within the multi-member feasible interval
-				const feasibleSnapPoints = snapPoints.filter((sp) => {
+				// Binary-search the sorted snapPoints directly around targetTime — O(log S), zero allocations.
+				let lo = 0;
+				let hi = snapPoints.length;
+				while (lo < hi) {
+					const mid = (lo + hi) >>> 1;
+					if (snapPoints[mid].time < targetTime) lo = mid + 1;
+					else hi = mid;
+				}
+				const checkCandidate = (sp: SnapPoint): boolean => {
+					const distance = Math.abs(targetTime - sp.time);
+					if (distance > maxSnapDistance) return false;
+					if (distance >= closestSnapDistance) return true;
 					const delta = subMediaTime({ a: sp.time, b: baseEdgeTime });
-					if (delta < minDeltaTime) return false;
-					if (maxDeltaTime !== null && delta > maxDeltaTime) return false;
-					if (session.pinHead && session.side === "left" && delta < ZERO_MEDIA_TIME) {
-						return false;
-					}
+					if (delta < effectiveMinDelta) return true;
+					if (maxDeltaTime !== null && delta > maxDeltaTime) return true;
+					closestSnapDistance = distance;
+					picked.snap = sp;
+					picked.delta = delta;
 					return true;
-				});
-
-				const snapResult = resolveTimelineSnap({
-					targetTime: addMediaTime({ a: baseEdgeTime, b: rawDeltaTime }),
-					snapPoints: feasibleSnapPoints,
-					maxSnapDistance,
-				});
-				if (
-					snapResult.snapPoint &&
-					snapResult.snapDistance < closestSnapDistance
-				) {
-					closestSnapDistance = snapResult.snapDistance;
-					candidateSnapPoint = snapResult.snapPoint;
-					candidateDeltaTime = subMediaTime({
-						a: snapResult.snappedTime,
-						b: baseEdgeTime,
-					});
+				};
+				for (let i = lo - 1; i >= 0; i--) {
+					if (!checkCandidate(snapPoints[i])) break;
+				}
+				for (let i = lo; i < snapPoints.length; i++) {
+					if (!checkCandidate(snapPoints[i])) break;
 				}
 			}
 		}
+
+		let candidateSnapPoint = picked.snap;
+		const candidateDeltaTime = picked.delta;
 
 		let computed = computeGroupResize({
 			members: session.members,
@@ -458,6 +486,10 @@ export class ResizeController {
 	}
 
 	private handleMouseMove(event: MouseEvent): void {
+		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && (event as { isTrusted?: boolean }).isTrusted) {
+			this.handleMouseUp(event);
+			return;
+		}
 		const shiftOverride = typeof event.shiftKey === "boolean" ? event.shiftKey : undefined;
 		this.dragTo(event.clientX, shiftOverride);
 	}

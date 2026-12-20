@@ -12,6 +12,13 @@ import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-
 import type { MoveGroup } from "./types";
 import { addMediaTime, type MediaTime, subMediaTime } from "@/wasm";
 
+let cachedGroupSnap: {
+	group: MoveGroup;
+	tracks: SceneTracks;
+	playheadTime: MediaTime;
+	snapPoints: SnapPoint[];
+} | null = null;
+
 export function snapGroupEdges({
 	group,
 	anchorStartTime,
@@ -28,21 +35,32 @@ export function snapGroupEdges({
 	snappedAnchorStartTime: MediaTime;
 	snapPoint: SnapPoint | null;
 } {
-	const excludeElementIds = new Set(
-		group.members.map((member) => member.elementId),
-	);
-	const snapPoints = buildTimelineSnapPoints({
-		sources: [
-			() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
-			() => getPlayheadSnapPoints({ playheadTime }),
-			getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
-			() =>
-				getAnimationKeyframeSnapPointsForTimeline({
-					tracks,
-					excludeElementIds,
-				}),
-		],
-	});
+	let snapPoints: SnapPoint[];
+	if (
+		cachedGroupSnap &&
+		cachedGroupSnap.group === group &&
+		cachedGroupSnap.tracks === tracks &&
+		cachedGroupSnap.playheadTime === playheadTime
+	) {
+		snapPoints = cachedGroupSnap.snapPoints;
+	} else {
+		const excludeElementIds = new Set(
+			group.members.map((member) => member.elementId),
+		);
+		snapPoints = buildTimelineSnapPoints({
+			sources: [
+				() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
+				() => getPlayheadSnapPoints({ playheadTime }),
+				getMarkerSnapPoints, // assist6: clips snap to markers (beat markers)
+				() =>
+					getAnimationKeyframeSnapPointsForTimeline({
+						tracks,
+						excludeElementIds,
+					}),
+			],
+		});
+		cachedGroupSnap = { group, tracks, playheadTime, snapPoints };
+	}
 	const maxSnapDistance = getTimelineSnapThresholdInTicks({ zoomLevel });
 
 	let closestSnapDistance = Infinity;
