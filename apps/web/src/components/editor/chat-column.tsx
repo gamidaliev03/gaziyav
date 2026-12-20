@@ -10,7 +10,9 @@ import { AiChat02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useSyncExternalStore } from "react";
 import { setChatInset, useChatInset } from "@/components/ui/chat-inset";
 import { WsIconButton } from "@/components/ui/workspace-window";
+import { DEMO } from "@/demo/flag";
 import { useT } from "@/i18n";
+import { useBrowserChat } from "@/web/chat/store";
 
 type Column = { open: boolean; width: number; full?: boolean };
 let full = false;
@@ -69,8 +71,23 @@ export function ChatButton() {
 	const t = useT();
 	const inset = useChatInset();
 	const full = useFullChat();
+	const browserOpen = useBrowserChat((s) => s.open);
+	const native = chatApi();
+	if (!native) {
+		if (!DEMO) return null;
+		return (
+			<WsIconButton
+				icon={AiChat02Icon}
+				label={t("AI Editor")}
+				shortcut="⌃⌘K"
+				active={browserOpen}
+				aria-pressed={browserOpen}
+				data-chat-toggle={browserOpen ? "open" : "closed"}
+				onClick={() => useBrowserChat.getState().toggle()}
+			/>
+		);
+	}
 	const open = full || inset > 0;
-	if (!chatApi()) return null;
 	return (
 		<WsIconButton
 			icon={AiChat02Icon}
@@ -79,7 +96,7 @@ export function ChatButton() {
 			active={open}
 			aria-pressed={open}
 			data-chat-toggle={open ? "open" : "closed"}
-			onClick={() => void chatApi()?.toggle(!open)}
+			onClick={() => void native.toggle(!open)}
 		/>
 	);
 }

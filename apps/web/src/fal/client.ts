@@ -121,17 +121,8 @@ export const isCloneVoice = (voice: string | undefined) => voice === "clone" || 
 /** «≈ $0.20» for a run of `amount` (seconds / characters / pictures). */
 export const estimate = (m: FalModel, amount: number) => `≈ ${usd(price(m, amount, unitPrice(m)))}`;
 
-/** Opens Settings at the AI section (the fal key and the models). */
+/** Opens Settings at the Services section (WaveSpeed key and model selection). */
 export function openFalSettings() {
-	if (DEMO) {
-		// the browser edition keeps the fal.ai key in the AI tab's key panel (web/lipsync): its Settings has no AI section
-		void import("@/components/editor/panels/assets/assets-panel-store").then(({ useAssetsPanelStore }) => {
-			const panel = useAssetsPanelStore.getState();
-			panel.setActiveTab("avatar");
-			panel.setSection("avatar", "photo");
-		});
-		return;
-	}
 	openSettings("ai");
 }
 

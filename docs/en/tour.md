@@ -52,7 +52,7 @@ Fifteen slides, two minutes. One idea per slide.
 
 - Open **Settings → Claude / Codex**. For ChatGPT, choose **Connect Codex through ChatGPT** and sign in.
 - For Claude, sign in to Claude Code on your Mac, then select Claude in the sidebar.
-- Chat uses your account’s plan and limits. Cloud video, voice and lipsync use your separate Modal or WaveSpeed account.
+- Chat uses your account’s plan and limits. Cloud video, voice and lipsync use your WaveSpeed account.
 
 ---
 
@@ -150,6 +150,6 @@ Fifteen slides, two minutes. One idea per slide.
 
 <img src="../../assets/screens/en/05-lipsync.jpg" width="100%" alt="The lipsync panel with the model list open: every model with its price for this clip, LatentSync starred for a face to the camera">
 
-- In the Mac app, connect Modal for GPU-based generation or WaveSpeed for paid models. Cost varies by model and clip length.
+- Connect WaveSpeed in the browser or on Mac for AI Image, Video, Voice, Lipsync, and the AI Editor chat. Cost varies by model and clip length.
 - Compare estimates before you generate. The result goes into your project.
 - [Read the manual](manual/README.md) for setup, tested examples and costs.

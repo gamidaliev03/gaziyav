@@ -7,11 +7,15 @@
 	try { stored = localStorage.getItem(KEY); } catch (e) {}
 	var root = document.querySelector('link[rel="icon"]').getAttribute("href").replace(/icons\/icon-32\.png$/, "");
 	if (stored !== "ru" && stored !== "en") {
-		var want = "en";
-		var l = navigator.languages || [navigator.language || "en"];
-		for (var i = 0; i < l.length; i++) { var b = String(l[i]).toLowerCase().split("-")[0]; if (b === "ru" || b === "en") { want = b; break; } }
-		try { localStorage.setItem(KEY, want); } catch (e) {}
-		if (want !== page) { location.replace(root + (want === "ru" ? "ru/" : "")); return; }
+		if (page === "ru") {
+			try { localStorage.setItem(KEY, "ru"); } catch (e) {}
+		} else {
+			var want = "en";
+			var l = navigator.languages || [navigator.language || "en"];
+			for (var i = 0; i < l.length; i++) { var b = String(l[i]).toLowerCase().split("-")[0]; if (b === "ru" || b === "en") { want = b; break; } }
+			try { localStorage.setItem(KEY, want); } catch (e) {}
+			if (want === "ru") { location.replace(root + "ru/"); return; }
+		}
 	}
 	var sw = document.querySelector("[data-lang]");
 	if (sw) sw.addEventListener("click", function () { try { localStorage.setItem(KEY, sw.getAttribute("data-lang")); } catch (e) {} });

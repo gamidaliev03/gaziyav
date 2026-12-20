@@ -3,6 +3,7 @@
 // intact. Trending-look ffmpeg treatment remains outside hosted web edition.
 import { chosenModel, cloneTts, type FalModel, type FalTask, isQwenVoice, price } from "@/fal/models";
 import { falReadyVoice, falSpeechRequest } from "@/fal/speech";
+import { voiceDesignInfo } from "@/wavespeed/voice-design";
 import type { JobState } from "@/studio/server/jobs";
 import { speechText } from "@/studio/server/speech-text";
 import { trendVoice } from "@/trending/voices";
@@ -14,8 +15,8 @@ import { WebLipError } from "../lipsync/sentences";
 import { keepClone, knownClone } from "./clones";
 import { MAX_SAMPLE, MIN_SAMPLE, publicVoice, type VoiceStore } from "./store";
 
-/** All browser speech and sample cloning runs on the server-managed Modal connection. */
-const KEYS = { modal: true, fal: false, wavespeed: false, kie: false, argo: false } as const;
+/** All browser speech and sample cloning runs directly on WaveSpeed BYOK (Qwen3 TTS). */
+const KEYS = { backend: "wavespeed" as const, modal: false, fal: false, wavespeed: true, kie: false, argo: false } as const;
 
 /** Hears what a sample says (the browser edition's captions model, in the page: transcribe/in-page.ts). */
 export type Hear = (sample: Blob, signal: AbortSignal, onProgress: (stage: string, progress?: number) => void) => Promise<{ words: Array<{ text: string; start: number; end: number }> }>;
@@ -41,7 +42,7 @@ const typeOf = (ext: string) => (ext === ".mp3" ? "audio/mpeg" : ext === ".m4a" 
 export function createVoice(d: VoiceDeps) {
 	const now = d.now ?? (() => Date.now());
 	const uid = d.uid ?? (() => crypto.randomUUID());
-	const tts = (cloned: boolean): FalModel => (cloned ? cloneTts(d.choices()) : chosenModel("tts", d.choices(), KEYS));
+	const tts = (cloned: boolean): FalModel => (cloned ? cloneTts(d.choices(), KEYS) : chosenModel("tts", d.choices(), KEYS));
 
 	// ── jobs/generate-voice: a ready voice, or one of «My voices» cloned once, speaking the text ──
 	d.engine.register("generate-voice", (rec, signal, t) =>
@@ -135,7 +136,11 @@ export function createVoice(d: VoiceDeps) {
 			if (speaker.startsWith("local:") && !mine) throw new WebLipError("web.voice_gone");
 			const model = tts(!!mine);
 			const qwen = isQwenVoice(model.id);
-			const ready = mine ? undefined : (falReadyVoice(speaker, qwen) ?? (falReadyVoice("ryan", qwen) as string));
+			const ready = mine
+				? undefined
+				: voiceDesignInfo(speaker)
+					? speaker
+					: (falReadyVoice(speaker, qwen) ?? (falReadyVoice("ryan", qwen) as string));
 			const lang = /[а-яё]/i.test(text) ? "ru" : clean(body.lang, 20) || "en";
 			// the text as a person says it: no emoji or link mumble, «3,5 млн» and «50%» as words
 			const say = speechText(text, lang === "ru" ? "russian" : "english");

@@ -15,6 +15,7 @@ import { probeMedia, type MediaProbe } from "@/media/probe";
 import { needsEditingProxy } from "@/media/editing-proxy";
 import { type ExportWatch, runOutsideExports, whenNoExport } from "@/media/copy-gate";
 import { jobCenter } from "@/jobs/store";
+import { DEMO } from "@/demo/flag";
 import { t } from "@/i18n";
 import { unusedToolCopies } from "@/media/unused-copies";
 
@@ -546,6 +547,7 @@ export class MediaManager {
 	 * its copy is made again behind — known from its stored probe (media from before has none: it stays as it is).
 	 */
 	private resumeEditingCopies(projectId: string, sessionToken?: number): void {
+		if (DEMO) return;
 		for (const asset of this.assets) {
 			const probe = asset.probe;
 			if (asset.type !== "video" || !probe || this.originals.has(asset.id) || !asset.width || !asset.height) continue;

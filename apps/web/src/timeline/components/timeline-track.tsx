@@ -242,7 +242,7 @@ function TimelineTrackContentImpl({
 						<HugeiconsIcon icon={Film01Icon} className="size-4 shrink-0 opacity-75" aria-hidden />
 						{showEmptyPrompt && (
 							<span data-timeline-empty-prompt="" className="text-muted-foreground/80 truncate">
-								{tr("Drop video, photos, or audio here — or open AI Studio")}
+								{tr("Drop video, photos, or audio here — or open AI Tools")}
 							</span>
 						)}
 					</div>

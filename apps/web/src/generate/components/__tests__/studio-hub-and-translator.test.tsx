@@ -161,7 +161,7 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		expect(wsHtml).toContain("data-hub-grid");
 		expect(wsHtml).toContain('data-hub-canvas="shelf"');
 		expect(wsHtml).toContain("data-hub-key");
-		expect(wsHtml).toContain("AI Studio");
+		expect(wsHtml).toContain("AI Tools");
 		expect(wsHtml).toContain("WaveSpeed");
 		expect(wsHtml).toContain("Build visual AI pipelines");
 		for (const tool of AI_TOOLS) {
@@ -256,7 +256,7 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		setLanguage("ru");
 		setFalStatus(makeFalStatus(null));
 		const ruHtml = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
-		expect(ruHtml).toContain("ИИ-студия");
+		expect(ruHtml).toContain("ИИ-инструменты");
 		expect(ruHtml).toContain("Подключить ИИ");
 		expect(ruHtml).toContain("Сценарий");
 		expect(ruHtml).toContain("Видео-студия");

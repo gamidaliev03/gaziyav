@@ -8,9 +8,10 @@ import { GenerateError, type GenerateInput, type Generator, type Kind } from "./
 const ROUTES: Array<[string, RegExp]> = [
 	["GET", /^\/api\/cloud\/status$/],
 	["GET", /^\/api\/cloud\/models\/(image|video|audio)$/],
-	["POST", /^\/api\/cloud\/estimate$/],
+	["POST", /^\/api\/cloud\/estimate(-variant)?$/],
 	["POST", /^\/api\/cloud\/generate$/],
 	["POST", /^\/api\/cloud\/cancel\/[\w-]+$/],
+	["POST", /^\/api\/cloud\/stop-dispatch\/[\w-]+$/],
 	["GET", /^\/api\/cloud\/job\/[\w-]+$/],
 	["GET", /^\/api\/cloud\/file\/[\w-]+\/\d+$/],
 	["POST", /^\/api\/cloud\/reference$/],
@@ -54,9 +55,10 @@ export function createGenerateAdapter(engine: Generator, { fileOfUpload, cut }: 
 					const list = engine.models(kindOf(tail[1]), mode);
 					return json(named && isVideoMode(mode) ? { ...list, resolved: engine.resolveVideoModel(named, mode) } : list);
 				}
-				if (tail[0] === "estimate") return json(await engine.estimate(await body<GenerateInput>(init)));
+				if (tail[0] === "estimate" || tail[0] === "estimate-variant") return json(await engine.estimate(await body<GenerateInput>(init)));
 				if (tail[0] === "generate") return json(await engine.generate(await body<GenerateInput>(init)));
 				if (tail[0] === "cancel" && method === "POST") return json({ cancelled: await engine.cancel(tail[1]) });
+				if (tail[0] === "stop-dispatch" && method === "POST") return json({ prevented: true });
 				if (tail[0] === "job") {
 					const view = await engine.job(tail[1]);
 					return view ? json(view) : json({ error: "This generation is no longer known in this browser." }, 404);

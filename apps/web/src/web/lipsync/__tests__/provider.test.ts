@@ -1,61 +1,78 @@
 import { describe, expect, test } from "bun:test";
 import { createProvider } from "../provider";
 
-function rig() {
+function rig(key: string | null = "ws_test_1234567890") {
 	const calls: Array<{ url: string; init: RequestInit }> = [];
 	const mockFetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		const url = String(input);
 		calls.push({ url, init });
-		if (url.startsWith("/api/modal/upload")) return Response.json({ url: "modal-file:uploads/a.wav" });
-		if (url === "/api/modal/jobs" && (init.method ?? "GET") === "POST") return Response.json({ request_id: "web-r1" });
-		if (url === "/api/modal/jobs/web-r1/status") return Response.json({ status: "IN_PROGRESS", progress: 0.42, stage: "worker" });
-		if (url === "/api/modal/jobs/web-r1") return Response.json({ audio: { url: "modal-result:remote-r1/0" } });
-		if (url === "/api/modal/jobs/web-r1/cancel") return Response.json({ cancelled: true });
-		if (url === "/api/modal/download") return new Response(new Blob(["sound"], { type: "audio/wav" }), { headers: { "Content-Type": "audio/wav" } });
-		if (url === "/api/modal/status") return Response.json({ connected: true, name: "Gaziyav Modal" });
-		if (url === "/api/modal/check") return Response.json({ ok: true });
+		if (url === "https://api.wavespeed.ai/api/v3/balance") {
+			return Response.json({ code: 200, data: { balance: 9.75 } });
+		}
+		if (url === "https://api.wavespeed.ai/api/v3/media/upload/binary") {
+			return Response.json({ code: 200, data: { download_url: "https://cdn.wavespeed.ai/uploads/a.wav" } });
+		}
+		if (url === "https://api.wavespeed.ai/api/v3/wavespeed-ai/qwen3-tts/voice-clone") {
+			return Response.json({ code: 200, data: { id: "ws-job-1", status: "created" } });
+		}
+		if (url === "https://api.wavespeed.ai/api/v3/wavespeed-ai/any-llm") {
+			return Response.json({ code: 200, data: { id: "ws-llm-1", status: "completed", outputs: ["Hello from WaveSpeed LLM"] } });
+		}
+		if (url === "https://api.wavespeed.ai/api/v3/predictions/ws-job-1/result") {
+			return Response.json({
+				code: 200,
+				data: { id: "ws-job-1", status: "completed", outputs: ["https://d1q70pf5vjeyhc.cloudfront.net/out/audio.wav"] },
+			});
+		}
+		if (url === "https://api.wavespeed.ai/api/v3/predictions/ws-job-1/cancel") {
+			return Response.json({ code: 200, data: { cancelled: true } });
+		}
+		if (url === "https://d1q70pf5vjeyhc.cloudfront.net/out/audio.wav") {
+			return new Response(new Blob(["sound"], { type: "audio/wav" }), { headers: { "Content-Type": "audio/wav" } });
+		}
 		return Response.json({ error: "not found" }, { status: 404 });
 	}) as typeof fetch;
-	return { provider: createProvider({ fetch: mockFetch }), calls };
+	return { provider: createProvider({ fetch: mockFetch, getKey: () => key }), calls };
 }
 
-describe("browser Modal client", () => {
-	test("upload, submit, poll, answer, cancel and download use only local proxy routes", async () => {
+describe("browser WaveSpeed BYOK provider", () => {
+	test("upload, submit, poll, answer, download, balance and LLM work directly against api.wavespeed.ai", async () => {
 		const { provider, calls } = rig();
-		expect(await provider.upload(new Blob(["voice"], { type: "audio/wav" }), "a.wav")).toBe("modal-file:uploads/a.wav");
-		const req = await provider.submit("modal/qwen3-tts-clone", { audio: "modal-file:uploads/a.wav", text: "hello" }, undefined, { resumeKey: "job-1:speech", output: "audio" });
-		expect(req).toEqual({
-			endpoint: "modal/qwen3-tts-clone",
-			requestId: "web-r1",
-			statusUrl: "/api/modal/jobs/web-r1/status",
-			responseUrl: "/api/modal/jobs/web-r1",
-			cancelUrl: "/api/modal/jobs/web-r1/cancel",
-		});
-		expect(await provider.status(req)).toEqual({ state: "working", progress: 0.42, stage: "worker" });
-		expect(await provider.answer(req)).toEqual({ audio: { url: "modal-result:remote-r1/0" } });
-		expect((await provider.download("modal-result:remote-r1/0", undefined, "audio")).type).toBe("audio/wav");
-		await provider.cancel(req);
-		expect((await provider.statusConnection()).connected).toBe(true);
-		expect((await provider.checkConnection()).ok).toBe(true);
+		expect(await provider.upload(new Blob(["voice"], { type: "audio/wav" }), "a.wav")).toBe("https://cdn.wavespeed.ai/uploads/a.wav");
 
-		const submit = calls.find((call) => call.url === "/api/modal/jobs" && call.init.method === "POST")!;
-		expect(JSON.parse(String(submit.init.body))).toMatchObject({ endpoint: "modal/qwen3-tts-clone", output: "audio", resumeKey: "job-1:speech" });
-		const download = calls.find((call) => call.url === "/api/modal/download")!;
-		expect(JSON.parse(String(download.init.body))).toEqual({ url: "modal-result:remote-r1/0", output: "audio" });
-		for (const call of calls) {
-			expect(call.url.startsWith("/api/modal/")).toBe(true);
-			expect(new Headers(call.init.headers).has("authorization")).toBe(false);
-			expect(new Headers(call.init.headers).has("x-studio-key")).toBe(false);
-			expect(call.init.credentials).toBe("same-origin");
-			if ((call.init.method ?? "GET") !== "GET") expect(new Headers(call.init.headers).get("x-studio")).toBe("1");
-		}
+		const req = await provider.submit("wavespeed-ai/qwen3-tts/voice-clone", { audio: "https://cdn.wavespeed.ai/uploads/a.wav", text: "hello" });
+		expect(req.requestId).toBe("ws-job-1");
+		expect(req.statusUrl).toBe("https://api.wavespeed.ai/api/v3/predictions/ws-job-1/result");
+
+		expect(await provider.status(req)).toEqual({ state: "done" });
+		expect(await provider.answer(req)).toEqual({
+			urls: ["https://d1q70pf5vjeyhc.cloudfront.net/out/audio.wav"],
+			audio: { url: "https://d1q70pf5vjeyhc.cloudfront.net/out/audio.wav" },
+		});
+
+		const blob = await provider.download("https://d1q70pf5vjeyhc.cloudfront.net/out/audio.wav", undefined, "audio");
+		expect(blob.type).toBe("audio/wav");
+
+		// Output download MUST NOT carry the Bearer key!
+		const dlCall = calls.find((c) => c.url.includes("cloudfront.net"))!;
+		expect(new Headers(dlCall.init.headers).has("authorization")).toBe(false);
+		expect(dlCall.init.credentials).toBe("omit");
+
+		// API calls MUST carry the Bearer key strictly to api.wavespeed.ai
+		const apiCall = calls.find((c) => c.url.endsWith("/voice-clone"))!;
+		expect(new Headers(apiCall.init.headers).get("authorization")).toBe("Bearer ws_test_1234567890");
+
+		const check = await provider.checkConnection();
+		expect(check).toEqual({ ok: true, balance: 9.75 });
+
+		const llmReply = await provider.llm({ model: "deepseek/deepseek-v4.1-flash", prompt: "Hi" });
+		expect(llmReply).toBe("Hello from WaveSpeed LLM");
 	});
 
-	test("external provider urls and old result links are rejected before fetch", async () => {
+	test("disallowed hosts never receive credentials or downloads", async () => {
 		const { provider, calls } = rig();
-		await expect(provider.request("https://queue.fal.run/job", { method: "GET" })).rejects.toThrow();
-		await expect(provider.download("https://v3.fal.media/old.mp4", undefined, "video")).rejects.toThrow();
-		await expect(provider.download("modal-result:bad/0", undefined, "video")).resolves.toBeDefined();
-		expect(calls.map((call) => call.url)).toEqual(["/api/modal/download"]);
+		await expect(provider.request("https://evil.example.com/steal", { method: "GET" })).rejects.toThrow();
+		await expect(provider.download("https://evil.example.com/file.mp4", undefined, "video")).rejects.toThrow();
+		expect(calls.length).toBe(0);
 	});
 });

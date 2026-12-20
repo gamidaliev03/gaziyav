@@ -17,6 +17,8 @@ import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { Timeline } from "@/timeline/components";
 import { PreviewPanel } from "@/preview/components";
 import { ChatColumnBridge } from "@/components/editor/chat-column";
+import { BrowserAiChat } from "@/web/chat/browser-chat-widget";
+import { DEMO } from "@/demo/flag";
 // a duplicated project keeps its grading stills (listens for «gz:project-duplicated»)
 import "@/colour/grade/gallery/stills-duplicate";
 import { EditorHeader } from "@/components/editor/editor-header";
@@ -80,6 +82,12 @@ export default function Editor() {
 				<CanvasHost />
 				{/* each AI tool in its own window, when asked (WISHES 125) */}
 				<AiToolWindows />
+				{/* Floating support-style AI Editor chat in the browser edition */}
+				{DEMO && (
+					<PanelErrorBoundary name="AI Editor" className={COMPACT_ERROR}>
+						<BrowserAiChat />
+					</PanelErrorBoundary>
+				)}
 				{/* a second display's windows and their surfaces (src/displays) */}
 				<PanelErrorBoundary name="Second screen" className={COMPACT_ERROR}>
 					<DisplaysBridge />

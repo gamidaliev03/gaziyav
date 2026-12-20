@@ -35,8 +35,6 @@ export function AiTitlesButton() {
 		};
 	}, [sceneId]);
 
-	if (DEMO) return null;
-
 	const generate = async () => {
 		const scene = editor.scenes.getActiveSceneOrNull();
 		const project = editor.project.getActiveOrNull();
@@ -99,7 +97,7 @@ export function AiTitlesButton() {
 			{!hasSpeech && <span className="text-muted-foreground min-w-0 text-xs leading-snug break-words">{t("Add captions to write an opening and a closing title.")}</span>}
 			{error && <p role="alert" className="text-destructive min-w-0 text-xs leading-snug break-words">{t(error)}</p>}
 			{/isn't connected|sign in to the ai account/i.test(error) && (
-				<Button size="sm" variant="ghost" onClick={() => openSettings("claude")}>{t("Open Settings")}</Button>
+				<Button size="sm" variant="ghost" onClick={() => openSettings(DEMO ? "ai" : "claude")}>{t("Open Settings")}</Button>
 			)}
 		</div>
 	);

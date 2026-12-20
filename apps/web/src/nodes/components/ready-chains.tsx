@@ -8,6 +8,7 @@ import { ArrowRight01Icon, Cancel01Icon, WorkflowSquare01Icon } from "@hugeicons
 import { useReactFlow } from "@xyflow/react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import type { NodeKind } from "../model";
@@ -62,7 +63,7 @@ export function ReadyChains() {
 					</p>
 				</div>
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-					{RECIPES.map((r) => {
+					{(DEMO ? RECIPES.filter((r) => r.id !== "dub") : RECIPES).map((r) => {
 						const count = r.nodes.length;
 						return (
 							<button

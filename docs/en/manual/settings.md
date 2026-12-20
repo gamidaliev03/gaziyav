@@ -14,10 +14,9 @@ Open Settings from the app menu (Gaziyav → Settings). The sections:
 
 ## First cloud generation
 
-1. Open **Settings → Services → AI generation**. Select **Modal** or **WaveSpeed**.
-2. For Modal, enter the **Token ID** and **Token Secret** for your workspace, set a daily spend limit, and select **Connect**. Settings shows the deployment stages and which models need to download weights on their first run. If setup is interrupted, reopen Settings and select **Finish setup**. Entering `0` disables the daily limit.
+1. Open **Settings → Services → AI generation**. Connect your **WaveSpeed** API key.
 3. For WaveSpeed, paste your API key and select **Save key**. Select **Refresh** to check available credit. Use the invoices link for the provider's payment records.
-4. Open a project and choose an image, video, voice or Lipsync tool. Review the provider and price before starting. Modal shows an estimate and a maximum for the job. WaveSpeed shows the quoted price for the selected options.
+4. Open a project and choose an image, video, voice or Lipsync tool. Review the provider and price before starting. WaveSpeed shows the quoted price for the selected options.
 
 [Connect ChatGPT or Claude for the editing assistant](claude.md)
 

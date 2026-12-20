@@ -13,7 +13,7 @@ This page is written from the code. If you find a request it does not list, plea
 - **Captions, voice clean-up, separating voice and music, the voice changer, object clean-up**: local models on your Mac.
 - **Library tracks and sounds** you have used: kept in a cache on your disk.
 - **Crash reports** stay on disk; the crash reporter is set never to upload.
-- **Your keys** (Modal, WaveSpeed and the other supported services): stored encrypted on your Mac, in the app's own folder, readable only by your user. The app shows only their last four characters.
+- **Your keys** (WaveSpeed and any connected services): stored encrypted on your Mac, in the app's own folder, readable only by your user. The app shows only their last four characters.
 
 ## What leaves, when, and where
 
@@ -21,8 +21,7 @@ This page is written from the code. If you find a request it does not list, plea
 |---|---|---|
 | switch the own card on or off | your Vast.ai key's requests to rent and return the card | Vast.ai |
 | run a model on the own card | the prompt and the pictures, clip piece or sound that job needs; the result comes back | the card you rented, on a Vast.ai host; the model downloads there from Hugging Face (with your Hugging Face token for the gated ones) |
-| connect Modal, deploy or refresh account usage | authenticated setup and account requests | Modal, using your workspace credentials |
-| run cloud lipsync, voice, image or video | the prompt, selected references, clip selection, sound or voice sample needed by that job | the Modal deployment in your workspace or the connected WaveSpeed service |
+| run cloud lipsync, voice, image or video | the prompt, selected references, clip selection, sound or voice sample needed by that job | the connected WaveSpeed service |
 | use the editing assistant or an AI text job | your request and the context made available to the assistant, such as a transcript, project details or attached references | the ChatGPT or Claude account you connected, or the text provider selected in settings |
 | import by link | the link (and the site's normal requests) | the site, through yt-dlp |
 | use the link downloader for the first time, or YouTube starts failing | a check for a newer yt-dlp, accepted only if signed by yt-dlp's own key, at most once a day | github.com (yt-dlp's releases) |
@@ -32,7 +31,6 @@ This page is written from the code. If you find a request it does not list, plea
 | use motion graphics that need the renderer for the first time | a one-time download of a headless renderer (pinned version, SHA-256 checked) | Google's Chrome for Testing storage |
 | post | your exported video | the platform's own page, in a window where you signed in yourself |
 
-Each provider handles the data it receives under its own terms. Gaziyav acknowledges saved Modal results so the connected deployment can remove old output files after a recovery window. [Cloud generation guide](../guide.md#connect-cloud-generation) · [Modal](https://modal.com) · [WaveSpeed](https://wavespeed.ai)
 
 ## Lipsync
 

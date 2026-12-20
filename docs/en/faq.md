@@ -61,7 +61,7 @@ The price depends on the selected model, the duration sent for processing and wh
 <details>
 <summary><b>Can I use another AI provider?</b></summary>
 
-Choose Modal or WaveSpeed under **Settings → Services → AI generation**. Each uses your own account. Modal costs can include compute and other workspace charges. The browser's optional cloud tools use a fal.ai key. [Provider setup and measured examples](../guide.md#connect-cloud-generation)
+Connect your WaveSpeed API key in **Settings → Services** — it works directly in both the browser edition and the Mac app. [Provider setup and measured examples](../guide.md#connect-cloud-generation)
 </details>
 
 <details>

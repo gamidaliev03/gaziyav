@@ -14,6 +14,9 @@ import { NODE_TOOLS } from "@/nodes/components/tools";
 import { openSettings } from "@/settings/settings-store";
 import { ACTIONS } from "@/actions/definitions";
 import { withoutNote } from "@/actions/names";
+import { worksInABrowser } from "@/components/editor/panels/properties/layout-places";
+import { DEMO } from "@/demo/flag";
+import { useBrowserChat } from "@/web/chat/store";
 import { actionTools } from "./action-tools";
 
 export type ToolTarget =
@@ -239,6 +242,31 @@ const APP_SETTINGS_TOOL: Tool = {
 	},
 };
 
+const BROWSER_CHAT_TOOL: Tool = {
+	id: "browser-ai-chat",
+	title: "AI Editor",
+	where: "AI",
+	words: ["ai", "chat", "assistant", "wavespeed", "ии", "чат", "монтажёр", "помощник"],
+	shortcut: "⌃⌘K",
+	target: {
+		kind: "run",
+		run: () => {
+			useBrowserChat.getState().setOpen(true);
+			return true;
+		},
+	},
+};
+
+const DESKTOP_ONLY_PLACES = new Set(["media.downloads", "text.motion", "text.ai", "ai.translator"]);
+const DESKTOP_ONLY_COMMANDS = new Set(["agent-card", "agent-stop", "agent-pause", "agent-resume"]);
+
+function availableInBrowser(tool: Tool): boolean {
+	if (!DEMO) return true;
+	if (DESKTOP_ONLY_PLACES.has(tool.id) || DESKTOP_ONLY_COMMANDS.has(tool.id)) return false;
+	if (tool.target.kind === "section") return tool.target.sections.some((sec) => worksInABrowser(sec));
+	return true;
+}
+
 const QUICK_TOOL_IDS = [
 	"action:export-project",
 	"canvas-open",
@@ -263,7 +291,7 @@ export function quickTools(): Tool[] {
 
 /** The tools that answer a query, best first (clip tools before the library, ties by name). */
 export function findTools(query: string, limit = 12): Tool[] {
-	const all = [...CLIP_TOOLS, ...PLACES, ...COMMANDS, APP_SETTINGS_TOOL, ...libraryTools()];
+	const all = [...CLIP_TOOLS, ...PLACES, ...COMMANDS, APP_SETTINGS_TOOL, ...(DEMO ? [BROWSER_CHAT_TOOL] : []), ...libraryTools()].filter(availableInBrowser);
 	const kindRank = (tool: Tool) => (tool.target.kind === "section" ? 0 : tool.target.kind === "media" || tool.target.kind === "action" || tool.target.kind === "run" ? 1 : 2);
 	return all
 		.map((tool) => ({ tool, score: scoreTool(tool, query) }))

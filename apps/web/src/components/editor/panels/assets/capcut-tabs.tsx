@@ -24,9 +24,8 @@ const ALL_AUDIO_NAV: NavItem[] = [
 	{ key: "tts", label: "Voice", badge: "AI" },
 	{ key: "mine", label: "Yours" },
 ];
-// (the browser edition: the whole music and sound library, public/sound-library.json, and the visitor's saved sounds;
-// the voice generator needs the Mac app)
-const AUDIO_NAV: NavItem[] = ALL_AUDIO_NAV.filter((item) => !DEMO || item.key !== "tts");
+// Audio: Music, Sound effects, WaveSpeed Voice/TTS, and Yours — all available in both desktop and browser editions.
+const AUDIO_NAV: NavItem[] = ALL_AUDIO_NAV;
 
 // Audio and AI as tools, not as a tree: one row of names (Audio), one shelf of cards (AI). The keys are the store's
 // sections, so a place is remembered as before; the icons show only on the AI shelf.
@@ -97,7 +96,8 @@ export function renderAiTool(section: string) {
 }
 
 export function AvatarTab() {
-	return <ToolHub tab="avatar" tools={AI_TOOLS} render={renderAiTool} />;
+	const tools = DEMO ? AI_TOOLS.filter((tool) => tool.key !== "translator") : AI_TOOLS;
+	return <ToolHub tab="avatar" tools={tools} render={renderAiTool} />;
 }
 
 // Captions (Auto captions · Templates · Auto lyrics · Add captions): subtitles/components/captions-tab.tsx.

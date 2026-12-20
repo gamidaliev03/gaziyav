@@ -45,8 +45,8 @@ export function verdict(f: Features): Support {
 	if (!f.indexedDB || !f.opfs || !f.opfsWrite || !f.wasm)
 		return {
 			fatal: true,
-			en: "This browser can't keep video files for the editor yet. Open the demo in Chrome or Edge — or get the app.",
-			ru: "Этот браузер пока не умеет хранить видео для редактора. Откройте демо в Chrome или Edge — или скачайте приложение.",
+			en: "This browser can't keep video files for the editor yet. Open Gaziyav in Chrome or Edge — or download the Mac app.",
+			ru: "Этот браузер пока не умеет хранить видео для редактора. Откройте Gaziyav в Chrome или Edge — или скачайте приложение для Mac.",
 		};
 	if (f.oldSafari)
 		return {

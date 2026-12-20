@@ -16,7 +16,9 @@ import { cloneUsd, lipUsd, runPrice, TTS_MODEL, voiceUsd, webLipModel } from "./
 import type { Provider, QueuedRequest } from "./provider";
 import { APP_CHEAPER, keyOf, type Lang, say, WebLipError } from "./sentences";
 import { keepClone, knownClone } from "../voice/clones";
-import { isModalFile } from "../models";
+import { wsLipsyncInput } from "@/wavespeed/catalog";
+import { voiceDesignInfo } from "@/wavespeed/voice-design";
+import { isUploadedUrl } from "../models";
 
 export interface EngineDeps {
 	provider: Provider;
@@ -61,7 +63,7 @@ const CLONE_DAYS = 6;
 const READY_TO_QWEN: Record<string, string> = { ryan: "Ryan", aiden: "Aiden", eric: "Eric", dylan: "Dylan", uncle_fu: "Uncle_Fu", vivian: "Vivian", serena: "Serena", ono_anna: "Ono_Anna", sohee: "Sohee" };
 const LANG_NAMES: Record<string, string> = { ru: "russian", en: "english", de: "german", fr: "french", es: "spanish", it: "italian", pt: "portuguese", ja: "japanese", ko: "korean", zh: "chinese" };
 /** Fallback progress pace when the Modal backend has not reported a numeric progress value yet. */
-const PACE: Record<string, number> = { "modal/latentsync-1.6": 6, "modal/tbdub-teacher": 12 };
+const PACE: Record<string, number> = { "sync/lipsync-2": 6, "sync/lipsync-3": 10 };
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -141,8 +143,8 @@ export function createEngine(d: EngineDeps) {
 	/** Submit (once), park the id, poll to the end, park the answer. Every paid request of the page goes through here. */
 	async function follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: (resumeKey: string) => Promise<QueuedRequest>, expectSeconds: number, slot: string = stage): Promise<T> {
 		let req = rec.reqs[slot];
-		// Requests parked by the retired direct-provider client cannot be resumed without contacting its hosts.
-		if (req && !req.statusUrl.startsWith("/api/modal/")) {
+		// Drop parked requests from retired endpoints that cannot be resumed on WaveSpeed.
+		if (req && !req.statusUrl.startsWith("https://api.wavespeed.ai/")) {
 			delete rec.reqs[slot];
 			req = undefined;
 			await save(rec);
@@ -263,9 +265,10 @@ export function createEngine(d: EngineDeps) {
 			const given = String(rec.input.voiceId ?? "");
 			if (given.startsWith("webclone:")) {
 				const url = given.slice(9);
-				if (!isModalFile(url)) throw new WebLipError("web.voice_gone", "The old hosted voice embedding cannot be used on Modal.");
+				if (!isUploadedUrl(url)) throw new WebLipError("web.voice_gone", "Saved voice sample URL is no longer valid.");
 				return { url, cloned: true };
 			}
+			if (voiceDesignInfo(given)) return { url: given, cloned: false };
 			const ready = READY_TO_QWEN[given] ?? READY_TO_QWEN[given.replace(/^own:/, "")];
 			if (ready) return { url: ready, cloned: false };
 			if (given.startsWith("local:")) {
@@ -285,7 +288,7 @@ export function createEngine(d: EngineDeps) {
 			}
 			const factKey = `clone:${rec.input.sampleKey}`;
 			const known = await d.park.getFact<{ url: string; used: number }>(factKey);
-			if (known && isModalFile(known.url) && now() - known.used < CLONE_DAYS * 86_400_000) {
+			if (known && isUploadedUrl(known.url) && now() - known.used < CLONE_DAYS * 86_400_000) {
 				patchStage(rec, "sample", { detail: "the voice sample was uploaded before" });
 				return { url: known.url, cloned: true };
 			}
@@ -348,7 +351,7 @@ export function createEngine(d: EngineDeps) {
 				rec,
 				"lipsync",
 				signal,
-				(resumeKey) => d.provider.submit(model.id, { video: s.videoUrl, audio: s.audioUrl }, signal, { resumeKey, output: "video" }),
+				(resumeKey) => d.provider.submit(model.id, wsLipsyncInput(model.id, s.videoUrl, s.audioUrl), signal, { resumeKey, output: "video" }),
 				20 + (PACE[model.id] ?? 6) * Math.max(s.speech, s.length),
 			);
 			const blob = new Blob([await d.provider.download(answer.video?.url, signal, "video")], { type: "video/mp4" });

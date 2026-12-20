@@ -3,6 +3,9 @@
 // Settings → «Сервисы» (id "ai"): WaveSpeed connection, stock/search API keys, and model defaults.
 import { useState } from "react";
 import type { GenerationBackendView } from "@/ai/generation-backend";
+import { DEMO } from "@/demo/flag";
+import { useLang } from "@/i18n";
+import { KeyPanel } from "@/web/lipsync/key-panel";
 import { DefaultsList } from "./defaults-list";
 import { KeysList } from "./keys-list";
 import { GenerationSettings } from "./generation-settings";
@@ -11,6 +14,14 @@ import { useSettingsT } from "./parts";
 export function AiSection() {
 	const [view, setView] = useState<GenerationBackendView | null>(null);
 	const t = useSettingsT();
+	const lang = useLang((s) => s.code);
+	if (DEMO) {
+		return (
+			<div className="flex flex-col gap-5" data-settings-ai>
+				<KeyPanel lang={lang === "en" ? "en" : "ru"} />
+			</div>
+		);
+	}
 	const destinations = [
 		["wavespeed", "WaveSpeed"],
 		["keys", "API keys"],

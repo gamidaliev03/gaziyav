@@ -126,7 +126,7 @@ export const modalGenModelsFor = (kind: "image" | "video", mode?: VideoMode) => 
 export function modalGenAsFal(model: WsGenModel): FalModel {
 	return {
 		id: model.id,
-		api: model.api,
+		api: model.api ?? "wavespeed",
 		task: model.kind,
 		title: model.title,
 		maker: model.maker,

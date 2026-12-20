@@ -6,6 +6,7 @@
 // concise 1-line subtitle so each step is self-explanatory. ↑ ↓ and ↵ pick, Esc or a press outside closes.
 import { useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
+import { DEMO } from "@/demo/flag";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import type { NodeKind, NodeMode } from "../model";
@@ -66,7 +67,7 @@ const AI_ROWS: readonly AddMenuRow[] = [
 	{ kind: "video", mode: "generate" },
 	{ kind: "voice" },
 	{ kind: "lipsync" },
-	{ kind: "dub" },
+	...(DEMO ? [] : [{ kind: "dub" as const }]),
 ];
 
 const MEDIA_ROWS: readonly AddMenuRow[] = [

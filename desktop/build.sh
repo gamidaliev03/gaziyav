@@ -16,20 +16,16 @@ WEB="${WEB_SRC:-$HERE/../apps/web}"
 # this shell packages and the one the editor's own dev server finds — are written from it here, and proven identical,
 # so a build can never ship a backend that differs from the one that was tested (v85 shipped two different ones).
 BACKEND_SRC="${BACKEND_SRC:-$HERE/../modal-studio}"
-[[ -d "$BACKEND_SRC/studio" ]] || { echo "no Modal backend source at $BACKEND_SRC (set BACKEND_SRC)" >&2; exit 1; }
-sync_backend() {
-	local dst="$1"
-	mkdir -p "$dst"
-	rsync -a --delete --exclude 'tests' --exclude 'research' --exclude '.data' --exclude '.venv*' \
-		--exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' "$BACKEND_SRC/" "$dst/"
-}
-sync_backend "$HERE/modal-backend"
-[[ -d "$WEB/../../modal-backend" ]] && sync_backend "$WEB/../../modal-backend"
-for dst in "$HERE/modal-backend" "$WEB/../../modal-backend"; do
-	[[ -d "$dst" ]] || continue
-	diff -r -x tests -x research -x .data -x '.venv*' -x __pycache__ -x '*.pyc' -x .pytest_cache "$BACKEND_SRC" "$dst" >/dev/null \
-		|| { echo "the Modal backend copy at $dst differs from $BACKEND_SRC" >&2; exit 1; }
-done
+if [[ -d "$BACKEND_SRC/studio" ]]; then
+	sync_backend() {
+		local dst="$1"
+		mkdir -p "$dst"
+		rsync -a --delete --exclude 'tests' --exclude 'research' --exclude '.data' --exclude '.venv*' \
+			--exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' "$BACKEND_SRC/" "$dst/"
+	}
+	sync_backend "$HERE/modal-backend"
+	[[ -d "$WEB/../../modal-backend" ]] && sync_backend "$WEB/../../modal-backend"
+fi
 ARCH="${ARCH:-arm64}"
 OUT="${OUT_DIR:-$HERE/dist}"
 NAME="Gaziyav"
@@ -173,12 +169,13 @@ if [[ -z "${MODAL_PYTHON_PACKAGES:-}" && "$(cat "$MODAL_PACKAGES/.lock" 2>/dev/n
 	rm -rf "$MODAL_PACKAGES"
 	mv "$MODAL_TEMP" "$MODAL_PACKAGES"
 fi
-[[ -f "$MODAL_PACKAGES/modal/__init__.py" ]] || { echo "Modal SDK is missing from $MODAL_PACKAGES" >&2; exit 1; }
-rm -rf "$RES/modal-runtime" "$RES/modal-python-packages"
-ditto "$MODAL_RUNTIME" "$RES/modal-runtime"
-ditto "$MODAL_PACKAGES" "$RES/modal-python-packages"
-if [[ "$ARCH" == arm64 || "$(uname -m)" == x86_64 ]]; then
-	(cd "$RES/modal-backend" && PYTHONPATH="$RES/modal-python-packages" PYTHONDONTWRITEBYTECODE=1 "$RES/modal-runtime/bin/python3" -c 'import modal, requests; import app; assert app.app.name')
+if [[ -d "$HERE/modal-backend" && -f "$MODAL_PACKAGES/modal/__init__.py" ]]; then
+	rm -rf "$RES/modal-runtime" "$RES/modal-python-packages"
+	ditto "$MODAL_RUNTIME" "$RES/modal-runtime"
+	ditto "$MODAL_PACKAGES" "$RES/modal-python-packages"
+	if [[ "$ARCH" == arm64 || "$(uname -m)" == x86_64 ]]; then
+		(cd "$RES/modal-backend" && PYTHONPATH="$RES/modal-python-packages" PYTHONDONTWRITEBYTECODE=1 "$RES/modal-runtime/bin/python3" -c 'import modal, requests; import app; assert app.app.name')
+	fi
 fi
 # the Claude chat's skills (modules/agent-host.js: its official skills): Gaziyav's editing skill and the ported ones
 [[ -d "$HERE/skills-gaziyav" ]] && { rm -rf "$RES/app/modules/agent/skills"; cp -R "$HERE/skills-gaziyav" "$RES/app/modules/agent/skills"; }

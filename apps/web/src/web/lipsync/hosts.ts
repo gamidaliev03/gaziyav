@@ -1,16 +1,27 @@
-// The hosted browser edition needs no external connect-src entries for generative media: every upload, job and result
-// goes to its own origin under /api/modal. These empty lists are kept for the existing CSP/config integration.
+// Hosts the browser WaveSpeed BYOK client talks to (CSP connect-src / img-src / media-src and fetch guard).
+export const API_ORIGIN = "https://api.wavespeed.ai";
+export const KEY_HOSTS: readonly string[] = ["api.wavespeed.ai"];
+export const STORAGE_HOSTS: readonly string[] = ["*.wavespeed.ai", "*.cloudfront.net", "*.amazonaws.com"];
+export const CONNECT_HOSTS: readonly string[] = [...KEY_HOSTS, ...STORAGE_HOSTS];
 
-export const KEY_HOSTS: readonly string[] = [];
-export const STORAGE_HOSTS: readonly string[] = [];
-export const CONNECT_HOSTS: readonly string[] = [];
-
-/** No browser URL may carry a provider key. Kept as a total function for older integrations. */
-export function mayCarryKey(_url: string): boolean {
-	return false;
+/** Only the fixed WaveSpeed API origin may ever receive the user's Bearer key. */
+export function mayCarryKey(url: string): boolean {
+	try {
+		const u = new URL(url);
+		return u.protocol === "https:" && u.hostname === "api.wavespeed.ai";
+	} catch {
+		return false;
+	}
 }
 
-/** Whether a legacy integration supplied a local Modal proxy path rather than an external provider URL. */
+/** Whether a URL points to WaveSpeed's API or allowed HTTPS result storage. */
 export function isProviderUrl(url: string): boolean {
-	return url === "/api/modal" || url.startsWith("/api/modal/");
+	try {
+		const u = new URL(url);
+		if (u.protocol !== "https:") return false;
+		const h = u.hostname;
+		return h === "api.wavespeed.ai" || h === "wavespeed.ai" || h.endsWith(".wavespeed.ai") || h.endsWith(".cloudfront.net") || h.endsWith(".amazonaws.com");
+	} catch {
+		return false;
+	}
 }

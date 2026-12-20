@@ -3,6 +3,7 @@
 import { AutoColorFromPicture } from "@/components/editor/panels/properties/sections/auto-color";
 import { registerInspectorSection } from "@/components/editor/panels/properties/slots";
 import { EditorCore } from "@/core";
+import { DEMO } from "@/demo/flag";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import type { TimelineElement } from "@/timeline";
 import { aiStepsOf } from "./apply";
@@ -42,7 +43,7 @@ registerInspectorSection({
 	order: 60,
 	defaultOpen: false,
 	appliesTo: hasPictureToBalance,
-	render: (props) => (props.element.type === "video" ? <AutoColor {...props} /> : <AutoColorFromPicture {...props} />),
+	render: (props) => (!DEMO && props.element.type === "video" ? <AutoColor {...props} /> : <AutoColorFromPicture {...props} />),
 });
 registerInspectorSection({ id: "adjust.colorMatch", tab: "color", title: "Color match", order: 70, defaultOpen: false, appliesTo: isVideo, render: (props) => <ColorMatch {...props} /> });
 

@@ -122,7 +122,7 @@ edit(
     'from "@/mobile/shell/device-switch"',
 )
 
-# 3. the header: the site / File / Themes / Help / language strip instead of the sections; Export of the browser
+# 3. the header: browser File/Projects bar + full browser Export dialog, while keeping JobsChip, ToolSearch (⌘K) and ChatButton enabled!
 H = "src/components/editor/editor-header.tsx"
 edit(H, 'import { AgentPill } from "@/agentview/components/agent-view";', 'import { AgentPill } from "@/agentview/components/agent-view";\nimport { DemoBar, DemoExportButton } from "@/demo/ui";', "@/demo/ui")
 edit(
@@ -135,8 +135,8 @@ edit(
 edit(
     H,
     r"(\t+)<JobsChip />\n\t+<ToolSearchButton />\n\t+<AgentPill />\n(.*?)<span className=\"flex items-center gap-1\">\n\t+<ExportButton />\n\t+<ShareButton />\n\t+</span>",
-    r"""\1{!DEMO && <JobsChip />}
-\1{!DEMO && <ToolSearchButton />}
+    r"""\1<JobsChip />
+\1<ToolSearchButton />
 \1{!DEMO && <AgentPill />}
 \2{DEMO ? (
 \1	<DemoExportButton />
@@ -149,7 +149,6 @@ edit(
     "<DemoExportButton />",
     regex=True,
 )
-edit(H, "<ToolSearch />\n\t\t</header>", "{!DEMO && <ToolSearch />}\n\t\t</header>", "{!DEMO && <ToolSearch />}")
 edit(
     H,
     r"(\t+)(<DropdownMenuItem onClick=\{exit\}.*?</DropdownMenuItem>)\n\t+<DropdownMenuSeparator />",
@@ -159,23 +158,14 @@ edit(
 )
 edit(H, r"(\t+)(<DropdownMenuItem onClick=\{\(\) => setVersionsOpen\(true\)\}.*?</DropdownMenuItem>)", r"\1{!DEMO && (\2)}", "{!DEMO && (<DropdownMenuItem onClick={() => setVersionsOpen", regex=True)
 edit(H, r"(\t+)(<DropdownMenuItem\n\t+onClick=\{\(\) => void collect\(\)\}.*?</DropdownMenuItem>)", r"\1{!DEMO && (\2)}", "{!DEMO && (<DropdownMenuItem\n", regex=True)
-edit(
-    H,
-    r"(\t+)<DropdownMenuSeparator />\n(\t+)(<DropdownMenuItem\n\t+variant=\"destructive\".*?</DropdownMenuItem>)",
-    r"\1{!DEMO && <DropdownMenuSeparator />}" + "\n" + r"\2{!DEMO && (\3)}",
-    '{!DEMO && (<DropdownMenuItem\n\t\t\t\t\tvariant="destructive"',
-    regex=True,
-)
 
-# 4. the materials panel: «AI» = the one card (or the browser AI module's panel)
+# 4. the materials panel: full unified AvatarTab (AI Image, AI Video, Voice-over, Lipsync) + SpendDialog, no demo TryCard wall
 P = "src/components/editor/panels/assets/assets-panel-store.tsx"
 edit(P, 'import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";', 'import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";\nimport { DEMO } from "@/demo/flag";', '@/demo/flag')
 edit(
     P,
     r"export const TAB_GROUPS = \[(.*?)\] as const satisfies ReadonlyArray<\{ key: Tab; tabs: readonly Tab\[\] \}>;",
     r"""const ALL_TAB_GROUPS = [\1] as const satisfies ReadonlyArray<{ key: Tab; tabs: readonly Tab[] }>;
-// The browser edition: «AI» is one card. Captions are here (the speech model runs in the page:
-// services/transcription), so are Generators and Sounds (the site's own sound pack).
 export const TAB_GROUPS = (
 	DEMO
 		? [
@@ -191,14 +181,13 @@ export const TAB_GROUPS = (
     regex=True,
 )
 I = "src/components/editor/panels/assets/index.tsx"
-edit(I, 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";', 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";\nimport { DEMO } from "@/demo/flag";\nimport { DemoLipsyncCard } from "@/demo/ui";\nimport { TryCard } from "@/demo/try-card";', "@/demo/try-card")
-edit(I, "avatar: <AvatarTab />,", "avatar: DEMO ? <DemoLipsyncCard /> : <AvatarTab />,", "DemoLipsyncCard />")
-edit(I, r"(\t+)<LibraryMediaSync />\n\t+<CloudPauseWatcher />\n\t+<SpendDialog />", r"\1{!DEMO && <LibraryMediaSync />}" + "\n" + r"\1{!DEMO && <CloudPauseWatcher />}" + "\n" + r"\1{!DEMO && <SpendDialog />}", "{!DEMO && <LibraryMediaSync />}", regex=True)
+edit(I, 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";', 'import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";\nimport { DEMO } from "@/demo/flag";', '@/demo/flag')
+edit(I, r"(\t+)<LibraryMediaSync />\n\t+<CloudPauseWatcher />\n\t+<SpendDialog />", r"\1{!DEMO && <LibraryMediaSync />}" + "\n" + r"\1{!DEMO && <CloudPauseWatcher />}" + "\n" + r"\1<SpendDialog />", "{!DEMO && <LibraryMediaSync />}", regex=True)
 edit(
     I,
     r"(\t+)(<PanelErrorBoundary\n\t+name=\"Add from a link\".*?<YouTubeDialog />\n\t+</PanelErrorBoundary>)",
-    r"\1{DEMO && <TryCard />}" + "\n" + r"\1{!DEMO && (\2)}",
-    "{DEMO && <TryCard />}",
+    r"\1{!DEMO && (\2)}",
+    "{!DEMO && (<PanelErrorBoundary",
     regex=True,
 )
 T = "src/text/components/assets-view.tsx"
@@ -207,20 +196,20 @@ edit(
     T,
     r"const TEXT_NAV: NavItem\[\] = \[(.*?)\n\];",
     r"""const TEXT_NAV: NavItem[] = ([\1
-] as NavItem[]).filter((item) => !DEMO || (item.key !== "motion" && item.key !== "layouts")); // the browser edition: no motion graphics""",
-    "the browser edition: no motion graphics",
+] as NavItem[]).filter((item) => !DEMO || (item.key !== "motion" && item.key !== "layouts")); // the browser edition: no Remotion motion graphics""",
+    "the browser edition: no Remotion motion graphics",
     regex=True,
 )
 
-# 5. Settings: Edit, General, Themes only
+# 5. Settings: General, Themes, Edit, and Services (WaveSpeed BYOK + LLM model)
 S = "src/settings/settings-dialog.tsx"
 edit(S, 'import { AppearanceSection } from "@/themes/appearance-section";', 'import { AppearanceSection } from "@/themes/appearance-section";\nimport { DEMO } from "@/demo/flag";', "@/demo/flag")
 edit(
     S,
     r"const SECTIONS: Array<\{ id: SettingsSection; label: string; icon: IconSvgElement \}> = \[(.*?)\n\];",
     r"""const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconSvgElement }> = ([\1
-] as Array<{ id: SettingsSection; label: string; icon: IconSvgElement }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance");""",
-    's.id === "appearance");',
+] as Array<{ id: SettingsSection; label: string; icon: IconSvgElement }>).filter((s) => !DEMO || s.id === "edit" || s.id === "general" || s.id === "appearance" || s.id === "ai");""",
+    's.id === "ai");',
     regex=True,
 )
 

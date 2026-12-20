@@ -118,7 +118,7 @@ export function asVideoModel(model: WsGenModel): VideoModel | null {
 		title: model.title,
 		maker: model.maker,
 		note: model.note,
-		api: model.api,
+		api: model.api ?? "wavespeed",
 		rate,
 		...(model.unit === "run" && { priceOf: () => model.usd }),
 		...(durations.length ? { durations } : {}),

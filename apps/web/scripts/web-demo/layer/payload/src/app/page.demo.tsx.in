@@ -1,8 +1,7 @@
 "use client";
 
-// The browser demo: one page, the editor with the sample project (src/demo/sample.ts). The page answers the app's /api/
-// requests itself (src/demo/api-shim.ts), installed before anything asks. A browser without what the editor needs gets
-// one calm sentence instead of the editor (src/demo/support.ts), never a white page.
+// Gaziyav in the browser: full multitrack video editor with local browser storage, direct WaveSpeed BYOK AI
+// generation (Image, Video, Voice, Lipsync) and floating WaveSpeed LLM AI Editor chat.
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { installDemoApi } from "@/demo/api-shim";
@@ -16,23 +15,18 @@ import { EditorBody } from "./editor/[project_id]/page";
 import { importProjectFile, projectFileBlob } from "@/demo/project-file";
 import { storageService } from "@/services/storage/service";
 
-// TEST-ONLY switch: the site step (post.mjs) fills this placeholder with a local stand-in provider's origin when
-// GZ_TEST_PROVIDER is set; the published site keeps the placeholder, the test below fails, nothing is ever routed.
+// TEST-ONLY switch: post.mjs fills this placeholder only when GZ_TEST_PROVIDER is explicitly set during local E2E runs.
 const TEST_PROVIDER: string = "__GZ_TEST_PROVIDER_ORIGIN_UNSET__";
 const testProvider = /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(TEST_PROVIDER) ? TEST_PROVIDER : "";
 const nativeFetch = typeof window !== "undefined" ? window.fetch.bind(window) : undefined;
 
 installDemoApi();
-// lipsync with the visitor's own key (beta): the one browser AI module, mounted on the seam (src/demo/ai-adapter.ts)
 if (!testProvider) mountBrowserLipsync(registerBrowserAi);
 else {
-	// the test site: provider URLs go to the stand-in (https://<host>/<path> → <stand-in>/<host>/<path>), by the native
-	// fetch (the page's guard only knows the provider's https hosts)
 	const lang = () => (/^en/i.test(document.documentElement.lang) ? "en" : "ru");
 	mountWebLipsync(registerBrowserAi, { fetch: nativeFetch, route: (u: string) => u.replace(/^https:\/\//, `${testProvider}/`), pollMs: 200, lang, panel: () => <KeyPanel lang={lang()} /> });
 	Object.assign(window, { __gzTestProvider: testProvider });
 }
-// the test of the site saves and opens a project file through the same functions as the File menu
 if (typeof window !== "undefined") Object.assign(window, { __demoProjectFile: { projectFileBlob, importProjectFile }, __demoStorage: { storageService } });
 
 type Boot = { phase: "start" | "sample" | "ready" | "blocked" | "failed"; done: number; total: number; text?: string; id?: string };
@@ -62,7 +56,7 @@ export default function DemoPage() {
 					phase: "failed",
 					done: 0,
 					total: 1,
-					text: (ru ? "Пример не открылся в этом браузере. Откройте демо в Chrome или Edge — или скачайте приложение. " : "The sample didn't open in this browser. Open the demo in Chrome or Edge — or get the app. ") + (error instanceof Error ? `(${error.message})` : ""),
+					text: (ru ? "Редактор не открылся в этом браузере. Используйте Chrome или Edge — либо скачайте приложение для Mac. " : "Couldn't open the editor in this browser. Use Chrome or Edge — or download the Mac app. ") + (error instanceof Error ? `(${error.message})` : ""),
 				});
 			});
 	}, []);
@@ -85,7 +79,6 @@ export default function DemoPage() {
 				</div>
 			</main>
 		);
-	// the boot screen of demo-boot.js stays over this until the editor is ready
 	return (
 		<main className="flex h-screen items-center justify-center bg-[#0d0f14] p-6 text-[#edf0f6]" data-demo-booting>
 			<div className="w-full max-w-sm space-y-3">
@@ -93,7 +86,6 @@ export default function DemoPage() {
 				<div className="h-1 overflow-hidden rounded bg-white/10">
 					<div id="demo-boot-bar" className="h-full w-[3%] rounded bg-[#2e8bff] transition-[width] duration-200" suppressHydrationWarning />
 				</div>
-				{/* the words come from demo-boot.js as attributes (drawn by CSS), so hydration never meets changed text */}
 				<p id="demo-boot-text" className="text-[13px] text-white/60 after:content-[attr(data-text)]" suppressHydrationWarning />
 				<p id="demo-boot-privacy" className="text-[12px] text-white/40 after:content-[attr(data-text)]" suppressHydrationWarning />
 			</div>

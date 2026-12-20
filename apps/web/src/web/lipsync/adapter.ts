@@ -1,19 +1,22 @@
-// THE SEAM: one object in the shape of the static edition's BrowserAi (pubdemo's src/demo/ai-adapter.ts) that answers
-// the golden path's /api/ routes inside the page, exactly as the desktop server answers them — the app's client
-// (studio/client/api.ts, actions.ts, the store, editor-bridge) stays as it is. Everything else stays «in the app».
+// Unified Browser AI seam mounting WaveSpeed BYOK across Account (/api/fal/*), Lipsync (/api/studio/*),
+// AI Image & Video (/api/cloud/*), Voice-over & Voice Cloning (/api/studio/jobs/generate-voice, /api/voice-sample/*),
+// and WaveSpeed LLM Scripts (/api/studio/ai/script).
 import type { ReactNode } from "react";
-import { createEngine, type Engine } from "./engine";
+import { createEngine } from "./engine";
 import { CONNECT_HOSTS } from "./hosts";
 import { forgetKey, keyHint, readKey, saveKey } from "./key";
 import { browserMedia, type Media } from "./media";
 import { indexedDbPark, type Park } from "./park";
-import { createProvider } from "./provider";
+import { createProvider, type Provider } from "./provider";
 import { keyOf, type Lang, say, WebLipError } from "./sentences";
 import { createGenerateAdapter, joinAdapters } from "../generate/adapter";
 import { createGenerator } from "../generate/engine";
 import { createAccount } from "../account/adapter";
+import { createVoice } from "../voice/engine";
+import { createVoiceAdapter } from "../voice/adapter";
+import { voiceStore } from "../voice/store";
+import { createLlmAdapter } from "../chat/llm-adapter";
 
-/** pubdemo's BrowserAi, structurally (its file is not imported: the two trees meet only here). */
 export interface WebAiAdapter {
 	handles: (path: string, method: string) => boolean;
 	answer: (path: string, init: RequestInit | undefined, url: URL) => Promise<Response>;
@@ -34,8 +37,8 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 
 export interface WebLipsyncOptions {
 	fetch?: typeof fetch;
-	/** Tests only: a provider URL → the local stand-in. */
 	route?: (url: string) => string;
+	getKey?: () => string | null;
 	park?: Park;
 	media?: Media;
 	pollMs?: number;
@@ -43,13 +46,49 @@ export interface WebLipsyncOptions {
 	panel?: () => ReactNode;
 }
 
+let activeProvider: Provider | null = null;
+/** Shared WaveSpeed provider instance for Settings → Services and the floating Browser AI Editor chat. */
+export const browserWaveProvider = (): Provider => {
+	activeProvider ??= createProvider();
+	return activeProvider;
+};
+
 export function createWebLipsync(o: WebLipsyncOptions = {}) {
 	const lang = o.lang ?? (() => (typeof document !== "undefined" && /^en/i.test(document.documentElement.lang) ? "en" : "ru"));
-	const provider = createProvider({ fetch: o.fetch, route: o.route });
+	const provider = createProvider({ fetch: o.fetch, route: o.route, getKey: o.getKey });
+	activeProvider = provider;
 	const account = createAccount({ provider, lang });
 	const park = o.park ?? indexedDbPark();
-	// The proxy performs the authoritative server-connection check; no browser key gates a job locally.
-	const engine = createEngine({ provider, park, media: o.media ?? browserMedia, hasKey: () => true, lang, pollMs: o.pollMs });
+	const voices = voiceStore(park);
+	const hasKey = () => provider.hasKey();
+	const media = o.media ?? browserMedia;
+	const engine = createEngine({
+		provider,
+		park,
+		media,
+		hasKey,
+		lang,
+		pollMs: o.pollMs,
+		myVoice: async (id) => {
+			const sample = await voices.sample(id);
+			return sample ? { blob: sample.blob, text: sample.voice.text, seconds: sample.voice.seconds, hash: sample.voice.hash } : null;
+		},
+	});
+	const voice = createVoice({
+		engine,
+		provider,
+		park,
+		media,
+		voices,
+		hasKey,
+		choices: account.choices,
+	});
+	const voiceAdapter = createVoiceAdapter(voice, voices, {
+		hasKey,
+		choices: account.choices,
+		provider,
+		lang,
+	});
 	const fail = (error: unknown, status = 400) => {
 		const key = keyOf(error);
 		return json({ error: say(key, lang()), errorKey: key }, status);
@@ -58,7 +97,7 @@ export function createWebLipsync(o: WebLipsyncOptions = {}) {
 		const b = init?.body;
 		return (typeof b === "string" ? JSON.parse(b) : b instanceof Blob ? JSON.parse(await b.text()) : {}) as T;
 	}
-	const adapter: WebAiAdapter = {
+	const lipAdapter: WebAiAdapter = {
 		handles: (path, method) => ROUTES.some(([m, re]) => m === method.toUpperCase() && re.test(path.split("?")[0])),
 		async answer(path, init, url) {
 			const method = (init?.method ?? "GET").toUpperCase();
@@ -70,10 +109,12 @@ export function createWebLipsync(o: WebLipsyncOptions = {}) {
 					return json(await engine.upload(b, url.searchParams.get("name") ?? (b as File).name ?? "file"));
 				}
 				if (tail[0] === "preflight") return json(await engine.preflight(await body(init)));
-				if (tail[0] === "jobs" && method === "POST") return json(tail[1] === "voiceover" ? await engine.startVoiceover(await body(init)) : await engine.startLipsync(await body(init)));
+				if (tail[0] === "jobs" && method === "POST") {
+					return json(tail[1] === "voiceover" ? await engine.startVoiceover(await body(init)) : await engine.startLipsync(await body(init)));
+				}
 				if (tail[0] === "jobs" && method === "GET") {
 					const s = await engine.job(tail[1]);
-					return s ? json(s) : json({ error: say("web.unknown_job", lang()) + " (no longer known)" }, 404);
+					return s ? json(s) : json({ error: `${say("web.unknown_job", lang())} (no longer known)` }, 404);
 				}
 				if (tail[0] === "jobs" && method === "DELETE") return json({ cancelled: await engine.cancel(tail[1]) });
 				if (tail[0] === "file" && method === "GET") {
@@ -88,15 +129,21 @@ export function createWebLipsync(o: WebLipsyncOptions = {}) {
 		},
 		...(o.panel ? { panel: o.panel } : {}),
 	};
-	const publicAdapter = joinAdapters(account.adapter, adapter);
-	return { adapter: publicAdapter, account, engine, provider, park, hosts: CONNECT_HOSTS, key: { read: readKey, save: saveKey, forget: forgetKey, hint: () => keyHint(readKey()) } };
+	const llmAdapter = createLlmAdapter(provider, lang);
+	const publicAdapter = joinAdapters(account.adapter, voiceAdapter, llmAdapter, lipAdapter);
+	return {
+		adapter: publicAdapter,
+		account,
+		engine,
+		voice,
+		voices,
+		provider,
+		park,
+		hosts: CONNECT_HOSTS,
+		key: { read: readKey, save: saveKey, forget: forgetKey, hint: () => keyHint(readKey()) },
+	};
 }
 
-/**
- * The app's upload is an XMLHttpRequest (studio/client/api.ts uploadBytes: for its progress bar), which a fetch shim
- * never sees. Same-origin POSTs to /api/studio/upload — and nothing else — are answered by the adapter here, with the
- * events the client listens to (upload.onprogress, onload, onerror).
- */
 export function bridgeUploadXhr(adapter: WebAiAdapter, w: Window & typeof globalThis = window): void {
 	const X = w.XMLHttpRequest as typeof XMLHttpRequest & { __gzWebLip?: boolean };
 	if (!X || X.__gzWebLip) return;
@@ -117,7 +164,9 @@ export function bridgeUploadXhr(adapter: WebAiAdapter, w: Window & typeof global
 			Object.defineProperty(xhr, "readyState", { value: 4, configurable: true });
 			Object.defineProperty(xhr, "status", { value: status, configurable: true });
 			Object.defineProperty(xhr, "responseText", { value: text, configurable: true });
-			(xhr.upload.onprogress as ((e: ProgressEvent) => void) | null)?.(new ProgressEvent("progress", { lengthComputable: true, loaded: payload.size, total: payload.size }));
+			(xhr.upload.onprogress as ((e: ProgressEvent) => void) | null)?.(
+				new ProgressEvent("progress", { lengthComputable: true, loaded: payload.size, total: payload.size }),
+			);
 			xhr.onload?.call(xhr, new ProgressEvent("load"));
 			xhr.dispatchEvent(new Event("loadend"));
 		};
@@ -128,27 +177,23 @@ export function bridgeUploadXhr(adapter: WebAiAdapter, w: Window & typeof global
 	};
 }
 
-/**
- * The one line pubdemo's start-up needs: `mountWebLipsync(registerBrowserAi)` (and CONNECT_HOSTS into connect-hosts.json).
- * Returns the parts for the key panel and tests.
- */
 export function mountWebLipsync(register: (a: WebAiAdapter) => void, o: WebLipsyncOptions = {}) {
 	const made = createWebLipsync(o);
-	// AI image and AI video on the same key, provider and job store (web/generate): one adapter answers both
+	const media = o.media ?? browserMedia;
 	const generator = createGenerator({
 		provider: made.provider,
 		park: made.park,
-		hasKey: () => true,
+		hasKey: () => made.provider.hasKey(),
 		connection: made.provider.statusConnection,
-		seconds: async (blob) => (await (o.media ?? browserMedia).probe(blob)).duration,
+		seconds: async (blob) => (await media.probe(blob)).duration,
 		pollMs: o.pollMs,
 	});
-	const media = o.media ?? browserMedia;
 	const adapter = joinAdapters(
 		made.adapter,
 		createGenerateAdapter(generator, {
 			fileOfUpload: async (id) => (await made.engine.file(id))?.blob,
-			cut: async (blob, kind, from, length) => (kind === "video" ? (await media.prepareSpan(blob, from, length)).file : (await media.voiceSample(blob, from, length)).file),
+			cut: async (blob, kind, from, length) =>
+				kind === "video" ? (await media.prepareSpan(blob, from, length)).file : (await media.voiceSample(blob, from, length)).file,
 		}),
 	);
 	register(adapter);

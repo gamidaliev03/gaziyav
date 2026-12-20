@@ -50,8 +50,6 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 		}
 	};
 
-	// the browser edition has no Gaziyav AI (the desktop's assistant): its lipsync view in the AI tab hides this row too
-	if (DEMO) return null;
 	return (
 		<Popover
 			open={open}
@@ -63,16 +61,18 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 			}}
 		>
 			<PopoverTrigger asChild>
-				<Button variant="outline" size="sm" className={className ? `gap-1.5 ${className}` : "gap-1.5"}>
+				<Button variant="outline" size="sm" className={className ? `gap-1.5 ${className}` : "gap-1.5"} data-script-button>
 					<HugeiconsIcon icon={AiMagicIcon} className="size-3.5" />
-					Write with Gaziyav AI
+					{t("Write with Gaziyav AI")}
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent className="flex w-80 flex-col gap-2.5" align="end">
 				{connected === false && !busy ? (
 					<div className="flex flex-col gap-2" data-script-no-key>
-						<p className="text-sm">{t("Connect ChatGPT or Claude in Settings → Claude / Codex.")}</p>
-						<Button size="sm" variant="outline" className="self-start" onClick={() => { setOpen(false); openSettings("claude"); }}>
+						<p className="text-sm">
+							{DEMO ? t("Connect your WaveSpeed API key in Settings → Services.") : t("Connect ChatGPT or Claude in Settings → Claude / Codex.")}
+						</p>
+						<Button size="sm" variant="outline" className="self-start" onClick={() => { setOpen(false); openSettings(DEMO ? "ai" : "claude"); }}>
 							{t("Open Settings")}
 						</Button>
 					</div>

@@ -72,17 +72,16 @@ function useAiEngineStatus(): { service: "WaveSpeed" | null; connected: boolean 
 	const keys = useKeys();
 	const point = usePoint((s) => s.status);
 	useEffect(() => {
-		if (!DEMO && typeof window !== "undefined" && !useFal.getState().status) {
+		if (typeof window !== "undefined" && !useFal.getState().status) {
 			void useFal.getState().refresh();
 		}
 	}, []);
 	return resolveAiEngineStatus(keys, point);
 }
 
-/** «Canvas» (wish 108): the node canvas over the editor, its empty board starting with the tool open here. Not in the browser edition (no app server to run nodes). */
+/** «Canvas» (wish 108): the visual node canvas over the editor (works in both Mac and browser via WaveSpeed). */
 function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 	const t = useT();
-	if (DEMO) return null;
 	if (where === "shelf") {
 		return (
 			<button
@@ -167,7 +166,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 								<HugeiconsIcon icon={SparklesIcon} className="size-3.5" />
 							</span>
 							<div className="flex min-w-0 flex-col">
-								<span className="text-foreground truncate text-[13px] leading-4 font-semibold tracking-tight">{t("AI Studio")}</span>
+								<span className="text-foreground truncate text-[13px] leading-4 font-semibold tracking-tight">{t("AI Tools")}</span>
 								<span className="text-muted-foreground truncate text-[11px] leading-3.5">{t("What would you like to make?")}</span>
 							</div>
 						</div>
@@ -276,7 +275,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render: (section: string) => ReactNode; onBack: () => void }) {
 	const t = useT();
 	const windowed = useAiWindows((s) => s.open.includes(tool.key));
-	const canWindow = tab === "avatar" && !DEMO;
+	const canWindow = tab === "avatar";
 	const style = toolAccentStyle(tool.accent);
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab} data-materials-section={tool.key}>

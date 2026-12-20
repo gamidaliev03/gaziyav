@@ -1,13 +1,28 @@
 "use client";
 
-// Gaziyav in the browser: its own few pieces of interface. The strip at the left of the header (the site, the File menu
-// — new project, open my files, project files, the projects of this browser —, the language, the themes, help), the
-// Export menu (any length: Chrome / Edge write the file straight to disk), the one quiet card where the visitor looks
-// for lipsync, and the small «Try it in a minute» card. Everything else on screen is the editor itself.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+// Gaziyav in the browser: top bar (Projects & File menu, Themes, Shortcuts, RU/EN) and full Browser Export Dialog
+// (MP4 H.264 / WebM VP9 video with resolution, quality, FPS, loudness & In–Out range, WAV audio, PNG still frame, SRT/TXT captions).
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import {
+	Dialog,
+	DialogContent,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -20,35 +35,35 @@ import { useEditor } from "@/editor/use-editor";
 import { EditorCore } from "@/core";
 import { importThroughPaste } from "@/mobile/shell/photos-button";
 import { setLanguage, useLang, useT } from "@/i18n";
-import { downloadBuffer, type ExportFileWriter } from "@/export";
+import { downloadBuffer, type ExportFileWriter, type ExportFormat, type ExportQuality } from "@/export";
+import { renderStillFrame } from "@/export/still-frame";
+import { renderTimelineWav } from "@/components/editor/export/audio-wav";
+import { captionCues, captionFileText, type CaptionFileFormat } from "@/subtitles/export-file";
+import { resolveInOutRange, useInOutStore } from "@/in-out/store";
+import { frameRateToFloat } from "@/fps/utils";
 import { downloadBlob } from "@/utils/browser";
-import { mediaTimeToSeconds } from "@/wasm";
+import { mediaTimeToSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { openSettings } from "@/settings/settings-store";
 import { invokeAction } from "@/actions";
+import { useActionHandler } from "@/actions/use-action-handler";
 import { storageService } from "@/services/storage/service";
 import type { TProjectMetadata } from "@/project/types";
 import { forgetSample, rememberProject, storedSampleId } from "./sample";
 import { EXTENSION, importProjectFile, projectArchiveName, projectFileBlob } from "./project-file";
-import { browserAi, onBrowserAi } from "./ai-adapter";
-import { reopenTryCard } from "./try-card";
-import { LipsyncView } from "@/studio/components/lipsync-view";
-import { PointView } from "@/cloud/components/point-view";
-import { MaterialsLayout, type NavItem } from "@/components/editor/panels/assets/materials-nav";
+import { browserAi } from "./ai-adapter";
 import { resumePendingJobs } from "@/studio/client/actions";
-
-const APP_HREF = "../#download";
-/** A loop of lipsync from the docs (script/web-demo.sh copies it when the docs have one). */
-const LOOP = process.env.NEXT_PUBLIC_GAZIYAV_DEMO_LOOP === "1";
+import { cn } from "@/utils/ui";
 
 type SavePicker = (o: { suggestedName: string; types: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<{
 	createWritable: () => Promise<{ write: (d: unknown) => Promise<void>; close: () => Promise<void>; abort?: () => Promise<void> }>;
 }>;
 const savePicker = (): SavePicker | null => {
+	if (typeof window === "undefined") return null;
 	const p = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
 	return typeof p === "function" ? p.bind(window) : null;
 };
 
-/** Writes a blob to a file the visitor picks (Chrome / Edge), else to their downloads. */
+/** Writes a blob to a file the user picks (Chrome / Edge), else triggers a standard browser download. */
 async function saveBlob(blob: Blob, name: string, description: string, ext: string, mime: string): Promise<boolean> {
 	const pick = savePicker();
 	if (pick) {
@@ -82,6 +97,12 @@ const openProject = async (id: string) => {
 	location.reload();
 };
 
+const formatSec = (s: number) => {
+	const m = Math.floor(s / 60);
+	const r = (s - m * 60).toFixed(1).padStart(4, "0");
+	return `${m}:${r}`;
+};
+
 export function DemoBar() {
 	const tr = useT();
 	const editor = useEditor();
@@ -92,8 +113,7 @@ export function DemoBar() {
 	const projectFileBusy = useRef(false);
 	const [projects, setProjects] = useState<TProjectMetadata[]>([]);
 	const activeId = editor.project.getActiveOrNull()?.metadata.id;
-	// In the desktop app the YouTube dialog (absent here) re-attaches to paid jobs after a reload; here the bar does it,
-	// so a lipsync that was running when the tab reloaded still lands — collected, never sent twice.
+
 	useEffect(() => {
 		if (activeId && browserAi()) resumePendingJobs(editor);
 	}, [activeId, editor]);
@@ -113,11 +133,49 @@ export function DemoBar() {
 			switchingProject.current = false;
 		}
 	};
-	const newProject = async () => {
+
+	const newProject = async (aspect?: { width: number; height: number; name?: string }) => {
 		await editor.project.saveCurrentProject().catch(() => {});
-		const id = await editor.project.createNewProject({ name: tr("Untitled Project") });
+		const id = await editor.project.createNewProject({
+			name: aspect?.name ?? tr("Untitled Project"),
+			...(aspect ? { canvasSize: { width: aspect.width, height: aspect.height } } : {}),
+		});
 		await openProject(id);
 	};
+
+	const duplicateCurrent = async () => {
+		if (!activeId || switchingProject.current) return;
+		switchingProject.current = true;
+		try {
+			await editor.save.flush();
+			const ids = await editor.project.duplicateProjects({ ids: [activeId] });
+			const next = ids[0];
+			if (next) await openProject(next);
+		} catch (error) {
+			toast.error(tr("Couldn't duplicate the project"), { description: error instanceof Error ? error.message : undefined });
+		} finally {
+			switchingProject.current = false;
+		}
+	};
+
+	const deleteSavedProject = async (id: string, name: string) => {
+		if (!window.confirm(tr("Delete \"{name}\" from this browser?", { name }))) return;
+		try {
+			await storageService.deleteProject({ id });
+			const left = (await storageService.loadAllProjectsMetadata()).filter((p) => !p.trashedAt && p.id !== id);
+			setProjects(left);
+			if (id === activeId) {
+				if (left[0]) await openProject(left[0].id);
+				else {
+					const created = await editor.project.createNewProject({ name: tr("Untitled Project") });
+					await openProject(created);
+				}
+			}
+		} catch (error) {
+			toast.error(tr("Couldn't delete the project"), { description: error instanceof Error ? error.message : undefined });
+		}
+	};
+
 	const saveFile = async () => {
 		const project = editor.project.getActiveOrNull();
 		if (!project || projectFileBusy.current) return;
@@ -133,6 +191,7 @@ export function DemoBar() {
 			projectFileBusy.current = false;
 		}
 	};
+
 	const openFile = async () => {
 		if (projectFileBusy.current) return;
 		projectFileBusy.current = true;
@@ -158,51 +217,81 @@ export function DemoBar() {
 		}
 	};
 
+	const visibleProjects = projects.filter((p) => !p.trashedAt).slice(0, 16);
+
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 pl-2" data-demo-bar>
-			<a href="../" className="text-foreground mr-1 text-[13px] font-semibold tracking-tight hover:opacity-80" data-demo-home title={tr("Everything runs in your browser — your files never leave it.")}>
+			<a href="../" className="text-foreground mr-1 text-[13px] font-semibold tracking-tight hover:opacity-80" data-demo-home title="Gaziyav">
 				Gaziyav
 			</a>
-			<input ref={mediaInput} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => {
-				const files = Array.from(event.currentTarget.files ?? []);
-				event.currentTarget.value = "";
-				if (!importThroughPaste(files)) toast.error(tr("Couldn't import the files"));
-			}} />
+			<input
+				ref={mediaInput}
+				type="file"
+				accept="video/*,image/*,audio/*"
+				multiple
+				hidden
+				onChange={(event) => {
+					const files = Array.from(event.currentTarget.files ?? []);
+					event.currentTarget.value = "";
+					if (!importThroughPaste(files)) toast.error(tr("Couldn't import the files"));
+				}}
+			/>
 			<DropdownMenu onOpenChange={(open) => open && void storageService.loadAllProjectsMetadata().then(setProjects).catch(() => {})}>
 				<DropdownMenuTrigger asChild>
-					<button type="button" data-demo-file className="text-muted-foreground hover:text-foreground h-6 rounded px-1.5 text-[12px] font-medium">
-						{tr("File")}
+					<button type="button" data-demo-file className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] h-6 rounded px-1.5 text-[12px] font-medium transition-colors">
+						{tr("Projects")}
 					</button>
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" className="z-100 w-64">
-					<DropdownMenuItem onClick={newProject} data-demo-new>
-						{tr("New project")}
+				<DropdownMenuContent align="start" className="z-100 w-72">
+					<DropdownMenuItem onClick={() => void newProject({ width: 1080, height: 1920 })} data-demo-new>
+						{tr("New project (9:16)")}
 					</DropdownMenuItem>
-					<DropdownMenuItem onSelect={() => mediaInput.current?.click()} data-demo-import>
-						{tr("Open my files…")}
+					<DropdownMenuItem onClick={() => void newProject({ width: 1920, height: 1080 })} data-demo-new-wide>
+						{tr("New project (16:9)")}
+					</DropdownMenuItem>
+					<DropdownMenuItem onClick={() => void newProject({ width: 1080, height: 1080 })} data-demo-new-square>
+						{tr("New project (1:1)")}
+					</DropdownMenuItem>
+					<DropdownMenuItem onClick={() => void duplicateCurrent()} data-demo-duplicate>
+						{tr("Duplicate project")}
 					</DropdownMenuItem>
 					<DropdownMenuSeparator />
+					<DropdownMenuItem onSelect={() => mediaInput.current?.click()} data-demo-import>
+						{tr("Import media…")}
+					</DropdownMenuItem>
 					<DropdownMenuItem onClick={openFile} data-demo-open-file>
 						{tr("Open project file…")}
 					</DropdownMenuItem>
 					<DropdownMenuItem onClick={saveFile} data-demo-save-file>
 						{tr("Save project file…")}
 					</DropdownMenuItem>
-					{projects.length > 1 && (
+					{visibleProjects.length > 0 && (
 						<>
 							<DropdownMenuSeparator />
-							<DropdownMenuLabel className="px-2.5 pt-1">{tr("In this browser")}</DropdownMenuLabel>
-							{projects
-								.filter((p) => !p.trashedAt)
-								.slice(0, 12)
-								.map((p) => (
-									<DropdownMenuItem key={p.id} onSelect={() => void openSavedProject(p.id)} data-demo-project={p.id}>
-										<span className="truncate" data-no-translate>
-											{p.name}
-										</span>
-										{p.id === activeId && <span className="text-muted-foreground ml-auto text-[11px]">✓</span>}
-									</DropdownMenuItem>
-								))}
+							<DropdownMenuLabel className="px-2.5 pt-1 text-[11px]">{tr("In this browser")}</DropdownMenuLabel>
+							{visibleProjects.map((p) => (
+								<DropdownMenuItem key={p.id} onSelect={() => void openSavedProject(p.id)} data-demo-project={p.id} className="group flex items-center gap-2">
+									<span className="min-w-0 flex-1 truncate" data-no-translate>
+										{p.name}
+									</span>
+									{p.id === activeId ? (
+										<span className="text-primary shrink-0 text-[11px] font-semibold">✓</span>
+									) : (
+										<button
+											type="button"
+											aria-label={tr("Delete")}
+											onClick={(e) => {
+												e.preventDefault();
+												e.stopPropagation();
+												void deleteSavedProject(p.id, p.name);
+											}}
+											className="text-muted-foreground hover:text-destructive shrink-0 rounded px-1 text-[11px] opacity-0 transition-opacity group-hover:opacity-100"
+										>
+											×
+										</button>
+									)}
+								</DropdownMenuItem>
+							))}
 						</>
 					)}
 					<DropdownMenuSeparator />
@@ -215,30 +304,26 @@ export function DemoBar() {
 							location.reload();
 						}}
 					>
-						{tr("Sample project (fresh)")}
+						{tr("Reset sample project")}
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<button type="button" data-demo-looks onClick={() => openSettings("appearance")} className="text-muted-foreground hover:text-foreground h-6 rounded px-1.5 text-[12px] font-medium">
+			<button
+				type="button"
+				data-demo-looks
+				onClick={() => openSettings("appearance")}
+				className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] h-6 rounded px-1.5 text-[12px] font-medium transition-colors"
+			>
 				{tr("Themes")}
 			</button>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<button type="button" data-demo-help className="text-muted-foreground hover:text-foreground hidden h-6 rounded px-1.5 text-[12px] font-medium min-[900px]:block">
-						{tr("Help")}
-					</button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" className="z-100 w-60">
-					<DropdownMenuItem onClick={reopenTryCard} data-demo-try-open>
-						{tr("Try it in a minute")}
-					</DropdownMenuItem>
-					<DropdownMenuItem onClick={() => invokeAction("show-shortcuts")}>{tr("Keyboard shortcuts")}</DropdownMenuItem>
-					<DropdownMenuSeparator />
-					<DropdownMenuItem asChild>
-						<a href={APP_HREF}>{tr("Get the app")}</a>
-					</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<button
+				type="button"
+				data-demo-shortcuts
+				onClick={() => invokeAction("show-shortcuts")}
+				className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] hidden h-6 rounded px-1.5 text-[12px] font-medium transition-colors min-[960px]:block"
+			>
+				{tr("Shortcuts")}
+			</button>
 			<button
 				type="button"
 				data-demo-lang
@@ -247,7 +332,7 @@ export function DemoBar() {
 					setLanguage(next);
 					document.documentElement.lang = next;
 				}}
-				className="text-muted-foreground hover:text-foreground h-6 rounded px-1.5 text-[11px] font-medium"
+				className="text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)] h-6 rounded px-1.5 text-[11px] font-medium transition-colors"
 				aria-label={ru ? "Switch to English" : "Переключить на русский"}
 			>
 				{ru ? "EN" : "RU"}
@@ -256,23 +341,42 @@ export function DemoBar() {
 	);
 }
 
-/** Export sizes the menu offers (the project's own frame is the first). */
-function sizesFor(canvas: { width: number; height: number }) {
-	const scaled = (h: number) => {
-		const w = Math.round((canvas.width / canvas.height) * h);
+/** Resolution presets keeping the project's aspect ratio (even pixel dimensions). */
+function resolutionPresets(canvas: { width: number; height: number }) {
+	const isVertical = canvas.height > canvas.width;
+	const shortSide = Math.min(canvas.width, canvas.height);
+	const scaled = (shortTarget: number) => {
+		const ratio = canvas.width / canvas.height;
+		if (isVertical) {
+			const w = shortTarget - (shortTarget % 2);
+			const h = Math.round(w / ratio);
+			return { width: w, height: h - (h % 2) };
+		}
+		const h = shortTarget - (shortTarget % 2);
+		const w = Math.round(h * ratio);
 		return { width: w - (w % 2), height: h };
 	};
-	const out = [{ label: `${canvas.width}×${canvas.height}`, size: canvas }];
-	for (const h of [1080, 720]) if (h < canvas.height) out.push({ label: `${h}p`, size: scaled(h) });
-	return out;
+	const items: Array<{ id: string; label: string; size: { width: number; height: number } }> = [
+		{ id: "original", label: `${canvas.width}×${canvas.height}`, size: canvas },
+	];
+	for (const p of [2160, 1080, 720, 480]) {
+		if (p === shortSide) continue;
+		const sz = scaled(p);
+		if (sz.width === canvas.width && sz.height === canvas.height) continue;
+		items.push({ id: String(p), label: `${p === 2160 ? "4K" : `${p}p`} (${sz.width}×${sz.height})`, size: sz });
+	}
+	return items;
 }
 
-/** The file written as it grows (Chrome / Edge): no length limit but the disk's. */
-async function diskWriter(name: string): Promise<{ writer: ExportFileWriter; close: () => Promise<void>; abort: () => Promise<void> } | null | "cancelled"> {
+/** Stream export directly to disk (Chrome / Edge): no length cap. */
+async function diskWriter(name: string, format: ExportFormat): Promise<{ writer: ExportFileWriter; close: () => Promise<void>; abort: () => Promise<void> } | null | "cancelled"> {
 	const pick = savePicker();
 	if (!pick) return null;
+	const mime = format === "webm" ? "video/webm" : "video/mp4";
+	const ext = format === "webm" ? ".webm" : ".mp4";
+	const description = format === "webm" ? "WebM video" : "MP4 video";
 	try {
-		const handle = await pick({ suggestedName: name, types: [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }] });
+		const handle = await pick({ suggestedName: name, types: [{ description, accept: { [mime]: [ext] } }] });
 		const out = await handle.createWritable();
 		return {
 			writer: {
@@ -289,11 +393,55 @@ async function diskWriter(name: string): Promise<{ writer: ExportFileWriter; clo
 	}
 }
 
+type ExportTab = "video" | "audio" | "frame" | "captions";
+
 export function DemoExportButton() {
 	const tr = useT();
 	const editor = useEditor();
+	const [open, setOpen] = useState(false);
+	const [tab, setTab] = useState<ExportTab>("video");
+	const [fileName, setFileName] = useState("");
+	const [format, setFormat] = useState<ExportFormat>("mp4");
+	const [resId, setResId] = useState("original");
+	const [quality, setQuality] = useState<ExportQuality>("high");
+	const [fpsChoice, setFpsChoice] = useState("project");
+	const [includeAudio, setIncludeAudio] = useState(true);
+	const [normalizeLoudness, setNormalizeLoudness] = useState(true);
+	const [rangeOnly, setRangeOnly] = useState(false);
+	const [captionFmt, setCaptionFmt] = useState<CaptionFileFormat>("srt");
+	const [busy, setBusy] = useState(false);
 	const [progress, setProgress] = useState<number | null>(null);
+
 	const canvas = useEditor((e) => e.project.getActiveOrNull()?.settings.canvasSize ?? { width: 1920, height: 1080 }, ["project"]);
+	const projectFps = useEditor((e) => e.project.getActiveOrNull()?.settings.fps ?? { numerator: 30, denominator: 1 }, ["project"]);
+	const projectName = useEditor((e) => e.project.getActiveOrNull()?.metadata.name ?? "Gaziyav", ["project"]);
+	const inPoint = useInOutStore((s) => s.inPoint);
+	const outPoint = useInOutStore((s) => s.outPoint);
+
+	const presets = useMemo(() => resolutionPresets(canvas), [canvas]);
+
+	useEffect(() => {
+		if (open) {
+			setFileName(projectName || "Gaziyav");
+			setResId("original");
+		}
+	}, [open, projectName]);
+
+	// Bind both ⌘E / Ctrl+E and the ⌘K "export-project" action to open Browser Export Dialog
+	useActionHandler("export-project", () => setOpen(true), undefined);
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+				const el = document.activeElement;
+				if (el instanceof HTMLElement && el.matches("input, textarea, [contenteditable]")) return;
+				e.preventDefault();
+				setOpen(true);
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
+
 	useEffect(
 		() =>
 			editor.project.subscribe(() => {
@@ -302,82 +450,380 @@ export function DemoExportButton() {
 			}),
 		[editor],
 	);
-	const run = async (size: { width: number; height: number }) => {
+
+	const activeRange = useMemo(() => {
+		const duration = editor.timeline.getTotalDuration();
+		return resolveInOutRange({ inPoint, outPoint, duration });
+	}, [editor, inPoint, outPoint, open]);
+
+	const safeBase = (fileName.trim() || projectName || "Gaziyav").replace(/[\\/:*?"<>|]/g, "_");
+	const toDisk = typeof window !== "undefined" && !!savePicker();
+
+	const runVideoExport = async () => {
 		const project = editor.project.getActiveOrNull();
-		if (!project || progress !== null) return;
+		if (!project || progress !== null || busy) return;
 		const total = mediaTimeToSeconds({ time: editor.timeline.getTotalDuration() });
 		if (total <= 0) {
 			toast(tr("Put something on the timeline first."));
 			return;
 		}
-		const name = `${project.metadata.name || "Gaziyav"}.mp4`;
-		const disk = await diskWriter(name);
+		const chosen = presets.find((p) => p.id === resId) ?? presets[0];
+		const ext = format === "webm" ? ".webm" : ".mp4";
+		const mime = format === "webm" ? "video/webm" : "video/mp4";
+		const name = `${safeBase}${ext}`;
+		const disk = await diskWriter(name, format);
 		if (disk === "cancelled") return;
+		const fps = fpsChoice === "project" ? undefined : { numerator: Number(fpsChoice), denominator: 1 };
 		const started = performance.now();
+		setOpen(false);
 		const result = await editor.project.export({
-			options: { format: "mp4", quality: "high", includeAudio: true, size, ...(disk ? { toFile: disk.writer } : {}) },
+			options: {
+				format,
+				quality,
+				includeAudio,
+				normalizeLoudness,
+				size: chosen.size,
+				...(fps ? { fps } : {}),
+				...(rangeOnly && activeRange ? { range: activeRange } : {}),
+				...(disk ? { toFile: disk.writer } : {}),
+			},
 		});
 		editor.project.clearExportState();
 		const seconds = (performance.now() - started) / 1000;
 		if (result.success && (result.buffer || disk)) {
 			if (disk) await disk.close();
-			else if (result.buffer) downloadBuffer({ buffer: result.buffer, filename: name, mimeType: "video/mp4" });
-			(window as unknown as { __demoExport?: unknown }).__demoExport = { bytes: result.buffer?.byteLength ?? result.bytes, length: total, size, seconds, toDisk: !!disk, buffer: result.buffer };
+			else if (result.buffer) downloadBuffer({ buffer: result.buffer, filename: name, mimeType: mime });
+			(window as unknown as { __demoExport?: unknown }).__demoExport = {
+				bytes: result.buffer?.byteLength ?? result.bytes,
+				length: total,
+				size: chosen.size,
+				format,
+				seconds,
+				toDisk: !!disk,
+				buffer: result.buffer,
+			};
 			toast.success(tr("Exported: {name}", { name }));
 			document.dispatchEvent(new CustomEvent("gz-demo-exported"));
 		} else {
 			await disk?.abort();
-			if (!result.cancelled) toast(tr("This browser couldn't encode the video. Chrome or Edge can, and so can the app."), { description: result.error });
+			if (!result.cancelled) toast.error(tr("Could not encode video in this browser"), { description: result.error });
 		}
 	};
-	if (progress !== null)
+
+	const runAudioExport = async () => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			const buf = await renderTimelineWav({
+				editor,
+				range: rangeOnly && activeRange ? activeRange : undefined,
+				normalize: normalizeLoudness,
+			});
+			if (!buf) {
+				toast(tr("No audio on the timeline."));
+				return;
+			}
+			const name = `${safeBase}.wav`;
+			const saved = await saveBlob(new Blob([buf], { type: "audio/wav" }), name, "WAV audio", ".wav", "audio/wav");
+			if (saved) {
+				toast.success(tr("Exported: {name}", { name }));
+				setOpen(false);
+			}
+		} catch (error) {
+			toast.error(tr("Audio export failed"), { description: error instanceof Error ? error.message : undefined });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const runFrameExport = async () => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			const chosen = presets.find((p) => p.id === resId) ?? presets[0];
+			const { blob } = await renderStillFrame(editor, chosen.size);
+			const name = `${safeBase}-frame.png`;
+			const saved = await saveBlob(blob, name, "PNG image", ".png", "image/png");
+			if (saved) {
+				toast.success(tr("Exported: {name}", { name }));
+				setOpen(false);
+			}
+		} catch (error) {
+			toast.error(tr("Could not export frame"), { description: error instanceof Error ? error.message : undefined });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const runCaptionsExport = async () => {
+		const scene = editor.scenes.getActiveScene();
+		if (!scene) return;
+		const cues = captionCues(scene.tracks, rangeOnly && activeRange ? activeRange : undefined);
+		if (!cues.length) {
+			toast(tr("No captions on the timeline yet."));
+			return;
+		}
+		const text = captionFileText(cues, captionFmt);
+		const ext = captionFmt === "srt" ? ".srt" : ".txt";
+		const name = `${safeBase}${ext}`;
+		const saved = await saveBlob(new Blob([text], { type: "text/plain;charset=utf-8" }), name, captionFmt.toUpperCase(), ext, "text/plain");
+		if (saved) {
+			toast.success(tr("Exported: {name}", { name }));
+			setOpen(false);
+		}
+	};
+
+	if (progress !== null) {
 		return (
 			<div className="flex items-center gap-2" data-demo-exporting>
 				<Progress value={Math.round(progress * 100)} className="h-1.5 w-28" />
-				<button type="button" className="text-[12px] text-muted-foreground hover:text-foreground" onClick={() => editor.project.cancelExport()}>
+				<span className="text-muted-foreground text-[11px] tabular-nums">{Math.round(progress * 100)}%</span>
+				<button type="button" className="text-muted-foreground hover:text-foreground text-[12px]" onClick={() => editor.project.cancelExport()}>
 					{tr("Cancel")}
 				</button>
 			</div>
 		);
-	const toDisk = typeof window !== "undefined" && !!savePicker();
+	}
+
 	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<Button size="sm" className="h-7 rounded-md px-3 text-[12px]" data-demo-export>
-					{tr("Export")}
-				</Button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="z-100 w-72">
-				<DropdownMenuLabel className="text-muted-foreground px-2.5 pt-1 text-[11px] leading-snug font-normal">
-					{toDisk
-						? tr("MP4 (H.264), encoded by your browser and written straight to the file you pick: any length.")
-						: tr("MP4 (H.264), encoded by your browser. This browser holds the whole file in the tab's memory until it is saved (about 35 MB a minute at 720p): a long film may not fit — Chrome and Edge write straight to disk.")}
-				</DropdownMenuLabel>
-				{sizesFor(canvas).map((item) => (
-					<DropdownMenuItem key={item.label} onClick={() => void run(item.size)} data-demo-export-size={`${item.size.width}x${item.size.height}`}>
-						{tr("MP4 · {size}", { size: item.label })}
-					</DropdownMenuItem>
-				))}
-			</DropdownMenuContent>
-		</DropdownMenu>
+		<>
+			<Button size="sm" className="h-7 rounded-md px-3 text-[12px]" data-demo-export onClick={() => setOpen(true)}>
+				{tr("Export")}
+			</Button>
+			<Dialog open={open} onOpenChange={setOpen}>
+				<DialogContent className="max-w-[460px] gap-4 p-5" data-browser-export-dialog>
+					<DialogHeader>
+						<DialogTitle className="text-[15px]">{tr("Export project")}</DialogTitle>
+					</DialogHeader>
+
+					{/* Mode switcher */}
+					<div className="bg-muted/50 grid grid-cols-4 gap-1 rounded-lg p-1" role="tablist">
+						{(
+							[
+								["video", "Video"],
+								["audio", "Audio"],
+								["frame", "Still frame"],
+								["captions", "Captions"],
+							] as const
+						).map(([id, label]) => (
+							<button
+								key={id}
+								type="button"
+								role="tab"
+								aria-selected={tab === id}
+								data-export-tab={id}
+								onClick={() => setTab(id)}
+								className={cn(
+									"h-7 rounded-md text-[12px] font-medium transition-colors",
+									tab === id ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{tr(label)}
+							</button>
+						))}
+					</div>
+
+					<div className="flex flex-col gap-3.5 text-[12px]">
+						<div className="flex flex-col gap-1.5">
+							<Label htmlFor="gz-exp-name" className="text-muted-foreground text-[11px]">
+								{tr("File name")}
+							</Label>
+							<Input
+								id="gz-exp-name"
+								value={fileName}
+								onChange={(e) => setFileName(e.target.value)}
+								className="h-8 text-[12px]"
+								data-export-filename
+							/>
+						</div>
+
+						{tab === "video" && (
+							<>
+								<div className="grid grid-cols-2 gap-3">
+									<div className="flex flex-col gap-1.5">
+										<Label className="text-muted-foreground text-[11px]">{tr("Format")}</Label>
+										<Select value={format} onValueChange={(v) => setFormat(v as ExportFormat)}>
+											<SelectTrigger className="h-8 text-[12px]" data-export-format>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="mp4">MP4 (H.264)</SelectItem>
+												<SelectItem value="webm">WebM (VP9)</SelectItem>
+											</SelectContent>
+										</Select>
+									</div>
+									<div className="flex flex-col gap-1.5">
+										<Label className="text-muted-foreground text-[11px]">{tr("Resolution")}</Label>
+										<Select value={resId} onValueChange={setResId}>
+											<SelectTrigger className="h-8 text-[12px]" data-export-resolution>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												{presets.map((p) => (
+													<SelectItem key={p.id} value={p.id}>
+														{p.label}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
+								</div>
+
+								<div className="grid grid-cols-2 gap-3">
+									<div className="flex flex-col gap-1.5">
+										<Label className="text-muted-foreground text-[11px]">{tr("Quality")}</Label>
+										<Select value={quality} onValueChange={(v) => setQuality(v as ExportQuality)}>
+											<SelectTrigger className="h-8 text-[12px]" data-export-quality>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="very_high">{tr("Very high")}</SelectItem>
+												<SelectItem value="high">{tr("High")}</SelectItem>
+												<SelectItem value="medium">{tr("Medium")}</SelectItem>
+												<SelectItem value="low">{tr("Low")}</SelectItem>
+											</SelectContent>
+										</Select>
+									</div>
+									<div className="flex flex-col gap-1.5">
+										<Label className="text-muted-foreground text-[11px]">{tr("Frame rate")}</Label>
+										<Select value={fpsChoice} onValueChange={setFpsChoice}>
+											<SelectTrigger className="h-8 text-[12px]" data-export-fps>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="project">{`${Math.round(frameRateToFloat(projectFps))} fps`}</SelectItem>
+												<SelectItem value="60">60 fps</SelectItem>
+												<SelectItem value="30">30 fps</SelectItem>
+												<SelectItem value="24">24 fps</SelectItem>
+											</SelectContent>
+										</Select>
+									</div>
+								</div>
+
+								<div className="flex flex-col gap-2 pt-1">
+									<label className="flex cursor-pointer items-center gap-2">
+										<Checkbox checked={includeAudio} onCheckedChange={(v) => setIncludeAudio(Boolean(v))} />
+										<span>{tr("Include audio")}</span>
+									</label>
+									{includeAudio && (
+										<label className="flex cursor-pointer items-center gap-2">
+											<Checkbox checked={normalizeLoudness} onCheckedChange={(v) => setNormalizeLoudness(Boolean(v))} />
+											<span>{tr("Even loudness (−14 LUFS)")}</span>
+										</label>
+									)}
+									{activeRange && (
+										<label className="flex cursor-pointer items-center gap-2">
+											<Checkbox checked={rangeOnly} onCheckedChange={(v) => setRangeOnly(Boolean(v))} />
+											<span>
+												{tr("In–Out range only")} ({formatSec(activeRange.start / TICKS_PER_SECOND)} –{" "}
+												{formatSec(activeRange.end / TICKS_PER_SECOND)})
+											</span>
+										</label>
+									)}
+								</div>
+
+								<p className="text-muted-foreground text-[11px] leading-snug">
+									{toDisk
+										? tr("Encoded locally and streamed straight to disk — no length limit.")
+										: tr("Encoded locally in your browser without watermarks.")}
+								</p>
+							</>
+						)}
+
+						{tab === "audio" && (
+							<div className="flex flex-col gap-2.5">
+								<p className="text-muted-foreground text-[12px]">
+									{tr("Export the project mix as uncompressed stereo WAV (48 kHz).")}
+								</p>
+								<label className="flex cursor-pointer items-center gap-2">
+									<Checkbox checked={normalizeLoudness} onCheckedChange={(v) => setNormalizeLoudness(Boolean(v))} />
+									<span>{tr("Even loudness (−14 LUFS)")}</span>
+								</label>
+								{activeRange && (
+									<label className="flex cursor-pointer items-center gap-2">
+										<Checkbox checked={rangeOnly} onCheckedChange={(v) => setRangeOnly(Boolean(v))} />
+										<span>{tr("In–Out range only")}</span>
+									</label>
+								)}
+							</div>
+						)}
+
+						{tab === "frame" && (
+							<div className="flex flex-col gap-2.5">
+								<p className="text-muted-foreground text-[12px]">
+									{tr("Save the current frame at the playhead as a full-quality PNG image.")}
+								</p>
+								<div className="flex flex-col gap-1.5">
+									<Label className="text-muted-foreground text-[11px]">{tr("Resolution")}</Label>
+									<Select value={resId} onValueChange={setResId}>
+										<SelectTrigger className="h-8 text-[12px]">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{presets.map((p) => (
+												<SelectItem key={p.id} value={p.id}>
+													{p.label}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								</div>
+							</div>
+						)}
+
+						{tab === "captions" && (
+							<div className="flex flex-col gap-2.5">
+								<div className="flex flex-col gap-1.5">
+									<Label className="text-muted-foreground text-[11px]">{tr("Subtitle format")}</Label>
+									<Select value={captionFmt} onValueChange={(v) => setCaptionFmt(v as CaptionFileFormat)}>
+										<SelectTrigger className="h-8 text-[12px]">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="srt">SRT (SubRip)</SelectItem>
+											<SelectItem value="txt">TXT (Plain text)</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+								{activeRange && (
+									<label className="flex cursor-pointer items-center gap-2">
+										<Checkbox checked={rangeOnly} onCheckedChange={(v) => setRangeOnly(Boolean(v))} />
+										<span>{tr("In–Out range only")}</span>
+									</label>
+								)}
+							</div>
+						)}
+					</div>
+
+					<DialogFooter className="gap-2 pt-1">
+						<Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+							{tr("Cancel")}
+						</Button>
+						<Button
+							size="sm"
+							disabled={busy}
+							data-export-confirm
+							onClick={() => {
+								if (tab === "video") void runVideoExport();
+								else if (tab === "audio") void runAudioExport();
+								else if (tab === "frame") void runFrameExport();
+								else void runCaptionsExport();
+							}}
+						>
+							{busy ? tr("Exporting…") : tr("Export")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</>
 	);
 }
 
-const LIPSYNC_HIDE = [
-	"[data-demo-lipsync-beta] [data-lipsync-nokey]",
-	"[data-demo-lipsync-beta] [data-ai-open-settings]",
-	"[data-demo-generate] [data-ai-open-settings]",
-	"[data-demo-lipsync-beta] [data-lipsync-toggle=captions]",
-	"[data-demo-lipsync-beta] [data-testid=text-length] ~ *",
-	"[data-demo-try]",
-].join(",").concat("{display:none!important}");
-
 /**
- * The app's lipsync view plays a voice from its server's file address (`<audio src="/api/studio/file/<id>">`). In the
- * browser that address exists only for fetch (the page's shim hands it to the AI module), so a media element given one
- * gets the same bytes as a blob address instead — before it asks the site's host for a file that is not there.
+ * Generated AI images, videos, and voices use internal `/api/studio/file/...` and `/api/cloud/file/...` URLs
+ * answered by the in-browser AI shim. Rewrite media/img `.src` to object URLs so previews and audio play cleanly.
  */
-const FILE_ADDRESS = /^(?:https?:\/\/[^/]+)?\/api\/(?:studio\/file\/[^/?#]+|cloud\/file\/[^/?#]+\/\d+)/;
+const FILE_ADDRESS = /^(?:https?:\/\/[^/]+)?\/api\/(?:studio\/file\/[^/?#]+|cloud\/file\/[^/?#]+\/\d+|voice-sample\/[^/?#]+)/;
 function fileAddressesAsBlobs() {
 	if (typeof window === "undefined" || typeof HTMLMediaElement === "undefined") return;
 	const proto = HTMLMediaElement.prototype as HTMLMediaElement & { __gzFiles?: boolean };
@@ -397,7 +843,6 @@ function fileAddressesAsBlobs() {
 	};
 	const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
 	const setAttribute = Element.prototype.setAttribute;
-	// (a finished AI picture is an <img> with the same kind of address: cloud/components/point-view.tsx)
 	const imgSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
 	const redirect = (el: HTMLMediaElement | HTMLImageElement, value: string): boolean => {
 		const m = FILE_ADDRESS.exec(value);
@@ -429,67 +874,9 @@ function fileAddressesAsBlobs() {
 }
 fileAddressesAsBlobs();
 
-/** The AI tab's sections in the browser edition (the app's own keys: Media's «+» opens «ai-image» / «ai-video»). */
-const WEB_AI_NAV: NavItem[] = [
-	{ key: "ai-image", label: "AI image" },
-	{ key: "ai-video", label: "AI video" },
-	{ key: "photo", label: "Lipsync" },
-];
-
+/** Kept exported for any legacy import compatibility. */
 export function DemoLipsyncCard() {
-	const tr = useT();
-	const lang = useLang((s) => s.code);
-	const ai = useSyncExternalStore(onBrowserAi, browserAi, () => null);
-	if (ai?.panel)
-		return (
-			<MaterialsLayout
-				tab="avatar"
-				items={WEB_AI_NAV}
-				render={(section) =>
-					section === "ai-image" || section === "ai-video" ? (
-						// the app's own generator on the visitor's key (web/generate): the key goes in the panel above
-						<div className="flex h-full min-h-0 flex-col overflow-y-auto" data-demo-generate={section}>
-							<style>{LIPSYNC_HIDE}</style>
-							{ai.panel?.()}
-							<PointView key={section} kind={section === "ai-image" ? "image" : "video"} title={section === "ai-image" ? "AI image" : "AI video"} />
-						</div>
-					) : (
-						<div className="flex h-full min-h-0 flex-col overflow-y-auto" data-demo-lipsync-beta>
-							{/* the lipsync view as the desktop draws it, minus what has no place here: the key goes in the panel above (not
-							    Settings → AI), no AI script / Shorten (the desktop's assistant), no captions (no word timings in the
-							    browser); the «Try it» card would cover the Run button */}
-							<style>{LIPSYNC_HIDE}</style>
-							<div className="flex items-center gap-2 px-3 pt-3 text-[13px] font-semibold">
-								{tr("Lipsync with your own key")}
-								<span className="bg-primary/15 text-primary rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase">{tr("beta")}</span>
-							</div>
-							{ai.panel?.()}
-							<LipsyncView />
-						</div>
-					)
-				}
-			/>
-		);
-	return (
-		<div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto p-5" data-demo-lipsync>
-			<div className="flex w-full max-w-[300px] flex-col gap-3">
-				{LOOP && (
-					// biome-ignore lint/a11y/useMediaCaption: a silent loop of the feature
-					<video src={`media/lipsync-${lang === "en" ? "en" : "ru"}.mp4`} autoPlay loop muted playsInline className="w-full rounded-md border" />
-				)}
-				<h3 className="text-foreground text-[15px] font-semibold">{tr("Lipsync")}</h3>
-				<p className="text-muted-foreground text-[13px] leading-relaxed">
-					{tr("Give a face a new line: Gaziyav moves the lips to any voice or song, on your computer or through a service you choose. This is in the desktop app.")}
-				</p>
-				<Button asChild size="sm" className="self-start">
-					<a href={APP_HREF} data-demo-get-app>
-						{tr("Get the app")}
-					</a>
-				</Button>
-			</div>
-		</div>
-	);
+	return null;
 }
 
-/** The open project's id (tests and the try card read it). */
 export const activeProjectId = () => EditorCore.peekInstance()?.project.getActiveOrNull()?.metadata.id ?? null;

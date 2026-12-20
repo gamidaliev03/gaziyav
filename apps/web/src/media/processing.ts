@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { DEMO } from "@/demo/flag";
 import { getMediaTypeFromFile } from "@/media/media-utils";
 import { formatStorageBytes } from "@/services/storage/quota";
 import { storageService } from "@/services/storage/service";
@@ -346,15 +347,17 @@ export async function processMediaAssets({
 					// copy is for the preview only). Engine plan E6: the clip is in Media and on the timeline at once, from
 					// the user's file; the copy is made behind (MediaManager) and swapped in. Quiet (perf round B): nothing is
 					// asked and nothing is announced.
-					if (engine) {
-						if (!wasConverted && needsEditingProxy({ ...videoData, probe })) copyBehind = true;
-					} else {
-						// 1.0.73: the editing copy is made at the import (the tile's own progress), the user's file kept for the
-						// export; cancelling the conversion keeps the original
-						const userFile = file;
-						if (needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
-							editingOriginal = userFile;
-							videoData = await readVideoFile({ file });
+					if (!DEMO) {
+						if (engine) {
+							if (!wasConverted && needsEditingProxy({ ...videoData, probe })) copyBehind = true;
+						} else {
+							// 1.0.73: the editing copy is made at the import (the tile's own progress), the user's file kept for the
+							// export; cancelling the conversion keeps the original
+							const userFile = file;
+							if (needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
+								editingOriginal = userFile;
+								videoData = await readVideoFile({ file });
+							}
 						}
 					}
 					duration = videoData.duration;

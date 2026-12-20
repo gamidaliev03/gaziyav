@@ -137,6 +137,42 @@ export const RU_1127_SETTINGS: Record<string, string> = {
 	"YouTube": "YouTube",
 	"Search {n} effects": "Поиск среди {n} эффектов",
 	"{name} — click to select its clips, ⌘-click to add them": "{name} — нажмите, чтобы выделить клипы, ⌘-клик — добавить к выделению",
+	// Full Browser Edition + WaveSpeed BYOK + Floating AI Editor chat
+	"AI Editor": "ИИ-монтажёр",
+	"Connect your WaveSpeed API key in Settings → Services.": "Подключите API-ключ WaveSpeed в Настройки → Сервисы.",
+	"Connect your WaveSpeed API key to use the AI Editor": "Подключите ключ WaveSpeed, чтобы запустить ИИ-монтажёра",
+	"Reading timeline…": "Читаю таймлайн…",
+	"Request failed. Please try again.": "Не удалось выполнить запрос. Попробуйте ещё раз.",
+	"Need edits, titles or effects? Open the AI Editor.": "Нужны правки, титры или эффекты? Откройте ИИ-монтажёра.",
+	"Dismiss tip": "Скрыть подсказку",
+	"Open AI Editor chat": "Открыть чат ИИ-монтажёра",
+	"Connect WaveSpeed key": "Подключите ключ WaveSpeed",
+	"New chat": "Новый чат",
+	"Connect your WaveSpeed API key so the AI Editor can cut clips, add titles & animations, grade color, write scripts, and run generations directly on your timeline.":
+		"Подключите свой API-ключ WaveSpeed — ИИ-монтажёр сможет резать клипы, добавлять титры и анимации, настраивать цвет, писать сценарии и запускать генерации прямо на таймлайне.",
+	"Tell me what to change in your project — I'll apply edits directly on the timeline. Press ⌘Z anytime to undo.":
+		"Опишите, что сделать с проектом — я сам внесу правки на таймлайне. Любой шаг отменяется по ⌘Z.",
+	"Edit undone": "Правка отменена",
+	"Nothing to undo": "Нечего отменять",
+	"Undo edit (⌘Z)": "Отменить правку (⌘Z)",
+	"What should I edit? (Enter to send)": "Что изменить в ролике? (Enter — отправить)",
+	"Connect your WaveSpeed key above first…": "Сначала подключите ключ WaveSpeed выше…",
+	"WaveSpeed connected": "WaveSpeed подключён",
+	"WaveSpeed key removed from this browser": "Ключ WaveSpeed удалён из браузера",
+	"WaveSpeed API": "API-ключ WaveSpeed",
+	"Your key stays strictly in your browser and talks directly to api.wavespeed.ai. One key unlocks AI Image, AI Video, Voice-over, Lipsync, Scripts and the floating AI Editor chat.":
+		"Ключ хранится только в вашем браузере и обращается напрямую к api.wavespeed.ai. Один ключ открывает ИИ-картинки, ИИ-видео, озвучку, липсинк, сценарии и чат ИИ-монтажёра.",
+	"Paste your WaveSpeed API key…": "Вставьте API-ключ WaveSpeed…",
+	"Get a key at wavespeed.ai →": "Получить ключ на wavespeed.ai →",
+	"Used by the floating AI Editor chat as well as script, title and prompt writing.":
+		"Используется во всплывающем чате ИИ-монтажёра и для генерации сценариев, титров и описаний.",
+	"DeepSeek V4.1 Flash": "DeepSeek V4.1 Flash (быстрая)",
+	"Fast & affordable, strong Russian": "Быстрая и недорогая, отлично знает русский",
+	"Quick & concise": "Быстрая и лаконичная",
+	"Best complex edits & animation": "Лучшая для сложного монтажа и анимации",
+	"GPT-5.4 Mini": "GPT-5.4 Mini (сбалансированная)",
+	"Balanced speed & accuracy": "Баланс скорости и точности",
+	"Fast multimodal reasoning": "Быстрый мультимодальный анализ",
 };
 
 export const RU_1127_SETTINGS_PATTERNS: Array<[RegExp, string]> = [

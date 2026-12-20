@@ -15,8 +15,8 @@
 	} catch (e) {}
 	document.documentElement.lang = lang;
 	var T = lang === "ru"
-		? { files: "Загружаем редактор…", sample: "Кладём пример на таймлайн…", privacy: "Всё происходит в вашем браузере — файлы никуда не отправляются (кроме липсинка своим ключом, если вы его запустите).", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
-		: { files: "Loading the editor…", sample: "Putting the sample on the timeline…", privacy: "Everything runs in your browser — your files never leave it (except lipsync with your own key, if you run it).", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
+		? { files: "Загружаем редактор…", sample: "Открываем проект…", privacy: "Монтаж и экспорт работают локально в браузере; ИИ использует ваш ключ WaveSpeed.", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
+		: { files: "Loading the editor…", sample: "Opening project…", privacy: "Editing and export run locally in your browser; AI uses your own WaveSpeed key.", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
 	var phase = "files", share = 0, timer = 0, stalledTimer = 0;
 	var retryKey = "gaziyav.boot-retry:" + location.pathname;
 	var chunks = new URL("./_next/static/chunks/", location.href).href;

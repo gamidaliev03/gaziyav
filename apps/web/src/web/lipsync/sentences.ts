@@ -1,38 +1,36 @@
-// Every failure of the browser lipsync as ONE sentence, Russian and English. The job carries the key too (errorKey),
-// so the page may say it in its own words; nothing technical in the sentence, the raw words under «Подробнее».
+// User-facing sentences for the browser WaveSpeed AI client (Russian and English).
 
 export type Lang = "ru" | "en";
 
 export const SENTENCES = {
-	"web.no_key": { ru: "Modal не подключён на сервере: настройте серверное подключение и нажмите «Повторить».", en: "Modal is not connected on the server: configure the server connection and press Retry." },
-	"web.key_refused": { ru: "ИИ-сервис не принял ключ: проверьте его и нажмите «Повторить».", en: "The AI service didn't accept the key: check it and press Retry." },
-	"web.balance": { ru: "На счёте ИИ-сервиса нет денег: пополните его и нажмите «Повторить» — ничего не списано.", en: "The AI service balance is empty: top it up and press Retry — nothing was charged." },
-	"web.refused": { ru: "Фильтр ИИ-сервиса отклонил этот запрос: возьмите другой кусок или другую модель.", en: "The AI service's safety filter refused this request: take another piece or another model." },
-	"web.invalid": { ru: "ИИ-сервис не принял эти настройки: выберите другую модель и нажмите «Повторить».", en: "The AI service didn't accept these settings: pick another model and press Retry." },
-	"web.network": { ru: "Нет связи с ИИ-сервисом: проверьте интернет и нажмите «Повторить» — оплаченное не пропадёт.", en: "The AI service can't be reached: check the connection and press Retry — nothing paid is lost." },
-	"web.failed": { ru: "ИИ-сервис не справился с задачей: нажмите «Повторить».", en: "The AI service failed this job: press Retry." },
-	"web.no_file": { ru: "ИИ-сервис закончил, но файл не скачался: нажмите «Повторить» — второй раз платить не нужно.", en: "The AI service finished but the file didn't download: press Retry — you won't pay twice." },
-	"web.cancelled": { ru: "Остановлено: страница больше не ждёт, задача в ИИ-сервисе отменена.", en: "Stopped: the page no longer waits and the job on the AI service was cancelled." },
+	"web.no_key": { ru: "Подключите API-ключ WaveSpeed в Настройки → Сервисы и нажмите «Повторить».", en: "Connect your WaveSpeed API key in Settings → Services and press Retry." },
+	"web.key_refused": { ru: "WaveSpeed не принял ключ: проверьте его в Настройки → Сервисы и нажмите «Повторить».", en: "WaveSpeed didn't accept the key: check it in Settings → Services and press Retry." },
+	"web.balance": { ru: "На счёте WaveSpeed недостаточно средств: пополните баланс и нажмите «Повторить» — ничего не списано.", en: "Your WaveSpeed balance is empty: top it up and press Retry — nothing was charged." },
+	"web.refused": { ru: "Фильтр безопасности WaveSpeed отклонил запрос: измените описание или возьмите другой кадр.", en: "WaveSpeed's safety filter refused this request: adjust the prompt or pick another frame." },
+	"web.invalid": { ru: "WaveSpeed не принял эти параметры: выберите другую модель или настройки и нажмите «Повторить».", en: "WaveSpeed didn't accept these settings: pick another model or option and press Retry." },
+	"web.network": { ru: "Нет связи с WaveSpeed: проверьте интернет и нажмите «Повторить» — оплаченное не пропадёт.", en: "Can't reach WaveSpeed: check your connection and press Retry — nothing paid is lost." },
+	"web.failed": { ru: "WaveSpeed не справился с задачей: нажмите «Повторить».", en: "WaveSpeed failed this job: press Retry." },
+	"web.no_file": { ru: "Генерация завершилась, но файл не скачался: нажмите «Повторить» — второй раз платить не нужно.", en: "Generation finished, but the file didn't download: press Retry — you won't pay twice." },
+	"web.cancelled": { ru: "Остановлено: задача отменена.", en: "Stopped: the job was cancelled." },
 	"web.closed_before_send": { ru: "Вкладку закрыли до отправки — ничего не оплачено: нажмите «Повторить».", en: "The tab closed before anything was sent — nothing was paid: press Retry." },
 	"web.over_limit": { ru: "Дороже согласованной суммы — ничего не отправлено: подтвердите новую цену.", en: "This costs more than agreed — nothing was sent: confirm the new price." },
-	"web.prepare": { ru: "Этот браузер не смог подготовить клип: откройте страницу в свежем Chrome или в приложении.", en: "This browser couldn't prepare the clip: open the page in a recent Chrome or in the app." },
+	"web.prepare": { ru: "Этот браузер не смог подготовить клип: откройте редактор в свежем Chrome или Edge.", en: "This browser couldn't prepare the clip: open the editor in a recent Chrome or Edge." },
 	"web.no_video": { ru: "В выбранном клипе нет видео — выберите клип с лицом.", en: "The chosen clip has no video — pick a clip with a face." },
 	"web.no_sound": { ru: "В клипе нет звука, чтобы взять голос: выберите готовый голос или клип со звуком.", en: "The clip has no sound to take the voice from: pick a ready voice or a clip with sound." },
 	"web.too_short": { ru: "Слишком короткий звук для голоса: нужно хотя бы 3 секунды речи.", en: "The sound is too short for a voice: at least 3 seconds of speech are needed." },
-	"web.model_app_only": { ru: "Сохранённая модель недоступна в Modal: выберите её замену из текущего каталога Modal.", en: "This saved model is unavailable on Modal: pick its replacement from the current Modal catalog." },
+	"web.model_app_only": { ru: "Сохранённая модель недоступна: выберите актуальную модель WaveSpeed из списка.", en: "This saved model is unavailable: pick a current WaveSpeed model from the list." },
 	"web.too_long": { ru: "Кусок длиннее, чем берёт модель: выберите кусок короче или другую модель.", en: "The piece is longer than the model takes: pick a shorter piece or another model." },
 	"web.unknown_job": { ru: "Эта задача больше не известна странице.", en: "This job is no longer known to the page." },
 	"web.no_text": { ru: "Напишите, что должен сказать голос.", en: "Type what the voice should say." },
-	// voices (web/voice), the AI editor and the script writer (web/agent)
 	"web.voice_gone": { ru: "Этого голоса больше нет в этом браузере — клонируйте его заново в «Мои голоса».", en: "This voice is no longer in this browser — clone it again in My voices." },
-	"web.trend_app_only": { ru: "Трендовые голоса обрабатываются в приложении: выберите готовый голос или свой.", en: "Trending voice looks are treated in the app: pick a ready voice or one of yours." },
+	"web.trend_app_only": { ru: "Трендовые эффекты голоса доступны на Mac: выберите готовый голос или свой.", en: "Trending voice presets run in the Mac app: pick a ready voice or one of yours." },
 	"web.no_speech": { ru: "В записи не слышно речи — возьмите 10–30 с, где говорит один человек.", en: "No speech found in this recording — use 10–30 s of one person talking." },
 	"web.little_speech": { ru: "Здесь слишком мало речи — возьмите 10–30 с, где говорит один человек, чтобы голос был похож.", en: "Too little speech here — use 10–30 s of one person talking, so the voice sounds like them." },
-	"web.llm_empty": { ru: "ИИ Gaziyav вернул пустой ответ. Попробуйте ещё раз.", en: "Gaziyav AI returned an empty answer. Try again." },
-	"web.llm_length": { ru: "ИИ Gaziyav не уложился в длину ответа. Попробуйте ещё раз — обычно со второго раза получается.", en: "Gaziyav AI ran out of answer length. Try again: it usually works the second time." },
-	"web.llm_text": { ru: "ИИ Gaziyav не прислал годного текста. Нажмите «Повторить».", en: "Gaziyav AI sent no usable text. Press Retry." },
+	"web.llm_empty": { ru: "ИИ вернул пустой ответ. Попробуйте ещё раз.", en: "AI returned an empty answer. Try again." },
+	"web.llm_length": { ru: "ИИ не уложился в длину ответа. Попробуйте ещё раз.", en: "AI ran out of answer length. Try again." },
+	"web.llm_text": { ru: "ИИ не прислал годного текста. Нажмите «Повторить».", en: "AI sent no usable text. Press Retry." },
 	"web.empty_chat": { ru: "Пустой разговор.", en: "Empty conversation" },
-	"web.busy": { ru: "ИИ-сервис сейчас занят (слишком много запросов): подождите минуту и нажмите «Повторить».", en: "The AI service is busy right now (too many requests): wait a minute, then press Retry." },
+	"web.busy": { ru: "WaveSpeed сейчас занят (слишком много запросов): подождите немного и нажмите «Повторить».", en: "WaveSpeed is busy right now (rate limited): wait a moment, then press Retry." },
 	"web.bad_model": { ru: "Эта модель здесь не предлагается.", en: "This model isn't offered for that." },
 } as const satisfies Record<string, Record<Lang, string>>;
 
@@ -40,31 +38,31 @@ export type SentenceKey = keyof typeof SENTENCES;
 
 export const say = (key: SentenceKey, lang: Lang = "ru"): string => SENTENCES[key][lang];
 
-/** The quiet line beside the price: the honest difference from the desktop app. */
-export const APP_CHEAPER: Record<Lang, string> = { ru: "оценка по каталогу Modal; итог — по фактическому GPU-времени", en: "estimated from the Modal catalog; the final cost uses actual GPU time" };
+/** Quiet line shown beside lipsync estimate. */
+export const APP_CHEAPER: Record<Lang, string> = {
+	ru: "оценка по тарифам WaveSpeed; списывается напрямую с вашего ключа",
+	en: "estimated from WaveSpeed rates; billed directly to your own key",
+};
 
-/** A failure the page knows by key, with the provider's raw words kept apart (never shown as the sentence). */
 export class WebLipError extends Error {
 	constructor(
 		readonly key: SentenceKey,
 		readonly details = "",
-		/** The provider took the job and may bill it: a Retry must follow the same request. */
 		readonly paid = false,
 	) {
 		super(key);
 	}
 }
 
-/** A provider HTTP answer → the sentence's key. */
 export function keyForHttp(status: number, text: string): SentenceKey {
 	const bare = status === 422 ? "" : text;
 	if (status === 402 || /exhausted[_ ]balance|insufficient (balance|credit|funds)|user is locked|account is locked|top up/i.test(bare)) return "web.balance";
 	if (status === 401 || status === 403) return "web.key_refused";
-	if (status === 422) return /content_policy_violation|model_moderated|content polic|safety|flagged|nsfw|moderat/i.test(text) ? "web.refused" : "web.invalid";
+	if (status === 429) return "web.busy";
+	if (status === 422 || status === 400) return /content_policy_violation|model_moderated|content polic|safety|flagged|nsfw|moderat/i.test(text) ? "web.refused" : "web.invalid";
 	return "web.failed";
 }
 
-/** Any error → the sentence's key (a cancel and a dropped line are told apart). */
 export function keyOf(error: unknown): SentenceKey {
 	if (error instanceof WebLipError) return error.key;
 	const name = (error as { name?: string })?.name;

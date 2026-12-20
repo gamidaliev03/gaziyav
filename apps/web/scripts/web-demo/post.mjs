@@ -149,6 +149,9 @@ for (const file of walk(editor)) {
 		if (TEST_PROVIDER) s = s.split(PLACEHOLDER).join(TEST_PROVIDER);
 		// the runtime's blob workers load chunks from the site's origin + the page's chunk path: from the editor's folder
 		s = s.split("self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(location.origin)}").join('self.TURBOPACK_WORKER_LOCATION = ${JSON.stringify(new URL("./", location.href).href)}');
+		// Next.js 16.2+ Turbopack URL workers (R.b + turbopack-worker-*.js): resolve relative ./_next/... against the editor's base folder, not location.origin
+		s = s.replace(/new URL\(N\(([a-zA-Z_$][\w$]*)\),location\.origin\)/g, 'new URL(N($1),new URL("./",location.href))');
+		s = s.replace(/new URL\(([a-zA-Z_$][\w$]*\[[a-zA-Z_$][\w$]*\]),location\.origin\)/g, 'new URL($1,(function(h){var i=h.indexOf("/_next/");return i>=0?h.slice(0,i+1):location.origin})(location.href))');
 		// the caption style «karaoke» reads «word highlight» in Russian here (the public edition's word list)
 		s = s.replace(/\u041a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u041f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432").replace(/\u043a\u0430\u0440\u0430\u043e\u043a\u0435/g, "\u043f\u043e\u0434\u0441\u0432\u0435\u0442\u043a\u0430 \u0441\u043b\u043e\u0432");
 	} else if (file.endsWith(".css")) {
@@ -170,8 +173,8 @@ function cspFor(html, { editorPage }) {
 		// the editor: its WebAssembly engine, and the sound meters' audio worklet (a module the page writes itself, as a blob)
 		`script-src 'self' ${[...new Set(inline)].join(" ")}${editorPage ? " 'wasm-unsafe-eval' blob:" : ""}`,
 		"style-src 'self' 'unsafe-inline'",
-		"img-src 'self' blob: data:",
-		// the library's files play straight from where they live (Hugging Face, Mixkit: connect-hosts.json)
+		`img-src ${connect}`,
+		// library files and generated WaveSpeed outputs stream/download directly over HTTPS (connect-hosts.json)
 		`media-src ${connect}`,
 		"font-src 'self' blob: data:",
 		`connect-src ${connect}`,

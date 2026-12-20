@@ -27,6 +27,6 @@ To update, download the new `.dmg` and replace the app in Applications; your pro
 
 Open the editor in a recent browser with WebCodecs on Windows, Linux, a Chromebook or an Intel Mac. The sample project lets you try a cut, add a title and export MP4. Once the editor finishes saving its offline files, those actions are available offline. Speech recognition downloads its model separately the first time you use it. The browser's optional cloud tools use a fal.ai key. [Open the editor](https://gamidaliev03.github.io/gaziyav/editor/) · [Browser guide](manual/browser.md)
 
-The Mac app adds ChatGPT and Claude, generation through Modal or WaveSpeed, more local models and longer high-resolution exports. [Mac guide](../guide.md)
+The Mac app adds ChatGPT and Claude, generation through WaveSpeed, more local models and longer high-resolution exports. [Mac guide](../guide.md)
 
 Projects in the browser live in that browser's storage. Before clearing the site's data, use **File → Save project file…** to keep an editable copy. Export MP4 separately when you need a finished video. More: [the browser edition](manual/browser.md). The tour as slides: `https://gamidaliev03.github.io/gaziyav/tour/`.

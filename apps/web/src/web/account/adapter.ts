@@ -1,14 +1,14 @@
-// Browser account/model settings behind the app's existing /api/fal response shape. Execution and connection checks use
-// only the same-origin Modal proxy; this module has no account host, credential field or provider-key storage.
+// Browser WaveSpeed account & model settings behind /api/fal/* routes.
 import { apiOf, chosenModel, FAL_TASKS, type FalTask, modelsFor } from "@/fal/models";
 import { failure, json, jsonBody, matches, pageLang, type Route } from "../answer";
 import type { WebAiAdapter } from "../lipsync/adapter";
+import { readBrowserLlm, saveBrowserLlm } from "../lipsync/key";
 import type { Provider } from "../lipsync/provider";
 import { type Lang, say, WebLipError } from "../lipsync/sentences";
 import { migrateModelId } from "../models";
 
 export const CHOICES_SLOT = "gz-web-fal-models";
-const KEYS = { modal: true, fal: false, wavespeed: false, kie: false, argo: false } as const;
+const KEYS = { backend: "wavespeed" as const, modal: false, fal: false, wavespeed: true, kie: false, argo: false };
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const store = (): KV | null => {
@@ -19,12 +19,11 @@ const store = (): KV | null => {
 	}
 };
 
-/** Saved picks migrate to exact Modal ids. Unknown hosted ids are explicitly dropped, never submitted to the proxy. */
 export function readChoices(kv: KV | null = store()): Partial<Record<FalTask, string>> {
 	let saved: Record<string, unknown>;
 	try {
 		const parsed = JSON.parse(kv?.getItem(CHOICES_SLOT) ?? "{}") as unknown;
-		saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+		saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
 	} catch {
 		saved = {};
 	}
@@ -59,12 +58,23 @@ export function createAccount(d: { provider: Provider; kv?: KV | null; lang?: ()
 	const none = { key: false, hint: null, spent: { total: 0, byTask: {} } };
 
 	async function status() {
-		const connection = await d.provider.statusConnection().catch((error: unknown) => ({ connected: false, name: "Gaziyav Modal", error: (error as Error)?.message || "Modal is not reachable." }));
+		const connected = d.provider.hasKey();
+		const hint = d.provider.keyHint();
 		const picks = choices();
 		return {
-			key: connection.connected,
-			hint: null,
-			choices: Object.fromEntries(FAL_TASKS.map((t) => [t.id, t.id === "llm" ? chosenModel(t.id, picks, KEYS).id : migrateModelId(picks[t.id] ?? "", t.id) ?? modelsFor(t.id, KEYS)[0]?.id ?? ""])),
+			key: connected,
+			backend: "wavespeed" as const,
+			wavespeed: connected,
+			modal: false,
+			hint,
+			choices: Object.fromEntries(
+				FAL_TASKS.map((t) => [
+					t.id,
+					t.id === "llm"
+						? readBrowserLlm()
+						: migrateModelId(picks[t.id] ?? "", t.id) ?? chosenModel(t.id, picks, KEYS).id,
+				]),
+			),
 			models: FAL_TASKS.filter((task) => task.id !== "llm").flatMap((task) => modelsFor(task.id, KEYS)),
 			spent: { total: 0, byTask: {} },
 			kie: none,
@@ -76,20 +86,26 @@ export function createAccount(d: { provider: Provider; kv?: KV | null; lang?: ()
 	async function choose(b: { task?: string; id?: string }) {
 		const task = FAL_TASKS.find((t) => t.id === b.task)?.id;
 		const id = String(b.id ?? "").trim();
-		if (!task || !id || task === "llm") throw new WebLipError("web.bad_model");
+		if (!task || !id) throw new WebLipError("web.bad_model");
+		if (task === "llm") {
+			saveBrowserLlm(id);
+			try {
+				kv?.setItem(CHOICES_SLOT, JSON.stringify({ ...choices(), llm: id }));
+			} catch {}
+			return status();
+		}
 		const migrated = migrateModelId(id, task);
 		const model = migrated ? modelsFor(task, KEYS).find((item) => item.id === migrated) : undefined;
-		if (!model || apiOf(model) !== "modal") throw new WebLipError("web.model_app_only");
+		if (!model || apiOf(model) !== "wavespeed") throw new WebLipError("web.model_app_only");
 		try {
 			kv?.setItem(CHOICES_SLOT, JSON.stringify({ ...choices(), [task]: migrated }));
 		} catch {}
 		return status();
 	}
 
-	async function check(): Promise<{ ok: boolean; error?: string }> {
+	async function check(): Promise<{ ok: boolean; balance?: number | null; error?: string }> {
+		if (!d.provider.hasKey()) return { ok: false, error: say("web.no_key", lang()) };
 		try {
-			const connection = await d.provider.statusConnection();
-			if (!connection.connected) return { ok: false, error: say("web.no_key", lang()) };
 			return await d.provider.checkConnection();
 		} catch (error) {
 			return { ok: false, error: (error as Error)?.message || say("web.network", lang()) };
@@ -102,7 +118,7 @@ export function createAccount(d: { provider: Provider; kv?: KV | null; lang?: ()
 			const head = path.split("?")[0].split("/")[3];
 			try {
 				if (head === "status") return json(await status());
-				if (head === "balance") return json({ balance: null });
+				if (head === "balance") return json({ balance: await d.provider.balance().catch(() => null) });
 				if (head === "model") return json(await choose(await jsonBody(init)));
 				if (head === "check") return json(await check());
 				return json({ error: "Unknown request" }, 404);

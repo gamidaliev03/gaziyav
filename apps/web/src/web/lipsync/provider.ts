@@ -1,12 +1,14 @@
-// The browser's only generative-media transport: relative, same-origin Gaziyav Modal proxy routes. Modal tokens,
-// STUDIO_KEY and provider credentials never enter this module, and no provider host is ever contacted by the page.
-import { keyForHttp, SENTENCES, WebLipError, type SentenceKey } from "./sentences";
+// Direct browser-to-WaveSpeed HTTPS transport (https://api.wavespeed.ai/api/v3).
+// The user's BYOK WaveSpeed API key stays in browser localStorage and is sent ONLY to api.wavespeed.ai —
+// never to third-party domains, output CDN URLs, or redirects.
+import { API_ORIGIN, isProviderUrl, mayCarryKey } from "./hosts";
+import { keyHint, readKey } from "./key";
+import { keyForHttp, WebLipError } from "./sentences";
 
-export const API = "/api/modal";
-/** Compatibility name for callers that used to build queue urls. It is a local path, not a provider origin. */
-export const QUEUE = `${API}/jobs`;
+export const API = `${API_ORIGIN}/api/v3`;
+export const QUEUE = `${API}/predictions`;
 
-export type Output = "image" | "video" | "audio";
+export type Output = "image" | "video" | "audio" | "text";
 
 export interface QueuedRequest {
 	endpoint: string;
@@ -14,6 +16,8 @@ export interface QueuedRequest {
 	statusUrl: string;
 	responseUrl: string;
 	cancelUrl: string;
+	/** Cached completed outputs from the final poll so answer() does not need an extra round-trip. */
+	outputs?: unknown[];
 }
 
 export type QueueState =
@@ -25,8 +29,10 @@ export type QueueState =
 
 export interface ProviderOptions {
 	fetch?: typeof fetch;
-	/** Tests only: map an already validated local proxy path to the stand-in server. */
+	/** Tests only: rewrite https:// URLs to a local stand-in server. */
 	route?: (url: string) => string;
+	/** Custom key reader (tests). Defaults to localStorage readKey(). */
+	getKey?: () => string | null;
 }
 
 export interface SubmitOptions {
@@ -34,120 +40,294 @@ export interface SubmitOptions {
 	output?: Output;
 }
 
-const localRoute = (url: string): boolean => url === API || url.startsWith(`${API}/`);
-const assertLocal = (url: string) => {
-	if (!localRoute(url)) throw new WebLipError("web.model_app_only", "Only the same-origin Modal proxy is allowed in the browser.");
-};
-
-export const outputFor = (endpoint: string): Output => (/tts|speech|voice/.test(endpoint) ? "audio" : /video|lipsync|sync/.test(endpoint) ? "video" : "image");
-
-/** The proxy response becomes a fully local request handle; no backend status or file urls cross this seam. */
-export function queued(endpoint: string, j: { request_id?: string }): QueuedRequest {
-	if (!j.request_id || !/^[\w-]+$/.test(j.request_id)) throw new WebLipError("web.failed", "no request id");
-	const base = `${QUEUE}/${j.request_id}`;
-	return { endpoint, requestId: j.request_id, statusUrl: `${base}/status`, responseUrl: base, cancelUrl: `${base}/cancel` };
-}
+export const outputFor = (endpoint: string): Output =>
+	/any-llm|llm|chat/.test(endpoint) ? "text" : /tts|speech|voice/.test(endpoint) ? "audio" : /video|lipsync|sync/.test(endpoint) ? "video" : "image";
 
 const REFUSED = /content_policy_violation|model_moderated|content polic|safety (filter|checker|check)|flagged|nsfw|moderat/i;
 
-/** The proxy's status JSON → the state both browser job engines already follow. */
-export function readStatus(s: { status?: string; queue_position?: number; progress?: number; stage?: string; error?: string; error_type?: string }): QueueState {
-	const state = String(s.status ?? "").toUpperCase();
-	if (state === "IN_QUEUE") return { state: "queued", ...(Number(s.queue_position) > 0 ? { position: Number(s.queue_position) } : {}) };
-	if (state === "IN_PROGRESS") return { state: "working", ...(typeof s.progress === "number" ? { progress: s.progress } : {}), ...(s.stage ? { stage: s.stage } : {}) };
-	if (state === "COMPLETED") return s.error ? { state: "failed", error: String(s.error), refused: REFUSED.test(`${s.error} ${s.error_type ?? ""}`) } : { state: "done" };
-	return { state: "stopped", status: state.toLowerCase() || "unknown" };
+export function queued(endpoint: string, j: { id?: string; request_id?: string }): QueuedRequest {
+	const id = j.id ?? j.request_id;
+	if (!id || !/^[a-zA-Z0-9_-]{1,180}$/.test(id)) throw new WebLipError("web.failed", "WaveSpeed did not return a valid prediction id.");
+	const resultUrl = `${QUEUE}/${encodeURIComponent(id)}/result`;
+	return {
+		endpoint,
+		requestId: id,
+		statusUrl: resultUrl,
+		responseUrl: resultUrl,
+		cancelUrl: `${QUEUE}/${encodeURIComponent(id)}/cancel`,
+	};
+}
+
+/** Map WaveSpeed prediction status JSON to our unified QueueState. */
+export function readStatus(s: { status?: string; queue_position?: number; progress?: number; stage?: string; error?: string; message?: string }): QueueState {
+	const state = String(s.status ?? "").toLowerCase();
+	if (state === "created" || state === "queued" || state === "pending" || state === "in_queue") {
+		return { state: "queued", ...(Number(s.queue_position) > 0 ? { position: Number(s.queue_position) } : {}) };
+	}
+	if (state === "processing" || state === "running" || state === "in_progress") {
+		return { state: "working", ...(typeof s.progress === "number" ? { progress: s.progress } : {}), ...(s.stage ? { stage: s.stage } : {}) };
+	}
+	if (state === "completed" || state === "succeeded") {
+		const err = s.error;
+		return err ? { state: "failed", error: String(err), refused: REFUSED.test(String(err)) } : { state: "done" };
+	}
+	if (state === "failed") {
+		const err = String(s.error || s.message || "WaveSpeed job failed");
+		return { state: "failed", error: err, refused: REFUSED.test(err) };
+	}
+	if (state === "cancelled" || state === "canceled" || state === "timeout" || state === "deleted") {
+		return { state: "stopped", status: state };
+	}
+	return { state: "working" };
+}
+
+/** Normalize WaveSpeed outputs[] into the structured response shape expected by image/video/voice/lipsync engines. */
+function normalizeOutputs(outputs: unknown[], output: Output): Record<string, unknown> {
+	const urls = outputs.filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u));
+	const first = urls[0];
+	if (output === "audio") return { urls, audio: first ? { url: first } : undefined };
+	if (output === "video") return { urls, video: first ? { url: first } : undefined };
+	if (output === "text") {
+		const raw = outputs[0];
+		const text = typeof raw === "string" ? raw : typeof (raw as { text?: unknown })?.text === "string" ? String((raw as { text: string }).text) : "";
+		return { text, outputs };
+	}
+	return {
+		urls,
+		image: first ? { url: first } : undefined,
+		images: urls.map((url) => ({ url })),
+	};
 }
 
 export function createProvider(o: ProviderOptions = {}) {
 	const doFetch = o.fetch ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
 	const route = o.route ?? ((u: string) => u);
+	const getKey = o.getKey ?? (() => readKey());
 
-	async function call(url: string, init: RequestInit & { headers?: Record<string, string> } = {}, signal?: AbortSignal): Promise<Response> {
-		assertLocal(url);
+	let cachedBalance: { key: string; value: number | null; at: number } | null = null;
+
+	async function callApi<T = Record<string, unknown>>(
+		url: string,
+		init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {},
+		signal?: AbortSignal,
+		overrideKey?: string,
+	): Promise<T> {
+		if (!mayCarryKey(url)) throw new WebLipError("web.model_app_only", "Credentials are sent strictly to api.wavespeed.ai.");
+		const key = (overrideKey ?? getKey() ?? "").trim();
+		if (!key) throw new WebLipError("web.no_key");
+		const headers: Record<string, string> = { Authorization: `Bearer ${key}`, ...(init.headers ?? {}) };
 		let res: Response;
 		try {
-			const method = (init.method ?? "GET").toUpperCase();
 			res = await doFetch(route(url), {
 				...init,
-				headers: { ...(method !== "GET" ? { "X-Studio": "1" } : {}), ...(init.headers ?? {}) },
+				headers,
 				signal,
-				credentials: "same-origin",
-				referrerPolicy: "same-origin",
+				credentials: "omit",
+				cache: "no-store",
+				redirect: "error",
+				referrerPolicy: "no-referrer",
 			});
 		} catch (error) {
 			if ((error as Error)?.name === "AbortError") throw error;
 			throw new WebLipError("web.network", String((error as Error)?.message ?? error));
 		}
+		const text = await res.text().catch(() => "");
+		let parsed: { code?: number; message?: string; error?: string; data?: T } & Record<string, unknown> = {};
+		try {
+			parsed = JSON.parse(text) as typeof parsed;
+		} catch {}
 		if (!res.ok) {
-			const text = await res.text().catch(() => "");
-			let body: { error?: unknown; detail?: unknown; errorKey?: unknown } = {};
-			try { body = JSON.parse(text) as typeof body; } catch {}
-			const named = typeof body.errorKey === "string" && body.errorKey in SENTENCES ? body.errorKey as SentenceKey : undefined;
-			throw new WebLipError(named ?? keyForHttp(res.status, text), String(body.error ?? body.detail ?? `HTTP ${res.status}`).slice(0, 500));
+			const msg = String(parsed.message ?? parsed.error ?? text ?? `HTTP ${res.status}`).slice(0, 500);
+			throw new WebLipError(keyForHttp(res.status, msg), msg);
 		}
-		return res;
+		if (typeof parsed.code === "number" && parsed.code !== 200 && parsed.code !== 0) {
+			const msg = String(parsed.message ?? parsed.error ?? `WaveSpeed code ${parsed.code}`).slice(0, 500);
+			throw new WebLipError(keyForHttp(parsed.code, msg), msg);
+		}
+		return (parsed.data !== undefined ? parsed.data : parsed) as T;
+	}
+
+	async function fetchBalance(signal?: AbortSignal, overrideKey?: string): Promise<number | null> {
+		const key = (overrideKey ?? getKey() ?? "").trim();
+		if (!key) return null;
+		const data = await callApi<{ balance?: unknown }>(`${API}/balance`, { method: "GET" }, signal, key);
+		const bal = typeof data?.balance === "number" && Number.isFinite(data.balance) ? data.balance : null;
+		if (!overrideKey) cachedBalance = { key, value: bal, at: Date.now() };
+		return bal;
 	}
 
 	return {
-		/** Raw bytes go only to the local proxy; the response is a Modal handle, never a signed CDN url. */
+		hasKey: () => Boolean(getKey()),
+		keyHint: () => keyHint(getKey()),
+
+		/** Upload a local Blob/File directly to WaveSpeed binary upload and return its HTTPS download_url. */
 		async upload(blob: Blob, fileName: string, signal?: AbortSignal): Promise<string> {
-			const type = blob.type || "application/octet-stream";
-			const url = `${API}/upload?name=${encodeURIComponent(fileName)}`;
-			const res = await call(url, { method: "POST", headers: { "Content-Type": type }, body: blob }, signal);
-			const body = (await res.json().catch(() => ({}))) as { url?: unknown };
-			if (typeof body.url !== "string" || !body.url.startsWith("modal-file:")) throw new WebLipError("web.failed", "no Modal upload handle");
-			return body.url;
+			const form = new FormData();
+			const ext = fileName.match(/\.[a-z0-9]{1,6}$/i)?.[0] ?? "";
+			const safe = fileName.replace(/[^a-zA-Z0-9._-]/g, "_") || `upload${ext || ".bin"}`;
+			form.set("file", blob, safe);
+			const data = await callApi<{ download_url?: string }>(`${API}/media/upload/binary`, { method: "POST", body: form }, signal);
+			if (typeof data?.download_url !== "string" || !/^https:\/\//i.test(data.download_url)) {
+				throw new WebLipError("web.failed", "WaveSpeed upload did not return a download URL.");
+			}
+			return data.download_url;
 		},
 
-		async submit(endpoint: string, input: Record<string, unknown>, signal?: AbortSignal, options: SubmitOptions = {}): Promise<QueuedRequest> {
-			const res = await call(QUEUE, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ endpoint, input, output: options.output ?? outputFor(endpoint), ...(options.resumeKey ? { resumeKey: options.resumeKey } : {}) }),
-			}, signal);
-			return queued(endpoint, (await res.json().catch(() => ({}))) as { request_id?: string });
+		async submit(endpoint: string, input: Record<string, unknown>, signal?: AbortSignal, _options: SubmitOptions = {}): Promise<QueuedRequest> {
+			const cleanPath = endpoint.replace(/^\/+/, "");
+			if (!cleanPath || cleanPath.includes("..") || /^https?:/i.test(cleanPath)) {
+				throw new WebLipError("web.bad_model", `Invalid WaveSpeed endpoint: ${endpoint}`);
+			}
+			const data = await callApi<{ id?: string; request_id?: string; outputs?: unknown[]; status?: string }>(
+				`${API}/${cleanPath}`,
+				{ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+				signal,
+			);
+			const req = queued(cleanPath, data);
+			if (data.status === "completed" && Array.isArray(data.outputs)) {
+				req.outputs = data.outputs;
+			}
+			return req;
 		},
 
 		async status(req: QueuedRequest, signal?: AbortSignal): Promise<QueueState> {
-			const res = await call(req.statusUrl, { method: "GET" }, signal);
-			return readStatus((await res.json().catch(() => ({}))) as Record<string, never>);
+			if (req.outputs?.length) return { state: "done" };
+			const data = await callApi<{ status?: string; progress?: number; error?: string; message?: string; outputs?: unknown[] }>(
+				req.statusUrl,
+				{ method: "GET" },
+				signal,
+			);
+			const state = readStatus(data);
+			if (state.state === "done" && Array.isArray(data.outputs)) {
+				req.outputs = data.outputs;
+			}
+			return state;
 		},
 
 		async answer<T = Record<string, unknown>>(req: QueuedRequest, signal?: AbortSignal): Promise<T> {
-			return (await (await call(req.responseUrl, { method: "GET" }, signal)).json()) as T;
+			let outputs = req.outputs;
+			if (!outputs) {
+				const data = await callApi<{ outputs?: unknown[] }>(req.responseUrl, { method: "GET" }, signal);
+				outputs = Array.isArray(data.outputs) ? data.outputs : [];
+				req.outputs = outputs;
+			}
+			return normalizeOutputs(outputs, outputFor(req.endpoint)) as T;
 		},
 
 		async cancel(req: QueuedRequest): Promise<void> {
-			await call(req.cancelUrl, { method: "POST" }).then((r) => r.body?.cancel()).catch(() => {});
+			await callApi(req.cancelUrl, { method: "POST" }).catch(() => {});
 		},
 
-		/** Escape hatch retained for account checks: still restricted to this proxy, never an arbitrary provider url. */
-		request: (url: string, init: RequestInit & { headers?: Record<string, string> }, signal?: AbortSignal) => call(url, init, signal),
+		request: (url: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}, signal?: AbortSignal) => callApi(url, init, signal),
 
-		async statusConnection(): Promise<{ connected: boolean; name: string; error?: string }> {
-			const res = await call(`${API}/status`, { method: "GET" });
-			return (await res.json()) as { connected: boolean; name: string; error?: string };
+		async balance(signal?: AbortSignal, force = false): Promise<number | null> {
+			const key = getKey();
+			if (!key) return null;
+			if (!force && cachedBalance && cachedBalance.key === key && Date.now() - cachedBalance.at < 30_000) {
+				return cachedBalance.value;
+			}
+			return fetchBalance(signal);
 		},
 
-		async checkConnection(): Promise<{ ok: boolean; error?: string }> {
-			const res = await call(`${API}/check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-			return (await res.json()) as { ok: boolean; error?: string };
+		async statusConnection(): Promise<{ connected: boolean; backend: "wavespeed"; name: string; balance: number | null; hint: string | null; error?: string }> {
+			const key = getKey();
+			if (!key) {
+				return { connected: false, backend: "wavespeed", name: "WaveSpeed", balance: null, hint: null, error: "Connect your WaveSpeed API key in Settings → Services." };
+			}
+			let bal: number | null = null;
+			if (cachedBalance && cachedBalance.key === key && Date.now() - cachedBalance.at < 60_000) {
+				bal = cachedBalance.value;
+			} else {
+				bal = await fetchBalance().catch(() => null);
+			}
+			return { connected: true, backend: "wavespeed", name: "WaveSpeed", balance: bal, hint: keyHint(key) };
 		},
 
-		/** A result handle is downloaded through the proxy; old external result urls are deliberately not followed. */
-		async download(url: unknown, signal?: AbortSignal, output: Output = "image"): Promise<Blob> {
-			if (typeof url !== "string" || !/^modal-result:[\w-]+\/\d+$/.test(url)) throw new WebLipError("web.no_file", "not a Modal result handle", true);
+		async checkConnection(candidateKey?: string): Promise<{ ok: boolean; balance?: number | null; error?: string }> {
+			const key = (candidateKey ?? getKey() ?? "").trim();
+			if (!key) return { ok: false, error: "Paste your WaveSpeed API key first." };
 			try {
-				return await (await call(`${API}/download`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ url, output }),
-				}, signal)).blob();
+				const bal = await fetchBalance(undefined, key);
+				return { ok: true, balance: bal };
+			} catch (error) {
+				const msg = error instanceof WebLipError ? error.details || error.key : (error as Error)?.message || "Could not verify WaveSpeed key.";
+				return { ok: false, error: msg };
+			}
+		},
+
+		/** Download a WaveSpeed result URL directly over HTTPS without sending any Authorization header. */
+		async download(url: unknown, signal?: AbortSignal, _output: Output = "image"): Promise<Blob> {
+			if (typeof url !== "string" || !/^https:\/\//i.test(url)) {
+				throw new WebLipError("web.no_file", "Invalid WaveSpeed output URL.", true);
+			}
+			if (!isProviderUrl(url)) {
+				throw new WebLipError("web.no_file", `Unexpected WaveSpeed output host: ${url}`, true);
+			}
+			try {
+				const res = await doFetch(route(url), {
+					method: "GET",
+					signal,
+					credentials: "omit",
+					cache: "no-store",
+					referrerPolicy: "no-referrer",
+				});
+				if (!res.ok) throw new WebLipError("web.no_file", `HTTP ${res.status}`, true);
+				return await res.blob();
 			} catch (error) {
 				if ((error as Error)?.name === "AbortError") throw error;
-				throw new WebLipError("web.no_file", String((error as WebLipError).details ?? ""), true);
+				if (error instanceof WebLipError) throw error;
+				throw new WebLipError("web.no_file", String((error as Error)?.message ?? error), true);
 			}
+		},
+
+		/** Run a WaveSpeed LLM completion via wavespeed-ai/any-llm (used by AI Editor chat, ScriptButton & prompt tools). */
+		async llm(opts: {
+			model: string;
+			system?: string;
+			prompt: string;
+			temperature?: number;
+			maxTokens?: number;
+			signal?: AbortSignal;
+		}): Promise<string> {
+			const req = await this.submit(
+				"wavespeed-ai/any-llm",
+				{
+					model: opts.model,
+					prompt: opts.prompt,
+					...(opts.system ? { system_prompt: opts.system } : {}),
+					temperature: opts.temperature ?? 0.35,
+					max_tokens: opts.maxTokens ?? 3500,
+				},
+				opts.signal,
+				{ output: "text" },
+			);
+			for (let attempt = 0; attempt < 120; attempt++) {
+				if (opts.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+				const st = await this.status(req, opts.signal);
+				if (st.state === "done") {
+					const ans = await this.answer<{ text?: string }>(req, opts.signal);
+					return String(ans.text ?? "").trim();
+				}
+				if (st.state === "failed") {
+					throw new WebLipError(st.refused ? "web.refused" : "web.failed", st.error);
+				}
+				if (st.state === "stopped") {
+					throw new WebLipError("web.cancelled", st.status);
+				}
+				const delay = attempt < 10 ? 700 : attempt < 30 ? 1200 : 2000;
+				await new Promise<void>((resolve, reject) => {
+					const stop = () => {
+						clearTimeout(timer);
+						reject(new DOMException("Cancelled", "AbortError"));
+					};
+					const timer = setTimeout(() => {
+						opts.signal?.removeEventListener("abort", stop);
+						resolve();
+					}, delay);
+					opts.signal?.addEventListener("abort", stop, { once: true });
+				});
+			}
+			throw new WebLipError("web.network", "WaveSpeed LLM timed out.");
 		},
 	};
 }

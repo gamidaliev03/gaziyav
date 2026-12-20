@@ -32,8 +32,9 @@ export const RU_VOICEAI: Record<string, string> = {
 	// the browser edition's voice job (2 strings the dictionary was missing before this panel)
 	"the words weren't heard in this browser: the voice is taken from the sound": "слова в этом браузере не распознаны: голос берём из звука",
 	"Voicing the text on the AI service": "Озвучиваем текст в ИИ-сервисе",
-	// AI Studio Hub & unified studio polish
-	"AI Studio": "ИИ-студия",
+	// AI Tools hub & unified polish
+	"AI Tools": "ИИ-инструменты",
+	"AI Studio": "ИИ-инструменты",
 	"Connect AI": "Подключить ИИ",
 	"AI service settings": "Настройки ИИ-сервиса",
 	Workflow: "Сценарий",

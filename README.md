@@ -1,62 +1,31 @@
 # Gaziyav
 
-**Cut the footage you have. Make the shot you're missing.**
+**Multitrack video editor for the browser and macOS.**
 
-Gaziyav is an open-source video editor with a multitrack timeline, color grading and AI tools. Take a frame from your cut, generate the next shot and bring it straight back into the edit. On Mac, ChatGPT can make changes to the open timeline that you can inspect and undo.
+Gaziyav is a free, open-source video editor with a multitrack timeline, color grading, categorized effects, animated titles, WaveSpeed AI generation (image, video, voice, lipsync) and a built-in AI editing assistant — available both directly in your browser (Windows, Linux, Mac) and as a native Apple silicon Mac app.
 
-**[Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Try it in your browser](https://gamidaliev03.github.io/gaziyav/editor/)**
+**[Open in Browser](https://gamidaliev03.github.io/gaziyav/editor/) · [Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest)**
 
-[User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
+[User guide](docs/guide.md) · [Русский](README.ru.md)
 
-[![Gaziyav's editor with source clips in the media pool and separate video, title and audio tracks on the timeline](assets/screens/en/02-editor.jpg)](https://gamidaliev03.github.io/gaziyav/editor/)
+[![Gaziyav editor with media pool, preview, timeline and inspector](assets/screens/en/02-editor.jpg)](https://gamidaliev03.github.io/gaziyav/editor/)
 
-## Make your first cut
+## Edit anywhere — no account, no watermark
 
-- **In your browser** with no account. Open the sample project, split a clip, add a title and export a watermark-free MP4. Save an editable `.gaziyav` project with its media to continue on Mac. [Open the sample project](https://gamidaliev03.github.io/gaziyav/editor/)
-- **On an Apple silicon Mac** with macOS 14 or later. Download the arm64 DMG and drag Gaziyav into Applications. Connect your own AI service account in Settings when you need generation. [Install and first launch](docs/en/install.md#macos)
+- **Full browser editor (Windows, Linux, Mac):** Open [gamidaliev03.github.io/gaziyav/editor/](https://gamidaliev03.github.io/gaziyav/editor/) directly in Chrome or Edge. Import your footage, edit across unlimited tracks, apply effects, transitions, keyframes and color grading, and export MP4, WebM, WAV, still PNG or SRT without watermarks. Projects save locally in your browser or as portable `.gaziyav` files.
+- **WaveSpeed AI in the browser & on Mac:** Connect your own WaveSpeed API key in **Settings → Services** (stored only in your browser or local app, talking directly to `api.wavespeed.ai`). Generate images, videos, voice-overs, cloned voices and lipsync right inside the timeline, and edit with the floating **AI Editor** assistant powered by WaveSpeed LLM.
+- **Native macOS app (Apple silicon, macOS 14+):** Download the latest `.dmg` from [Releases](https://github.com/gamidaliev03/gaziyav/releases/latest) for ProRes / FFmpeg export, local hardware-accelerated tools and Claude / Codex integration.
 
-## See what you can make
+## Core capabilities
 
-### Generate the missing shot
+- **Timeline & editing:** Frame-accurate cutting, trimming, ripple/magnetic timeline (`P`), snapping (`N`), linked audio, speed curves, freeze frame (`⌥F`), reverse, compound clips, scenes and single-step undo (`⌘Z`).
+- **Categorized Inspector & Effects:** Color adjustments, Auto Color, LUTs, scopes, masks, transitions, filters, keyframes with easing (`F9`), and per-effect bypass/removal without losing later edits.
+- **Titles, Audio & Media:** Ready-made text styles and animations, built-in music and sound effects library, volume keyframes, fades and audio mixing.
+- **WaveSpeed AI & Floating AI Editor:** Generate missing shots, voice-overs and lipsync with upfront cost estimates, or open the bottom-right **AI Editor** chat to cut clips, add titles, adjust effects/color and run generations by describing what you want.
 
-Pick a frame under the playhead or grab a reference from your media pool. The fields follow the model you choose, including first and last frames, reference video or speaker audio where supported. Check the cost estimate and use the result in your edit. Build a repeatable chain on the node canvas. [Reference media and voices](docs/guide.md#reference-media-voices-and-lip-sync) · [See the node canvas](assets/screens/en/canvas.png)
+## Contributing
 
-[![A timeline frame selected as a start frame for MiniMax H3](assets/gaziyav-desktop-88.webp)](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
+- [Build from source](BUILDING.md) · [Contribute](.github/CONTRIBUTING.md) · [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+- [Report a bug](https://github.com/gamidaliev03/gaziyav/issues/new/choose)
 
-[Watch the MiniMax sample](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
-
-### Ask ChatGPT to make an edit
-
-Try “Add the title ‘Harbour morning’ at the start for three seconds.” In a live test, ChatGPT added the editable title below from **0:00 to 0:03**. Select it to change the style or press **⌘Z** to undo. ChatGPT and Claude can connect from Settings on Mac. [Connect the editing assistant](docs/guide.md#connect-the-editing-assistant)
-
-![The Harbour morning title created by ChatGPT stretches from the start to the three-second mark](assets/showcase/chatgpt-title.jpg)
-
-### Finish picture and sound
-
-Trim to the frame, keyframe adjustments and stack effects on the same clip. Track a color mask on a moving subject, check the grade on scopes and mix dialogue against music. For a new line, bring your own recording into lip sync or pick a saved voice. [See the grading workspace](assets/screens/en/grading.png) · [Watch a timeline edit](assets/loops/edit-en.gif) · [Lip-sync walkthrough](https://gamidaliev03.github.io/gaziyav/tour/en.html)
-
-Change your mind about the look of a shot? Open **Inspector → Effects**, switch off the LUT to compare, or remove Film Grain with **×**. The Sharpen you added afterward keeps its keyframes. [How to remove one effect](docs/guide.md#remove-one-effect-from-a-stack)
-
-![A sunset clip with separate Color adjustment, Teal & Orange, Film Grain and Sharpen rows in the Gaziyav inspector](assets/showcase/inspector-effects.jpg)
-
-## What cloud generation actually cost in our tests
-
-Gaziyav is free to install and edit with. Cloud jobs use your own WaveSpeed account connected in **Settings → Services**. The app shows an estimate before you submit, and supported jobs can use a spend limit you set for that account. [Connect WaveSpeed and set a limit](docs/guide.md#connect-cloud-generation)
-
-| Measured job | WaveSpeed debit |
-| --- | ---: |
-| MiniMax H3 · 5 seconds at 480p | $0.10 · **41 s** |
-| Qwen3 TTS · 48 characters | **$0.005 · 15 s** |
-| Lip sync · 4.48-second input | $0.25 · **55 s** · Sync Lipsync 2 |
-
-[WaveSpeed sample video](assets/showcase/minimax-h3-wavespeed.mp4) · [Inputs, timing and cost details](docs/guide.md#choose-a-service-for-your-first-take)
-
-Times include delivery to the editor.
-
-## Join the project
-
-If you'd like to follow Gaziyav, give the repo a **★ Star**. If you make a clip you want to share, post it in [Discussions](https://github.com/gamidaliev03/gaziyav/discussions). A clip or a few steps that reproduce a problem can help us improve the editor. [Report a bug](https://github.com/gamidaliev03/gaziyav/issues/new/choose)
-
-[Build from source](BUILDING.md) · [Contribute](.github/CONTRIBUTING.md) · [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
-
-Gaziyav builds on [OpenCut](https://github.com/opencut-app/opencut) and includes work adapted from [OpenFilm](https://github.com/openfilm/openfilm). Models and bundled assets keep their own licences.
+Gaziyav builds on [OpenCut](https://github.com/opencut-app/opencut) and includes work adapted from [OpenFilm](https://github.com/openfilm/openfilm).

@@ -2,6 +2,7 @@
 // editor can't decode a file itself: iPhone HEVC/HDR, ProRes, HEIC photos,
 // MKV/AVI/MTS containers, Opus/WMA audio…
 import type { MediaProbe } from "@/media/probe";
+import { DEMO } from "@/demo/flag";
 import { engineImportOnNow } from "./import-engine";
 import type { MediaType } from "@/media/types";
 
@@ -156,6 +157,7 @@ export async function convertForImport({
 	onProbe?: (probe: MediaProbe) => void;
 	signal?: AbortSignal;
 }): Promise<File> {
+	if (DEMO) throw new ConvertUnavailableError("File conversion isn't available here.");
 	const report = (value: number) => onProgress?.(Math.max(0, Math.min(1, value)));
 	let job = await upload(file, still ? "still" : repair && kind === "video" ? "repair" : editing && kind === "video" ? "editing" : kind, (v) => report(v * 0.2), signal);
 

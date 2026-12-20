@@ -202,18 +202,18 @@ export function ClipContextMenuContent({
 	const pauses = sound && one;
 	// hand the clip's picture / clip on to AI video (generate/handover.ts); «Continue» is «Extend clip…» here already
 	// by the ELEMENT's kind on the timeline, not its file's: a sound detached from a video is a sound (the owner, 28.11)
-	const handAsset = one && !DEMO && (element.type === "video" || element.type === "image") && "mediaId" in element ? editor.media.getAssets().find((a) => a.id === (element as { mediaId?: string }).mediaId && a.type === element.type) : undefined;
+	const handAsset = one && (element.type === "video" || element.type === "image") && "mediaId" in element ? editor.media.getAssets().find((a) => a.id === (element as { mediaId?: string }).mediaId && a.type === element.type) : undefined;
 	// The clip's own piece of its file (its trim and its speed): a node made of it takes that piece, not the whole
 	// file. Without it a trimmed or sped-up clip was handed over whole (the node ran on the whole source).
 	const canvasPick = handAsset ? canvasPickFor(element, trackId, handAsset) : undefined;
 	const hands = handAsset ? handOptions([handAsset]).filter((o) => o.action !== "extend") : [];
 	// the clip's own small windows: a picture or video talks; a sound makes a voice
 	const talk = !!handAsset;
-	const cloneVoice = one && !DEMO && sound;
+	const cloneVoice = one && sound;
 	// a SOUND element: its translation in place and its subtitles (a video's own sound has the video's Translate…)
 	const soundOnly = one && !DEMO && element.type === "audio";
-	// a TEXT: its words translated in place by Gaziyav AI (complete/translate-text.tsx)
-	const textTranslate = one && !DEMO && element.type === "text";
+	// a TEXT: its words translated in place by Gaziyav AI (WaveSpeed LLM in browser, connected assistant on Mac)
+	const textTranslate = one && element.type === "text";
 	// The rows that really sit in the AI group (the submenu appears only above four of them): a video's sound tools are
 	// ONE «Sound ▸» row, not a row each; on a sound element they are rows of their own. «Lipsync…» comes with its
 	// «Translate…» (a clip with takes adds one more); counting lipsync three times pushed a plain video into the submenu.

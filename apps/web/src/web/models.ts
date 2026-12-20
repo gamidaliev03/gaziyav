@@ -1,42 +1,46 @@
-// Browser-side migration of saved generative-media model ids. Only ids with a real Modal equivalent are mapped;
-// everything else is rejected before an upload or a paid job is submitted.
-import { FAL_DEFAULTS, falModel, modelsFor, type FalTask } from "@/fal/models";
+// Browser-side model id migration to active WaveSpeed catalog ids.
+import { apiOf, FAL_DEFAULTS, falModel, type FalTask } from "@/fal/models";
+import { PAID_QWEN_CLONE, PAID_QWEN_TTS, PAID_SYNC_2 } from "@/wavespeed/paid-speech";
 
 const LEGACY_MODELS: Record<string, string> = {
-	"fal-ai/qwen-3-tts/text-to-speech/1.7b": "modal/qwen3-tts",
-	"fal-ai/qwen-3-tts/clone-voice/1.7b": "modal/qwen3-tts-clone",
-	"own/qwen3-tts": "modal/qwen3-tts",
-	"own/qwen3-tts-clone": "modal/qwen3-tts-clone",
-	"own/qwen3-tts-design": "modal/qwen3-tts",
-	"own/qwen-image-21": "modal/qwen-image-2.1",
-	"own/h3-image": "modal/h3-image",
-	"own/h3-image-quick": "modal/h3-image-quick",
-	"own/minimax-h3-t2v": "modal/h3-video/text",
-	"own/minimax-h3-t2v-quick": "modal/h3-video-quick/text",
-	"modal/h3-video": "modal/h3-video/text",
-	"modal/h3-video-quick": "modal/h3-video-quick/text",
-	"modal/h3-video-max": "modal/h3-video-max/text",
-	"modal/h3-video-turbo": "modal/h3-video-turbo/text",
-	"modal/h3-video-ref": "modal/h3-video-ref/reference",
-	"modal/h3-video-ref-quick": "modal/h3-video-ref-quick/reference",
-	"modal/wan22-a14b": "modal/wan22-a14b/text",
+	"fal-ai/qwen-3-tts/text-to-speech/1.7b": PAID_QWEN_TTS,
+	"fal-ai/qwen-3-tts/clone-voice/1.7b": PAID_QWEN_CLONE,
+	"own/qwen3-tts": PAID_QWEN_TTS,
+	"own/qwen3-tts-clone": PAID_QWEN_CLONE,
+	"own/qwen3-tts-design": PAID_QWEN_TTS,
+	"modal/qwen3-tts": PAID_QWEN_TTS,
+	"modal/qwen3-tts-clone": PAID_QWEN_CLONE,
+	"modal/latentsync-1.6": PAID_SYNC_2,
+	"modal/tbdub-teacher": PAID_SYNC_2,
+	"modal/tbdub-student": PAID_SYNC_2,
+	"fal-ai/latentsync": PAID_SYNC_2,
+	"own/latentsync16": PAID_SYNC_2,
+	"own/qwen-image-21": FAL_DEFAULTS.image,
+	"modal/qwen-image-2.1": FAL_DEFAULTS.image,
+	"modal/h3-image": FAL_DEFAULTS.image,
+	"modal/h3-image-quick": FAL_DEFAULTS.image,
+	"own/h3-image": FAL_DEFAULTS.image,
+	"own/h3-image-quick": FAL_DEFAULTS.image,
+	"modal/h3-video": FAL_DEFAULTS.video,
+	"modal/h3-video/text": FAL_DEFAULTS.video,
+	"modal/h3-video-quick/text": FAL_DEFAULTS.video,
+	"own/minimax-h3-t2v": FAL_DEFAULTS.video,
+	"own/minimax-h3-t2v-quick": FAL_DEFAULTS.video,
+	"modal/wan22-a14b/text": FAL_DEFAULTS.video,
 };
 
-const RETIRED_LIPSYNC = new Set(["fal-ai/latentsync", "own/latentsync16", "modal/latentsync-1.6"]);
-
-/** The exact current id for a saved one, or null when this browser cannot run that saved model. */
+/** Resolve a saved model id to its current WaveSpeed model id, or null if unsupported. */
 export function migrateModelId(id: string, task: Exclude<FalTask, "llm">): string | null {
 	const saved = id.trim();
 	if (!saved) return null;
-	// LatentSync was the old browser default. If the bundled registry retires it, use its published Modal lipsync
-	// replacement explicitly (FAL_DEFAULTS.lipsync, TBDub Teacher — the desktop's own default) rather than sending a
-	// stale id to the server. modelsFor() sorts by price, so "the first Modal row" was TBDub Student: the browser priced
-	// and ran a cheaper model than the app's default.
-	const migrated = task === "lipsync" && RETIRED_LIPSYNC.has(saved) ? FAL_DEFAULTS.lipsync : LEGACY_MODELS[saved] ?? saved;
+	const migrated = LEGACY_MODELS[saved] ?? saved;
 	if (!migrated) return null;
 	const model = falModel(migrated);
-	return model?.task === task && model.api === "modal" ? migrated : null;
+	return model?.task === task && apiOf(model) === "wavespeed" ? migrated : null;
 }
 
-/** A sample handle issued by the Modal proxy; old hosted embedding/CDN urls are never followed. */
-export const isModalFile = (value: unknown): value is string => typeof value === "string" && value.startsWith("modal-file:");
+/** An uploaded WaveSpeed HTTPS URL (used to verify cached uploads/clones). */
+export const isUploadedUrl = (value: unknown): value is string => typeof value === "string" && /^https:\/\//i.test(value);
+
+/** Legacy alias preserved for callers checking valid remote asset handles. */
+export const isModalFile = isUploadedUrl;
