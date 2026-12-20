@@ -1,5 +1,5 @@
 :HL["./_next/static/chunks/0xffdiwd7z5mz.css","style"]
-:HL["./_next/static/chunks/0bsq-2lkr2yfq.css","style"]
+:HL["./_next/static/chunks/0ks5u2aqw5v-4.css","style"]
 :HL["./_next/static/chunks/07usf0hfxu0-j.css","style"]
 :HL["./_next/static/chunks/0~xmxhd_4h-so.css","style"]
-0:{"tree":{"name":"","param":null,"prefetchHints":16,"slots":{"children":{"name":"__PAGE__","param":null,"prefetchHints":0,"slots":null}}},"staleTime":300,"buildId":"FMP7e767UMb7dScE2yOnj"}
+0:{"tree":{"name":"","param":null,"prefetchHints":16,"slots":{"children":{"name":"__PAGE__","param":null,"prefetchHints":0,"slots":null}}},"staleTime":300,"buildId":"eNJEjfhtj5wsL67ZhDAK8"}
