@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; media-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов</title>
-<meta name="description" content="Бесплатный видеоредактор с открытым кодом. Попробуйте монтаж в браузере. На Mac можно поручить правку ChatGPT или Claude и создать недостающий план через свой облачный аккаунт.">
+<title>Gaziyav — бесплатный видеоредактор в браузере и на Mac</title>
+<meta name="description" content="Бесплатный многодорожечный видеоредактор с открытым кодом прямо в браузере (Windows, Linux, Mac) и на macOS. Таймлайн, эффекты, цветокор, генерация через WaveSpeed и чат ИИ-монтажёра.">
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../icons/icon-180.png">
@@ -15,16 +15,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов">
-<meta property="og:description" content="Бесплатный видеоредактор с открытым кодом. Попробуйте монтаж в браузере. На Mac можно поручить правку ChatGPT или Claude и создать недостающий план через свой облачный аккаунт.">
+<meta property="og:title" content="Gaziyav — бесплатный видеоредактор в браузере и на Mac">
+<meta property="og:description" content="Бесплатный многодорожечный видеоредактор с открытым кодом прямо в браузере (Windows, Linux, Mac) и на macOS. Таймлайн, эффекты, цветокор, генерация через WaveSpeed и чат ИИ-монтажёра.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/ru/">
 <meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Редактор Gaziyav с окном просмотра, таймлайном и инспектором клипа.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов">
-<meta name="twitter:description" content="Бесплатный видеоредактор с открытым кодом. Попробуйте монтаж в браузере. На Mac можно поручить правку ChatGPT или Claude и создать недостающий план через свой облачный аккаунт.">
+<meta name="twitter:title" content="Gaziyav — бесплатный видеоредактор в браузере и на Mac">
+<meta name="twitter:description" content="Бесплатный многодорожечный видеоредактор с открытым кодом прямо в браузере (Windows, Linux, Mac) и на macOS. Таймлайн, эффекты, цветокор, генерация через WaveSpeed и чат ИИ-монтажёра.">
 <meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
@@ -33,45 +33,45 @@
 <header class="bar">
 	<a class="brand" href="../ru/"><img src="../icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
-		<a href="../tour/ru.html">Экскурсия</a>
+		<a href="../tour/ru.html">Обзор</a>
 		<a href="https://github.com/gamidaliev03/gaziyav">Код</a>
 		<a class="lang" href="../" data-lang="en" hreflang="en">English</a>
 	</nav>
 </header>
 <main>
 	<section class="hero">
-		<h1>Бесплатная монтажка для рилсов, тиктоков и шортсов</h1>
-		<p class="lead">Подрежьте клип, добавьте титр и сохраните видео без водяного знака. Для знакомства с редактором в браузере аккаунт не нужен.</p>
-		<p class="cta"><a class="primary" href="../editor/" data-open-editor>Открыть редактор</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для macOS</a> <a class="plain" href="../tour/ru.html" data-tour>Экскурсия →</a></p>
-		<p class="privacy">Монтаж и экспорт работают локально в этом браузере. Облачная генерация в приложении для Mac использует ваш аккаунт WaveSpeed.</p>
+		<h1>Бесплатный видеоредактор — прямо в браузере</h1>
+		<p class="lead">Импортируйте свои видео, монтируйте на многодорожечном таймлайне, настраивайте цвет и эффекты, генерируйте через свой ключ WaveSpeed и экспортируйте без водяных знаков.</p>
+		<p class="cta"><a class="primary" href="../editor/" data-open-editor>Открыть редактор</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для macOS</a> <a class="plain" href="../tour/ru.html" data-tour>Обзор →</a></p>
+		<p class="privacy">Монтаж и экспорт работают локально в вашем браузере. ИИ-генерация и чат ИИ-монтажёра общаются напрямую с api.wavespeed.ai по вашему ключу.</p>
 		<p class="browser" data-browser-note hidden></p>
 		<img class="banner" src="../banner-ru.svg" width="1280" height="400" alt="Редактор Gaziyav с окном просмотра, таймлайном и инспектором клипа.">
 	</section>
 	<section class="hooks">
-		<div><h2>От первой склейки до готового ролика</h2><p>Подрежьте план, поставьте переход на стыке и анимируйте титр. Эффекты клипа остаются в инспекторе, где к ним можно вернуться.</p></div>
-		<div><h2>Поручите правку ChatGPT или Claude</h2><p>В приложении для Mac подключите помощника и попросите добавить трёхсекундный титр в начало ролика. Проверьте результат на таймлайне. ⌘Z отменит правку.</p></div>
-		<div><h2>Без аккаунта и водяного знака</h2><p>Открытый код. Проекты остаются в браузере или в файле на вашем диске. После первого открытия редактор работает без интернета.</p></div>
+		<div><h2>Полный таймлайн и инспектор</h2><p>Резка, подрезка, ключевые кадры, Автоцвет, LUT, эффекты по категориям, переходы, анимированные титры и сведение звука — всё с отменой через ⌘Z.</p></div>
+		<div><h2>WaveSpeed ИИ и чат ИИ-монтажёра</h2><p>Вставьте свой ключ WaveSpeed в Настройки → Сервисы: доступны генерация фото, видео, озвучки, липсинка и всплывающий чат ИИ-монтажёра для правок прямо на таймлайне.</p></div>
+		<div><h2>Без регистрации и водяных знаков</h2><p>Открытый код по лицензии MIT. Проекты хранятся локально в браузере или сохраняются в переносимый файл .gaziyav. После открытия работает офлайн.</p></div>
 	</section>
 	<section class="download" id="download">
-		<h2>Приложение для Mac</h2>
-		<p>На Mac с Apple silicon доступны помощники по монтажу, локальные ИИ-инструменты и генерация через ваш аккаунт WaveSpeed. Требуется macOS 14 или новее.</p>
-		<p class="other">На Windows, Linux и любом другом компьютере работайте прямо здесь, в браузере.</p>
+		<h2>Также есть приложение для Mac</h2>
+		<p>Работайте полноценно в браузере на Windows, Linux и Mac — или скачайте приложение для macOS (Apple silicon, macOS 14+) с нативным ProRes/FFmpeg-экспортом.</p>
+		<p class="other">Работает на Windows, Linux и macOS прямо в Chrome или Edge.</p>
 		<p class="buttons">
 			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для macOS</a>
 			<a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код на GitHub</a>
 		</p>
 	</section>
 	<section class="limits">
-		<h2>Ещё в браузере</h2>
+		<h2>ИИ в браузере</h2>
 		<ul>
-			<li>Для облачной генерации подключите WaveSpeed в приложении для Mac. У статического браузерного редактора нет сервера генерации.</li>
-			<li>Установите редактор из меню браузера, чтобы открывать его как приложение. Он работает и без интернета.</li>
+			<li>Подключите свой ключ WaveSpeed в Настройки → Сервисы для ИИ-картинок, ИИ-видео, озвучки, липсинка и всплывающего чата ИИ-монтажёра.</li>
+			<li>Установите редактор из меню браузера как отдельное приложение — монтаж работает и без интернета.</li>
 		</ul>
-		<h2>Какой браузер</h2>
+		<h2>Работа в браузере</h2>
 		<ul>
-			<li>Chrome и Edge кодируют видео и сохраняют его на диск. Доступные в вашем браузере форматы видны в окне экспорта.</li>
-			<li>Safari и Firefox: страница сразу скажет, чего этот браузер не умеет и что работает.</li>
-			<li>Субтитры из речи работают в браузере. Для чата с монтажным помощником, облачной озвучки и публикации из редактора есть приложение для Mac.</li>
+			<li>Chrome и Edge кодируют MP4 и WebM с аппаратным ускорением и сохраняют прямо на диск без ограничений по длине.</li>
+			<li>Доступен экспорт видео (MP4/WebM), звука (WAV), стоп-кадра (PNG) и субтитров (SRT/TXT) без водяных знаков.</li>
+			<li>Сохраняйте проект с медиа в файл .gaziyav, чтобы свободно переносить монтаж между браузером и Mac.</li>
 		</ul>
 	</section>
 </main>

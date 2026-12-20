@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; media-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://api.wavespeed.ai https://*.wavespeed.ai https://*.cloudfront.net https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — a free video editor for Reels, TikToks and Shorts</title>
-<meta name="description" content="Cut a video from your footage in a free, open-source editor. Try a project in the browser. On Mac, edit with ChatGPT or Claude and generate a missing shot using your own AI account.">
+<title>Gaziyav — free open-source video editor in your browser and on Mac</title>
+<meta name="description" content="Free open-source multitrack video editor right in your browser (Windows, Linux, Mac) and on macOS. Timeline editing, effects, color grading, WaveSpeed AI and built-in AI editing assistant.">
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="./icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
@@ -15,16 +15,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Gaziyav — a free video editor for Reels, TikToks and Shorts">
-<meta property="og:description" content="Cut a video from your footage in a free, open-source editor. Try a project in the browser. On Mac, edit with ChatGPT or Claude and generate a missing shot using your own AI account.">
+<meta property="og:title" content="Gaziyav — free open-source video editor in your browser and on Mac">
+<meta property="og:description" content="Free open-source multitrack video editor right in your browser (Windows, Linux, Mac) and on macOS. Timeline editing, effects, color grading, WaveSpeed AI and built-in AI editing assistant.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/">
 <meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Gaziyav video editor with a preview, timeline and clip inspector.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — a free video editor for Reels, TikToks and Shorts">
-<meta name="twitter:description" content="Cut a video from your footage in a free, open-source editor. Try a project in the browser. On Mac, edit with ChatGPT or Claude and generate a missing shot using your own AI account.">
+<meta name="twitter:title" content="Gaziyav — free open-source video editor in your browser and on Mac">
+<meta name="twitter:description" content="Free open-source multitrack video editor right in your browser (Windows, Linux, Mac) and on macOS. Timeline editing, effects, color grading, WaveSpeed AI and built-in AI editing assistant.">
 <meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
 <link rel="stylesheet" href="./site.css">
 <script src="./site.js" defer></script>
@@ -33,45 +33,45 @@
 <header class="bar">
 	<a class="brand" href="./"><img src="./icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
-		<a href="./tour/en.html">The tour</a>
+		<a href="./tour/en.html">Guide</a>
 		<a href="https://github.com/gamidaliev03/gaziyav">Source</a>
 		<a class="lang" href="ru/" data-lang="ru" hreflang="ru">Русский</a>
 	</nav>
 </header>
 <main>
 	<section class="hero">
-		<h1>A free video editor for Reels, TikToks and Shorts</h1>
-		<p class="lead">Trim a clip, add a title and export a clean video. Open the browser editor to try it without an account.</p>
-		<p class="cta"><a class="primary" href="./editor/" data-open-editor>Open the editor</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for macOS</a> <a class="plain" href="./tour/en.html" data-tour>The tour →</a></p>
-		<p class="privacy">Editing and export run locally in this browser. Cloud generation in the Mac app uses your own WaveSpeed account.</p>
+		<h1>Free multitrack video editor — right in your browser</h1>
+		<p class="lead">Import your footage, edit across multiple tracks, apply effects, color grade, generate with your own WaveSpeed key and export clean MP4/WebM with no watermark.</p>
+		<p class="cta"><a class="primary" href="./editor/" data-open-editor>Open editor</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for macOS</a> <a class="plain" href="./tour/en.html" data-tour>Guide →</a></p>
+		<p class="privacy">Editing and export run locally in your browser. Optional AI generation and AI Editor chat talk directly to api.wavespeed.ai using your own key.</p>
 		<p class="browser" data-browser-note hidden></p>
 		<img class="banner" src="./banner-en.svg" width="1280" height="400" alt="Gaziyav video editor with a preview, timeline and clip inspector.">
 	</section>
 	<section class="hooks">
-		<div><h2>From the first cut to the final frame</h2><p>Trim a shot on the timeline, place a transition at the cut and animate a title. The Inspector keeps the clip’s effects together so you can adjust them later.</p></div>
-		<div><h2>Ask ChatGPT or Claude to make an edit</h2><p>On Mac, connect either assistant and ask it to add a three-second title at the start of the video. Review the title on the timeline and press ⌘Z to undo.</p></div>
-		<div><h2>No account, no watermark</h2><p>Open source. Projects stay in this browser or in a file on your disk. After the first open, the editor works offline.</p></div>
+		<div><h2>Full timeline & categorized inspector</h2><p>Cut, trim, ripple edit, keyframe transforms and effects, apply LUTs, Auto Color, transitions, titles and audio mixes — all undoable with ⌘Z.</p></div>
+		<div><h2>WaveSpeed AI & built-in AI Editor</h2><p>Paste your WaveSpeed API key in Settings → Services to generate images, video, voice-overs and lipsync, or chat with the floating AI Editor in the corner to make timeline edits.</p></div>
+		<div><h2>No account, no watermark</h2><p>Open source under MIT. Projects stay locally in your browser or save to portable .gaziyav files. Works offline after first load.</p></div>
 	</section>
 	<section class="download" id="download">
-		<h2>The Mac app</h2>
-		<p>The Apple silicon Mac app adds editing through chat, local AI tools and cloud generation through your own WaveSpeed account. Requires macOS 14 or later.</p>
-		<p class="other">On Windows, Linux or any other computer, use it right here in your browser.</p>
+		<h2>Also available for macOS</h2>
+		<p>Use the full web editor on Windows, Linux or Mac — or download the native Apple silicon Mac app (macOS 14+) for ProRes/FFmpeg export and local desktop tools.</p>
+		<p class="other">Works on Windows, Linux and macOS right inside Chrome or Edge.</p>
 		<p class="buttons">
 			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for macOS</a>
 			<a class="plain" href="https://github.com/gamidaliev03/gaziyav">Source code on GitHub</a>
 		</p>
 	</section>
 	<section class="limits">
-		<h2>Also in the browser</h2>
+		<h2>AI in the browser</h2>
 		<ul>
-			<li>Connect WaveSpeed in the Mac app for cloud generation. The static browser editor has no generation backend.</li>
-			<li>Install it from the browser's menu to open it like an app. It works offline.</li>
+			<li>Connect your own WaveSpeed key in Settings → Services for AI Image, AI Video, Voice/TTS, Lipsync and the floating AI Editor chat.</li>
+			<li>Install Gaziyav from your browser menu to run it as a standalone app — edits work offline too.</li>
 		</ul>
-		<h2>Which browser</h2>
+		<h2>Browser support</h2>
 		<ul>
-			<li>Chrome and Edge can encode video and save it to disk. The export panel shows the formats your browser supports.</li>
-			<li>Safari and Firefox: the page says up front what this browser can't do and what still works.</li>
-			<li>Speech captions run in the browser. The Mac app adds the editing assistant, cloud voice generation and publishing tools.</li>
+			<li>Chrome and Edge support full hardware-accelerated MP4 & WebM video export directly to disk.</li>
+			<li>Export video (MP4/WebM), audio (WAV), still frame (PNG) and subtitles (SRT/TXT) with no length caps or watermarks.</li>
+			<li>Save and reopen complete editable projects (.gaziyav) to move freely between browser and Mac.</li>
 		</ul>
 	</section>
 </main>
