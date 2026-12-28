@@ -438,6 +438,12 @@ export function isPicked(node: BoardNode): boolean {
 	return m === "file" || m === "media";
 }
 
+/** Earlier generated takes can only take over output in a mode that does not derive it from a chosen source. */
+export function canPickTake(node: BoardNode): boolean {
+	const mode = modeOf(node);
+	return mode === undefined || mode === "generate" || (mode === "timeline" && node.source?.from === "span");
+}
+
 /**
  * The output a node has without a run: typed words, a picked Media asset, a timeline clip's piece (or a text clip's
  * words). undefined: the node must be run (generate, voice, lipsync, dub, a timeline span) or has nothing picked yet.

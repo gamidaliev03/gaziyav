@@ -109,6 +109,60 @@ describe("the canvas store", () => {
 		expect(board().nodes[0].takes?.map((take) => take.mediaId)).toEqual(["paid"]);
 	});
 
+	test("a paid result received after picking a source remains a take, through undo, redo and reload", () => {
+		const project = "late-paid-picked-source";
+		S().openFor(project, undefined);
+		const id = S().addNode("picture", { x: 0, y: 0 }, { mode: "generate", params: { prompt: "A lake" } });
+		const sig = nodeSig(board(), id);
+		const first = { type: "picture" as const, mediaId: "first-paid", madeAt: 1, sig };
+		const late = { type: "picture" as const, mediaId: "late-paid", madeAt: 2, sig };
+		S().setOutput(id, first);
+		S().setSourceWithMode(id, "media", { from: "media", id: "picked-source" });
+		S().setOutput(id, late);
+		expect(board().nodes[0].output?.mediaId).toBe("picked-source");
+		expect(board().nodes[0].takes?.map((o) => o.mediaId)).toEqual(["late-paid", "first-paid"]);
+		S().pickTake(id, 0); // source mode may not discard a generated take
+		expect(board().nodes[0].output?.mediaId).toBe("picked-source");
+		expect(board().nodes[0].takes?.map((o) => o.mediaId)).toEqual(["late-paid", "first-paid"]);
+		S().undo();
+		expect(board().nodes[0].mode).toBe("generate");
+		expect(board().nodes[0].output?.mediaId).toBe("late-paid");
+		expect(board().nodes[0].takes?.map((o) => o.mediaId)).toEqual(["first-paid"]);
+		S().redo();
+		expect(board().nodes[0].mode).toBe("media");
+		expect(board().nodes[0].takes?.map((o) => o.mediaId)).toEqual(["late-paid", "first-paid"]);
+
+		const saved = JSON.parse(JSON.stringify(S().doc));
+		S().unload();
+		S().openFor(project, saved);
+		S().setMode(id, "generate");
+		expect(board().nodes[0].output).toBeUndefined();
+		S().pickTake(id, 0);
+		expect(board().nodes[0].output?.mediaId).toBe("late-paid");
+		expect(board().nodes[0].takes?.map((o) => o.mediaId)).toEqual(["first-paid"]);
+		expect(freshness(board(), id)).toBe("fresh");
+	});
+
+	test("a late result cannot become the output of an empty source or typed card", () => {
+		S().openFor("late-paid-empty-source", undefined);
+		const id = S().addNode("video", { x: 0, y: 0 }, { mode: "generate" });
+		const late = { type: "video" as const, mediaId: "paid-video", madeAt: 2, sig: nodeSig(board(), id) };
+		S().setMode(id, "file");
+		S().setOutput(id, late);
+		expect(board().nodes[0].output).toBeUndefined();
+		expect(board().nodes[0].takes).toEqual([late]);
+		S().setOutput(id, late);
+		expect(board().nodes[0].takes).toEqual([late]); // duplicate completion never duplicates the take
+		const textId = S().addNode("text", { x: 400, y: 0 }, { mode: "generate", params: { prompt: "Write" } });
+		const old = { type: "text" as const, text: "generated words", madeAt: 3, sig: nodeSig(board(), textId) };
+		S().setMode(textId, "typed");
+		S().setParams(textId, { text: "my typed words" });
+		S().setOutput(textId, old);
+		const typed = board().nodes.find((n) => n.id === textId);
+		expect(typed?.output?.text).toBe("my typed words");
+		expect(typed?.takes).toEqual([old]);
+	});
+
 	test("a picked Media asset is the node's output; removing it from Media empties the node", () => {
 		S().openFor("p1", undefined);
 		const id = S().addNode("video", { x: 0, y: 0 }, { mode: "media" });

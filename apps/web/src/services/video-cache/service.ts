@@ -208,12 +208,15 @@ export class VideoCache {
 		time: number;
 	}): void {
 		const existing = this.sinks.get(mediaId);
-		if (existing?.currentFrame && this.isFrameValid({ frame: existing.currentFrame, time })) {
+		if (existing?.file === file && existing.currentFrame && this.isFrameValid({ frame: existing.currentFrame, time })) {
 			// Ready for the cut: keep it from being closed as idle (after a long pause it was, and the cut froze).
 			existing.lastUsed = performance.now();
 			return;
 		}
-		if (this.initPromises.has(mediaId)) return;
+		// Speculative work must not join or supersede a real frame request. A slow
+		// decode can span several 250ms preroll checks; the next check will try
+		// again after it finishes, without filling the same decoder's seek queue.
+		if (this.initPromises.has(mediaId) || this.inFlight.has(mediaId)) return;
 		void this.getFrameAt({ mediaId, file, time }).catch(() => {});
 	}
 

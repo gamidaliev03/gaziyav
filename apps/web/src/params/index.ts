@@ -188,6 +188,8 @@ export interface NumberParamDefinition<TKey extends string = string>
 	min: number;
 	max?: number;
 	step: number;
+	/** Clamp the absolute value, preserving its sign (a flipped clip's scale). */
+	signedMagnitude?: boolean;
 	/** When set, min/max/step are in display space. display = stored * displayMultiplier. */
 	displayMultiplier?: number;
 	/** Show as percentage of max. min/max/step/default stay in stored space. */
@@ -299,8 +301,10 @@ export function getParamNumericRange({
 		return undefined;
 	}
 
+	// In a signed magnitude range both sides of zero are legal; the graph cannot
+	// represent a minimum absolute value as an ordinary positive lower bound.
 	return {
-		min: param.min,
+		min: param.signedMagnitude ? (param.max === undefined ? undefined : -param.max) : param.min,
 		max: param.max,
 		step: param.step,
 	};
@@ -317,6 +321,12 @@ export function coerceParamValue({
 		case "number": {
 			if (typeof value !== "number" || Number.isNaN(value)) {
 				return null;
+			}
+
+			if (param.signedMagnitude) {
+				if (!Number.isFinite(value)) return null;
+				const magnitude = snapToStep({ value: Math.abs(value), step: param.step });
+				return (value < 0 ? -1 : 1) * Math.min(param.max ?? Infinity, Math.max(param.min, magnitude));
 			}
 
 			const steppedValue = snapToStep({ value, step: param.step });

@@ -212,6 +212,8 @@ export class ResizeController {
 		track: TimelineTrack;
 		side: ResizeSide;
 	}): void {
+		// A context-click must not become an active trim. Leave the event to its menu.
+		if (typeof event.button === "number" && event.button !== 0) return;
 		event.stopPropagation();
 		event.preventDefault();
 
@@ -267,9 +269,9 @@ export class ResizeController {
 			kind: "active",
 			side,
 			pressed: ref,
-			// ⌃ is the Mac's right click, not «add to the selection»
-			additive: event.metaKey || event.shiftKey,
-			range: event.shiftKey && !event.metaKey,
+			// The same rule as the clip body: Ctrl/Cmd toggles selection, Shift alone extends its range.
+			additive: event.metaKey || event.ctrlKey || event.shiftKey,
+			range: event.shiftKey && !event.metaKey && !event.ctrlKey,
 			maxDeltaX: 0,
 			startX: event.clientX,
 			startScrollLeft: this.config.getScrollLeft?.() ?? 0,
@@ -519,6 +521,8 @@ export class ResizeController {
 	}
 
 	private handleMouseUp(event?: MouseEvent): void {
+		// A second mouse button may be released during a primary drag. Only the primary release ends it.
+		if (event && typeof event.buttons === "number" && (event.buttons & 1) !== 0) return;
 		if (this.session.kind !== "active") return;
 		const session = this.session;
 		const finalClientX = event ? event.clientX : session.lastClientX;

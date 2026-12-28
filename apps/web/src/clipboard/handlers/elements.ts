@@ -105,6 +105,7 @@ export const ElementsClipboardHandler = {
 			clipboardItems: entry.items.map((item, index) => ({ ...item, element: regrouped[index] as typeof item.element })),
 			targetTrackId,
 			mode: context.mode,
+			explicitInsert: context.mode === "insert" && context.targetTrackId !== undefined,
 			copiedExtras: getCopiedElementsExtras(entry),
 		});
 	},

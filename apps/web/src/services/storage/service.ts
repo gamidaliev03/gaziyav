@@ -1,7 +1,7 @@
 import type { TProject, TProjectMetadata } from "@/project/types";
 import { clearRecoveryJournalAsync, isOpenableProject, projectBackups } from "./recovery";
 import { copyToDiskSoon, listDiskCopies, readDiskCopy, removeDiskCopy, writeDiskCopyNow } from "./disk-copies";
-import { loadDeletionTombstones, markTombstoneMirrorRemoved, recordDeletionTombstone } from "./tombstones";
+import { getKnownDeletedProjectIds, loadDeletionTombstones, markTombstoneMirrorRemoved, recordDeletionTombstone } from "./tombstones";
 import { isProjectDiskCopy, isProjectSnapshot, projectEditTime, reconcileDiskProject, referencedMedia, type ProjectDiskCopy } from "./project-copy";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
 import type { MediaAsset } from "@/media/types";
@@ -83,7 +83,8 @@ class StorageService {
 	private savedSoundsAdapter: IndexedDBAdapter<SavedSoundsData>;
 	private config: StorageConfig;
 	private migrationsPromise: Promise<void> | null = null;
-	private mediaWrites = new Map<string, Promise<void>>();
+	private mediaWrites = new Map<string, Map<string, Promise<void>>>();
+	private mediaClears = new Map<string, Promise<void>>();
 
 	constructor() {
 		this.config = {
@@ -119,14 +120,23 @@ class StorageService {
 	}
 
 	/** Serialize a file/metadata operation, in invocation order, for one project/asset. */
-	private writeMedia<T>(projectId: string, id: string, write: () => Promise<T>): Promise<T> {
-		const key = JSON.stringify([projectId, id]);
-		const previous = this.mediaWrites.get(key);
+	private writeMedia<T>(projectId: string, id: string, write: () => Promise<T>, removing = false): Promise<T> {
+		if (this.mediaClears.has(projectId) || (!removing && getKnownDeletedProjectIds().has(projectId))) {
+			return Promise.reject(new Error("Cannot write media while its project is being deleted or has been deleted."));
+		}
+		let writes = this.mediaWrites.get(projectId);
+		if (!writes) {
+			writes = new Map();
+			this.mediaWrites.set(projectId, writes);
+		}
+		const own = writes;
+		const previous = own.get(id);
 		const task = previous ? previous.then(write, write) : write();
 		const settled = task.then(() => {}, () => {});
-		this.mediaWrites.set(key, settled);
+		own.set(id, settled);
 		void settled.then(() => {
-			if (this.mediaWrites.get(key) === settled) this.mediaWrites.delete(key);
+			if (own.get(id) === settled) own.delete(id);
+			if (!own.size) this.mediaWrites.delete(projectId);
 		});
 		return task;
 	}
@@ -1012,7 +1022,11 @@ class StorageService {
 		projectId: string;
 		id: string;
 	}): Promise<void> {
-		return this.writeMedia(projectId, id, () => this.deleteMediaAssetNow({ projectId, id }));
+		// A full clear already removes this asset; joining its barrier avoids a
+		// second cleanup racing OPFS directory iteration or recreating rows.
+		const clearing = this.mediaClears.get(projectId);
+		if (clearing) return clearing;
+		return this.writeMedia(projectId, id, () => this.deleteMediaAssetNow({ projectId, id }), true);
 	}
 
 	private async deleteMediaAssetNow({ projectId, id }: { projectId: string; id: string }): Promise<void> {
@@ -1030,13 +1044,28 @@ class StorageService {
 	}: {
 		projectId: string;
 	}): Promise<void> {
-		const { mediaMetadataAdapter, mediaAssetsAdapter } =
-			this.getProjectMediaAdapters({ projectId });
-
-		await Promise.all([
-			mediaMetadataAdapter.clear(),
-			mediaAssetsAdapter.clear(),
-		]);
+		const existing = this.mediaClears.get(projectId);
+		if (existing) return existing;
+		// Claim the barrier before yielding. Already accepted writes settle
+		// first; imports arriving during this clear fail rather than recreate files.
+		const clearing = Promise.resolve().then(async () => {
+			await Promise.all(this.mediaWrites.get(projectId)?.values() ?? []);
+			const { mediaMetadataAdapter, mediaAssetsAdapter } =
+				this.getProjectMediaAdapters({ projectId });
+			// Wait for both clears even on failure before allowing a retry.
+			const results = await Promise.allSettled([
+				mediaMetadataAdapter.clear(),
+				mediaAssetsAdapter.clear(),
+			]);
+			const failure = results.find(result => result.status === "rejected");
+			if (failure?.status === "rejected") throw failure.reason;
+		});
+		this.mediaClears.set(projectId, clearing);
+		try {
+			await clearing;
+		} finally {
+			if (this.mediaClears.get(projectId) === clearing) this.mediaClears.delete(projectId);
+		}
 	}
 
 	async clearAllData(): Promise<void> {

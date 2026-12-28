@@ -407,6 +407,32 @@ describe("Risk #6 — Node canvas graph safety, wired-source badges, take switch
 		expect(afterSwitchHtml).toContain("First frame");
 	});
 
+	test("late AI take becomes selectable after switching back from Source, even without an active generated result", () => {
+		EditorCore.reset();
+		registerAssets([
+			makeMockAsset({ id: "m-late", name: "late.png", type: "image", thumbnailUrl: IMG_SVG }),
+			makeMockAsset({ id: "m-source", name: "source.png", type: "image", thumbnailUrl: IMG_SVG_2 }),
+		]);
+		const s = useNodesStore.getState();
+		s.openFor("late-takes-render", undefined);
+		const id = s.addNode("picture", { x: 0, y: 0 }, { mode: "generate", params: { prompt: "Sky" } });
+		const sig = nodeSig(shownBoard(useNodesStore.getState())!, id);
+		s.setSourceWithMode(id, "media", { from: "media", id: "m-source" });
+		s.setOutput(id, { type: "picture", mediaId: "m-late", madeAt: 100, sig });
+
+		const source = renderCardHtml(id);
+		expect(source).toContain('data-node-result="m-source"');
+		expect(source).not.toContain('data-node-take=');
+		s.setMode(id, "generate");
+		const emptyAI = renderCardHtml(id);
+		expect(emptyAI).not.toContain("data-node-result=");
+		expect(emptyAI).toContain('data-node-takes="1"');
+		expect(emptyAI).toContain('data-node-take="1"');
+		s.pickTake(id, 0);
+		expect(renderCardHtml(id)).toContain('data-node-result="m-late"');
+		expect(freshness(shownBoard(useNodesStore.getState())!, id)).toBe("fresh");
+	});
+
 	test("timeline span with trim×speed (2× retime) persists cleanly and survives save & reload JSON round-trip with 0 leaked File objects", () => {
 		EditorCore.reset();
 		const clipAsset = makeMockAsset({ id: "m-fast", name: "action.mp4", type: "video", thumbnailUrl: VID_THUMB, duration: 20 });

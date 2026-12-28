@@ -1,19 +1,24 @@
 // Editing the grade of the target (the selected clip or adjustment layer): its grade nodes, added, removed, moved,
 // bypassed, and their settings — live while a control is dragged (no history), then one ⌘Z step per change, through
 // the same TracksSnapshotCommand the Color section uses.
-import { EFFECT_PARAM_PATH_PREFIX, EFFECT_PARAM_PATH_SUFFIX } from "@/animation/param-paths";
+import { EFFECT_PARAM_PATH_PREFIX, EFFECT_PARAM_PATH_SUFFIX, buildEffectParamPath } from "@/animation/param-paths";
+import { hasKeyframesForPath, resolveEffectParamsAtTime, upsertPathKeyframe } from "@/animation";
+import { getElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
+import { resolveAnimationTarget } from "@/timeline/animation-targets";
+import { findElementOnTrack } from "@/timeline/element-index";
+import { isTrackLocked } from "@/timeline/track-lock";
 import type { ElementAnimations } from "@/animation/types";
 import { TracksSnapshotCommand, UpdateElementsCommand } from "@/commands/timeline";
 import { buildEffectEntry, effectPastePatches } from "@/clipboard/handlers/effect";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
 import type { ColorEdit } from "@/effects/components/color-controls";
-import { commitFrom, holdColorPreview, previewParams, resolveElementColorTarget, type Target, targetParams, tracksNow, withColorBypassed, withParams } from "@/effects/components/adjustment-view";
+import { commitFrom, holdColorPreview, resolveElementColorTarget, type Target, targetParams, tracksNow, withColorBypassed, withParams } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE, resetGrade } from "@/effects/definitions/studio/grade";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
 import { isVisualElement } from "@/timeline/element-utils";
 import { generateUUID } from "@/utils/id";
 
@@ -254,22 +259,117 @@ export function nodeEdit(target: Target, nodeId: string, beforeRef: { current: S
 	};
 }
 
-/** The same contract for the target's Color effect («Clip adjust» / «Layer adjust»). */
+function colourEffectId(target: Target): string | undefined {
+	return target.kind === "layer"
+		? target.element.type === "effect" && target.element.effectType === COLOR_EFFECT_TYPE ? target.element.id : undefined
+		: target.effect?.id;
+}
+
+function currentColourTarget(target: Target, tracks: SceneTracks | null): Target | null {
+	const element = findElement(tracks, target);
+	return element ? resolveElementColorTarget(target.trackId, element) : null;
+}
+
+export function isColourAnimated(target: Target): boolean {
+	const fresh = currentColourTarget(target, tracksNow());
+	const id = fresh && colourEffectId(fresh);
+	return !!id && Object.keys(fresh?.element.animations ?? {}).some((path) =>
+		path.startsWith(buildEffectParamPath({ effectId: id, paramKey: "" })) &&
+		hasKeyframesForPath({ animations: fresh?.element.animations, propertyPath: path as never }));
+}
+
+/** The values the Color effect actually has at the playhead, including a pending slider preview. */
+export function colourParamsAtPlayhead(target: Target): ParamValues {
+	const editor = EditorCore.getInstance();
+	const fresh = currentColourTarget(target, editor.timeline.getPreviewTracks()) ?? target;
+	const id = colourEffectId(fresh);
+	const params = targetParams(fresh);
+	if (!id) return params;
+	const { localTime } = getElementPlayhead({ playheadTime: editor.playback.getCurrentTime(), startTime: fresh.element.startTime, duration: fresh.element.duration });
+	return resolveEffectParamsAtTime({ effectId: id, params, animations: fresh.element.animations, localTime });
+}
+
+/** Apply only the touched controls: existing animation goes to the current key, static controls to base settings. */
+function withColourPatch(tracks: SceneTracks, target: Target, patch: ParamValues): SceneTracks {
+	const editor = EditorCore.getInstance();
+	const found = findElementOnTrack({ tracks, trackId: target.trackId, elementId: target.element.id });
+	if (!found || isTrackLocked(found.track)) return tracks;
+	const fresh = resolveElementColorTarget(target.trackId, found.element);
+	if (!fresh) return tracks;
+	const params = targetParams(fresh);
+	const id = colourEffectId(fresh);
+	const { localTime, isPlayheadWithinElementRange } = getElementPlayhead({
+		playheadTime: editor.playback.getCurrentTime(), startTime: found.element.startTime, duration: found.element.duration,
+	});
+	const originalAnimations = found.element.animations;
+	let animations = originalAnimations;
+	const still: ParamValues = {};
+	for (const [key, value] of Object.entries(patch)) {
+		const path = id ? buildEffectParamPath({ effectId: id, paramKey: key }) : null;
+		const animated = path && hasKeyframesForPath({ animations, propertyPath: path });
+		if (animated && path) {
+			// Outside the clip there is no frame on which to edit its animation. Never change a hidden base value.
+			if (!isPlayheadWithinElementRange) continue;
+			const desc = resolveAnimationTarget({ element: found.element, path });
+			if (desc) animations = upsertPathKeyframe({
+				animations, propertyPath: path, time: localTime, value,
+				channelLayout: desc.channelLayout, coerceValue: desc.coerceValue,
+			});
+		} else if (params[key] !== value) {
+			still[key] = value;
+		}
+	}
+	const next = Object.keys(still).length ? withParams(tracks, fresh, { ...params, ...still }) : tracks;
+	return animations === originalAnimations ? next : updateElementInSceneTracks({
+		tracks: next, trackId: target.trackId, elementId: target.element.id,
+		update: (element) => ({ ...element, animations }),
+	});
+}
+
+// The preview is display-only and bound to the original tracks. It cannot cross a scene switch, resurrect
+// a deleted clip, or restore unrelated edits that landed in the meantime.
+const colourPreviews = new WeakMap<{ current: SceneTracks | null }, SceneTracks>();
+
+export function discardColourPreview(beforeRef: { current: SceneTracks | null }): void {
+	const timeline = EditorCore.getInstance().timeline;
+	const draft = colourPreviews.get(beforeRef);
+	colourPreviews.delete(beforeRef);
+	beforeRef.current = null;
+	if (draft && timeline.getPreviewTrackLayout() === draft) timeline.discardPreview();
+}
+
+/** The Color effect («Clip adjust» / «Layer adjust»), following its own keys. */
 export function colourEdit(target: Target, beforeRef: { current: SceneTracks | null }): ColorEdit {
-	const latest = () => targetParams(refreshed(target));
 	return {
 		start: () => {
 			beforeRef.current ??= tracksNow();
 		},
-		preview: (patch) => previewParams(refreshed(target), { ...latest(), ...patch }),
-		end: () =>
-			queueMicrotask(() => {
-				commitFrom(beforeRef.current);
-				beforeRef.current = null;
-			}),
+		preview: (patch) => {
+			const timeline = EditorCore.getInstance().timeline;
+			const before = beforeRef.current;
+			const previous = colourPreviews.get(beforeRef);
+			if (!before || tracksNow() !== before || (previous && timeline.getPreviewTrackLayout() !== previous)) return;
+			const next = withColourPatch(previous ?? before, target, patch);
+			if (next === (previous ?? before)) return;
+			colourPreviews.set(beforeRef, next);
+			timeline.previewTrackLayout({ before, tracks: next });
+		},
+		end: () => {
+			const before = beforeRef.current;
+			const draft = colourPreviews.get(beforeRef);
+			const timeline = EditorCore.getInstance().timeline;
+			if (before && draft && before === tracksNow() && timeline.getPreviewTrackLayout() === draft) {
+				discardColourPreview(beforeRef);
+				// A cancelled drag is never committed; a net-neutral drag is no history step.
+				if (JSON.stringify(findElement(before, target)) !== JSON.stringify(findElement(draft, target))) execute(before, draft);
+			} else {
+				discardColourPreview(beforeRef);
+			}
+		},
 		apply: (patch) => {
+			discardColourPreview(beforeRef);
 			const before = tracksNow();
-			if (before) execute(before, withParams(before, refreshed(target), { ...latest(), ...patch }));
+			if (before) execute(before, withColourPatch(before, target, patch));
 		},
 	};
 }

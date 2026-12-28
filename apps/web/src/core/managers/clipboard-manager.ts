@@ -17,6 +17,7 @@ import type { CommandCommitStatus } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
 import {
 	computePasteDestructiveRanges,
+	overwriteAnchorSource,
 	getActivePasteOverwriteMeta,
 	getActivePasteOverwritePreview,
 	type PasteMode,
@@ -156,13 +157,21 @@ export class ClipboardManager {
 		}
 	}
 
-	/** An explicit menu target must accommodate the first copied lane. Never silently overwrite its source elsewhere. */
+	/** An explicit menu target must accommodate the anchored copied lane. Never silently overwrite its source elsewhere. */
 	canPreviewOverwriteOn(targetTrackId: string): boolean {
 		const entry = this.entry;
 		const target = this.editor.timeline.getTrackById({ trackId: targetTrackId });
 		if (!target || entry?.type !== "elements" || !entry.items.length) return false;
-		const source = entry.items[0].trackId;
+		const source = overwriteAnchorSource(entry.items, targetTrackId);
 		return entry.items.every((item) => item.trackId !== source || canElementGoOnTrack({ elementType: item.element.type, trackType: target.type }));
+	}
+
+	/** A gap has no clip to receive copied effects/keys. Only an element paste may target it. */
+	canPasteIntoTrackGap(targetTrackId: string, time: MediaTime): boolean {
+		const entry = this.entry, scene = this.editor.scenes.getActiveSceneOrNull();
+		if (!scene || entry?.type !== "elements") return false;
+		return preflightElementsPaste({ tracks: scene.tracks, clipboardItems: entry.items, targetTrackId,
+			mode: "insert", magnet: this.editor.command.isRippleEnabled, explicitInsert: true, time }).allowed;
 	}
 
 	/**
@@ -291,6 +300,8 @@ export class ClipboardManager {
 		const baseContext = this.getPasteContext({ time });
 		const effectiveReplaceRange = replaceRange || mode === "replace-range";
 		const contextMode = effectiveReplaceRange ? "replace-range" : mode;
+		const explicitInsert = contextMode === "insert" && explicitTarget !== undefined;
+		if (explicitInsert && this.entry.type !== "elements") return "unchanged";
 
 		// 1. Preflight destination and locks BEFORE cloning persistent composition scenes (EDIT-17).
 		if (this.entry.type === "elements") {
@@ -303,6 +314,8 @@ export class ClipboardManager {
 				targetTrackId,
 				mode: effectiveReplaceRange ? "replace-range" : contextMode,
 				magnet: this.editor.command.isRippleEnabled,
+				explicitInsert,
+				time: baseContext.time,
 			});
 			if (!preflight.allowed) {
 				if (preflight.reason === "locked-track") {

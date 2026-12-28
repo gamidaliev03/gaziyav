@@ -9,6 +9,7 @@ import {
 	type BoardEdge,
 	type BoardView,
 	canConnect,
+	canPickTake,
 	type ConnectCheck,
 	emptyBoard,
 	dropMissingMedia,
@@ -25,6 +26,8 @@ import {
 	type NodeKind,
 	type NodeMode,
 	type NodeOutput,
+	nodeSig,
+	outputKey,
 	type PortRef,
 	type SourceRef,
 	settle,
@@ -229,7 +232,7 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 	};
 
 	/** Not an undo step: applied to the board and to every snapshot of its history that has the node. */
-	const through = (boardId: string | undefined, id: string, fn: (n: BoardNode) => BoardNode) => {
+	const through = (boardId: string | undefined, id: string, fn: (n: BoardNode, snapshot: Board) => BoardNode) => {
 		const s = get();
 		const board = boardOf(s, boardId);
 		if (!board) return;
@@ -238,7 +241,7 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 		const fix = (snapshot: Board) => {
 			if (!snapshot.nodes.some((n) => n.id === id)) return snapshot;
 			touched = true;
-			return settle(mapNode(snapshot, id, fn));
+			return settle(mapNode(snapshot, id, (node) => fn(node, snapshot)));
 		};
 		const next = fix(board);
 		const h = s.history[board.id];
@@ -485,8 +488,8 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 				const n = b.nodes.find((x) => x.id === id);
 				if (!n || modeOf(n) === mode || !MODES[n.kind].includes(mode)) return b;
 				const prevMode = modeOf(n);
-				const wasSourceMode = isPicked(n) || prevMode === "timeline";
-				const nextIsSourceMode = mode === "file" || mode === "media" || mode === "timeline";
+				const wasSourceMode = isPicked(n) || prevMode === "timeline" || prevMode === "typed";
+				const nextIsSourceMode = mode === "file" || mode === "media" || mode === "timeline" || mode === "typed";
 				// ports change with the mode: wires into ports the new mode has not are dropped
 				// a picked or taken value belongs to its mode; a generated output is preserved in takes when switching to an empty source mode
 				const changed = mapNode(b, id, (x) => {
@@ -552,7 +555,15 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 		},
 
 		setOutput(id, output, boardId) {
-			through(boardId, id, (n) => {
+			through(boardId, id, (n, snapshot) => {
+				// A generation may finish after the user chooses a source or switches to typed text.
+				// Those modes derive their live output from the source; settle() would otherwise
+				// overwrite this paid result (or leave an orphan on an empty source). Keep it as
+				// a separate take in every history snapshot, never replace the source.
+				if (!canPickTake(n) && output.sig !== nodeSig(snapshot, id)) {
+					if (n.takes?.some((take) => outputKey(take) === outputKey(output))) return n;
+					return { ...n, takes: [output, ...(n.takes ?? [])].slice(0, MAX_TAKES) };
+				}
 				const newTake = !!n.output && (n.output.mediaId !== output.mediaId || n.output.text !== output.text);
 				const takes = newTake ? [n.output as NodeOutput, ...(n.takes ?? [])].slice(0, MAX_TAKES) : n.takes;
 				const next: BoardNode = { ...n, output };
@@ -564,7 +575,7 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			edit((b) => {
 				const n = b.nodes.find((x) => x.id === id);
 				const take = n?.takes?.[index];
-				if (!n || !take) return b;
+				if (!n || !take || !canPickTake(n)) return b;
 				const rest = (n.takes ?? []).filter((_, i) => i !== index);
 				return mapNode(b, id, (x) => ({ ...x, output: take, takes: n.output ? [n.output, ...rest] : rest }));
 			});

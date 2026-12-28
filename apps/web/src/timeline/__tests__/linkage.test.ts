@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SceneTracks } from "@/timeline/types";
-import { applyLinkage } from "../linkage";
+import { applyLinkage, lockstepSounds } from "../linkage";
 
 const clip = (id: string, startTime: number, duration = 10, trimStart = 0) => ({ id, type: "video", startTime, duration, trimStart, trimEnd: 0 });
 const text = (id: string, startTime: number) => ({ id, type: "text", startTime, duration: 3 });
@@ -253,4 +253,32 @@ describe("a detached sound in lockstep with its clip is edited with it (pro-core
 		const after = scene([clip("A", 0, 10)], [], [sound("s", 10, 10)]);
 		expect(audio(applyLinkage({ before, after, kinds: ALL }))).toEqual([]);
 	});
+});
+
+describe("detached owner compatibility", () => {
+	test.each([undefined, "left-part", "missing-id"])("old projects without a current owner (%s) still find the right matching interval", (detachedFrom) => {
+		const left = { ...clip("left-part", 0, 5), mediaId: "f", isSourceAudioEnabled: false };
+		const right = { ...clip("right-part", 5, 5, 5), mediaId: "f", isSourceAudioEnabled: false };
+		const detached = { ...voice("sound", 5, 5), mediaId: "f", trimStart: 5, detachedFrom };
+		const before = scene([left, right], [], [detached]);
+		expect(lockstepSounds(before, before.main.elements[1]).map(r => r.element.id)).toEqual(["sound"]);
+		const after = scene([left, { ...right, startTime: 10 }], [], [detached]);
+		expect(Number(applyLinkage({ before, after, kinds: ALL }).audio[0].elements[0].startTime)).toBe(10);
+	});
+});
+
+test("a named overlay picture and its detached sound follow a main-track ripple together", () => {
+	const base = clip("base", 0, 10), picture = { ...clip("upper", 0, 10), mediaId: "f", isSourceAudioEnabled: false };
+	const sound = { ...voice("sound", 0, 10), mediaId: "f", detachedFrom: "upper" };
+	const before = scene([base], [picture], [sound]);
+	const after = scene([{ ...base, startTime: 5 }], [picture], [sound]);
+	const linked = applyLinkage({ before, after, kinds: ALL });
+	expect(Number(linked.overlay[0].elements[0].startTime)).toBe(5);
+	expect(Number(linked.audio[0].elements[0].startTime)).toBe(5);
+	const audioOnly = applyLinkage({ before, after, kinds: new Set(["audio"]) });
+	expect(Number(audioOnly.overlay[0].elements[0].startTime)).toBe(0);
+	expect(Number(audioOnly.audio[0].elements[0].startTime)).toBe(0);
+	const deleted = applyLinkage({ before, after: scene([], [picture], [sound]), kinds: ALL });
+	expect(deleted.overlay[0].elements).toHaveLength(0);
+	expect(deleted.audio[0].elements).toHaveLength(0);
 });

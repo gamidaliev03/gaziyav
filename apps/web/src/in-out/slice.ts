@@ -3,7 +3,7 @@ import type { EditorCore } from "@/core";
 import { getSourceSpanAtClipTime, splitRetimeAtClipTime } from "@/retime";
 import { isRetimableElement } from "@/timeline";
 import { splitBeats } from "@/timeline/beats";
-import { lockstepSounds } from "@/timeline/linkage";
+import { lockstepSounds, remapSplitAudioOwners } from "@/timeline/linkage";
 import { dropOrphanTransitions } from "@/timeline/orphan-transitions";
 import type { Bookmark, ElementRef, SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { generateUUID } from "@/utils/id";
@@ -88,6 +88,7 @@ function splitTracksOnceAt({
 	if (targets.length === 0) return tracks;
 
 	let anyChanged = false;
+	const splitRightIds = new Map<string, string>();
 
 	const splitTrack = <TTrack extends { id: string; elements: TimelineElement[] }>(
 		track: TTrack,
@@ -162,6 +163,7 @@ function splitTracksOnceAt({
 			});
 			const secondElementId = newId();
 			rightIds.set(element.id, secondElementId);
+			splitRightIds.set(element.id, secondElementId);
 
 			return [
 				{
@@ -212,7 +214,7 @@ function splitTracksOnceAt({
 		audio: tracks.audio.map((track) => splitTrack(track)),
 	};
 
-	return anyChanged ? dropOrphanTransitions(nextTracks) : tracks;
+	return anyChanged ? dropOrphanTransitions(remapSplitAudioOwners(tracks, nextTracks, splitRightIds)) : tracks;
 }
 
 /**

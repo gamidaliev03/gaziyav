@@ -18,7 +18,6 @@ import { type ExportWatch, runOutsideExports, whenNoExport } from "@/media/copy-
 import { jobCenter } from "@/jobs/store";
 import { DEMO } from "@/demo/flag";
 import { t } from "@/i18n";
-import { unusedToolCopies } from "@/media/unused-copies";
 
 export class MediaManager {
 	private assets: MediaAsset[] = [];
@@ -555,7 +554,11 @@ export class MediaManager {
 				this.revokeAssetUrls(stored);
 				return;
 			}
-			const mediaAssets = opening ? this.withoutUnusedCopies(projectId, stored) : stored;
+			// Old derived results may still be needed by a retained version or recovery
+			// snapshot, which reads these same storage IDs. Opening the latest edit is
+			// NOT proof that an older copy is unreachable. Retain the bytes; the media
+			// pool's existing visibility filter keeps applied-tool results hidden.
+			const mediaAssets = stored;
 			const { assets, originals } = splitEditingOriginals(mediaAssets);
 			const hasHeldAssets = [...assets, ...this.assets].some((asset) => isHeldForRemoval(projectId, asset.id));
 			const needed = hasHeldAssets
@@ -612,20 +615,6 @@ export class MediaManager {
 		}
 	}
 
-	/** Copies of on-device tools that no clip of the opened project uses any more leave it (media/unused-copies.ts). */
-	private withoutUnusedCopies(projectId: string, assets: MediaAsset[]): MediaAsset[] {
-		const project = this.editor.project.getActiveOrNull();
-		if (project?.metadata.id !== projectId) return assets;
-		const unused = unusedToolCopies({ project: [project, this.editor.scenes.getScenes()], assets });
-		if (unused.length === 0) return assets;
-		const gone = new Set(unused.map((asset) => asset.id));
-		for (const asset of unused) {
-			if (asset.url) URL.revokeObjectURL(asset.url);
-			if (asset.thumbnailUrl) URL.revokeObjectURL(asset.thumbnailUrl);
-			void storageService.deleteMediaAsset({ projectId, id: asset.id }).catch(() => {});
-		}
-		return assets.filter((asset) => !gone.has(asset.id));
-	}
 
 	async clearProjectMedia({ projectId }: { projectId: string }): Promise<void> {
 		this.stopEditingCopies();

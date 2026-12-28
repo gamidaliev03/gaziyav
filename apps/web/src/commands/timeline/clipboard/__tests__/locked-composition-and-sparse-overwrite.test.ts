@@ -568,3 +568,216 @@ describe("ordinary clipboard paste keeps audio ownership across lane placement",
 		editor.command.redo(); expect(JSON.stringify(tracks())).toBe(after);
 	});
 });
+
+describe("overwrite with the second copied lane as the destination", () => {
+	for (const replaceRange of [false, true]) {
+		test(`two simultaneous pictures remain separate with exact preview, undo and redo (replaceRange=${replaceRange})`, () => {
+			const editor = setupEditor(), a = editor.scenes.getActiveScene().tracks.main.id;
+
+			for (const name of ["Base", "Overlay"] as const) {
+				editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+					mediaId: name, mediaType: "image", name, duration: sec(2), startTime: sec(0),
+				}), placement: name === "Base" ? { mode: "explicit", trackId: a } : { mode: "auto", trackType: "video", newTrack: true } });
+			}
+			const b = editor.scenes.getActiveScene().tracks.overlay[0].id;
+			const refs = [a, b].map(id => ({ trackId: id, elementId: editor.timeline.getTrackById({ trackId: id })!.elements[0].id }));
+			editor.selection.setSelectedElements({ elements: refs });
+			expect(editor.clipboard.copy()).toBe(true);
+			const before = JSON.stringify(editor.scenes.getActiveScene().tracks);
+			const ranges = editor.clipboard.previewOverwrite({ targetTrackId: b, time: sec(3), replaceRange });
+			expect(ranges.map(r => r.trackId).sort()).toEqual([a, b].sort());
+			expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+			for (const [name, id] of [["Base", a], ["Overlay", b]] as const) {
+				const inserted = editor.timeline.getTrackById({ trackId: id })!.elements.filter(e => e.startTime === sec(3));
+				expect(inserted.map(e => e.name)).toEqual([name]);
+			}
+			const after = JSON.stringify(editor.scenes.getActiveScene().tracks);
+			editor.command.undo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+			editor.command.redo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(after);
+		});
+	}
+
+	test("the matching copied audio lane, not the first video lane, owns a context-menu invocation", () => {
+		const editor = setupEditor(), a = editor.scenes.getActiveScene().tracks.main.id;
+
+		for (const kind of ["video", "audio"] as const) {
+			editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+				mediaId: kind, mediaType: kind, name: kind, duration: sec(2), startTime: sec(0),
+			}), placement: kind === "video" ? { mode: "explicit", trackId: a } : { mode: "auto", trackType: "audio", newTrack: true } });
+		}
+		const b = editor.scenes.getActiveScene().tracks.audio[0].id;
+		editor.selection.setSelectedElements({ elements: [a, b].map(id => ({ trackId: id, elementId: editor.timeline.getTrackById({ trackId: id })!.elements[0].id })) });
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(editor.clipboard.canPreviewOverwriteOn(b)).toBe(true);
+		expect(editor.clipboard.previewOverwrite({ targetTrackId: b, time: sec(3) }).map(r => r.trackId).sort()).toEqual([a, b].sort());
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+	});
+});
+
+describe("an aligned copy of the same media keeps a separate detached sound", () => {
+	function twoPictures() {
+		const editor = setupEditor(), mainId = editor.scenes.getActiveScene().tracks.main.id;
+		for (const name of ["Main picture", "Overlay picture"]) {
+			const item = elemUtilsMod.buildElementFromMedia({ mediaId: "same-source", mediaType: "video", name, startTime: sec(0), duration: sec(4) });
+			editor.timeline.insertElement({ element: { ...item, isSourceAudioEnabled: false } as never, placement: name === "Main picture" ? { mode: "explicit", trackId: mainId } : { mode: "auto", trackType: "video", newTrack: true } });
+		}
+		const main = editor.scenes.getActiveScene().tracks.main.elements[0];
+		const overlayTrack = editor.scenes.getActiveScene().tracks.overlay[0], overlay = overlayTrack.elements[0];
+		for (const [picture, name] of [[main, "Main sound"], [overlay, "Overlay sound"]] as const) {
+			const sound = elemUtilsMod.buildElementFromMedia({ mediaId: "same-source", mediaType: "audio", name, startTime: sec(0), duration: sec(4) });
+			editor.timeline.insertElement({ element: { ...sound, detachedFrom: picture.id } as never, placement: { mode: "auto", trackType: "audio", newTrack: true } });
+		}
+		const audio = () => editor.scenes.getActiveScene().tracks.audio.flatMap(t => t.elements);
+		const other = audio().find(e => e.name === "Overlay sound")!;
+		return { editor, mainId, main, overlay, overlayTrack, other, audio };
+	}
+
+	test("Copy of just one aligned picture includes only its own detached sound", () => {
+		const { editor, mainId, main } = twoPictures();
+		editor.selection.setSelectedElements({ elements: [{ trackId: mainId, elementId: main.id }] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const copied = editor.clipboard.getEntry();
+		expect(copied?.type).toBe("elements");
+		if (copied?.type !== "elements") throw Error("Missing clipboard montage");
+		expect(copied.items.map(it => it.element.name)).toEqual(["Main picture", "Main sound"]);
+	});
+
+	test("Split with linkage on never chops the non-selected overlay's detached sound", () => {
+		const { editor, mainId, main, other, audio } = twoPictures();
+		editor.command.linkage = { enabled: true, kinds: ["audio"] };
+		const before = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		editor.timeline.splitElements({ elements: [{ trackId: mainId, elementId: main.id }], splitTime: sec(2) });
+		expect(audio().filter(e => e.name === "Overlay sound")).toEqual([other]);
+		expect(audio().filter(e => e.name === "Main sound").map(e => e.duration)).toEqual([sec(2), sec(2)]);
+		const after = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		editor.command.undo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+		editor.command.redo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(after);
+	});
+
+	test("Overwrite of the main picture must not remove the other layer's synchronized sound", () => {
+		const { editor, mainId, overlayTrack, other, audio } = twoPictures();
+		editor.command.linkage = { enabled: true, kinds: ["audio"] };
+		const image = elemUtilsMod.buildElementFromMedia({ mediaId: "replacement", mediaType: "image", name: "Replacement", startTime: sec(5), duration: sec(4) });
+		editor.timeline.insertElement({ element: image, placement: { mode: "explicit", trackId: mainId } });
+		const src = editor.timeline.getTrackById({ trackId: mainId })!.elements.find(e => e.name === "Replacement")!;
+		editor.selection.setSelectedElements({ elements: [{ trackId: mainId, elementId: src.id }] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const before = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		expect(editor.clipboard.previewOverwrite({ targetTrackId: mainId, time: sec(0) })).toHaveLength(1);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		expect(editor.timeline.getTrackById({ trackId: overlayTrack.id })).toEqual(overlayTrack);
+		expect(audio()).toEqual([other]);
+		editor.command.undo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+	});
+
+	test.each(["command", "planner"] as const)("right halves keep their distinct owner after %s splitting, including a second split", async (path) => {
+		const { editor, mainId, main, overlay, overlayTrack, audio } = twoPictures();
+		const before = editor.scenes.getActiveScene().tracks;
+		if (path === "command") {
+			editor.timeline.splitElements({ elements: [
+				{ trackId: mainId, elementId: main.id }, { trackId: overlayTrack.id, elementId: overlay.id },
+			], splitTime: sec(2) });
+		} else {
+			const { planSplitTracksAt } = await import("@/in-out/slice");
+			editor.timeline.updateTracks(planSplitTracksAt({ tracks: before, times: [sec(2)] }));
+		}
+		const mainRight = editor.timeline.getTrackById({ trackId: mainId })!.elements.find(e => e.startTime === sec(2))!;
+		const layerRight = editor.timeline.getTrackById({ trackId: overlayTrack.id })!.elements.find(e => e.startTime === sec(2))!;
+		const rightSounds = audio().filter(e => e.startTime === sec(2));
+		expect(rightSounds.map(e => [e.name, "detachedFrom" in e && e.detachedFrom]).sort()).toEqual([
+			["Main sound", mainRight.id], ["Overlay sound", layerRight.id],
+		]);
+		const afterFirstSplit = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		editor.timeline.splitElements({ elements: [{ trackId: mainId, elementId: mainRight.id }], splitTime: sec(3) });
+		expect(audio().filter(e => e.name === "Overlay sound")).toHaveLength(2);
+		expect(audio().filter(e => e.name === "Main sound")).toHaveLength(3);
+		editor.command.undo(); expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(afterFirstSplit);
+	});
+
+});
+
+describe("ordinary Paste from a specific empty track range", () => {
+	function setupGap() {
+		const editor = setupEditor(), tracks = () => editor.scenes.getActiveScene().tracks;
+		const main = tracks().main.id;
+		const picture = elemUtilsMod.buildElementFromMedia({ mediaId: "pair", mediaType: "video", name: "Picture", startTime: sec(0), duration: sec(2) });
+		editor.timeline.insertElement({ element: { ...picture, isSourceAudioEnabled: false } as never, placement: { mode: "explicit", trackId: main } });
+		const source = tracks().main.elements[0];
+		const sound = elemUtilsMod.buildElementFromMedia({ mediaId: "pair", mediaType: "audio", name: "Sound", startTime: sec(0), duration: sec(2) });
+		editor.timeline.insertElement({ element:{...sound, detachedFrom: source.id} as never, placement:{mode:"auto", trackType:"audio", newTrack:true} });
+		for (const name of ["Near overlay", "Clicked overlay"]) {
+			const image = elemUtilsMod.buildElementFromMedia({ mediaId:name, mediaType:"image", name, startTime:sec(10), duration:sec(2) });
+			editor.timeline.insertElement({ element:image, placement:{mode:"auto", trackType:"video", newTrack:true} });
+		}
+		const destination = tracks().overlay.find(t => t.elements[0].name === "Clicked overlay")!;
+		editor.selection.setSelectedElements({ elements:[{trackId:main,elementId:source.id}] });
+		expect(editor.clipboard.copy()).toBe(true);
+		editor.playback.seek({ time:sec(7) });
+		return { editor, tracks, destination, source };
+	}
+	test("explicit context destination takes the grouped picture and detached sound at the clicked gap, not playhead or another lane", () => {
+		const { editor, tracks, destination } = setupGap();
+		const before = tracks();
+		expect(editor.clipboard.canPasteIntoTrackGap(destination.id, sec(4))).toBe(true);
+		expect(editor.clipboard.pasteWithStatus({ time: sec(4), targetTrackId: destination.id, mode:"insert" })).toBe("committed");
+		const after = tracks(), placed = after.overlay.find(t => t.id === destination.id)!.elements.find(e => e.name === "Picture" && e.startTime === sec(4));
+		expect(placed).toBeDefined();
+		expect(after.main).toEqual(before.main);
+		const newSound = after.audio.flatMap(t => t.elements).find(e => e.name === "Sound" && e.startTime === sec(4));
+		expect(newSound && "detachedFrom" in newSound && newSound.detachedFrom).toBe(placed!.id);
+		editor.command.undo(); expect(JSON.stringify(tracks())).toBe(JSON.stringify(before));
+		editor.command.redo(); expect(JSON.stringify(tracks())).toBe(JSON.stringify(after));
+	});
+
+	test.each(["missing", "incompatible", "locked", "too-short"] as const)("invalid explicit gap destination (%s) does not paste on unrelated tracks or add history", (kind) => {
+		const { editor, tracks, destination } = setupGap();
+		if (kind === "locked") lockMod.toggleTrackLock(editor,destination.id);
+		if (kind === "incompatible") {
+			const title = elemUtilsMod.buildTextElement({ raw: {name:"Title bed"}, startTime:sec(10) });
+			editor.timeline.insertElement({ element:title, placement:{mode:"auto", trackType:"text", newTrack:true} });
+		}
+		const before = tracks(), depth = editor.command.depth();
+		// The full two-second clip will overrun the visible one-second gap before the existing overlay.
+		const time = sec(kind === "too-short" ? 9 : 4);
+		const targetTrackId = kind === "missing" ? "missing" : kind === "incompatible" ? tracks().overlay.find(t => t.type === "text")!.id : destination.id;
+		expect(editor.clipboard.canPasteIntoTrackGap(targetTrackId, time)).toBe(false);
+		expect(editor.clipboard.pasteWithStatus({ time, targetTrackId, mode:"insert" })).not.toBe("committed");
+		expect(JSON.stringify(tracks())).toBe(JSON.stringify(before));
+		expect(editor.command.depth()).toBe(depth);
+	});
+	test("effect clipboard cannot edit the previously selected clip from an unrelated empty lane", () => {
+		const { editor, tracks, destination, source } = setupGap();
+		expect(editor.clipboard.copyEffect({
+			element:{...source,effects:[{id:"fx-gap",type:"blur",enabled:true,params:{amount:4}}]} as never, effectId:"fx-gap",
+		})).toBe(true);
+		const before = JSON.stringify(tracks()), depth = editor.command.depth();
+		expect(editor.clipboard.canPasteIntoTrackGap(destination.id, sec(4))).toBe(false);
+		expect(editor.clipboard.pasteWithStatus({time:sec(4),targetTrackId:destination.id,mode:"insert"})).toBe("unchanged");
+		expect(JSON.stringify(tracks())).toBe(before);
+		expect(editor.command.depth()).toBe(depth);
+	});
+
+	test("a copied picture cannot silently snap away from an audio context anchor with the main-track magnet on", () => {
+		const { editor, tracks } = setupGap();
+		editor.command.isRippleEnabled = true;
+		const target = tracks().audio[0].id, before = JSON.stringify(tracks());
+		// The main-track tail is 2s. A forced gap paste of the bundled sound at 4s would leave its picture
+		// compacted to the main-track tail. Refuse that context instead of desynchronizing.
+		expect(editor.clipboard.canPasteIntoTrackGap(target, sec(4))).toBe(false);
+		expect(editor.clipboard.pasteWithStatus({time:sec(4),targetTrackId:target,mode:"insert"})).toBe("unchanged");
+		expect(JSON.stringify(tracks())).toBe(before);
+	});
+
+	test("an audio context anchor at a valid magnetic cut still inserts both picture and sound", () => {
+		const { editor, tracks } = setupGap();
+		editor.command.isRippleEnabled = true;
+		const target = tracks().audio[0].id;
+		expect(editor.clipboard.canPasteIntoTrackGap(target, sec(2))).toBe(true);
+		expect(editor.clipboard.pasteWithStatus({time:sec(2),targetTrackId:target,mode:"insert"})).toBe("committed");
+		const pasted = tracks().main.elements.find(e => e.startTime === sec(2))!;
+		expect(pasted).toBeDefined();
+		const sound = tracks().audio.find(t => t.id === target)!.elements.find(e => e.startTime === sec(2));
+		expect(sound && "detachedFrom" in sound && sound.detachedFrom).toBe(pasted.id);
+	});
+
+});

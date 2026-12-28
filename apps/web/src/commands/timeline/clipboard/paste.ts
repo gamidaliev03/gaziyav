@@ -133,6 +133,21 @@ function findTrackById(tracks: SceneTracks, trackId: string | null | undefined):
 	return [tracks.main, ...tracks.overlay, ...tracks.audio].find((track) => track.id === trackId);
 }
 
+/** If the clicked track belongs to the copied stack, anchor its own layer there. Redirecting the
+ * first item onto a different copied layer would put two simultaneous pictures on one track. */
+export function overwriteAnchorSource(items: readonly ElementClipboardItem[], target?: string | null): string | undefined {
+	return target && items.some(({ trackId }) => trackId === target) ? target : items[0]?.trackId;
+}
+
+function insertItemsForTarget(items: readonly ElementClipboardItem[], target: TimelineTrack, explicit: boolean): ElementClipboardItem[] {
+	const fromSeveral = new Set(items.map((item) => item.trackId)).size > 1;
+	const source = explicit ? overwriteAnchorSource(items, target.id) : target.id;
+	return items.filter((item) =>
+		canElementGoOnTrack({ elementType: item.element.type, trackType: target.type }) &&
+		(!fromSeveral || item.trackId === source),
+	);
+}
+
 /**
  * Preflights destination tracks and lock state BEFORE cloning persistent nested composition scenes
  * or mutating the timeline (EDIT-17).
@@ -143,13 +158,18 @@ export function preflightElementsPaste({
 	targetTrackId,
 	mode,
 	magnet,
+	explicitInsert = false,
+	time,
 }: {
 	tracks: SceneTracks;
 	clipboardItems: readonly ElementClipboardItem[];
 	targetTrackId?: string | null;
 	mode?: PasteMode | null;
 	magnet: boolean;
-}): { allowed: true } | { allowed: false; reason: "empty" | "locked-track" } {
+	/** Right-click Paste has a concrete destination; unlike keyboard Paste it must not fall back elsewhere. */
+	explicitInsert?: boolean;
+	time?: MediaTime;
+}): { allowed: true } | { allowed: false; reason: "empty" | "locked-track" | "target-unavailable" } {
 	if (clipboardItems.length === 0) {
 		return { allowed: false, reason: "empty" };
 	}
@@ -175,10 +195,10 @@ export function preflightElementsPaste({
 		const bySourceTrack = groupClipboardItemsByTrackId({
 			clipboardItems: [...clipboardItems],
 		});
-		const firstSourceTrackId = clipboardItems[0].trackId;
+		const anchorSourceTrackId = overwriteAnchorSource(clipboardItems, targetTrackId);
 		for (const [sourceTrackId, group] of bySourceTrack) {
 			const preferredId =
-				sourceTrackId === firstSourceTrackId && targetTrackId ? targetTrackId : sourceTrackId;
+				sourceTrackId === anchorSourceTrackId && targetTrackId ? targetTrackId : sourceTrackId;
 			const dest = findTrackById(tracks, preferredId) ?? findTrackById(tracks, sourceTrackId);
 			if (
 				dest &&
@@ -195,14 +215,36 @@ export function preflightElementsPaste({
 
 	if (mode === "insert" && targetTrackId) {
 		const target = findTrackById(tracks, targetTrackId);
-		if (target) {
-			const fits = clipboardItems.filter(
-				(item) =>
-					canElementGoOnTrack({ elementType: item.element.type, trackType: target.type }) &&
-					(!fromSeveral || item.trackId === target.id),
-			);
-			if (fits.length > 0 && target.locked === true) {
-				return { allowed: false, reason: "locked-track" };
+		const fits = target ? insertItemsForTarget(clipboardItems, target, explicitInsert) : [];
+		if (target && fits.length > 0 && target.locked === true) return { allowed: false, reason: "locked-track" };
+		if (explicitInsert) {
+			if (!target || !fits.length || time === undefined || !Number.isFinite(time) || time < 0) {
+				return { allowed: false, reason: "target-unavailable" };
+			}
+			// Overlay/audio insert keeps their existing timing. A context paste must fit the selected gap,
+			// otherwise use the ordinary Paste shortcut or explicit Paste Over instead of editing another lane.
+			if (target.id !== tracks.main.id) {
+				const minStart = clipboardItems.reduce((min, item) => Math.min(min, item.element.startTime), Number.POSITIVE_INFINITY);
+				const end = fits.reduce((max, item) => Math.max(max, time + item.element.startTime - minStart + item.element.duration), Number.NEGATIVE_INFINITY);
+				if (target.elements.some((element) => element.startTime < end && element.startTime + element.duration > time)) {
+					return { allowed: false, reason: "target-unavailable" };
+				}
+				// The main-track magnet may independently shift/pack the remaining copied picture lane.
+				// Keep an explicitly anchored audio/overlay lane with its own picture: refuse only where
+				// the magnetic plan would move that picture to another time or close its internal gaps.
+				if (magnet) {
+					const mainCopies = clipboardItems.filter(item => item.trackId === tracks.main.id && !fits.includes(item)).sort((a, b) => a.element.startTime - b.element.startTime);
+					if (mainCopies.length) {
+						const first = mainCopies[0].element.startTime;
+						const cut = mainTrackCutAt({ elements: tracks.main.elements, time });
+						let next: number = first;
+						for (const { element } of mainCopies) {
+							if (element.startTime !== next) return { allowed: false, reason: "target-unavailable" };
+							next += element.duration;
+						}
+						if (cut !== time + first - minStart) return { allowed: false, reason: "target-unavailable" };
+					}
+				}
 			}
 		}
 	}
@@ -342,7 +384,7 @@ export function planPasteOverwrite({
 	};
 
 	const fromSeveral = new Set(clipboardItems.map((item) => item.trackId)).size > 1;
-	const firstSourceTrackId = clipboardItems[0].trackId;
+	const anchorSourceTrackId = overwriteAnchorSource(clipboardItems, targetTrackId);
 
 	interface IndexedClipboardItem {
 		index: number;
@@ -370,7 +412,7 @@ export function planPasteOverwrite({
 			sourceTrackId,
 			indexedGroup[0].item.trackType,
 			indexedGroup.map((entry) => entry.item),
-			!fromSeveral || sourceTrackId === firstSourceTrackId,
+			!fromSeveral || sourceTrackId === anchorSourceTrackId,
 		);
 		if ("locked" in resolved) {
 			return { status: "rejected", reason: "locked-track" };
@@ -568,6 +610,7 @@ export class PasteCommand extends Command {
 	private readonly targetTrackId: string | null;
 	private readonly mode: PasteMode | null;
 	private readonly replaceRange: boolean;
+	private readonly explicitInsert: boolean;
 	private readonly copiedExtras?: CopiedElementsExtras;
 
 	constructor({
@@ -576,6 +619,7 @@ export class PasteCommand extends Command {
 		targetTrackId,
 		mode,
 		replaceRange = false,
+		explicitInsert = false,
 		copiedExtras,
 	}: {
 		time: MediaTime;
@@ -584,6 +628,7 @@ export class PasteCommand extends Command {
 		targetTrackId?: string;
 		mode?: PasteMode;
 		replaceRange?: boolean;
+		explicitInsert?: boolean;
 		copiedExtras?: CopiedElementsExtras;
 	}) {
 		super();
@@ -592,6 +637,7 @@ export class PasteCommand extends Command {
 		this.targetTrackId = targetTrackId ?? null;
 		this.mode = mode ?? null;
 		this.replaceRange = replaceRange || mode === "replace-range";
+		this.explicitInsert = explicitInsert;
 		this.copiedExtras = copiedExtras;
 	}
 
@@ -610,6 +656,8 @@ export class PasteCommand extends Command {
 			targetTrackId: this.targetTrackId,
 			mode: this.mode,
 			magnet,
+			explicitInsert: this.explicitInsert,
+			time: this.time,
 		});
 		if (!preflight.allowed) {
 			if (preflight.reason === "locked-track") {
@@ -900,12 +948,7 @@ export class PasteCommand extends Command {
 		const target = findTrackById(initialTracks, this.targetTrackId);
 		if (!target || target.locked === true) return this.clipboardItems;
 
-		const fromSeveral = new Set(this.clipboardItems.map((item) => item.trackId)).size > 1;
-		const fits = this.clipboardItems.filter(
-			(item) =>
-				canElementGoOnTrack({ elementType: item.element.type, trackType: target.type }) &&
-				(!fromSeveral || item.trackId === target.id),
-		);
+		const fits = insertItemsForTarget(this.clipboardItems, target, this.explicitInsert);
 		if (fits.length === 0) return this.clipboardItems;
 
 		const minStart = this.clipboardItems.reduce(

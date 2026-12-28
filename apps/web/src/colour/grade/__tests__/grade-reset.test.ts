@@ -299,6 +299,92 @@ describe("a grade node's reset", () => {
 	});
 
 
+
+	test.each(["clip", "layer"] as const)("ordinary Color controls edit the animated exposure shown at the playhead on a %s", async (kind) => {
+		const { editor, clip, trackId } = setup();
+		let ref = { trackId, elementId: clip.id };
+		let effectId: string;
+		if (kind === "layer") {
+			const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+			editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+			const track = editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+			ref = { trackId: track.id, elementId: track.elements[0].id };
+			effectId = ref.elementId;
+			editor.timeline.updateClipEffectParams({ ...ref, effectId, params: { exposure: 0.3 } });
+		} else {
+			effectId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { exposure: 0.3 } });
+		}
+		const { resolveElementColorTarget, targetParams } = await import("@/effects/components/adjustment-view");
+		const { findElementOnTrack } = await import("@/timeline/element-index");
+		const { resolveEffectParamsAtTime } = await import("@/animation");
+		const read = () => findElementOnTrack({ tracks: editor.scenes.getActiveScene().tracks, ...ref })!.element;
+		const target = () => resolveElementColorTarget(ref.trackId, read())!;
+		for (const [time, value] of [[0, 0.5], [2 * S, 1.5]]) editor.timeline.upsertEffectParamKeyframe({
+			...ref, effectId, paramKey: "exposure", time: time as never, value,
+		});
+		const at = (localTime: number) => resolveEffectParamsAtTime({
+			effectId, params: targetParams(target()), animations: read().animations, localTime,
+		}).exposure;
+		editor.playback.seek({ time: S as never });
+		expect(Number(editor.playback.getCurrentTime())).toBe(S);
+		expect(at(S)).toBe(1);
+		const before = read();
+		const depth = editor.command.depth();
+		gradeEdit.colourEdit(target(), { current: null }).apply({ exposure: 2, contrast: 12 });
+		expect(at(S)).toBe(2);
+		expect(at(0)).toBe(0.5);
+		expect(at(2 * S)).toBe(1.5);
+		expect(targetParams(target()).exposure).toBe(0.3);
+		expect(targetParams(target()).contrast).toBe(12);
+		expect(editor.command.depth()).toBe(depth + 1);
+		const after = read();
+		editor.command.undo();
+		expect(read()).toEqual(before);
+		editor.command.redo();
+		expect(read()).toEqual(after);
+
+		expect(gradeEdit.isColourAnimated(target())).toBe(true);
+		for (const [time, value] of [[0, 0.5], [S, 2], [2 * S, 1.5]]) {
+			editor.playback.seek({ time: time as never });
+			expect(gradeEdit.colourParamsAtPlayhead(target()).exposure).toBe(value);
+		}
+		editor.playback.seek({ time: S as never });
+		const drag = { current: null };
+		const edit = gradeEdit.colourEdit(target(), drag);
+		edit.start();
+		edit.preview({ exposure: 2.5 });
+		edit.preview({ contrast: 40 });
+		expect(read()).toEqual(after); // preview never silently saves a key
+		expect(editor.command.depth()).toBe(depth + 1);
+		expect(gradeEdit.colourParamsAtPlayhead(target())).toMatchObject({ exposure: 2.5, contrast: 40 });
+		const { colorEffect } = await import("@/effects/definitions/studio/color");
+		const { resolveEffectPasses } = await import("@/effects");
+		const pass = resolveEffectPasses({ definition: colorEffect, effectParams: gradeEdit.colourParamsAtPlayhead(target()), width: 640, height: 360 })[0];
+		expect((pass.uniforms.u_params as number[])[0]).toBe(2.5);
+		editor.timeline.discardPreview();
+		edit.end();
+		expect(read()).toEqual(after);
+		expect(editor.command.depth()).toBe(depth + 1);
+
+		edit.start();
+		edit.preview({ exposure: 2.25 });
+		edit.end();
+		expect(at(S)).toBe(2.25);
+		expect(editor.command.depth()).toBe(depth + 2);
+		editor.command.undo();
+		expect(read()).toEqual(after);
+		const { toggleTrackLock } = await import("@/timeline/track-lock");
+		toggleTrackLock(editor, ref.trackId);
+		const lockedDepth = editor.command.depth();
+		edit.start();
+		edit.preview({ exposure: 3 });
+		edit.end();
+		edit.apply({ exposure: 3 });
+		expect(editor.command.depth()).toBe(lockedDepth);
+		expect(read()).toEqual(after);
+	});
+
+
 	test("one ⌘Z brings the node's keys back", () => {
 		const { editor, trackId, main, clip } = setup();
 		editor.timeline.upsertKeyframes({

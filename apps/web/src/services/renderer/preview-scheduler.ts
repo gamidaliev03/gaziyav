@@ -309,16 +309,21 @@ export class PreviewFrameScheduler {
 		this.metrics.renderAttempts += 1;
 
 		const stillFrame = !snapshot.playing;
-		// Preroll and a renderer implementation may throw synchronously. Put both
-		// inside the same promise so the retry and in-flight cleanup always run.
-		(async () => {
+		// Preroll and a renderer implementation may throw synchronously. Convert
+		// those exceptions to a rejected promise without adding an extra async
+		// hop to the normal frame/retry path.
+		let renderPromise: Promise<boolean>;
+		try {
 			this.options.onBeforeRender?.(snapshot, renderer);
-			return renderer.render({
+			renderPromise = renderer.render({
 				node: snapshot.scene,
 				time: snapshot.time,
 				scrubBudgetMs: stillFrame ? this.scrubBudgetMs : undefined,
 			});
-		})()
+		} catch (error) {
+			renderPromise = Promise.reject(error);
+		}
+		renderPromise
 			.then((rendered) => {
 				if (this.stopped || key.rendererGen !== this.rendererGen) return;
 

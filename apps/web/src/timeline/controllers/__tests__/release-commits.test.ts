@@ -1,17 +1,27 @@
 // tlc C1b, the lead's rule: a release always commits from the release event's own position, at once — it never depends
 // on a move (or an animation frame) having run between the press and the release. A busy Mac reports moves and draws
 // frames 200 ms apart; a short trim fits between two of them.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SceneTracks } from "@/timeline/types";
 
 let ResizeController: typeof import("@/timeline/controllers/resize-controller").ResizeController;
+// Each controller test gets its own document. Restore the original object, rather than overwriting its
+// methods: other timeline suites use EventTarget.dispatchEvent and must not inherit this stand-in.
+const documentScope = globalThis as unknown as { document?: unknown };
+let previousDocument: unknown;
+let hadDocument = false;
 beforeAll(async () => {
 	await installOpenCutWasm();
 	({ ResizeController } = await import("@/timeline/controllers/resize-controller"));
-	const g = globalThis as { document?: { addEventListener?: unknown } };
-	if (!g.document) g.document = fakeDocument as never;
-	else Object.assign(g.document, fakeDocument);
+	hadDocument = "document" in documentScope;
+	previousDocument = documentScope.document;
+	documentScope.document = fakeDocument;
+});
+afterAll(() => {
+	listeners.clear();
+	if (hadDocument) documentScope.document = previousDocument;
+	else delete documentScope.document;
 });
 
 const T = 120000;
@@ -34,6 +44,7 @@ const tracks = (): SceneTracks =>
 function setup() {
 	const committed: unknown[] = [];
 	const discarded: unknown[] = [];
+	const selections: unknown[] = [];
 	const config = {
 		zoomLevel: 1, // 50 px a second: 2 px a frame at 25 fps
 		snappingEnabled: false,
@@ -49,14 +60,15 @@ function setup() {
 		},
 		previewElements: () => {},
 		commitElements: (updates: unknown[]) => committed.push(updates),
+		selectOnClick: (...args: unknown[]) => selections.push(args),
 	};
 	const controller = new ResizeController({ configRef: { current: config as never } });
-	const press = (clientX: number, side: "left" | "right", id = "a") => {
+	const press = (clientX: number, side: "left" | "right", id = "a", keys: {button?: number; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean} = {}) => {
 		const t = tracks();
 		const element = t.main.elements.find((e) => e.id === id) as never;
-		controller.onResizeStart({ event: { clientX, metaKey: false, shiftKey: false, stopPropagation() {}, preventDefault() {} } as never, element, track: t.main, side });
+		controller.onResizeStart({ event: { clientX, button: 0, metaKey: false, shiftKey: false, ctrlKey: false, ...keys, stopPropagation() {}, preventDefault() {} } as never, element, track: t.main, side });
 	};
-	return { controller, committed, discarded, press };
+	return { controller, committed, discarded, press, selections };
 }
 const durationOf = (committed: unknown[]) => {
 	const updates = committed[0] as Array<{ elementId: string; patch: { duration?: number } }>;
@@ -103,4 +115,39 @@ describe("the edge trim (resize-controller) commits from the release", () => {
 		expect(discarded.length).toBe(before + 1);
 		expect(committed.length).toBe(0);
 	});
+});
+
+test("right-click on a trim edge does not enter the drag controller", () => {
+	const { controller, press, committed } = setup();
+	try {
+		press(100, "right", "a", {button: 2});
+		expect(controller.isResizing).toBe(false);
+		fire("mouseup", 80);
+		expect(committed).toHaveLength(0);
+	} finally { controller.destroy(); }
+});
+test("releasing the secondary mouse button while primary still held never ends a trim", () => {
+	const { controller, press, committed } = setup();
+	try {
+		press(100,"right");
+		fire("mousemove",90);
+		fire("mouseup",90,1);
+		expect(controller.isResizing).toBe(true);
+		expect(committed).toHaveLength(0);
+		fire("mousemove",80);
+		fire("mouseup",70);
+		expect(committed).toHaveLength(1);
+		expect(durationOf(committed)).toBe(35*F);
+	} finally { controller.destroy(); }
+});
+test("Ctrl click and Ctrl+Shift click on either edge use the same additive rule as the clip body", () => {
+	for (const shiftKey of [false,true]) {
+		const {controller,press,selections,committed}=setup();
+		try {
+			press(100,"right","a",{ctrlKey:true,shiftKey});
+			fire("mouseup",100);
+			expect(selections).toEqual([[{trackId:"main",elementId:"a"},true,false]]);
+			expect(committed).toHaveLength(0);
+		} finally { controller.destroy(); }
+	}
 });

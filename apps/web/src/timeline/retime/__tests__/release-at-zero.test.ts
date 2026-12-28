@@ -33,8 +33,8 @@ const global = globalThis as unknown as { document?: unknown };
 const hadDocument = "document" in global;
 const oldDocument = global.document;
 
-function fire(type: string, clientX: number) {
-	for (const fn of [...(listeners.get(type) ?? [])]) fn({ clientX, clientY: 10, buttons: type === "mouseup" ? 0 : 1 });
+function fire(type: string, clientX: number, buttons=type==="mouseup"?0:1) {
+	for (const fn of [...(listeners.get(type) ?? [])]) fn({ clientX, clientY: 10, buttons, isTrusted: true });
 }
 
 function clip(): TimelineElement {
@@ -62,6 +62,7 @@ function setup({ follower = false, linkage = true, locked = false } = {}) {
 		audio: [],
 	} as unknown as SceneTracks;
 	const committed: unknown[] = [];
+	const selections: unknown[] = [];
 	const previewed: Array<{ updates: Array<{ elementId: string; updates: Partial<TimelineElement> }> }> = [];
 	const editor = {
 		project: { getActiveOrNull: () => ({ settings: { fps: FPS } }) },
@@ -73,9 +74,9 @@ function setup({ follower = false, linkage = true, locked = false } = {}) {
 			updateElements: (input: unknown) => committed.push(input),
 		},
 	} as unknown as EditorCore;
-	const host = { editor, getZoomLevel: () => 1, getScrollLeft: () => 0, isSnapping: () => false };
+	const host = { editor, getZoomLevel: () => 1, getScrollLeft: () => 0, isSnapping: () => false, selectOnClick: (...args: unknown[]) => selections.push(args) };
 	const controller = new RateStretchControllerClass({ current: host });
-	return { controller, element, track: tracks.main, committed, previewed };
+	return { controller, element, track: tracks.main, committed, previewed, selections };
 }
 
 describe("the rate stretch commits the release at clientX 0", () => {
@@ -131,4 +132,35 @@ test("a rate stretch shows an unlocked linked overlay following the magnetic cli
 		if (hadDocument) global.document = previous;
 		else delete global.document;
 	}
+});
+
+test("rate stretch survives secondary release and commits only when the primary is released", () => {
+	const previous = global.document;
+	global.document = fakeDocument; listeners.clear();
+	const {controller,element,track,committed}=setup();
+	try {
+		expect(controller.start({event:{button:0,clientX:100,stopPropagation(){},preventDefault(){}} as never,element,track,side:"right"})).toBe(true);
+		fire("mousemove",80);fire("mouseup",80,1);
+		expect(controller.isActive).toBe(true);
+		expect(committed).toHaveLength(0);
+		fire("mousemove",75);fire("mouseup",0);
+		expect(committed).toHaveLength(1);
+		expect(controller.isActive).toBe(false);
+	} finally {controller.destroy();global.document=previous;}
+});
+test("rate stretch edge respects Ctrl-click including Ctrl+Shift without range", () => {
+	const previous = global.document;
+	global.document = fakeDocument;
+	try{
+		for(const shiftKey of [false,true]){
+			listeners.clear();
+			const {controller,element,track,selections,committed}=setup();
+			try {
+				expect(controller.start({event:{button:0,clientX:100,ctrlKey:true,metaKey:false,shiftKey,stopPropagation(){},preventDefault(){}} as never,element,track,side:"right"})).toBe(true);
+				fire("mouseup",100);
+				expect(selections).toEqual([[{trackId:"main",elementId:"a"},true,false]]);
+				expect(committed).toHaveLength(0);
+			}finally{controller.destroy();}
+		}
+	}finally{global.document=previous;}
 });

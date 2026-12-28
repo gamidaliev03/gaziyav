@@ -128,6 +128,7 @@ const visualElementParams: ElementParamDefinition[] = [
 		type: "number",
 		default: DEFAULTS.element.transform.scaleX,
 		min: MIN_TRANSFORM_SCALE,
+		signedMagnitude: true,
 		step: 0.01,
 	},
 	{
@@ -136,6 +137,7 @@ const visualElementParams: ElementParamDefinition[] = [
 		type: "number",
 		default: DEFAULTS.element.transform.scaleY,
 		min: MIN_TRANSFORM_SCALE,
+		signedMagnitude: true,
 		step: 0.01,
 	},
 	{

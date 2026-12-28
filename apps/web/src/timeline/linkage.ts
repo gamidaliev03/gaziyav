@@ -151,10 +151,52 @@ export function isLockstepPair(sound: TimelineElement, clip: TimelineElement): b
 	);
 }
 
+/**
+ * Real detached copies carry an owner ID. Prefer it whenever both halves still describe the
+ * same source interval. Older projects (and older split operations) may have a missing or stale
+ * owner; their exact source/time comparison still works as before.
+ */
+function namedLockstepOwner(tracks: SceneTracks, sound: TimelineElement): TimelineElement | undefined {
+	if (sound.type !== "audio" || sound.sourceType !== "upload" || !sound.detachedFrom) return undefined;
+	const owner = findElementById({ tracks, elementId: sound.detachedFrom })?.element;
+	return owner && isLockstepPair(sound, owner) ? owner : undefined;
+}
+
 /** The detached sounds in lockstep with `clip` (isLockstepPair), with their tracks. */
 export function lockstepSounds(tracks: SceneTracks, clip: TimelineElement): { trackId: string; element: TimelineElement }[] {
 	if (clip.type !== "video" || clip.isSourceAudioEnabled !== false) return [];
-	return tracks.audio.flatMap((track) => track.elements.filter((sound) => isLockstepPair(sound, clip)).map((element) => ({ trackId: track.id, element })));
+	return tracks.audio.flatMap((track) => track.elements.filter((sound) => {
+		if (!isLockstepPair(sound, clip)) return false;
+		const named = namedLockstepOwner(tracks, sound);
+		return !named || named.id === clip.id;
+	}).map((element) => ({ trackId: track.id, element })));
+}
+
+/** Both split paths keep the left ID and mint a new right ID. Transfer a known pair's right-side
+ * owner to its new picture, so another cut of aligned layers never sees a stale owner. */
+export function remapSplitAudioOwners(before: SceneTracks, after: SceneTracks, rightIds: ReadonlyMap<string, string>): SceneTracks {
+	const remapped = new Map<string, string>();
+	for (const [oldId, newId] of rightIds) {
+		const sound = findElementById({ tracks: before, elementId: oldId })?.element;
+		if (!sound || sound.type !== "audio" || sound.sourceType !== "upload") continue;
+		const owner = namedLockstepOwner(before, sound);
+		const newOwnerId = owner && rightIds.get(owner.id);
+		if (newOwnerId) remapped.set(newId, newOwnerId);
+	}
+	if (remapped.size === 0) return after;
+	return {
+		...after,
+		audio: after.audio.map((track) => {
+			if (!track.elements.some((sound) => remapped.has(sound.id))) return track;
+			return {
+				...track,
+				elements: track.elements.map((sound) => {
+					const detachedFrom = remapped.get(sound.id);
+					return detachedFrom && sound.sourceType === "upload" ? { ...sound, detachedFrom } : sound;
+				}),
+			};
+		}),
+	};
 }
 
 /**
@@ -441,22 +483,37 @@ export function applyLinkage({
 			if (!kind || (!kinds.has(kind) && !isCaption(item))) continue;
 			if (!untouched(item, track)) continue;
 			// A detached sound in lockstep with its clip: trimmed, sped up and moved with it (the edit left it as it was).
-			const pair = item.type === "audio" ? lockstepByKey().get(lockstepKey(item)) : undefined;
+			const namedPair = namedLockstepOwner(before, item);
+			const pair = item.type === "audio" ? namedPair ?? lockstepByKey().get(lockstepKey(item)) : undefined;
 			const pairNow = pair && isLockstepPair(item, pair) ? (mainAfter.get(pair.id) ?? anywhereAfter.get(pair.id)) : undefined;
+			// Overlay items have already been visited before audio. Their planned move/delete
+			// follows through to the named sound, not to every sound aligned with the main clip.
+			if (namedPair && remove.has(namedPair.id)) {
+				remove.add(item.id);
+				continue;
+			}
+			const inheritedShift = namedPair ? shift.get(namedPair.id) ?? 0 : 0;
 			const itemNow = afterById.get(item.id)?.element;
 			if (pair && pairNow && itemNow && itemNow.duration === item.duration && "trimStart" in itemNow && itemNow.trimStart === item.trimStart) {
 				const sameMedia = "mediaId" in pairNow && "mediaId" in item && pairNow.mediaId === item.mediaId;
 				if (sameMedia && "trimStart" in pairNow) {
 					const changed =
 						pairNow.startTime !== pair.startTime || pairNow.duration !== pair.duration || pairNow.trimStart !== pair.trimStart || rateOf(pairNow) !== rateOf(pair);
-					if (changed) {
-						const retime = "retime" in pairNow ? pairNow.retime : undefined;
+					if (!changed && inheritedShift !== 0) {
+						shift.set(item.id, inheritedShift);
+					} else if (changed) {
+						const finalPair = inheritedShift ? movedBy(pairNow, inheritedShift) : pairNow;
+						if (!finalPair) {
+							remove.add(item.id);
+							continue;
+						}
+						const retime = "retime" in finalPair ? finalPair.retime : undefined;
 						pairBounds.set(item.id, {
 							...itemNow,
-							startTime: pairNow.startTime,
-							duration: pairNow.duration,
-							trimStart: pairNow.trimStart,
-							trimEnd: pairNow.trimEnd,
+							startTime: finalPair.startTime,
+							duration: finalPair.duration,
+							trimStart: finalPair.trimStart,
+							trimEnd: finalPair.trimEnd,
 							...(retime ? { retime } : {}),
 						} as TimelineElement);
 						if (!retime && "retime" in itemNow && itemNow.retime) pairBounds.set(item.id, { ...(pairBounds.get(item.id) as TimelineElement), retime: undefined } as TimelineElement);
@@ -475,11 +532,11 @@ export function applyLinkage({
 					continue;
 				}
 			}
-			const owner = source?.element ?? mainClipAt(item.startTime);
+			const owner = namedPair ?? source?.element ?? mainClipAt(item.startTime);
 			if (!owner) continue;
 			const moved = mainAfter.get(owner.id) ?? anywhereAfter.get(owner.id);
 			if (!moved) {
-				if (replaced(owner)) {
+				if ((!namedPair || mainBeforeIds.has(owner.id)) && replaced(owner)) {
 					if (isCaption(item)) remove.add(item.id);
 					continue;
 				}

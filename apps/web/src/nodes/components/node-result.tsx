@@ -13,7 +13,7 @@ import { useEditor } from "@/editor/use-editor";
 import { GenCard } from "@/generate/components/gen-card";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
-import { type BoardNode, modeOf, type NodeOutput, replacementSource } from "../model";
+import { type BoardNode, canPickTake, modeOf, type NodeOutput, replacementSource } from "../model";
 import { addToTimeline, replaceSourceClip, sourceClipOf } from "../run";
 import { shownBoard, useNodesStore } from "../store";
 import { FIELD } from "./node-body";
@@ -73,6 +73,25 @@ function TakeButton({ take, n, onPick }: { take: NodeOutput; n: number; onPick: 
 	);
 }
 
+function TakeList({ node }: { node: BoardNode }) {
+	const t = useT();
+	const takes = node.takes ?? [];
+	if (!canPickTake(node) || !takes.length) return null;
+	return (
+		<div className="flex flex-wrap items-center gap-1.5 px-0.5" data-node-takes={takes.length}>
+			<span className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">{t("Takes")}</span>
+			{node.output && (
+				<span className="bg-primary/15 text-primary ring-primary/40 grid size-6.5 place-items-center rounded-lg px-1 text-[11px] font-semibold tabular-nums ring-1" aria-current="true">
+					{takes.length + 1}
+				</span>
+			)}
+			{takes.map((take, i) => (
+				<TakeButton key={`${take.madeAt}-${i}`} take={take} n={takes.length - i} onPick={() => useNodesStore.getState().pickTake(node.id, i)} />
+			))}
+		</div>
+	);
+}
+
 export function NodeResult({ node }: { node: BoardNode }) {
 	const t = useT();
 	const out = node.output;
@@ -81,15 +100,15 @@ export function NodeResult({ node }: { node: BoardNode }) {
 	const source = replacementSource(board, node.id, out);
 	const canReplace = useEditor(() => !!sourceClipOf(source), ["timeline", "scenes", "media"]);
 	const mode = modeOf(node);
-	const takes = node.takes ?? [];
 	const url = useAssetUrl(asset);
-	if (!out) return null;
+	const takeList = <TakeList node={node} />;
+	if (!out) return takeList;
 	const add = () => {
 		if (addToTimeline(out)) toast(t("Added to the timeline"), { description: out.type === "text" ? out.text?.slice(0, 60) : asset?.name });
 	};
 	if (out.type === "text") {
 		// typed words are the field itself; a made text shows here. A text taken from the timeline is there already.
-		if (mode === "timeline" || !out.text?.trim()) return null;
+		if (mode === "timeline" || !out.text?.trim()) return takeList;
 		const button = (
 			<button type="button" onClick={add} className={cn(SMALL, "self-start")} data-node-add-timeline>
 				{t("Add as a title")}
@@ -102,10 +121,11 @@ export function NodeResult({ node }: { node: BoardNode }) {
 					{out.text}
 				</p>
 				{button}
+				{takeList}
 			</div>
 		);
 	}
-	if (!asset) return null;
+	if (!asset) return takeList;
 	const replace = () => {
 		const current = shownBoard(useNodesStore.getState());
 		if (replaceSourceClip(out, replacementSource(current, node.id, out))) toast(t("The clip on the timeline is replaced"), { description: asset.name });
@@ -131,17 +151,7 @@ export function NodeResult({ node }: { node: BoardNode }) {
 					dragData={mediaDrag(asset)}
 				/>
 			</div>
-			{takes.length > 0 && (
-				<div className="flex flex-wrap items-center gap-1.5 px-0.5" data-node-takes={takes.length}>
-					<span className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">{t("Takes")}</span>
-					<span className="bg-primary/15 text-primary ring-primary/40 grid size-6.5 place-items-center rounded-lg px-1 text-[11px] font-semibold tabular-nums ring-1" aria-current="true">
-						{takes.length + 1}
-					</span>
-					{takes.map((take, i) => (
-						<TakeButton key={`${take.madeAt}-${i}`} take={take} n={takes.length - i} onPick={() => useNodesStore.getState().pickTake(node.id, i)} />
-					))}
-				</div>
-			)}
+			{takeList}
 		</div>
 	);
 }

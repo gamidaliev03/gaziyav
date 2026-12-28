@@ -1515,11 +1515,12 @@ function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number })
 				Select
 			</ContextMenuItem>
 			<ContextMenuItem
-				disabled={!editor.clipboard.hasEntry()}
+				disabled={pasteTime === undefined || !editor.clipboard.canPasteIntoTrackGap(trackId, pasteTime)}
 				textRight={getDisplayShortcut({ action: "paste-copied" })}
+				data-track-menu="paste"
 				onClick={(event: React.MouseEvent) => {
 					event.stopPropagation();
-					invokeAction("paste-copied");
+					if (pasteTime !== undefined) editor.clipboard.pasteWithStatus({ mode: "insert", targetTrackId: trackId, time: pasteTime });
 				}}
 			>
 				Paste

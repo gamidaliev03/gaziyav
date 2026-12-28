@@ -16,8 +16,8 @@ const asset = (id: string, ageDays: number, neural?: Partial<NonNullable<MediaAs
 const project = (ids: Array<{ mediaId: string; aiOff?: string }>) => ({ scenes: [{ tracks: { main: { elements: ids }, overlay: [], audio: [] } }] });
 const names = (list: MediaAsset[]) => list.map((a) => a.id).sort();
 
-describe("copies of on-device tools that no clip uses go when the project opens", () => {
-	test("an old copy no clip names goes; the user's own files never do", () => {
+describe("classify reclaimable on-device copies using a provided complete reference set", () => {
+	test("an old unreferenced copy is a candidate; the user's own files never are", () => {
 		const assets = [asset("own", 40), asset("copy", 10, {})];
 		expect(names(unusedToolCopies({ project: project([{ mediaId: "own" }]), assets, now: NOW }))).toEqual(["copy"]);
 		expect(unusedToolCopies({ project: project([]), assets: [asset("own", 40)], now: NOW })).toEqual([]);
@@ -39,7 +39,7 @@ describe("copies of on-device tools that no clip uses go when the project opens"
 		const assets = [asset("swap", 40, { effect: "ai.faceSwap" }), asset("vocals", 40, { effect: "ai.separate" }), asset("part", 40, { effect: "ai.parts" })];
 		expect(unusedToolCopies({ project: project([]), assets, now: NOW })).toEqual([]);
 	});
-	test("a project that can't be read deletes nothing", () => {
+	test("an unreadable reference set produces no reclaim candidates", () => {
 		const loop: Record<string, unknown> = {};
 		loop.self = loop;
 		expect(unusedToolCopies({ project: loop, assets: [asset("copy", 10, {})], now: NOW })).toEqual([]);

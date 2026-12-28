@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SnapPoint } from "@/timeline/snapping";
 import type { SceneTracks } from "@/timeline/types";
@@ -14,13 +14,23 @@ const fakeDocument = {
 		listeners.get(type)?.delete(fn),
 };
 
+// Each controller test gets its own document. Restore the original object, rather than overwriting its
+// methods: other timeline suites use EventTarget.dispatchEvent and must not inherit this stand-in.
+const documentScope = globalThis as unknown as { document?: unknown };
+let previousDocument: unknown;
+let hadDocument = false;
 beforeAll(async () => {
 	await installOpenCutWasm();
 	wasmMod = await import("@/wasm");
 	({ ResizeController } = await import("@/timeline/controllers/resize-controller"));
-	const g = globalThis as { document?: { addEventListener?: unknown } };
-	if (!g.document) g.document = fakeDocument as never;
-	else Object.assign(g.document, fakeDocument);
+	hadDocument = "document" in documentScope;
+	previousDocument = documentScope.document;
+	documentScope.document = fakeDocument;
+});
+afterAll(() => {
+	listeners.clear();
+	if (hadDocument) documentScope.document = previousDocument;
+	else delete documentScope.document;
 });
 
 const T = 120_000;

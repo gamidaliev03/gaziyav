@@ -355,6 +355,9 @@ describe("DATA-REVIEW-09: Paste Over visual hatching overlay, explicit Replace R
 		);
 		expect(timelineSrc).toContain("PasteOverwriteTrackOverlay");
 		expect(timelineSrc).toContain("PasteOverwritePreviewBar");
+		expect(timelineSrc).toContain('data-track-menu="paste"');
+		expect(timelineSrc).toContain('editor.clipboard.canPasteIntoTrackGap(trackId, pasteTime)');
+		expect(timelineSrc).toContain('editor.clipboard.pasteWithStatus({ mode: "insert", targetTrackId: trackId, time: pasteTime })');
 		expect(timelineSrc).toContain('data-track-menu="paste-over"');
 		expect(timelineSrc).toContain('data-track-menu="paste-replace-range"');
 

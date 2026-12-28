@@ -147,9 +147,9 @@ export class RateStretchController {
 			leftBound: member.leftNeighborBound,
 			rightBound: magnetic ? null : member.rightNeighborBound,
 			followers: magnetic ? tracks.main.elements.filter((other) => other.id !== element.id && other.startTime >= end).map((other) => ({ trackId: track.id, elementId: other.id, startTime: other.startTime })) : [],
-			// ⌃ is the Mac's right click, not «add to the selection»
-			additive: event.metaKey || event.shiftKey,
-			range: event.shiftKey && !event.metaKey,
+			// The same rule as the clip body: Ctrl/Cmd toggles selection, Shift alone extends its range.
+			additive: event.metaKey || event.ctrlKey || event.shiftKey,
+			range: event.shiftKey && !event.metaKey && !event.ctrlKey,
 			result: null,
 			previewBase: null,
 			previewLinkage: null,
@@ -298,6 +298,8 @@ export class RateStretchController {
 	}
 
 	private handleMouseUp(event?: MouseEvent): void {
+		// A second mouse button may be released during a primary drag. Only the primary release ends it.
+		if (event && typeof event.buttons === "number" && (event.buttons & 1) !== 0) return;
 		const session = this.session;
 		if (!session) return;
 		// The release commits from its own position (the last move may lie before it); clientX 0 is the window's left edge.

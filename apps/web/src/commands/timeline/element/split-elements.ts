@@ -16,7 +16,7 @@ import {
 	roundMediaTime,
 	subMediaTime,
 } from "@/wasm";
-import { lockstepSounds } from "@/timeline/linkage";
+import { lockstepSounds, remapSplitAudioOwners } from "@/timeline/linkage";
 
 type Ref = { trackId: string; elementId: string };
 
@@ -89,6 +89,7 @@ export class SplitElementsCommand extends Command {
 		// no cut: the sound takes the clip's new bounds through the linkage.
 		const targets = this.retainSide === "both" ? withLockstepSounds(this.savedState, this.elements) : this.elements;
 
+		const splitRightIds = new Map<string, string>();
 		const splitTrack = <
 			TTrack extends { id: string; elements: TimelineElement[] },
 		>(
@@ -218,6 +219,7 @@ export class SplitElementsCommand extends Command {
 				} else {
 					const secondElementId = generateUUID();
 					rightIds.set(element.id, secondElementId);
+					splitRightIds.set(element.id, secondElementId);
 					this.rightSideElements.push({
 						trackId: track.id,
 						elementId: secondElementId,
@@ -264,7 +266,7 @@ export class SplitElementsCommand extends Command {
 			audio: this.savedState.audio.map((track) => splitTrack(track)),
 		};
 
-		editor.timeline.updateTracks(updatedTracks);
+		editor.timeline.updateTracks(remapSplitAudioOwners(this.savedState, updatedTracks, splitRightIds));
 
 		if (this.rightSideElements.length > 0) {
 			return createElementSelectionResult(this.rightSideElements);
