@@ -167,8 +167,24 @@ export class CanvasRenderer {
 	lastFrameMissingLayers: RenderIssue[] = [];
 
 	/** Take the compositor for this renderer only (until releaseExclusive). */
-	async acquireExclusive({ background = false }: { background?: boolean } = {}) {
-		while (exclusiveRenderer && exclusiveRenderer !== this) await new Promise<void>((resolve) => exclusiveWaiters.push(resolve));
+	async acquireExclusive({ background = false, signal }: { background?: boolean; signal?: AbortSignal } = {}) {
+		const checkAbort = () => { if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError"); };
+		checkAbort();
+		while (exclusiveRenderer && exclusiveRenderer !== this) {
+			await new Promise<void>((resolve) => {
+				const wake = () => {
+					const index = exclusiveWaiters.indexOf(wake);
+					if (index >= 0) exclusiveWaiters.splice(index, 1);
+					signal?.removeEventListener("abort", wake);
+					resolve();
+				};
+				exclusiveWaiters.push(wake);
+				signal?.addEventListener("abort", wake, { once: true });
+				if (signal?.aborted) wake();
+			});
+			checkAbort();
+		}
+		checkAbort();
 		exclusiveRenderer = this;
 		if (!background || this.background) return;
 		this.background = true;

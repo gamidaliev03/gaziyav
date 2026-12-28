@@ -233,7 +233,7 @@ export function useEditorActions() {
 			const currentTime = editor.playback.getCurrentTime();
 			// timeline/split-targets.ts: the selected clips under the playhead, or with nothing selected the main track's
 			// clip there (its linked items stay with their piece); every track at once is ⇧⌘B. Locked tracks never.
-			const elementsToSplit = splitTargets({ tracks: editor.scenes.getActiveScene().tracks, time: currentTime, selected: selectedElements, all: false });
+			const elementsToSplit = splitTargets({ tracks: editor.scenes.getActiveScene().tracks, time: currentTime, selected: editor.selection.getSelectedElements(), all: false });
 
 			if (elementsToSplit.length === 0) return;
 
@@ -305,6 +305,7 @@ export function useEditorActions() {
 	useActionHandler(
 		"toggle-source-audio",
 		() => {
+			const selectedElements = editor.selection.getSelectedElements();
 			if (selectedElements.length !== 1) {
 				return;
 			}
@@ -403,6 +404,7 @@ export function useEditorActions() {
 	useActionHandler(
 		"duplicate-selected",
 		() => {
+			const selectedElements = editor.selection.getSelectedElements();
 			// Nothing selected: no empty undo step.
 			if (selectedElements.length === 0) return;
 			editor.timeline.duplicateElements({
@@ -415,7 +417,7 @@ export function useEditorActions() {
 	useActionHandler(
 		"toggle-elements-muted-selected",
 		() => {
-			editor.timeline.toggleElementsMuted({ elements: selectedElements });
+			editor.timeline.toggleElementsMuted({ elements: editor.selection.getSelectedElements() });
 		},
 		undefined,
 	);
@@ -423,7 +425,7 @@ export function useEditorActions() {
 	useActionHandler(
 		"toggle-elements-visibility-selected",
 		() => {
-			editor.timeline.toggleElementsVisibility({ elements: selectedElements });
+			editor.timeline.toggleElementsVisibility({ elements: editor.selection.getSelectedElements() });
 		},
 		undefined,
 	);

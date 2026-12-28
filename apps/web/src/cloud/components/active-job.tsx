@@ -18,6 +18,13 @@ export function preparationStatus(stage: string | undefined, t: ReturnType<typeo
 	return { label: t(info.label), detail };
 }
 
+/** A stopped local wait may still have an accepted receipt; keep the card so Retry can follow it. */
+export function dismissStoppedPointJob(job: PointJob | undefined): boolean {
+	if (job?.state !== "failed" || job.error !== "Cancelled" || job.canResume) return false;
+	const modal = (job.backend ?? job.input?.backend) === "modal";
+	return !(modal && (job.chargePending || (job.chargedUsd ?? 0) > 0));
+}
+
 export function pointJobActivity(job: PointJob, t: ReturnType<typeof useT>) {
 	const preparation = preparationStatus(job.stage, t);
 	const queued = job.state === "queued" || !!preparation;

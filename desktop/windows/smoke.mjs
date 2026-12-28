@@ -6,6 +6,8 @@ import path from "node:path";
 import net from "node:net";
 import http from "node:http";
 import {spawn,spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import verifier from "./export-verify.cjs";
 assert(process.platform==="win32"&&process.arch==="x64"&&process.env.GITHUB_ACTIONS==="true","Windows x64 CI only");
 const [exe,out]=process.argv.slice(2).map(p=>path.resolve(p));
 assert(fs.existsSync(exe)&&path.basename(exe)==="Gaziyav.exe");
@@ -64,6 +66,56 @@ async function launch(){
   const shot=async file=>fs.writeFileSync(path.join(run,file),(Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64")));
   return {read,send,snapshot,click,key,shot,errors};
 }
+async function ordinaryExport(p,prior) {
+  const name="gaziyav-windows-smoke",downloads=path.join(run,"downloads"),file=path.join(downloads,name+".mp4");
+  fs.mkdirSync(downloads,{recursive:true});
+  assert(!fs.existsSync(file),"Export scratch must be empty");
+  const expected=await p.read(`(()=>{const e=window.__studioBridge.editor(),s=e.project.getActive().settings;const f=s.fps;const rate=typeof f==="number"?{numerator:f,denominator:1}:f;return {project:e.project.getActive().metadata.id,durationTicks:e.timeline.getTotalDuration(),ticksPerSecond:window.__studioBridge.ticksPerSecond(),numerator:rate.numerator,denominator:rate.denominator,width:s.canvasSize.width,height:s.canvasSize.height};})()`);
+  assert.equal(expected.project,prior.project,"Export the same actually edited project");
+  verifier.expectedFrames(expected); // refuse unknown/noninteger timebase rather than guess
+  const visiblePoint=async selector=>{
+    const point=await p.read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:"nearest",inline:"nearest"});const r=e.getBoundingClientRect(),x=r.x+r.width*.5,y=r.y+r.height*.5,h=document.elementFromPoint(x,y);return r.width>0&&r.height>0&&h&&(h===e||e.contains(h))?{x,y}:null;})()`);
+    assert(point,"Missing or covered export control "+selector);return point;
+  };
+  await p.click(await visiblePoint("[data-demo-export]"));
+  await retry(()=>p.read('!!document.querySelector("[data-browser-export-dialog] [data-export-confirm]")'),15000,"actual export dialog");
+  await p.click(await visiblePoint("[data-export-filename]"));
+  await p.key("a","KeyA",2);
+  await p.send("Input.insertText",{text:name});
+  await nap(150);
+  const settings=await p.read(`(()=>({name:document.querySelector("[data-export-filename]")?.value,format:document.querySelector("[data-export-format]")?.textContent,video:document.querySelector('[data-export-tab="video"]')?.getAttribute("aria-selected"),picker:typeof window.showSaveFilePicker==="function"}))()`);
+  record("ordinary UI prepared an MP4 video export",settings.name===name&&/MP4/.test(settings.format||"")&&settings.video==="true",{settings,expected});
+  await p.shot("04-export-dialog.png");
+
+  // The application chooses its native picker or normal browser download. We never stub either.
+  // If a real Windows picker appears, choose the destination in its own dialog via OS accessibility.
+  // The normal download uses only the CI-specific Electron will-download destination.
+  let watcher,watchLog="";
+  if(settings.picker){
+    watcher=spawn("powershell.exe",["-NoProfile","-NonInteractive","-File",fileURLToPath(new URL("./save-dialog.ps1",import.meta.url)),"-TargetPid",String(child.pid),"-OutputFile",file],{windowsHide:true,stdio:["ignore","pipe","pipe"]});
+    watcher.stdout.on("data",b=>watchLog+=b.toString());watcher.stderr.on("data",b=>watchLog+=b.toString());
+    watcher.on("error",e=>watchLog+=String(e));
+  }
+  try {
+    await p.click(await visiblePoint("[data-export-confirm]"));
+    // Read metadata only to know export completed. The bytes must have arrived through a genuine file save/download.
+    const result=await retry(async()=>{
+      const m=await p.read(`(()=>{const e=window.__demoExport;return e?{bytes:e.bytes,length:e.length,size:e.size,format:e.format,toDisk:e.toDisk,seconds:e.seconds}:null;})()`);
+      if(!m||m.format!=="mp4"||!fs.existsSync(file))return null;
+      const size=fs.statSync(file).size;
+      if(size<=1000||(Number.isFinite(m.bytes)&&m.bytes>0&&m.bytes!==size))return null;
+      return {...m,fileBytes:size};
+    },300000,"real completed Windows MP4 export in scratch Downloads");
+    record("real MP4 written by the app",result.fileBytes>1000,{...result,name});
+    await p.shot("05-export-finished.png");
+    const proof=verifier.decodeExport({file,ffprobe:process.env.GAZIYAV_CI_FFPROBE,ffmpeg:process.env.GAZIYAV_CI_FFMPEG,expected});
+    record("independent full picture and sound decode; exact dimensions and frame count",proof.fullDecode&&proof.video.decodedFrames===proof.video.expectedFrames,proof);
+    record("export completed without new renderer exceptions",p.errors.length===0,p.errors);
+  } finally {
+    if(watcher&&watcher.exitCode===null)watcher.kill();
+    if(watchLog) fs.writeFileSync(path.join(run,"save-dialog.log"),watchLog);
+  }
+}
 async function nativeClose(){
   const pid=child.pid;
   const exit=new Promise(r=>child.once("exit",(code,signal)=>r({code,signal})));
@@ -101,6 +153,10 @@ try{
   record("cold Windows restart kept same project and exact edited timeline",reopened.project===committed.project&&JSON.stringify(reopened.main)===JSON.stringify(committed.main),reopened);
   await p.shot("03-cold-reopened.png");
   record("cold launch no renderer exceptions",p.errors.length===0,p.errors);
+  await nativeClose();
+  // Keep the original eleven edit/save/close checks unchanged; run export in a third, freshly opened process.
+  p=await launch();
+  await ordinaryExport(p,reopened);
   await nativeClose();
 }catch(error){
   fs.writeFileSync(path.join(run,"error.txt"),String(error.stack??error));throw error;

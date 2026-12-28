@@ -506,13 +506,14 @@ function resolveEffectPassGroups({
 			}
 			continue;
 		}
+		const definition = effectsRegistry.get(effect.type);
 		const resolvedParams = resolveEffectParamsAtTime({
 			effectId: effect.id,
 			params: effect.params,
 			animations,
 			localTime,
+			paramDefinitions: definition.params,
 		});
-		const definition = effectsRegistry.get(effect.type);
 		const passes = runWithLutLease(context.lutLease, () => {
 			checkEffectResources({
 				definition,
@@ -1213,6 +1214,7 @@ function resolveEffectLayerNode({
 				params: node.params.effectParams,
 				animations: animation.channels,
 				localTime: localTicks,
+				paramDefinitions: definition.params,
 			})
 		: node.params.effectParams;
 	const passes = runWithLutLease(context.lutLease, () => {

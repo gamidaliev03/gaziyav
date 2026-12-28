@@ -36,7 +36,6 @@ import { mixedScrubValue, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/n
 import { InspectorRow, InspectorSlider, Segmented, Split, type RowKeyframe } from "./inspector-ui";
 import type { RowValueClipboard } from "./row-value-menu";
 import { pastableValue } from "@/params/value-clipboard";
-import { readParamValues } from "@/actions/apply-to-all";
 
 /** "Fade in, s" → label "Fade in", unit "s". Long units ("% of size") stay in the label. */
 export function splitUnit(label: string): { label: string; unit?: string } {
@@ -143,14 +142,10 @@ export function PropertyParamField({
 
 	// Right-click «Copy value» / «Paste value»: this param's value, typed (effect params and text style too).
 	const valueClipboard: RowValueClipboard = {
-		// Several clips with different values: the first selected clip's value.
-		copy: () => {
-			if (!mixed) return { values: { [param.key]: value }, type: param.type, label: rowLabel };
-			const editor = EditorCore.getInstance();
-			const [first] = editor.timeline.getElementsWithTracks({ elements: editor.selection.getSelectedElements() });
-			const values = first ? readParamValues(first.element, [param.key]) : null;
-			return values ? { values, type: param.type, label: rowLabel } : null;
-		},
+		// The caller supplies the first clip's resolved value at the playhead, even
+		// when several different values are displayed as Mixed. Its hidden base
+		// value can differ from the frame being copied.
+		copy: () => ({ values: { [param.key]: value }, type: param.type, label: rowLabel }),
 		canPaste: (copied) => pastableValue(param, copied) !== null,
 		paste: (copied) => {
 			const next = pastableValue(param, copied);

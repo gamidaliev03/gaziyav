@@ -88,6 +88,12 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		React.useEffect(() => cancelTrackClick, [disabled]);
 		const latest = React.useRef(value);
 		latest.current = value;
+		// A controlled caller may reject late pointer events after Escape. The ref keeps the last
+		// tentative value for the current gesture, but the displayed prop is authoritative when a
+		// new gesture starts. Otherwise the next grab adds the rejected preview's hidden offset.
+		const syncControlledValue = () => {
+			if (valueProp !== undefined) latest.current = value;
+		};
 
 		const snap = (raw: number) => {
 			const stepped = Math.round((raw - min) / step) * step + min;
@@ -161,12 +167,14 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 				onDoubleClick={(event) => {
 					if (disabled) return;
 					cancelTrackClick();
+					if (!drag.current) syncControlledValue();
 					onDoubleClick?.(event);
 					if (!onDoubleClick && resetValue !== undefined && resetValue >= min && resetValue <= max) set(resetValue, true, true);
 				}}
 				onPointerDown={(event) => {
 					onPointerDown?.(event);
 					if (disabled || drag.current || event.button !== 0 || event.defaultPrevented) return;
+					syncControlledValue();
 					event.currentTarget.setPointerCapture(event.pointerId);
 					// keep the focus where it is until the thumb takes it (no focus ring on a mouse press)
 					event.preventDefault();
@@ -238,6 +246,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 						onKeyDown={(event) => {
 							if (disabled) return;
 							cancelTrackClick();
+							if (!drag.current) syncControlledValue();
 							const big = step * 10;
 							const delta: Record<string, number> = {
 								ArrowRight: event.shiftKey ? big : step,

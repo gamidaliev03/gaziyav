@@ -11,6 +11,7 @@ import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition } from "./definitions";
 import type { TimelineTransition } from "./types";
+import { previewTransitionEdit, type TransitionEdit } from "./edit-session";
 
 /** Clips closer than this (ticks) count as touching. */
 const ADJACENT_TOLERANCE = TICKS_PER_SECOND / 50;
@@ -91,8 +92,7 @@ export function listTrackCuts(track: VideoTrack): CutInfo[] {
 	return cuts;
 }
 
-export function findCut(cut: CutRef): CutInfo | null {
-	const tracks = getTracks();
+export function findCut(cut: CutRef, tracks: SceneTracks | null = getTracks()): CutInfo | null {
 	if (!tracks) return null;
 	const track = videoTracks(tracks).find((t) => t.id === cut.trackId);
 	if (!track) return null;
@@ -293,29 +293,18 @@ export function moveTransition({ from, to }: { from: CutRef; to: CutRef }): bool
 	return true;
 }
 
-/**
- * Live edit (no history) — used while dragging the duration handle or a
- * slider; call `commitTransitionEdit` with the snapshot from the start.
- */
-export function previewTransitionPatch(cut: CutRef, patch: Partial<Pick<TimelineTransition, "duration" | "params">>): void {
-	const tracks = getTracks();
-	if (!tracks || videoTracks(tracks).some((track) => track.id === cut.trackId && track.locked)) return;
-	const after = withTrackTransitions(tracks, cut.trackId, (list) =>
-		list.map((t) =>
-			t.fromElementId === cut.fromElementId && t.toElementId === cut.toElementId ? { ...t, ...patch } : t,
-		),
-	);
-	EditorCore.getInstance().timeline.updateTracks(after);
-}
-
-export function snapshotTracks(): SceneTracks | null {
-	return getTracks();
-}
-
-export function commitTransitionEdit(before: SceneTracks | null): void {
-	const after = getTracks();
-	if (!before || !after || before === after) return;
-	EditorCore.getInstance().command.push({ command: new TracksSnapshotCommand({ before, after }) });
+/** A render-only patch to a cut during its own gesture. */
+export function previewTransitionPatch(cut: CutRef, patch: Partial<Pick<TimelineTransition, "duration" | "params">>, edit: TransitionEdit | null): void {
+	const read = (tracks: SceneTracks) => findCut(cut, tracks)?.transition;
+	previewTransitionEdit(edit, read, (tracks) => {
+		const info = findCut(cut, tracks);
+		if (!info?.transition || info.locked) return tracks;
+		const next = { ...info.transition, ...patch };
+		if (JSON.stringify(next) === JSON.stringify(info.transition)) return tracks;
+		return withTrackTransitions(tracks, cut.trackId, (list) => list.map((t) =>
+			t.id === info.transition!.id ? next : t,
+		));
+	});
 }
 
 export function transitionDurationLimit(info: CutInfo): number {

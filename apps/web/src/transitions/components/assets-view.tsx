@@ -1,7 +1,7 @@
 "use client";
 
 import { TILE_LABEL, TileAddButton } from "@/components/editor/panels/assets/material-grid";
-import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
@@ -20,20 +20,19 @@ import { TileHint } from "@/effects/components/tile-selection";
 import {
 	applyTransition,
 	clampTransitionTicks,
-	commitTransitionEdit,
 	findCut,
 	findNearestCut,
 	transitionDurationLimit,
 	MIN_TRANSITION_SECONDS,
 	previewTransitionPatch,
 	removeTransition,
-	snapshotTracks,
 	type CutRef,
 	useSelectedCut,
 	type CutInfo,
 	listTrackCuts,
 } from "../commands";
 import type { TransitionDefinition } from "../types";
+import { beginTransitionEdit, cancelTransitionEdit, commitTransitionEdit, type TransitionEdit } from "../edit-session";
 import { applyLayerTransition } from "../layer-commands";
 import { transitionPasteLayers } from "@/commands/timeline/clipboard/paste-transition";
 import { applyTransitionToCuts } from "@/actions/apply-to-all";
@@ -285,22 +284,29 @@ export function SelectedCutSection() {
 	const t = useT();
 	const selected = useSelectedCut((state) => state.cut);
 	const setCut = useSelectedCut((state) => state.setCut);
-	// re-render on timeline changes (stable reference until tracks change)
-	useEditor((editor) => editor.timeline.getPreviewTracks());
-	const info: CutInfo | null = selected ? findCut(selected) : null;
-	// The tracks before a slider edit: taken on its first change (never on a press alone, which may change nothing and
-	// would leave a stale snapshot for the next edit) and turned into one undo step after the edit's last value is in
-	// (Radix reports a keyboard step's commit before its value); a pointer release ends it too (a drag back to where it
-	// started gets no commit from Radix).
-	const before = useRef<ReturnType<typeof snapshotTracks>>(null);
+	const tracks = useEditor((editor) => editor.timeline.getPreviewTracks());
+	const info: CutInfo | null = selected ? findCut(selected, tracks) : null;
+	// Every drag owns a render-only transaction; its final event cannot commit another scene or gesture.
+	const before = useRef<TransitionEdit | null>(null);
+	useEffect(() => () => {
+		cancelTransitionEdit(before.current);
+		before.current = null;
+	}, [selected?.trackId, selected?.fromElementId, selected?.toElementId]);
 	const startEdit = () => {
-		before.current ??= snapshotTracks();
+		before.current ??= beginTransitionEdit();
+		return before.current;
 	};
-	const endEdit = () =>
+	const cancelEdit = () => {
+		cancelTransitionEdit(before.current);
+		before.current = null;
+	};
+	const endEdit = () => {
+		const edit = before.current;
 		queueMicrotask(() => {
-			commitTransitionEdit(before.current);
-			before.current = null;
+			if (before.current === edit) before.current = null;
+			commitTransitionEdit(edit);
 		});
+	};
 
 	if (!selected || !info) return null;
 	const transition = info.transition;
@@ -331,11 +337,11 @@ export function SelectedCutSection() {
 							step={0.05}
 							value={[seconds]}
 							onPointerUp={endEdit}
+								onPointerCancel={cancelEdit}
 							onValueChange={([value]) => {
-								startEdit();
 								previewTransitionPatch(info, {
 									duration: clampTransitionTicks(value * TICKS_PER_SECOND, info),
-								});
+								}, startEdit());
 							}}
 							onValueCommit={endEdit}
 						/>
@@ -352,11 +358,11 @@ export function SelectedCutSection() {
 										variant={(transition.params?.[param.key] ?? param.default) === option.value ? "default" : "outline"}
 										className="h-6 min-w-[2.75rem] flex-1 px-1.5 text-[11px]"
 										onClick={() => {
-											const snapshot = snapshotTracks();
+											const edit = beginTransitionEdit();
 											previewTransitionPatch(info, {
 												params: { ...transition.params, [param.key]: option.value },
-											});
-											commitTransitionEdit(snapshot);
+											}, edit);
+											commitTransitionEdit(edit);
 										}}
 									>
 										{t(option.label)}
@@ -367,9 +373,8 @@ export function SelectedCutSection() {
 					))}
 					<TransitionParameterFields key={transition.id + transition.type} definition={definition} values={transition.params}
 						onPreview={(key, value) => {
-							startEdit();
-							previewTransitionPatch(info, { params: { ...transition.params, [key]: value } });
-						}} onCommit={endEdit} />
+							previewTransitionPatch(info, { params: { ...transition.params, [key]: value } }, startEdit());
+						}} onCommit={endEdit} onCancel={cancelEdit} />
 					{definition.credit && <span className="text-muted-foreground text-[0.65rem]">{definition.credit}</span>}
 					{/* «Apply to all»: this transition (kind, length, settings) on other cuts, one ⌘Z. */}
 					<div className="flex flex-wrap gap-1.5">

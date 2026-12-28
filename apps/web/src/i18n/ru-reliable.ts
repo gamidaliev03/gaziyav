@@ -76,7 +76,7 @@ export const RU_RELIABLE: Record<string, string> = {
 	"Couldn't read the current project to create a safety backup.": "Не удалось прочитать текущий проект для создания резервной копии.",
 	"You can restore this version as a new project instead.": "Вместо этого можно восстановить эту версию как новый проект.",
 	"Your current cut was kept. You can restore this version as a new project instead.": "Текущий монтаж сохранён. Вы можете восстановить эту версию как новый проект.",
-	"Project removed, but its disk backup could not be deleted yet. Gaziyav will retry automatically.": "Проект удалён, но его резервную копию на диске пока не удалось удалить. Gaziyav повторит попытку автоматически.",
+	"Project removed. Disk backup deletion will retry automatically.": "Проект удалён. Удаление копии на диске повторится автоматически.",
 	// Restore as New Project & recovery safety dialogs (DATA-REVIEW-07)
 	"The selected version is damaged or no longer available.": "Выбранная версия повреждена или больше недоступна.",
 	"The selected copy is damaged and couldn't be restored.": "Выбранная копия повреждена и не может быть восстановлена.",

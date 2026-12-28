@@ -249,6 +249,8 @@ interface PointStartOptions {
 	once?: boolean;
 	again?: boolean;
 	retry?: boolean;
+	/** Browser edition locates the exact accepted receipt by the original job ID. */
+	retryJobId?: string;
 	resumeOnly?: boolean;
 	retryStopped?: boolean;
 	variantAccount?: string;
@@ -375,7 +377,7 @@ export const usePoint = create<State>()(
 					approvalAccount = account;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, retryStopped: options?.retryStopped === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
+				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, retryJobId: options?.retryJobId, resumeOnly: options?.resumeOnly === true, retryStopped: options?.retryStopped === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
 				const rememberNew = ({ jobId, cost, note, take, backend: acceptedBackend }: Started) => {
 					const pinned = acceptedBackend ?? backend;
 					const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
@@ -513,7 +515,7 @@ export const usePoint = create<State>()(
 				const old = get().jobs.find((j) => j.id === id);
 				if (!old?.input) throw new Error("This generation can't be repeated: start it again from the form.");
 				const backend = old.backend ?? old.input.backend ?? "modal";
-				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, signal, ...(backend === "wavespeed" ? { allowed: old.cost } : { confirmModal: true }) });
+				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, retryJobId: id, resumeOnly, signal, ...(backend === "wavespeed" ? { allowed: old.cost } : { confirmModal: true }) });
 				// The new run takes the old card's place.
 				if (job.id !== id) get().forget(id);
 				return job;

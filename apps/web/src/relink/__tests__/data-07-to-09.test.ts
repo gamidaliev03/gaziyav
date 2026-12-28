@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from "bun:t
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import { EditorCore } from "@/core";
 import * as processing from "@/media/processing";
+import * as mediaProbe from "@/media/probe";
 import type { MediaProbe } from "@/media/probe";
 import type { MediaAsset } from "@/media/types";
 import { storageService } from "@/services/storage/service";
@@ -380,4 +381,33 @@ describe("DATA-09: bind asynchronous relink refreshes to an editor session", () 
 		expect(loadSpy).toHaveBeenCalledTimes(2);
 		expect(editor.media.getAssets().map((a) => a.id)).toEqual(["m-p"]);
 	});
+});
+
+
+test("folder scan forwards cancellation to the actual media probe and discards late responses", async () => {
+	const file = f("stalled.mov", 123, "video/quicktime");
+	const entered = Promise.withResolvers<void>();
+	const late = Promise.withResolvers<MediaProbe | null>();
+	const callSignals: Array<AbortSignal | undefined> = [];
+	spyOn(mediaProbe, "probeMedia").mockImplementation(async (_file, opts) => {
+		callSignals.push(opts?.signal);
+		entered.resolve();
+		return late.promise;
+	});
+	const cancellation = new AbortController();
+	const cache = new WeakMap<File, MediaProbe>();
+	const scanning = offline.probeFolderCandidates([file], { signal: cancellation.signal, probeCache: cache });
+	await entered.promise;
+	cancellation.abort();
+	const forwarded = callSignals[0];
+	const result = await Promise.race([scanning, new Promise<null>(resolve => setTimeout(() => resolve(null), 80))]);
+	if (!result) { late.resolve(null); await scanning; }
+	expect(forwarded).toBe(cancellation.signal);
+	expect(forwarded?.aborted).toBe(true);
+	expect(result?.cancelled).toBe(true);
+	expect(result?.failedProbes).toEqual([]);
+	late.resolve(makeProbe());
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(cache.has(file)).toBe(false);
+	expect(result?.probed).toEqual([]);
 });

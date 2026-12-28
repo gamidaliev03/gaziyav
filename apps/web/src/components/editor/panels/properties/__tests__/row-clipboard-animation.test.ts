@@ -1,0 +1,373 @@
+import { beforeAll, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import { createElement, isValidElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import type { RowValueClipboard } from "../components/row-value-menu";
+
+beforeAll(async () => {
+	await installOpenCutWasm();
+});
+
+async function fixture() {
+	const { EditorCore } = await import("@/core");
+	const { buildDefaultScene } = await import("@/timeline/scenes");
+	const { buildElementFromMedia } = await import("@/timeline/element-utils");
+	const { MultiParamsTab } = await import("../components/multi-params-tab");
+	const { PropertyParamField } =
+		await import("../components/property-param-field");
+	const { resolveAnimationPathValueAtTime } = await import("@/animation");
+	const { mediaTime } = await import("@/wasm");
+	const sec = (s: number) => mediaTime({ ticks: s * 120000 });
+	EditorCore.reset();
+	const editor = EditorCore.getInstance();
+	editor.save.stop();
+	const scene = buildDefaultScene({ name: "Row clipboard", isMain: true });
+	editor.project.setActiveProject({
+		project: {
+			metadata: {
+				id: "row-clipboard",
+				name: "QA",
+				createdAt: new Date(0),
+				updatedAt: new Date(0),
+			},
+			scenes: [scene],
+			currentSceneId: scene.id,
+			settings: {
+				fps: { numerator: 30, denominator: 1 },
+				canvasSize: { width: 1920, height: 1080 },
+				background: { type: "color", color: "#000000" },
+			},
+			version: 1,
+		} as never,
+	});
+	editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
+	for (const [i, opacity] of [
+		[0, 0.2],
+		[1, 0.4],
+	]) {
+		const clip = buildElementFromMedia({
+			mediaId: "qa",
+			mediaType: "video",
+			name: "QA " + i,
+			duration: sec(4),
+			startTime: sec(0),
+		});
+		editor.timeline.insertElement({
+			element: { ...clip, params: { ...clip.params, opacity } },
+			placement:
+				i === 0
+					? { mode: "explicit", trackId: scene.tracks.main.id }
+					: { mode: "auto", newTrack: true },
+		});
+	}
+	const refs = () => {
+		const { main, overlay } = editor.scenes.getActiveScene().tracks;
+		return [main, ...overlay].map((track) => ({
+			trackId: track.id,
+			elementId: track.elements[0].id,
+		}));
+	};
+	const clips = () =>
+		editor.timeline.getElementsWithTracks({ elements: refs() });
+	const [animated] = refs();
+	editor.timeline.upsertKeyframes({
+		keyframes: [
+			{ ...animated, propertyPath: "opacity", time: sec(1), value: 0.7 },
+		],
+	});
+	editor.playback.seek({ time: sec(1) });
+	editor.selection.setSelectedElements({ elements: refs() });
+	const atPlayhead = () =>
+		clips().map(({ element }) =>
+			resolveAnimationPathValueAtTime({
+				animations: element.animations,
+				propertyPath: "opacity",
+				localTime: sec(1),
+				fallbackValue: element.params.opacity ?? 1,
+			}),
+		);
+	function row() {
+		// Render the actual multi-inspector to obtain the real opacity row's callback.
+		// The fixture/bridge does not substitute the row's resolved value, paste callback, or selection.
+		let clipboard: RowValueClipboard | null = null;
+		let shown: unknown;
+		function visit(node: ReactNode) {
+			if (Array.isArray(node)) {
+				node.forEach(visit);
+				return;
+			}
+			if (!isValidElement(node)) return;
+			const props = node.props as {
+				param?: { key: string };
+				value?: unknown;
+				mixed?: boolean;
+				children?: ReactNode;
+			};
+			if (node.type === PropertyParamField && props.param?.key === "opacity") {
+				shown = { value: props.value, mixed: props.mixed };
+				const field = PropertyParamField(
+					node.props as Parameters<typeof PropertyParamField>[0],
+				);
+				clipboard = field.props.valueClipboard;
+				return;
+			}
+			visit(props.children);
+		}
+		function Harness() {
+			const view = MultiParamsTab({
+				items: clips().map(({ track, element }) => ({
+					trackId: track.id,
+					element,
+				})),
+			});
+			visit(view);
+			return null;
+		}
+		renderToString(createElement(Harness));
+		if (!clipboard) throw Error("Actual mixed opacity row not rendered");
+		return { clipboard: clipboard as RowValueClipboard, shown };
+	}
+	return { editor, clips, refs, atPlayhead, row };
+}
+
+test("copy from mixed animated opacity uses the first playhead value, not its hidden base", async () => {
+	const f = await fixture();
+	try {
+		expect(f.atPlayhead()).toEqual([0.7, 0.4]);
+		const { shown, clipboard } = f.row();
+		expect(shown).toEqual({ value: 0.7, mixed: true });
+		const copied = clipboard.copy();
+		expect(copied?.values.opacity).toBe(0.7);
+		expect(f.clips()[0].element.params.opacity).toBe(0.2);
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+test("pasting a numeric value into percent opacity clamps in stored units for both clips; Undo restores both", async () => {
+	const f = await fixture();
+	try {
+		const before = f.editor.command.depth();
+		const { clipboard } = f.row();
+		const copied = {
+			values: { "transform.positionX": 60 },
+			type: "number" as const,
+			label: "Position X",
+		};
+		expect(clipboard.canPaste(copied)).toBe(true);
+		clipboard.paste(copied);
+		expect(f.atPlayhead()).toEqual([1, 1]);
+		expect(f.clips()[1].element.params.opacity).toBe(1);
+		expect(f.editor.command.depth()).toBe(before + 1);
+		f.editor.command.undo();
+		expect(f.atPlayhead()).toEqual([0.7, 0.4]);
+		expect(f.editor.command.depth()).toBe(before);
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+test("ordinary copied opacity and unscaled numbers retain their original stored values", async () => {
+	const f = await fixture();
+	try {
+		const copied = {
+			values: { opacity: 0.6 },
+			type: "number" as const,
+			label: "Opacity",
+		};
+		f.row().clipboard.paste(copied);
+		expect(f.atPlayhead()).toEqual([0.6, 0.6]);
+		const { pastableValue } = await import("@/params/value-clipboard");
+		expect(
+			pastableValue(
+				{
+					key: "rotate",
+					label: "Rotation",
+					type: "number",
+					default: 0,
+					min: -360,
+					max: 360,
+					step: 1,
+				},
+				{ values: { value: -75 }, label: "Other angle", type: "number" },
+			),
+		).toBe(-75);
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+async function groupedClipboardFixture({
+	rowId = "position",
+	label = "Position",
+	paths = ["transform.positionX", "transform.positionY"],
+	base = [10, 20],
+	key = [100, 200],
+} = {}) {
+	const f = await fixture();
+	const { RowValueMenu } = await import("../components/row-value-menu");
+	const { mediaTime } = await import("@/wasm");
+	const { resolveAnimationPathValueAtTime } = await import("@/animation");
+	const time = mediaTime({ ticks: 120000 });
+	const [animated] = f.refs();
+	const element = f.clips()[0].element;
+	f.editor.timeline.updateElements({
+		updates: [
+			{
+				...animated,
+				patch: {
+					params: {
+						...element.params,
+						...Object.fromEntries(paths.map((path, i) => [path, base[i]])),
+					},
+				},
+			},
+		],
+	});
+	f.editor.timeline.upsertKeyframes({
+		keyframes: paths.map((propertyPath, i) => ({
+			...animated,
+			propertyPath,
+			value: key[i],
+			time,
+		})),
+	});
+	// The fallback clipboard callback used by the actual rendered Position row.
+	// RowValueMenu itself has no hooks; the menu's content retains its real actions.
+	const row = RowValueMenu({
+		rowId,
+		label,
+		children: createElement("div"),
+	});
+	function findActions(node: ReactNode): RowValueClipboard | undefined {
+		if (Array.isArray(node)) {
+			for (const child of node) {
+				const found = findActions(child);
+				if (found) return found;
+			}
+			return;
+		}
+		if (!isValidElement(node)) return;
+		const { actions, children } = node.props as {
+			actions?: RowValueClipboard;
+			children?: ReactNode;
+		};
+		return actions ?? findActions(children);
+	}
+	const actions = findActions(row);
+	if (!actions) throw Error("Expected actual grouped row menu");
+	const current = () =>
+		f.clips().map(({ element }) =>
+			paths.map((propertyPath) =>
+				resolveAnimationPathValueAtTime({
+					animations: element.animations,
+					propertyPath,
+					localTime: time,
+					fallbackValue: element.params[propertyPath],
+				}),
+			),
+		);
+	return { ...f, actions, current };
+}
+
+test("grouped Position Copy value reads current animated axes", async () => {
+	const f = await groupedClipboardFixture();
+	try {
+		expect(f.current()).toEqual([
+			[100, 200],
+			[0, 0],
+		]);
+		expect(f.actions.copy()?.values).toEqual({
+			"transform.positionX": 100,
+			"transform.positionY": 200,
+		});
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+test("grouped Position Paste value adjusts actual keys and static axes, in one reversible action", async () => {
+	const f = await groupedClipboardFixture();
+	try {
+		const original = f.editor.command.depth();
+		const value = {
+			label: "Position",
+			values: { "transform.positionX": 80, "transform.positionY": 90 },
+		};
+		expect(f.actions.canPaste(value)).toBe(true);
+		f.actions.paste(value);
+		expect(f.current()).toEqual([
+			[80, 90],
+			[80, 90],
+		]);
+		expect(f.clips()[0].element.params["transform.positionX"]).toBe(10);
+		expect(f.clips()[0].element.params["transform.positionY"]).toBe(20);
+		expect(f.atPlayhead()).toEqual([0.7, 0.4]);
+		expect(f.editor.command.depth()).toBe(original + 1);
+		f.editor.command.undo();
+		expect(f.current()).toEqual([
+			[100, 200],
+			[0, 0],
+		]);
+		expect(f.editor.command.depth()).toBe(original);
+		f.editor.command.redo();
+		expect(f.current()).toEqual([
+			[80, 90],
+			[80, 90],
+		]);
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+test("grouped Scale clipboard keeps the mirror sign and both animated axes", async () => {
+	const f = await groupedClipboardFixture({
+		rowId: "scale",
+		label: "Scale",
+		paths: ["transform.scaleX", "transform.scaleY"],
+		base: [-1, 1],
+		key: [-1.25, 1.5],
+	});
+	try {
+		expect(f.actions.copy()?.values).toEqual({
+			"transform.scaleX": -1.25,
+			"transform.scaleY": 1.5,
+		});
+		const value = {
+			label: "Scale",
+			values: { "transform.scaleX": -1.5, "transform.scaleY": 2 },
+		};
+		f.actions.paste(value);
+		expect(f.current()).toEqual([
+			[-1.5, 2],
+			[-1.5, 2],
+		]);
+		f.editor.command.undo();
+		expect(f.current()).toEqual([
+			[-1.25, 1.5],
+			[1, 1],
+		]);
+	} finally {
+		f.editor.save.stop();
+	}
+});
+
+test("Rotation row copies a keyed angle and pastes a new key rather than hidden base", async () => {
+	const f = await groupedClipboardFixture({
+		rowId: "rotation",
+		label: "Rotate",
+		paths: ["transform.rotate"],
+		base: [15],
+		key: [45],
+	});
+	try {
+		expect(f.actions.copy()?.values).toEqual({ "transform.rotate": 45 });
+		f.actions.paste({ label: "Rotate", values: { "transform.rotate": 90 } });
+		expect(f.current()).toEqual([[90], [90]]);
+		expect(f.clips()[0].element.params["transform.rotate"]).toBe(15);
+		f.editor.command.undo();
+		expect(f.current()).toEqual([[45], [0]]);
+	} finally {
+		f.editor.save.stop();
+	}
+});

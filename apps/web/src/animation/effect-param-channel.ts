@@ -1,5 +1,5 @@
 import type { ChannelData, EffectParamPath, ElementAnimations, SelectedKeyframeRef } from "@/animation/types";
-import type { ParamValues } from "@/params";
+import type { ParamDefinition, ParamValues } from "@/params";
 import { removeElementKeyframe } from "./keyframes";
 import { resolveAnimationPathValueAtTime } from "./resolve";
 import {
@@ -115,11 +115,14 @@ export function resolveEffectParamsAtTime({
 	params,
 	animations,
 	localTime,
+	paramDefinitions,
 }: {
 	effectId: string;
 	params: ParamValues;
 	animations: ElementAnimations | undefined;
 	localTime: number;
+	/** Saved effects may omit newer/legacy settings; resolve declared defaults before their animation. */
+	paramDefinitions?: readonly ParamDefinition[];
 }): ParamValues {
 	if (!animations) return params;
 	const prefix = `${EFFECT_PARAM_PATH_PREFIX}${effectId}${EFFECT_PARAM_PATH_SUFFIX}`;
@@ -127,15 +130,23 @@ export function resolveEffectParamsAtTime({
 	for (const propertyPath of Object.keys(animations)) {
 		if (!propertyPath.startsWith(prefix)) continue;
 		const paramKey = propertyPath.slice(prefix.length);
-		if (!Object.hasOwn(params, paramKey) || !animations[propertyPath as EffectParamPath]) continue;
-		const fallbackValue = params[paramKey];
+		const channel = animations[propertyPath as EffectParamPath];
+		if (!channel) continue;
+		const hasBase = Object.hasOwn(params, paramKey);
+		// Keyframe authoring uses the effect's declared default when a legacy base setting is absent.
+		// The renderer must do the same before pass generation, not after it. Never revive an orphan
+		// path for a parameter that the current effect definition does not declare or cannot animate.
+		const fallbackValue = hasBase
+			? params[paramKey]
+			: paramDefinitions?.find(param => param.key === paramKey && param.keyframable !== false)?.default;
+		if (fallbackValue === undefined) continue;
 		const value = resolveAnimationPathValueAtTime({
 			animations,
 			propertyPath: propertyPath as EffectParamPath,
 			localTime: Math.max(0, localTime),
 			fallbackValue,
 		});
-		if (value !== fallbackValue) {
+		if (value !== fallbackValue || (!hasBase && hasChannelKeyframes(channel))) {
 			resolved ??= { ...params };
 			resolved[paramKey] = value;
 		}

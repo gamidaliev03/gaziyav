@@ -7,6 +7,7 @@ import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
 import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition } from "./definitions";
 import type { LayerTransition } from "./types";
+import { previewTransitionEdit, type TransitionEdit } from "./edit-session";
 
 export interface LayerRef {
 	trackId: string;
@@ -84,4 +85,21 @@ export function removeLayerTransition(layer: LayerRef): boolean {
 		command: new TracksSnapshotCommand({ before: tracks, after: withLayerTransition(tracks, layer, undefined) }),
 	});
 	return true;
+}
+
+
+/** A render-only parameter edit to precisely the layer transition that was being edited. */
+export function previewLayerTransitionPatch(
+	layer: LayerRef,
+	identity: Pick<LayerTransition, "id" | "type">,
+	patch: LayerTransition["params"],
+	edit: TransitionEdit | null,
+): void {
+	const read = (tracks: SceneTracks) => findLayer(tracks, layer)?.transition;
+	previewTransitionEdit(edit, read, (tracks) => {
+		const item = read(tracks);
+		if (!item || item.id !== identity.id || item.type !== identity.type || tracks.overlay.some(track => track.id === layer.trackId && track.locked)) return tracks;
+		const next = { ...item, params: { ...item.params, ...patch } };
+		return JSON.stringify(next) === JSON.stringify(item) ? tracks : withLayerTransition(tracks, layer, next);
+	});
 }

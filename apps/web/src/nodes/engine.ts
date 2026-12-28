@@ -72,6 +72,17 @@ export interface Engine extends NodeEngine {
 const NOT_HERE = "This node cannot run here";
 const NO_RECOVERY = "The previous job ended without a result. Check the price before starting it again.";
 const STOP_WAITING = "Stopped waiting. Retry checks the same job.";
+const CANNOT_VERIFY = "The previous job could not be verified. Retry follows the same job.";
+
+/** Picture/video cloud receipts always belong to generation, even if a saved card now uses a source. */
+const cloudGenerationReceipt = (node: BoardNode): boolean =>
+	node.job?.api === "cloud" && !!node.job.id && (node.kind === "picture" || node.kind === "video");
+
+function recoveryRunner(table: RunnerTable, node: BoardNode): NodeRunner | undefined {
+	return cloudGenerationReceipt(node)
+		? runnerFor(table, { kind: node.kind, mode: "generate" })
+		: runnerFor(table, node);
+}
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)) || "Something went wrong";
 const isAbort = (e: unknown) => !!e && typeof e === "object" && (e as { name?: string }).name === "AbortError";
@@ -97,12 +108,21 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 	for (const step of plan.steps) {
 		const node = nodeById(board, step.nodeId);
 		const runner = node && runnerFor(table, node);
-		if (!node || !runner) {
+		if (!node) {
 			blocking ??= NOT_HERE;
 			continue;
 		}
-		if (node.job && runner.reattach) {
+		if (node.job && recoveryRunner(table, node)?.reattach) {
 			perNode[node.id] = { usd: 0, steps: 0, cached: true };
+			continue;
+		}
+		if (cloudGenerationReceipt(node)) {
+			perNode[node.id] = { usd: 0, steps: 0, blocking: CANNOT_VERIFY, retryable: true };
+			blocking ??= CANNOT_VERIFY;
+			continue;
+		}
+		if (!runner) {
+			blocking ??= NOT_HERE;
 			continue;
 		}
 		let q: PriceQuote;
@@ -339,7 +359,10 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					const board = hooks.board(plan.boardId);
 					const node = board && nodeById(board, id);
 					const runner = node && runnerFor(table, node);
-					if (!board || !node || !runner || !planned) throw new Error(NOT_HERE);
+					if (!board || !node || !planned) throw new Error(NOT_HERE);
+					const recover = node.job && recoveryRunner(table, node);
+					if (cloudGenerationReceipt(node) && !recover?.reattach) throw new Error(CANNOT_VERIFY);
+					if (!runner && !recover?.reattach) throw new Error(NOT_HERE);
 					if (stepSettings(board, node, chain.nodes) !== stepSettings(board0, planned, chain.nodes)) throw new Error("An input changed during the run. Check the price and run again.");
 					const before = flights.get(flightKey(id));
 					if (before) {
@@ -359,7 +382,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						report.done.push(id);
 						return;
 					}
-					if (node.job && runner.reattach) {
+					if (node.job && recover?.reattach) {
 						await engine.reattach(board, id);
 						if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 						const resumed = hooks.board(plan.boardId);
@@ -370,6 +393,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						report.done.push(id);
 						return;
 					}
+					if (!runner) throw new Error(NOT_HERE);
 					const inputs = readyInputs(board, node);
 					const quote = price.perNode[id];
 					const flight = fly(plan.boardId, projectId, node, runner, inputs, {
@@ -454,9 +478,15 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				const job = node.job;
 				const flightKey = key(projectId, board.id, node.id);
 				if (!job || flights.has(flightKey)) continue;
-				const runner = runnerFor(table, node);
+				const runner = recoveryRunner(table, node);
 				if (!runner?.reattach) {
-					setJob(projectId, board.id, node.id, undefined);
+					// An accepted generation must never be forgotten just because its current mode
+					// does not implement recovery (or the provider is unavailable in this build).
+					if (cloudGenerationReceipt(node)) {
+						setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: CANNOT_VERIFY });
+					} else {
+						setJob(projectId, board.id, node.id, undefined);
+					}
 					continue;
 				}
 				const ac = new AbortController();

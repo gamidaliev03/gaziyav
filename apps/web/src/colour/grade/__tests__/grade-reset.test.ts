@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 
 // A grade node's reset (right-click the node in the grading window → «Reset») must take the node's animation with
@@ -384,6 +384,94 @@ describe("a grade node's reset", () => {
 		expect(read()).toEqual(after);
 	});
 
+	/** Capture the actual file produced by the public download action, without opening a browser or writing a user file. */
+	function captureDownload(action: () => void): File {
+		let blob: Blob | undefined;
+		const anchor = { href: "", download: "", click() {} };
+		const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+		const create = spyOn(URL, "createObjectURL").mockImplementation(value => {
+			if (!(value instanceof Blob)) throw new Error("Expected a downloadable Blob");
+			blob = value;
+			return "blob:synthetic-grade-download";
+		});
+		const revoke = spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		Object.defineProperty(globalThis, "document", { configurable: true, value: {
+			createElement: () => anchor, body: { appendChild() {}, removeChild() {} },
+		} });
+		try {
+			action();
+			expect(blob).toBeDefined();
+			expect(anchor.download).not.toBe("");
+			return new File([blob!], anchor.download, { type: blob!.type });
+		} finally {
+			create.mockRestore();
+			revoke.mockRestore();
+			if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+			else Reflect.deleteProperty(globalThis, "document");
+		}
+	}
+
+	function animatedSparseGrade() {
+		const { editor, clip, main, trackId } = setup();
+		const ref = { trackId, elementId: clip.id };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color" })!;
+		const color = main().elements[0].effects!.find(effect => effect.id === colorId)!;
+		const node = main().elements[0].effects!.find(effect => effect.id === "node-a")!;
+		editor.timeline.updateElements({ updates: [{ ...ref, patch: { effects: [
+			{ ...color, params: { look: "none" } }, { ...node, params: { mix: 100 } },
+		] } }] });
+		for (const [effectId, paramKey, first, last] of [[colorId, "exposure", 0.5, 1.5], ["node-a", "gainM", 1, 2]] as const) {
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: 0 as never, value: first });
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: (2 * S) as never, value: last });
+		}
+		editor.playback.seek({ time: S as never });
+		const target = { kind: "clip" as const, trackId, element: main().elements[0], effect: main().elements[0].effects!.find(effect=>effect.id===colorId)! };
+		return { editor, target, main };
+	}
+
+	test("the downloaded .cube uses keyed Color and grading node values at the playhead, even if saved bases are sparse", async () => {
+		const { editor, target, main } = animatedSparseGrade();
+		const { exportCube } = await import("../gallery/actions");
+		const { gradeFunction } = await import("../gallery/exchange");
+		const { parseCube, sampleCube } = await import("@/effects/luts/cube");
+		const { colourParamsAtPlayhead } = await import("@/effects/components/adjustment-view");
+		const color = colourParamsAtPlayhead(target);
+		const node = keys.keyedNodeParams(target, "node-a")!;
+		expect(color.exposure).toBe(1);
+		expect(node.gainM).toBe(1.5);
+		const input = [0.25, 0.25, 0.25] as [number,number,number];
+		const expected = gradeFunction({ color, nodes: [node] }).fn(input);
+		const before = main().elements[0];
+		const depth = editor.command.depth();
+		const file = captureDownload(() => exportCube(target));
+		expect(file.name).toEndWith(".cube");
+		const output = sampleCube(parseCube(await file.text()), ...input);
+		for (const i of [0,1,2]) expect(output[i]).toBeCloseTo(expected[i], 4);
+		expect(main().elements[0]).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+	});
+
+	test("the downloaded ASC .cdl uses the grading node's visible keyed values rather than its base", async () => {
+		const { editor, target, main } = animatedSparseGrade();
+		const { exportCdl } = await import("../gallery/actions");
+		const { parseCdl, nodeToCdl } = await import("../gallery/exchange");
+		const visible = keys.keyedNodeParams(target, "node-a")!;
+		expect(visible.gainM).toBe(1.5);
+		const expected = nodeToCdl(visible, "node-a");
+		const before = main().elements[0];
+		const depth = editor.command.depth();
+		const file = captureDownload(() => exportCdl(target, "node-a"));
+		expect(file.name).toEndWith(".cdl");
+		const [actual] = parseCdl(await file.text());
+		for (const i of [0,1,2]) {
+			expect(actual.slope[i]).toBeCloseTo(expected.slope[i], 5);
+			expect(actual.offset[i]).toBeCloseTo(expected.offset[i], 5);
+			expect(actual.power[i]).toBeCloseTo(expected.power[i], 5);
+		}
+		expect(actual.saturation).toBeCloseTo(expected.saturation, 5);
+		expect(main().elements[0]).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+	});
 
 	test("one ⌘Z brings the node's keys back", () => {
 		const { editor, trackId, main, clip } = setup();

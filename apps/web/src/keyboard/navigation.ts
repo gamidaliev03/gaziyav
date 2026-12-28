@@ -62,8 +62,15 @@ export function setCurrentTile(tile: HTMLElement | null) {
 }
 
 export function getCurrentTile(): HTMLElement | null {
-	if (!currentTile || !currentTile.isConnected) return null;
-	return document.activeElement === currentTile ? currentTile : null;
+	const active = document.activeElement;
+	if (currentTile?.isConnected && active === currentTile) return currentTile;
+	// Native Tab may focus a different marked tile without ever passing through our
+	// pointer tracking. Its own child controls (play, favorite, plus) keep native keys.
+	if (active?.matches("[data-asset-tile]") && getAssetsPanel()?.contains(active)) {
+		currentTile = active as HTMLElement;
+		return currentTile;
+	}
+	return null;
 }
 
 /** Next tile in a direction, by screen position (rows for ↑/↓, reading order for ←/→). */
@@ -198,6 +205,9 @@ export function handleTileKey(ev: KeyboardEvent): boolean {
 	}
 	if (ev.key === "Enter") {
 		ev.preventDefault();
+		// A single physical press applies once, like timeline actions. Consume its
+		// auto-repeat too so the native button does not click underneath our handler.
+		if (ev.repeat) return true;
 		if (isInspectableTile(tile)) {
 			if (ev.shiftKey) {
 				addTile(tile);
@@ -211,6 +221,7 @@ export function handleTileKey(ev: KeyboardEvent): boolean {
 	}
 	if (!ev.shiftKey && ev.key.toLowerCase() === "i" && isInspectableTile(tile)) {
 		ev.preventDefault();
+		if (ev.repeat) return true;
 		inspectTile(tile);
 		return true;
 	}

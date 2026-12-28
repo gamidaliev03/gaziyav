@@ -76,7 +76,7 @@ import {
 	ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { EditorCore } from "@/core";
+import type { EditorCore } from "@/core";
 import { DEMO } from "@/demo/flag";
 import { useEditor } from "@/editor/use-editor";
 import { canSplit, partOf } from "@/hear/parts";
@@ -103,10 +103,10 @@ import {
 	getSourceAudioActionLabel,
 } from "@/timeline/audio-separation";
 import { isElementMuted } from "@/timeline/audio-state";
-import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
 import { LayerTransitionMenuItem } from "@/transitions/components/layer-transition-section";
 import { roundFrameTicks, TICKS_PER_SECOND } from "@/wasm";
 import { canExtend, openExtend } from "./run";
+import { isClipMenuTargetCurrent, selectMenuClip, type ClipMenuTarget } from "./clip-menu-target";
 
 /** The AI tools of the inspector a clip can be sent to from its menu (each opens its own row there). */
 const AI_SECTIONS: ReadonlyArray<{
@@ -135,21 +135,20 @@ const shortcutOf = (action: TAction) =>
 	isActionWithOptionalArgs(action) ? getActionShortcutLabel({ action }) : "";
 
 export function ClipContextMenuContent({
-	trackId,
-	elementId,
+	target,
 }: {
-	trackId: string;
-	elementId: string;
+	target: ClipMenuTarget;
 }) {
+	const { trackId, elementId } = target.clip;
 	const t = useT();
 	const attributesCopied = useAttributesClipboard((s) => !!s.source);
 	const editor = useEditor();
 	const element = useEditor(
 		(e) =>
-			e.timeline
+			isClipMenuTargetCurrent(e, target) ? (e.timeline
 				.getTrackById({ trackId })
-				?.elements.find((candidate) => candidate.id === elementId) ?? null,
-		["timeline", "scenes"],
+				?.elements.find((candidate) => candidate.id === elementId) ?? null) : null,
+		["timeline", "scenes", "project"],
 	);
 	const mediaAsset = useEditor(
 		(e) =>
@@ -159,12 +158,13 @@ export function ClipContextMenuContent({
 				: null,
 		["media"],
 	);
-	const { selectedElements } = useElementSelection();
+	const selectedElements = target.elements;
 	const requestRevealMedia = useAssetsPanelStore((s) => s.requestRevealMedia);
 	if (!element) return null;
 
 	const stop = (event: React.MouseEvent) => event.stopPropagation();
 	const ref = { trackId, elementId: element.id };
+	const prepareMenuClip = () => selectMenuClip(editor, target);
 	const hasAudio = mediaSupportsAudio({ media: mediaAsset });
 	const isCurrentElementSelected = selectedElements.some(
 		(selected) =>
@@ -245,7 +245,7 @@ export function ClipContextMenuContent({
 					data-clip-menu="clone-voice"
 					onClick={(event: React.MouseEvent) => {
 						stop(event);
-						selectMenuClip();
+						if (!prepareMenuClip()) return;
 						openClipTool("clone", trackId, element.id);
 					}}
 				>
@@ -288,7 +288,7 @@ export function ClipContextMenuContent({
 					textRight={shortcutOf("extend-clip")}
 					onClick={(event: React.MouseEvent) => {
 						stop(event);
-						selectMenuClip();
+						if (!prepareMenuClip()) return;
 						openExtend(ref);
 					}}
 				>
@@ -450,10 +450,12 @@ export function ClipContextMenuContent({
 		<>
 			{/* edit */}
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="cut-selected"
 				icon={<HugeiconsIcon icon={ScissorRectangleIcon} />}
 			/>
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="copy-selected"
 				icon={<HugeiconsIcon icon={Copy01Icon} />}
 			>
@@ -461,6 +463,7 @@ export function ClipContextMenuContent({
 			</ActionMenuItem>
 			{editor.clipboard.hasEntry() && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="paste-copied"
 					icon={<HugeiconsIcon icon={ClipboardIcon} />}
 					data-clip-menu="paste"
@@ -496,28 +499,33 @@ export function ClipContextMenuContent({
 				</>
 			)}
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="copy-attributes"
 				icon={<HugeiconsIcon icon={Copy01Icon} />}
 			/>
 			{/* Nothing to paste before something was copied (it was clickable and did nothing — targeted test 05.11). */}
 			{attributesCopied && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="paste-attributes"
 					icon={<HugeiconsIcon icon={ClipboardIcon} />}
 				/>
 			)}
 			{selectedElements.length === 1 && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="duplicate-selected"
 					icon={<HugeiconsIcon icon={Copy01Icon} />}
 				/>
 			)}
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="delete-selected"
 				variant="destructive"
 				icon={<HugeiconsIcon icon={Delete02Icon} />}
 			/>
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="ripple-delete"
 				icon={<HugeiconsIcon icon={Delete02Icon} />}
 				data-clip-menu="ripple-delete"
@@ -533,8 +541,8 @@ export function ClipContextMenuContent({
 					stop(event);
 					// The clip under the pointer is the one to cut: it is selected first (the action cuts the
 					// selected clips the playhead is in — another clip selected would be cut instead).
-					selectMenuClip();
-					seekIntoClipIfOutside(element);
+					if (!prepareMenuClip()) return;
+					seekIntoClipIfOutside(editor, element, target.clickFraction);
 					invokeAction("split");
 				}}
 			>
@@ -547,8 +555,8 @@ export function ClipContextMenuContent({
 				data-clip-menu="delete-left"
 				onClick={(event: React.MouseEvent) => {
 					stop(event);
-					selectMenuClip();
-					seekIntoClipIfOutside(element);
+					if (!prepareMenuClip()) return;
+					seekIntoClipIfOutside(editor, element, target.clickFraction);
 					invokeAction("split-left");
 				}}
 			>
@@ -560,8 +568,8 @@ export function ClipContextMenuContent({
 				data-clip-menu="delete-right"
 				onClick={(event: React.MouseEvent) => {
 					stop(event);
-					selectMenuClip();
-					seekIntoClipIfOutside(element);
+					if (!prepareMenuClip()) return;
+					seekIntoClipIfOutside(editor, element, target.clickFraction);
 					invokeAction("split-right");
 				}}
 			>
@@ -574,7 +582,7 @@ export function ClipContextMenuContent({
 					data-clip-menu="crop"
 					onClick={(event: React.MouseEvent) => {
 						stop(event);
-						selectMenuClip();
+						if (!prepareMenuClip()) return;
 						useCropDialog.getState().open(ref);
 					}}
 				>
@@ -587,6 +595,7 @@ export function ClipContextMenuContent({
 					textRight={shortcutOf("toggle-source-audio")}
 					onClick={(event: React.MouseEvent) => {
 						stop(event);
+						if (!prepareMenuClip()) return;
 						invokeAction("toggle-source-audio");
 					}}
 				>
@@ -595,6 +604,7 @@ export function ClipContextMenuContent({
 			)}
 			{sound && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="toggle-elements-muted-selected"
 					icon={
 						<HugeiconsIcon
@@ -617,23 +627,27 @@ export function ClipContextMenuContent({
 			{/* arrange */}
 			<ContextMenuSeparator data-clip-menu-group="arrange" />
 			<ActionMenuItem
+				prepare={prepareMenuClip}
 				action="create-compound"
 				icon={<HugeiconsIcon icon={Layers01Icon} />}
 			/>
 			{element.type === "graphic" && element.params.compound === true && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="dismiss-compound"
 					icon={<HugeiconsIcon icon={Layers01Icon} />}
 				/>
 			)}
 			{selectedElements.length > 1 && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="group-selected"
 					icon={<HugeiconsIcon icon={GroupItemsIcon} />}
 				/>
 			)}
 			{element.groupId && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="ungroup-selected"
 					icon={<HugeiconsIcon icon={GroupItemsIcon} />}
 				/>
@@ -644,6 +658,7 @@ export function ClipContextMenuContent({
 			<LayerTransitionMenuItem trackId={trackId} element={element} />
 			{canElementBeHidden(element) && (
 				<ActionMenuItem
+					prepare={prepareMenuClip}
 					action="toggle-elements-visibility-selected"
 					icon={
 						<HugeiconsIcon
@@ -665,10 +680,7 @@ export function ClipContextMenuContent({
 					icon={<HugeiconsIcon icon={Download04Icon} />}
 					onClick={(event: React.MouseEvent) => {
 						stop(event);
-						if (!isCurrentElementSelected)
-							EditorCore.getInstance().selection.setSelectedElements({
-								elements: [ref],
-							});
+						if (!prepareMenuClip()) return;
 						openExportClips();
 					}}
 				>
@@ -715,57 +727,13 @@ export function ClipContextMenuContent({
 	);
 }
 
-// Where the clip was right-clicked: Split cuts there when the playhead isn't over the clip (never a silent no-op).
-let lastContextClientX = 0;
-/** The clip right-clicked last: its menu's commands act on it, so it is selected first unless it already is. */
-let menuClip: { trackId: string; elementId: string } | null = null;
-if (typeof window !== "undefined") {
-	window.addEventListener(
-		"contextmenu",
-		(event) => {
-			lastContextClientX = event.clientX;
-			const node = (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
-				"[data-timeline-element-id]",
-			);
-			menuClip =
-				node?.dataset.timelineElementId && node.dataset.timelineTrackId
-					? {
-							trackId: node.dataset.timelineTrackId,
-							elementId: node.dataset.timelineElementId,
-						}
-					: null;
-		},
-		true,
-	);
-}
-
-function selectMenuClip() {
-	if (!menuClip) return;
-	const selection = EditorCore.getInstance().selection;
-	const clip = menuClip;
-	if (
-		!selection
-			.getSelectedElements()
-			.some((ref) => ref.elementId === clip.elementId)
-	)
-		selection.setSelectedElements({ elements: [clip] });
-}
-
 /** The playhead inside the right-clicked clip, at the click, when it was somewhere else (Split, Delete left / right). */
-function seekIntoClipIfOutside(element: TimelineElement) {
-	const editor = EditorCore.getInstance();
+function seekIntoClipIfOutside(editor: EditorCore, element: TimelineElement, clickFraction: number) {
 	const now = editor.playback.getCurrentTime() as number;
 	const start = element.startTime as number;
 	const end = start + (element.duration as number);
 	if (now > start && now < end) return;
-	const rect = document
-		.querySelector(`[data-timeline-element-id="${element.id}"]`)
-		?.getBoundingClientRect();
-	if (!rect || rect.width <= 0) return;
-	const at =
-		start +
-		((lastContextClientX - rect.left) / rect.width) *
-			(element.duration as number);
+	const at = start + clickFraction * (element.duration as number);
 	// On a frame, like every other cut: a cut between frames left both halves' edges off the frame grid.
 	const fps = editor.project.getActive()?.settings.fps;
 	const onFrame = fps
@@ -786,10 +754,12 @@ function seekIntoClipIfOutside(element: TimelineElement) {
 
 function ActionMenuItem({
 	action,
+	prepare,
 	children,
 	...props
 }: Omit<ComponentProps<typeof ContextMenuItem>, "onClick" | "textRight"> & {
 	action: TActionWithOptionalArgs;
+	prepare: () => boolean;
 	/** The row's text; by default the action's one name (actions/names.ts). */
 	children?: ReactNode;
 }) {
@@ -798,7 +768,7 @@ function ActionMenuItem({
 		<ContextMenuItem
 			onClick={(event: React.MouseEvent) => {
 				event.stopPropagation();
-				selectMenuClip();
+				if (!prepare()) return;
 				invokeAction(action);
 			}}
 			textRight={shortcutOf(action)}

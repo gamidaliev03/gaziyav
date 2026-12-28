@@ -39,7 +39,7 @@ import { useChangePulse } from "@/generate/components/value-pulse";
 import { useDraft } from "@/generate/run";
 import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
-import { ActiveJobLine, pointJobActivity } from "./active-job";
+import { ActiveJobLine, dismissStoppedPointJob, pointJobActivity } from "./active-job";
 import { AttachmentComposer } from "./attachment-composer";
 import {
 	type AttachedItem,
@@ -779,10 +779,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			.cancel(job.id)
 			.then(() => {
 				const now = usePoint.getState().jobs.find((j) => j.id === job.id);
-				if (now?.state !== "failed" || now.error !== "Cancelled") return;
-				const modal = (now.backend ?? now.input?.backend) === "modal";
-				if (modal && (now.chargePending || (now.chargedUsd ?? 0) > 0)) return;
-				forget(job.id);
+				if (dismissStoppedPointJob(now)) forget(job.id);
 			})
 			.catch((e) => toast.error((e as Error).message));
 	const { id } = job;

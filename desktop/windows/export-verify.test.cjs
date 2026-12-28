@@ -1,0 +1,33 @@
+const {test}=require("node:test"),assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+const {expectedFrames,decodeExport}=require("./export-verify.cjs"),{writeShaSidecar}=require("./sha-sidecar.cjs");
+const {execFileSync}=require("node:child_process");
+function scratch(t){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"gaziyav-export-gate-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;
+}
+test("exact frame count includes a partial last frame, including NTSC",()=>{
+  assert.equal(expectedFrames({durationTicks:120000,ticksPerSecond:120000,numerator:30,denominator:1}),30);
+  assert.equal(expectedFrames({durationTicks:1200001,ticksPerSecond:120000,numerator:30,denominator:1}),301);
+  assert.equal(expectedFrames({durationTicks:1200000,ticksPerSecond:120000,numerator:30000,denominator:1001}),300);
+  assert.throws(()=>expectedFrames({durationTicks:0,ticksPerSecond:120000,numerator:30,denominator:1}));
+});
+test("SHA-256 sidecar has canonical LF bytes and refuses to silently overwrite",async t=>{
+  const file=path.join(scratch(t),"Gaziyav-1.0.127-Windows-x64-portable.zip"),data=Buffer.from([0,255,1,7,10,13]);
+  fs.writeFileSync(file,data);const hash=crypto.createHash("sha256").update(data).digest("hex");
+  assert.equal(await writeShaSidecar(file),hash);
+  assert.deepEqual(fs.readFileSync(file+".sha256"),Buffer.from(hash+"  "+path.basename(file)+"\n","ascii"));
+  await assert.rejects(writeShaSidecar(file),{code:"EEXIST"});
+});
+const ffmpeg=process.env.GAZIYAV_CI_FFMPEG,ffprobe=process.env.GAZIYAV_CI_FFPROBE;
+test("real independent MP4 verification accepts a generated test card and rejects an incorrect count or truncated file",{skip:!ffmpeg||!ffprobe},t=>{
+  const root=scratch(t),file=path.join(root,"card.mp4");
+  // Synthetic colour and diagnostic tone only; this test does not use any user's media or provider.
+  execFileSync(ffmpeg,["-nostdin","-v","error","-f","lavfi","-i","color=c=blue:s=320x180:r=10:d=1","-f","lavfi","-i","sine=f=220:sample_rate=48000:d=1","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-shortest","-movflags","+faststart",file],{timeout:60000,windowsHide:true});
+  const expected={durationTicks:120000,ticksPerSecond:120000,numerator:10,denominator:1,width:320,height:180};
+  const proof=decodeExport({file,ffprobe,ffmpeg,expected});
+  assert.equal(proof.video.decodedFrames,10);assert.equal(proof.audio.codec,"aac");assert(proof.fullDecode);
+  assert.throws(()=>decodeExport({file,ffprobe,ffmpeg,expected:{...expected,durationTicks:108000}}),/frame count/);
+  fs.truncateSync(file,Math.floor(fs.statSync(file).size/2));
+  assert.throws(()=>decodeExport({file,ffprobe,ffmpeg,expected}));
+});

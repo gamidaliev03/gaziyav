@@ -16,6 +16,7 @@ function disk() {
 	const entries = new Map<string, File | null>();
 	const parts: Array<Uint8Array<ArrayBuffer>> = [];
 	const writes = mock((chunk: Uint8Array) => { parts.push(new Uint8Array(chunk)); });
+	const aborts = mock(() => {});
 	const directory = {
 		keys: async function* () { yield* entries.keys(); },
 		getFileHandle: async (name: string) => {
@@ -25,6 +26,7 @@ function disk() {
 				createWritable: async () => new WritableStream<Uint8Array>({
 					write: writes,
 					close: () => { entries.set(name, new File(parts, name)); },
+					abort: aborts,
 				}),
 			};
 		},
@@ -34,7 +36,7 @@ function disk() {
 		configurable: true,
 		value: { getDirectory: async () => ({ getDirectoryHandle: async () => directory }) },
 	});
-	return { entries, writes };
+	return { entries, writes, aborts };
 }
 
 function jsonError(status: number) {
@@ -93,17 +95,47 @@ test("a failed or incomplete fallback leaves no staged download", async () => {
 });
 
 test("an interrupted stream is cancelled and leaves no staged download", async () => {
-	const { entries } = disk();
+	const { entries, aborts } = disk();
 	const abort = new AbortController();
 	const cancel = mock(() => {});
-	const body = new ReadableStream<Uint8Array>({
-		pull() { setTimeout(() => abort.abort(), 0); },
-		cancel,
-	});
-	spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob()).mockResolvedValueOnce(new Response(body));
+	const realFetch = globalThis.fetch;
+	const fetch = spyOn(globalThis, "fetch").mockResolvedValueOnce(failingBlob());
+	fetch.mockImplementationOnce(Object.assign(async (_url: Parameters<typeof realFetch>[0], init?: Parameters<typeof realFetch>[1]) => {
+		// Model Fetch, not a standalone stream disconnected from its request:
+		// aborting the actual fetch signal cancels the network transport AND
+		// errors any pending body read. Bun 1.2.18's bare pipeTo(signal)
+		// hangs on a stalled pull if the mock ignores request cancellation.
+		const signal = init?.signal;
+		expect(signal).toBe(abort.signal);
+		let finished = false;
+		let scheduled = false;
+		function stopTransport() {
+			if (finished) return;
+			finished = true;
+			cancel();
+		}
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				signal?.addEventListener("abort", () => {
+					stopTransport();
+					controller.error(signal.reason);
+				}, { once: true });
+			},
+			pull() {
+				if (!scheduled) {
+					scheduled = true;
+					setTimeout(() => abort.abort(), 0);
+				}
+			},
+			cancel: stopTransport,
+		});
+		return new Response(body);
+	}, { preconnect: realFetch.preconnect }));
 	await expect(downloadMediaFile({ ...download, signal: abort.signal })).rejects.toThrow();
 	expect(cancel).toHaveBeenCalledTimes(1);
+	expect(aborts).toHaveBeenCalledTimes(1);
 	expect(entries.size).toBe(0);
+	expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 test("HTTP failures preserve the status and cancellation skips the second GET", async () => {

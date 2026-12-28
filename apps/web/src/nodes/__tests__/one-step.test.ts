@@ -7,7 +7,10 @@ const S = () => useNodesStore.getState();
 const board = () => shownBoard(S()) ?? (() => { throw new Error("no board"); })();
 
 beforeEach(() => {
+	// A separate fixture case is a fresh project after the previous case saved.
+	const off = S().setSaver(() => true);
 	S().unload();
+	off();
 	S().openFor("p1", undefined);
 });
 

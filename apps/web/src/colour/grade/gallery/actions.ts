@@ -28,9 +28,10 @@ import { isTrackLocked } from "@/timeline/track-lock";
 import { downloadBlob } from "@/utils/browser";
 import { generateUUID } from "@/utils/id";
 import { type CopiedGrade, withGrade } from "../clipboard";
-import { applyNodes, findElement, type GradeTarget, MAX_NODES, newNode, nodeParams, withEffects } from "../edit";
+import { applyNodes, findElement, type GradeTarget, MAX_NODES, newNode, withEffects } from "../edit";
 import { useGrading } from "../store";
 import { type BakeInput, bakeGrade, cdlLosses, cdlToNodeParams, formatCdl, nodeToCdl, parseCdl } from "./exchange";
+import { keyedNodeParams } from "./keys";
 
 const fileName = (name: string) => name.replace(/[<>:"/\\|?*\n\r\t]/g, "-").trim() || "grade";
 
@@ -40,7 +41,13 @@ export function bakeInputOf(target: GradeTarget): BakeInput {
 	const effects: Effect[] = ("effects" in element ? element.effects : undefined) ?? [];
 	const animations = element.animations;
 	const localTime = getElementPlayhead({ playheadTime: EditorCore.getInstance().playback.getCurrentTime(), startTime: element.startTime, duration: element.duration }).localTime;
-	const at = (e: Effect): ParamValues => (animations ? resolveEffectParamsAtTime({ effectId: e.id, params: e.params, animations, localTime }) : e.params);
+	const at = (e: Effect): ParamValues => (animations ? resolveEffectParamsAtTime({
+		effectId: e.id,
+		params: e.params,
+		animations,
+		localTime,
+		paramDefinitions: effectsRegistry.has(e.type) ? effectsRegistry.get(e.type).params : undefined,
+	}) : e.params);
 	const defaults = buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params;
 	const colourEffect = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
 	const color = target.kind === "layer"
@@ -60,7 +67,7 @@ export function exportCube(target: GradeTarget) {
 
 /** «Export .cdl»: one node's slope, offset, power and saturation. */
 export function exportCdl(target: GradeTarget, nodeId: string) {
-	const params = nodeParams(target, nodeId);
+	const params = keyedNodeParams(target, nodeId);
 	if (!params) return;
 	const label = typeof params.label === "string" && params.label ? params.label : target.element.name;
 	const id = fileName(label).replace(/\s+/g, "_");

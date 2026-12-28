@@ -312,7 +312,7 @@ const DEFAULT_PROBE_CONCURRENCY = 6;
 export interface RelinkOptions {
 	signal?: AbortSignal;
 	concurrency?: number;
-	probe?: (file: File) => Promise<MediaProbe | null>;
+	probe?: (file: File, options?: { signal?: AbortSignal }) => Promise<MediaProbe | null>;
 	onProgress?: (progress: { completed: number; total: number; failed: number }) => void;
 	/** Reuse memoized successful probes across retries so completed probes are not repeated. */
 	probeCache?: WeakMap<File, MediaProbe>;
@@ -325,6 +325,33 @@ export interface FolderProbeScan {
 	failedProbes: File[];
 	cancelled: boolean;
 	total: number;
+}
+
+/**
+ * Let the review stop even if a supplied or older probe ignores cancellation.
+ * The native probe additionally receives the signal and aborts its fetch.
+ * Late results/rejections settle only this abandoned promise: no cache writes.
+ */
+function waitForProbe(
+	signal: AbortSignal | undefined,
+	start: () => Promise<MediaProbe | null>,
+): Promise<MediaProbe | null> {
+	if (!signal) return start();
+	if (signal.aborted) return Promise.resolve(null);
+	return new Promise((resolve, reject) => {
+		const cleanup = () => signal.removeEventListener("abort", abort);
+		const abort = () => { cleanup(); resolve(null); };
+		signal.addEventListener("abort", abort, { once: true });
+		try {
+			start().then(
+				value => { cleanup(); resolve(value); },
+				error => { cleanup(); reject(error); },
+			);
+		} catch (error) {
+			cleanup();
+			reject(error);
+		}
+	});
 }
 
 /**
@@ -368,7 +395,7 @@ export async function probeFolderCandidates(
 				continue;
 			}
 			try {
-				const result = await probeFn(file);
+				const result = await waitForProbe(options.signal, () => probeFn(file, { signal: options.signal }));
 				if (options.signal?.aborted) {
 					cancelled = true;
 					return;

@@ -156,6 +156,8 @@ interface DragProgress {
 	copyIds: ReadonlyMap<string, string>;
 	/** ⌥ as the plan was made: a copy leaves the original in the way, so ⌥ pressed or let go re-plans. */
 	planIsCopy: boolean;
+	/** Whether the last visible plan used snapping; Shift/Cmd changes that plan even without another mousemove. */
+	planUsesSnapping: boolean;
 }
 
 type Session =
@@ -620,6 +622,10 @@ export class ElementInteractionController {
 		});
 	}
 
+	private usesSnapping(): boolean {
+		return this.deps.snap.isEnabled() && !this.deps.input.isShiftHeld();
+	}
+
 	private snapResult({
 		frameSnappedTime,
 		group,
@@ -627,9 +633,9 @@ export class ElementInteractionController {
 		frameSnappedTime: MediaTime;
 		group: MoveGroup;
 	}): { snappedTime: MediaTime; snapPoint: SnapPoint | null } {
-		const { snap, input, scene, viewport, playback } = this.deps;
+		const { scene, viewport, playback } = this.deps;
 
-		if (!snap.isEnabled() || input.isShiftHeld()) {
+		if (!this.usesSnapping()) {
 			return { snappedTime: frameSnappedTime, snapPoint: null };
 		}
 
@@ -905,6 +911,7 @@ export class ElementInteractionController {
 			reorderPreviewKey: null,
 			copyIds: new Map(moveGroup.members.map((member) => [member.elementId, generateUUID()])),
 			planIsCopy: false,
+			planUsesSnapping: this.usesSnapping(),
 		};
 
 		this.session = { kind: "dragging", mousedown, drag };
@@ -951,6 +958,7 @@ export class ElementInteractionController {
 			group: drag.moveGroup,
 		});
 
+		drag.planUsesSnapping = this.usesSnapping();
 		drag.currentTime = snappedTime;
 		drag.currentMouseX = clientX;
 		drag.currentMouseY = clientY;
@@ -968,15 +976,20 @@ export class ElementInteractionController {
 		this.notify();
 	}
 
-	/** ⌥ pressed or let go while the pointer stands still: the ghost shows the copy's place (or the move's) at once. */
+	/** ⌥ changes copy/move; ⇧ or ⌘ suspends snapping: either may change the landing while the pointer stands still. */
 	private handleModifierKey = (): void => {
 		if (this.session.kind !== "dragging") return;
 		const { mousedown, drag } = this.session;
-		if ((this.deps.magnet?.isCopy() ?? false) === drag.planIsCopy) return;
+		if (
+			(this.deps.magnet?.isCopy() ?? false) === drag.planIsCopy &&
+			this.usesSnapping() === drag.planUsesSnapping
+		) return;
 		// A pending pointer sample belongs to this modifier state, not to the previous displayed position.
 		if (this.flushPendingPreview()) return;
-		this.updateDropTarget({ clientX: drag.currentMouseX, clientY: drag.currentMouseY, mousedown, drag, snappedTime: drag.currentTime });
-		this.notify();
+		const scrollContainer = this.deps.viewport.getTracksScrollEl();
+		if (!scrollContainer) return;
+		// Re-read the raw mouse time: drag.currentTime may still be the old snapped time.
+		this.updateActiveDrag({ mousedown, drag, clientX: drag.currentMouseX, clientY: drag.currentMouseY, scrollContainer });
 	};
 
 	private handleMouseUp = ({ clientX, clientY }: MouseEvent): void => {

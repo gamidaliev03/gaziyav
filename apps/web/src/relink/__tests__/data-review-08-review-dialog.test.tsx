@@ -526,3 +526,49 @@ describe("DATA-REVIEW-08: Persistent Relink Review dialog, progress/cancel, manu
 		expect(dialogSrc).toContain("applyRelinkCandidate");
 	});
 });
+
+test("Cancel releases review and Retry immediately even while a probe never answers", async () => {
+	const editor = openProjectWithOfflineClips("proj-stalled-probe", [{ mediaId: "missing-id", name: "offline-camera.mov" }]);
+	const files = [
+		makeFile("other-name-a.mov", 123, "video/quicktime", "A/other-name-a.mov"),
+		makeFile("other-name-b.mov", 456, "video/quicktime", "B/other-name-b.mov"),
+	];
+	spyOn(storageService, "loadMediaMetadata").mockResolvedValue({
+		id: "missing-id", name: "offline-camera.mov", type: "video", size: 999,
+		lastModified: 1, duration: 15, width: 1920, height: 1080, fps: 25,
+		probe: makeProbe({ timecodeStart: "01:00:00:00", duration: 15 }),
+	});
+	const save = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+	const entered = Promise.withResolvers<void>();
+	const late = Promise.withResolvers<MediaProbe | null>();
+	const scanning = startRelinkSession(editor, files, {
+		concurrency: 1,
+		probe: async () => { entered.resolve(); return late.promise; },
+	});
+	await entered.promise;
+	cancelRelinkScan();
+	const stopped = await Promise.race([
+		scanning.then(() => "review"),
+		new Promise<string>(resolve => setTimeout(() => resolve("still waiting for the probe"), 80)),
+	]);
+	// On the broken build release the fake IO before failing the assertion.
+	if (stopped !== "review") { late.resolve(null); await scanning; }
+	expect(stopped).toBe("review");
+	expect(getRelinkSessionState().phase).toBe("review");
+	expect(getRelinkSessionState().cancelled).toBe(true);
+	expect(save).not.toHaveBeenCalled();
+
+	let retries = 0;
+	await retryFailedProbes(editor, {
+		concurrency: 1,
+		probe: async () => { retries++; return makeProbe({ timecodeStart: "01:00:00:00", duration: 15 }); },
+	});
+	expect(retries).toBe(2);
+	expect(getRelinkSessionState().reviewItems[0].status).toBe("ambiguous");
+	const retryResult = getRelinkSessionState();
+	// A reply from the already-cancelled scan must not update the new review or write anything.
+	late.resolve(makeProbe({ timecodeStart: "99:00:00:00", duration: 1 }));
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(getRelinkSessionState()).toBe(retryResult);
+	expect(save).not.toHaveBeenCalled();
+});

@@ -1548,7 +1548,7 @@ export class ProjectManager {
 			console.error("Failed to delete projects:", failures);
 			toast.error(t("Couldn't delete all selected projects."));
 		} else if (mirrorFailures.length > 0) {
-			toast.warning(t("Project removed, but its disk backup could not be deleted yet. Gaziyav will retry automatically."));
+			toast.warning(t("Project removed. Disk backup deletion will retry automatically."));
 		}
 		if (!deleted.length) return deleted;
 		const removed = new Set(deleted);

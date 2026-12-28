@@ -93,12 +93,12 @@ export class CommandManager {
 		const ripple = command.ripplesItself ? { ...this.currentRipple(), enabled: false } : this.currentRipple();
 		const linkage: LinkageMode = { enabled: this.linkage.enabled, kinds: [...this.linkage.kinds] };
 		// Always kept: captions follow their speech even with Linkage off (applyLinkageIfEnabled).
-		const scenesAtStart = this.editor.scenes.getScenes();
+		const attempt = this.captureReplayState();
 		const sceneAtStart = this.editor.scenes.getActiveSceneOrNull();
 		const sceneId = sceneAtStart?.id ?? null;
 		const tracksAtStart = sceneAtStart?.tracks ?? null;
 		const beforeTracks = ripple.enabled ? tracksAtStart : null;
-		const previousSelection = this.getSelectionSnapshot();
+		const previousSelection = attempt.selection;
 		const audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
 		const stepStart = this.getTracksOrNull();
 		const magnetBefore = this.isRippleEnabled;
@@ -107,20 +107,9 @@ export class CommandManager {
 		const ids: string[] = [];
 
 		const rollbackWholeAttempt = (invokeCommandUndo: boolean) => {
-			if (invokeCommandUndo) {
-				try {
-					command.undo();
-				} catch {}
-			}
-			if (this.editor.scenes.getScenes() !== scenesAtStart) {
-				this.editor.scenes.setScenes({
-					scenes: scenesAtStart,
-					activeSceneId: sceneId ?? undefined,
-				});
-			}
-			this.restoreTracks(stepStart);
-			this.editor.selection.restoreSnapshot({ snapshot: previousSelection });
-			if (this.isRippleEnabled !== magnetBefore) this.restoreMagnet(magnetBefore);
+			if (this.editor.project.getSessionRevision() !== attempt.session) return;
+			if (invokeCommandUndo) this.compensate(() => command.undo());
+			this.restoreReplayState(attempt);
 		};
 
 		let result: CommandResult | undefined;
@@ -148,34 +137,46 @@ export class CommandManager {
 			return command;
 		}
 		const afterCommand = audited ? made : null;
-		const fitEnded = endedByHand(stepStart, made);
-		this.applyRippleIfEnabled({ beforeTracks, ripple });
-		this.packMainIfMagnet({ beforeTracks, ripple });
-		this.applyLinkageIfEnabled({ beforeTracks: tracksAtStart, linkage });
-		this.separateIfOverlapping(stepStart);
-		const leftBehind = this.holdLocked({ before: stepStart, made });
-		const markers = this.rideMarkers({ before: stepStart, sceneId, bookmarksAtStart });
-		this.musicFollowsFilm(stepStart, fitEnded);
-		const selectionOverride = this.applySelectionOverride(result);
-		this.runReactors();
-		this.keepSelectionPresent();
-		const finished = audited ? snapshotTimeline(this.editor) : null;
-		// A step that left the open timeline as it was (the format, a media import) has no timeline to go back to.
-		const touched = this.editor.scenes.getActiveSceneOrNull() !== sceneAtStart;
-		this.history.push({
-			command,
-			previousSelection,
-			selectionOverride,
-			ids,
-			ripple,
-			linkage,
-			magnet: { before: magnetBefore, after: this.isRippleEnabled },
-			audit: audited && finished ? { before: audited, after: finished } : undefined,
-			sceneId: touched ? sceneId : null,
-			markers,
-			selectionAfter: this.getSelectionSnapshot(),
-			fitBefore,
-		});
+		let leftBehind: number;
+		let finished: TimelineSnapshot | null;
+		let historyEntry: CommandHistoryEntry;
+		try {
+			const fitEnded = endedByHand(stepStart, made);
+			this.applyRippleIfEnabled({ beforeTracks, ripple });
+			this.packMainIfMagnet({ beforeTracks, ripple });
+			this.applyLinkageIfEnabled({ beforeTracks: tracksAtStart, linkage });
+			this.separateIfOverlapping(stepStart);
+			leftBehind = this.holdLocked({ before: stepStart, made });
+			const markers = this.rideMarkers({ before: stepStart, sceneId, bookmarksAtStart });
+			this.musicFollowsFilm(stepStart, fitEnded);
+			const selectionOverride = this.applySelectionOverride(result);
+			this.runReactors();
+			this.keepSelectionPresent();
+			finished = audited ? snapshotTimeline(this.editor) : null;
+			// A step that left the open timeline as it was (the format, a media import) has no timeline to go back to.
+			const touched = this.editor.scenes.getActiveSceneOrNull() !== sceneAtStart;
+			historyEntry = {
+				command,
+				previousSelection,
+				selectionOverride,
+				ids,
+				ripple,
+				linkage,
+				magnet: { before: magnetBefore, after: this.isRippleEnabled },
+				audit: audited && finished ? { before: audited, after: finished } : undefined,
+				sceneId: touched ? sceneId : null,
+				markers,
+				selectionAfter: this.getSelectionSnapshot(),
+				fitBefore,
+			};
+		} catch (error) {
+			// The edit is not committed until its shared finishing work succeeds. Undo its
+			// command-owned effects, restore the live state, and preserve the prior redo stack.
+			rollbackWholeAttempt(true);
+			this.lastCommitStatus = "rejected";
+			throw error;
+		}
+		this.history.push(historyEntry);
 		if (this.history.length > 500) {
 			this.history.splice(0, this.history.length - 500);
 		}
@@ -322,30 +323,30 @@ export class CommandManager {
 		const entry = this.history.pop();
 		if (entry) {
 			const attempt = this.captureReplayState();
-			this.openSceneOf(entry);
-			const audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
-			const playhead = this.editor.playback.getCurrentTime();
+			let undone = false;
+			let audited: TimelineSnapshot | null;
 			try {
+				this.openSceneOf(entry);
+				audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
+				const playhead = this.editor.playback.getCurrentTime();
 				entry.command.undo();
+				undone = true;
 				this.restoreFitted(entry.fitBefore);
+				this.editor.selection.restoreSnapshot({ snapshot: entry.previousSelection });
+				if (entry.markers) this.setBookmarks(entry.markers.before);
+				this.restoreMagnet(entry.magnet?.before);
+				this.keepSelectionPresent();
+				this.keepPlayhead(entry, playhead);
 			} catch (error) {
+				// If undo itself finished, compensate non-timeline command effects as well.
+				if (undone && this.editor.project.getSessionRevision() === attempt.session) {
+					this.compensate(() => withStableIds({ ids: entry.ids, fn: () => entry.command.redo() }));
+				}
 				this.failReplay({ kind: "undo", error, attempt });
 				return;
 			}
-			// Only restore selection for commands that explicitly changed it.
-			// Commands without selection intent leave selection untouched,
-			// preserving any UI-driven selection changes (clicks, box select)
-			// that happened between commands. Commands that remove editor-owned
-			// selection targets must declare a selection override to clear stale refs.
-			// never an item the step did not touch (blind1 S3-3: a caption got selected after ⌘Z of a drop). Commands that
-			// declared no selection used to leave it as it was.
-			this.editor.selection.restoreSnapshot({ snapshot: entry.previousSelection });
-			if (entry.markers) this.setBookmarks(entry.markers.before);
-			this.restoreMagnet(entry.magnet?.before);
 			this.redoStack.push(entry);
 			this.timelineRevision++;
-			this.keepSelectionPresent();
-			this.keepPlayhead(entry, playhead);
 			if (audited) {
 				const at = `undo ${entry.command.constructor.name}`;
 				if (entry.audit) {
@@ -361,73 +362,72 @@ export class CommandManager {
 	redo(): void {
 		if (this.redoStack.length === 0) return;
 		const entry = this.redoStack.pop();
-		if (!entry) {
-			return;
-		}
+		if (!entry) return;
 
 		const attempt = this.captureReplayState();
-		this.openSceneOf(entry);
-		const tracksBefore = this.getTracksOrNull();
-		const fitBefore = snapshotFitted(tracksBefore);
-		const playhead = this.editor.playback.getCurrentTime();
-		const ripple = entry.ripple ?? this.currentRipple();
+		let replayed = false;
+		let audited: TimelineSnapshot | null;
+		let afterCommand: SceneTracks | null;
+		let made: TimelineSnapshot | null;
+		let historyEntry: CommandHistoryEntry;
 		const linkage = entry.linkage ?? { enabled: false, kinds: [] };
-		const beforeTracks = ripple.enabled ? tracksBefore : null;
-		const previousSelection = this.getSelectionSnapshot();
-		const audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
-		let result: CommandResult | undefined;
-		let afterCommand: SceneTracks | null = null;
-		let redone: SceneTracks | null = null;
 		try {
-			result = withStableIds({
-				ids: entry.ids,
-				fn: () => entry.command.redo(),
-			});
+			this.openSceneOf(entry);
+			const tracksBefore = this.getTracksOrNull();
+			const fitBefore = snapshotFitted(tracksBefore);
+			const playhead = this.editor.playback.getCurrentTime();
+			const ripple = entry.ripple ?? this.currentRipple();
+			const beforeTracks = ripple.enabled ? tracksBefore : null;
+			const previousSelection = this.getSelectionSnapshot();
+			audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
+			const result = withStableIds({ ids: entry.ids, fn: () => entry.command.redo() });
 			if (result?.status === "rejected" || result?.status === "unchanged") {
-				this.failReplay({ kind: "redo", error: new Error(`Command replay ${result.status}`), attempt });
-				return;
+				throw new Error(`Command replay ${result.status}`);
 			}
-			redone = this.getTracksOrNull();
+			replayed = true;
+			const redone = this.getTracksOrNull();
 			if (tracksBefore && redone && lockedTracksChanged(tracksBefore, redone).length > 0) {
-				this.failReplay({ kind: "redo", error: new Error("Command replay would edit a locked track"), attempt });
-				return;
+				throw new Error("Command replay would edit a locked track");
 			}
 			afterCommand = audited ? redone : null;
+			const fitEnded = endedByHand(tracksBefore, redone);
+			this.applyRippleIfEnabled({ beforeTracks, ripple });
+			this.packMainIfMagnet({ beforeTracks, ripple });
+			this.applyLinkageIfEnabled({ beforeTracks: tracksBefore, linkage });
+			this.separateIfOverlapping(tracksBefore);
+			this.holdLocked({ before: tracksBefore, made: redone });
+			if (entry.markers) this.setBookmarks(entry.markers.after);
+			this.musicFollowsFilm(tracksBefore, fitEnded);
+			const selectionOverride = this.applySelectionOverride(result);
+			// Rule E: ⇧⌘Z gives back the selection the step left (not what was clicked between ⌘Z and ⇧⌘Z).
+			if (entry.selectionAfter) this.editor.selection.restoreSnapshot({ snapshot: entry.selectionAfter });
+			this.runReactors();
+			this.keepSelectionPresent();
+			this.keepPlayhead(entry, playhead);
+			this.restoreMagnet(entry.magnet?.after);
+			made = audited ? snapshotTimeline(this.editor) : null;
+			historyEntry = {
+				command: entry.command,
+				previousSelection,
+				selectionOverride,
+				ids: entry.ids,
+				ripple,
+				linkage,
+				magnet: entry.magnet,
+				audit: audited && made ? { before: audited, after: made } : undefined,
+				sceneId: entry.sceneId,
+				markers: entry.markers,
+				selectionAfter: entry.selectionAfter ?? this.getSelectionSnapshot(),
+				fitBefore,
+			};
 		} catch (error) {
+			if (replayed && this.editor.project.getSessionRevision() === attempt.session) {
+				this.compensate(() => entry.command.undo());
+			}
 			this.failReplay({ kind: "redo", error, attempt });
 			return;
 		}
-		const fitEnded = endedByHand(tracksBefore, this.getTracksOrNull());
-		this.applyRippleIfEnabled({ beforeTracks, ripple });
-		this.packMainIfMagnet({ beforeTracks, ripple });
-		this.applyLinkageIfEnabled({ beforeTracks: tracksBefore, linkage });
-		this.separateIfOverlapping(tracksBefore);
-		this.holdLocked({ before: tracksBefore, made: redone });
-		if (entry.markers) this.setBookmarks(entry.markers.after);
-		this.musicFollowsFilm(tracksBefore, fitEnded);
-		const selectionOverride = this.applySelectionOverride(result);
-		// Rule E: ⇧⌘Z gives back the selection the step left (not what was clicked between ⌘Z and ⇧⌘Z).
-		if (entry.selectionAfter) this.editor.selection.restoreSnapshot({ snapshot: entry.selectionAfter });
-		this.runReactors();
-		this.keepSelectionPresent();
-		this.keepPlayhead(entry, playhead);
-		this.restoreMagnet(entry.magnet?.after);
-		const made = audited ? snapshotTimeline(this.editor) : null;
-
-		this.history.push({
-			command: entry.command,
-			previousSelection,
-			selectionOverride,
-			ids: entry.ids,
-			ripple,
-			linkage,
-			magnet: entry.magnet,
-			audit: audited && made ? { before: audited, after: made } : undefined,
-			sceneId: entry.sceneId,
-			markers: entry.markers,
-			selectionAfter: entry.selectionAfter ?? this.getSelectionSnapshot(),
-			fitBefore,
-		});
+		this.history.push(historyEntry);
 		this.timelineRevision++;
 		this.notifyHistory();
 		if (audited) {
@@ -530,10 +530,36 @@ export class CommandManager {
 			project: this.editor.project.getActiveOrNull(),
 			scenes: this.editor.scenes.getScenes(),
 			sceneId: this.activeSceneId(),
+			tracks: this.getTracksOrNull(),
 			selection: this.getSelectionSnapshot(),
 			magnet: this.isRippleEnabled,
 			playhead: this.editor.playback.getCurrentTime(),
 		};
+	}
+
+	private compensate(fn: () => unknown): void {
+		try { fn(); } catch (error) { console.error("[history] command compensation failed", error); }
+	}
+
+	private restoreReplayState(attempt: ReturnType<CommandManager["captureReplayState"]>): void {
+		const restore = (fn: () => void) => {
+			if (this.editor.project.getSessionRevision() !== attempt.session) return;
+			try { fn(); } catch (error) { console.error("[history] replay rollback failed", error); }
+		};
+		restore(() => {
+			if (this.editor.scenes.getScenes() !== attempt.scenes || this.activeSceneId() !== attempt.sceneId) {
+				this.editor.scenes.setScenes({ scenes: attempt.scenes, activeSceneId: attempt.sceneId ?? undefined });
+			}
+		});
+		restore(() => {
+			if (attempt.project && this.editor.project.getActiveOrNull() !== attempt.project) this.editor.project.setActiveProject({ project: attempt.project });
+		});
+		restore(() => { if (this.activeSceneId() === attempt.sceneId) this.restoreTracks(attempt.tracks); });
+		restore(() => this.editor.selection.restoreSnapshot({ snapshot: attempt.selection }));
+		restore(() => this.restoreMagnet(attempt.magnet));
+		restore(() => {
+			if (this.editor.playback.getCurrentTime() !== attempt.playhead) this.editor.playback.seek({ time: attempt.playhead });
+		});
 	}
 
 	private failReplay({ kind, error, attempt }: {
@@ -545,21 +571,7 @@ export class CommandManager {
 			this.reportFailure({ kind, error });
 			return;
 		}
-		try {
-			if (this.editor.scenes.getScenes() !== attempt.scenes || this.activeSceneId() !== attempt.sceneId) {
-				this.editor.scenes.setScenes({ scenes: attempt.scenes, activeSceneId: attempt.sceneId ?? undefined });
-			}
-			if (attempt.project && this.editor.project.getActiveOrNull() !== attempt.project) {
-				this.editor.project.setActiveProject({ project: attempt.project });
-			}
-			this.editor.selection.restoreSnapshot({ snapshot: attempt.selection });
-			this.restoreMagnet(attempt.magnet);
-			if (this.editor.playback.getCurrentTime() !== attempt.playhead) {
-				this.editor.playback.seek({ time: attempt.playhead });
-			}
-		} catch (rollbackError) {
-			console.error("[history] replay rollback failed", rollbackError);
-		}
+		this.restoreReplayState(attempt);
 		this.redoStack = [];
 		// After a failed Undo, earlier commands describe a state we never reached.
 		// Their old snapshots must not silently overwrite the still-applied edit.

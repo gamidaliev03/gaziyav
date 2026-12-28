@@ -1057,3 +1057,77 @@ describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
 		expect((updatedLayer.effects ?? []).map((e) => e.type)).toEqual(["studio.grade", "studio.grain"]);
 	});
 });
+
+test.each(["clip", "layer"] as const)("ordinary Color Inspector displays and edits the same keyed exposure as Grading (%s)", async (kind) => {
+	const { editor, addClip } = createEditorFixture("inspector-color");
+	let ref: { trackId: string; elementId: string };
+	let colorId: string;
+	if (kind === "layer") {
+		const layer = elements.buildEffectElement({ effectType: colorDef.COLOR_EFFECT_TYPE, startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const track = editor.scenes.getActiveScene().tracks.overlay[0];
+		ref = { trackId: track.id, elementId: track.elements[0].id };
+		colorId = ref.elementId;
+		editor.timeline.updateClipEffectParams({ ...ref, effectId: colorId, params: { exposure: 0.3 } });
+	} else {
+		ref = addClip("Color" ,0);
+		colorId = editor.timeline.addClipEffect({ ...ref, effectType: colorDef.COLOR_EFFECT_TYPE, params: { exposure: 0.3 } })!;
+	}
+	for (const [time,value] of [[0,0.5],[2*S,1.5]]) editor.timeline.upsertEffectParamKeyframe({
+		...ref, effectId: colorId, paramKey: "exposure", time: time as never, value,
+	});
+	editor.playback.seek({ time: S as never });
+	const read = () => editor.timeline.getElementsWithTracks({ elements: [ref] })[0].element;
+	const target = () => adjustmentView.resolveElementColorTarget(ref.trackId, read())!;
+	const React = await import("react");
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { TooltipProvider } = await import("@/components/ui/tooltip");
+	const shownExposure = () => {
+		const markup = renderToStaticMarkup(React.createElement(TooltipProvider,null,React.createElement(adjustmentView.ColorControls,{ target: target() })));
+		return Number(markup.match(/data-color-param="exposure"[\s\S]*?aria-valuenow="([^"]+)"/)?.[1]);
+	};
+	expect(shownExposure()).toBe(1);
+
+	const before = read();
+	const depth = editor.command.depth();
+	const gesture = { current: null };
+	const edit = adjustmentView.colourEdit(target(), gesture);
+	edit.start();
+	edit.preview({ exposure: 2.25 });
+	expect(shownExposure()).toBe(2.25);
+	expect(read()).toEqual(before);
+	expect(editor.command.depth()).toBe(depth);
+	const { cancelInteraction } = await import("@/editor/cancel-interaction");
+	expect(cancelInteraction()).toBe(true);
+	// Late pointer events after Escape must not recreate the cancelled key.
+	edit.start();
+	edit.preview({ exposure: 2.5 });
+	edit.end();
+	expect(shownExposure()).toBe(1);
+	expect(read()).toEqual(before);
+	expect(editor.command.depth()).toBe(depth);
+
+	edit.start();
+	edit.preview({ exposure: 2 });
+	edit.preview({ contrast: 14 });
+	edit.end();
+	expect(shownExposure()).toBe(2);
+	expect(adjustmentView.targetParams(target()).exposure).toBe(0.3);
+	expect(adjustmentView.targetParams(target()).contrast).toBe(14);
+	const current = read();
+	const path = animation.buildEffectParamPath({ effectId: colorId, paramKey: "exposure" });
+	const frames = (current.animations?.[path] as { keys: { time: number; value: number; id: string }[] }).keys;
+	expect(frames.map(k => [k.time, k.value])).toEqual([[0, 0.5], [S, 2], [2 * S, 1.5]]);
+	const old = (before.animations?.[path] as { keys: { id: string }[] }).keys;
+	expect([frames[0].id, frames[2].id]).toEqual(old.map(k => k.id));
+	const { resolveEffectPasses } = await import("@/effects");
+	const passes = resolveEffectPasses({ definition: colorDef.colorEffect, effectParams: adjustmentView.colourParamsAtPlayhead(target()), width: 640, height: 360 });
+	expect((passes[0].uniforms.u_params as number[])[0]).toBe(2);
+	expect(editor.command.depth()).toBe(depth+1);
+	editor.command.undo();
+	expect(read()).toEqual(before);
+	expect(shownExposure()).toBe(1);
+	editor.command.redo();
+	expect(read()).toEqual(current);
+	expect(shownExposure()).toBe(2);
+});

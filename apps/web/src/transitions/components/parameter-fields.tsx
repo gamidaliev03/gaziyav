@@ -12,9 +12,10 @@ interface TransitionParameterFieldsProps {
 	values: ParamValues;
 	onPreview: (key: string, value: number | boolean | string) => void;
 	onCommit: () => void;
+	onCancel?: () => void;
 }
 
-export function TransitionParameterFields({ definition, values, onPreview, onCommit }: TransitionParameterFieldsProps) {
+export function TransitionParameterFields({ definition, values, onPreview, onCommit, onCancel }: TransitionParameterFieldsProps) {
 	const t = useT();
 	return definition.numberParams?.map((param) => {
 		if (param.type === "color") {
@@ -74,6 +75,7 @@ export function TransitionParameterFields({ definition, values, onPreview, onCom
 						resetValue={param.default[row.index] ?? 0}
 						value={[value]}
 						onPointerUp={onCommit}
+						onPointerCancel={onCancel}
 						onValueChange={([next]) => onPreview(row.key, next)}
 						onValueCommit={onCommit}
 					/>

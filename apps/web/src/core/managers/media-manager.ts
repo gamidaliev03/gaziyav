@@ -527,6 +527,11 @@ export class MediaManager {
 		if (this.sessionToken !== expectedSession || (activeProject && activeProject.metadata.id !== projectId)) {
 			return;
 		}
+		// A normal Relink refresh can read a row while its import is still
+		// copying the bytes. Remember these IDs even if the write finishes or
+		// fails before the asynchronous storage snapshot comes back.
+		const pendingAtStart = new Set(opening ? [] : this.assets
+			.filter(asset => isStoring(asset.id, projectId)).map(asset => asset.id));
 		const seq = ++this.loadSequence;
 		const isCurrentLoad = () => {
 			const currentProject = this.editor.project.getActiveOrNull();
@@ -567,24 +572,50 @@ export class MediaManager {
 					mediaAssets,
 				)
 				: new Set<string>();
-			const shown = assets.filter((asset) => {
-				if (!isHeldForRemoval(projectId, asset.id) || needed.has(asset.id)) return true;
-				this.revokeAssetUrls([asset]);
-				return false;
+			const visible = (asset: MediaAsset) => !isHeldForRemoval(projectId, asset.id) || needed.has(asset.id);
+			const writing = this.assets.filter(asset => (pendingAtStart.has(asset.id) || isStoring(asset.id, projectId)) && visible(asset));
+			const owned = new Map(writing.map(asset => [asset.id, asset]));
+			const revokeDuplicate = (snapshot: MediaAsset, live: MediaAsset) => {
+				const keep = new Set([live.url, live.thumbnailUrl]);
+				for (const url of new Set([snapshot.url, snapshot.thumbnailUrl])) {
+					if (url?.startsWith("blob:") && !keep.has(url)) URL.revokeObjectURL(url);
+				}
+			};
+			const shown = assets.flatMap(asset => {
+				if (!visible(asset)) {
+					this.revokeAssetUrls([asset]);
+					return [];
+				}
+				// Keep the exact object owned by its pending store. Completion can
+				// swap temporary download bytes for the durable File on that object;
+				// failure removes it. A cloned snapshot would miss both operations.
+				const live = owned.get(asset.id);
+				if (live) {
+					revokeDuplicate(asset, live);
+					return [live];
+				}
+				// The import failed or was removed while this snapshot was reading:
+				// never resurrect its stale file/metadata in the refreshed list.
+				if (pendingAtStart.has(asset.id)) {
+					this.revokeAssetUrls([asset]);
+					return [];
+				}
+				return [asset];
 			});
-			// The original stays behind a removed editing copy for Undo. A refresh can
-			// miss its disk row (a transient read error), so retain the live original.
+			// Preserve the original registered by a retained pending copy. The
+			// snapshot may predate its registration; Undo-held originals stay too.
 			if (!opening) {
 				for (const [id, original] of this.originals) {
-					if (!originals.has(id) && isHeldForRemoval(projectId, original.id)) originals.set(id, original);
+					if (owned.has(id)) {
+						const snapshot = originals.get(id);
+						if (snapshot) revokeDuplicate(snapshot, original);
+						originals.set(id, original);
+					} else if (!originals.has(id) && isHeldForRemoval(projectId, original.id)) originals.set(id, original);
 				}
 			}
 			this.originals = originals;
-			// an import whose copy is still being written (a relink reloads the list meanwhile) stays as it is shown
-			const loaded = new Set(shown.map((asset) => asset.id));
-			const writing = this.assets.filter((asset) => isStoring(asset.id, projectId) && !loaded.has(asset.id)
-				&& (!isHeldForRemoval(projectId, asset.id) || needed.has(asset.id)));
-			this.assets = [...shown, ...writing];
+			const loaded = new Set(shown.map(asset => asset.id));
+			this.assets = [...shown, ...writing.filter(asset => !loaded.has(asset.id))];
 			this.notify();
 			if (opening) this.resumeEditingCopies(projectId, expectedSession);
 		} catch (error) {

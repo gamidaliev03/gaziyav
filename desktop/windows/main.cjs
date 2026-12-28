@@ -27,6 +27,17 @@ else {
     const ses=session.defaultSession;
     ses.setPermissionCheckHandler(()=>false);
     ses.setPermissionRequestHandler((_contents,_permission,reply)=>reply(false));
+    // Only the disposable CI profile may choose a fixed path for its single ordinary browser download.
+    // This is Electron's standard download flow, not an exported buffer copied from DevTools.
+    if(ciProfile) {
+      const downloads=path.join(path.dirname(ciProfile),"downloads");
+      fs.mkdirSync(downloads,{recursive:true});
+      ses.on("will-download",(_event,item,contents)=>{
+        if(contents===windowRef?.webContents && isLocal(contents.getURL()) && item.getFilename()==="gaziyav-windows-smoke.mp4"){
+          item.setSavePath(path.join(downloads,item.getFilename()));
+        }
+      });
+    }
     // A prior worker cannot serve stale editor code. Clearing this storage alone leaves project/media and model caches intact.
     await ses.clearStorageData({origin,storages:["serviceworkers"]});
     windowRef=new BrowserWindow({

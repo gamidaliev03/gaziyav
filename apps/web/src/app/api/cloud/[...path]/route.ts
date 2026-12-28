@@ -112,7 +112,7 @@ export async function POST(req: Request, ctx: Ctx) {
 				}
 			}
 			case "generate": {
-				const { allowed, once, again, retry, resumeOnly, retryStopped, scope, take, variantAccount, confirmModal, approvalAccount, dispatchId, ...g } = await readJsonBody<GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; retryStopped?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string; dispatchId?: string }>(req);
+				const { allowed, once, again, retry, retryJobId: _retryJobId, resumeOnly, retryStopped, scope, take, variantAccount, confirmModal, approvalAccount, dispatchId, ...g } = await readJsonBody<GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; retryJobId?: string; resumeOnly?: boolean; retryStopped?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string; dispatchId?: string }>(req);
 				if (dispatchId !== undefined && !isDispatchId(dispatchId)) throw new StudioError("Invalid generation request.");
 				if (variantAccount !== undefined && (again !== true || typeof variantAccount !== "string" ||
 					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {

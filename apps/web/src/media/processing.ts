@@ -128,6 +128,8 @@ function importFailure(file: File, error?: unknown): string {
 
 /** The user was already told why this file failed (no second toast). */
 class ReportedError extends Error {}
+/** Cancel of a required conversion aborts this file, not the entire import batch. */
+class ImportCancelled extends ReportedError {}
 
 const seconds = (value: number) => t("{n} s", { n: value < 10 ? value.toFixed(1) : Math.round(value) });
 
@@ -180,13 +182,19 @@ async function convertWithJob({
 				jobCenter.update(jobId, { progress: value });
 			},
 		});
+		// A converter that completed just as Cancel arrived must not land its result.
+		if (controller.signal.aborted) throw new ImportCancelled();
 		if (own) jobCenter.finish(jobId, t("{name} is ready to edit", { name: file.name }));
 		else jobCenter.update(jobId, { cancel: undefined });
 		return converted;
 	} catch (error) {
 		if (controller.signal.aborted) {
 			if (own) jobCenter.cancelled(jobId);
-			return null;
+			else jobCenter.update(jobId, { cancel: undefined });
+			// Cancelling optional editing optimization keeps the already readable
+			// file; cancelling a required format/repair conversion stops this import.
+			if (editing) return null;
+			throw new ImportCancelled();
 		}
 		const message = error instanceof ConvertUnavailableError ? t(UNSUPPORTED_DESCRIPTION) : importFailure(file, error);
 		if (own) jobCenter.fail(jobId, t("Couldn't import {file}: {reason}", { file: file.name, reason: message }));
@@ -243,7 +251,13 @@ export async function processMediaAssets({
 		// Formats the editor can't decode at all go through the local proxy first.
 		const forcedKind = mustConvertBeforeImport(file);
 		if (forcedKind) {
-			const converted = await convertWithJob({ file, kind: forcedKind, job, onProbe: takeProbe });
+			let converted: File | null;
+			try {
+				converted = await convertWithJob({ file, kind: forcedKind, job, onProbe: takeProbe });
+			} catch (error) {
+				if (error instanceof ImportCancelled) continue;
+				throw error;
+			}
 			if (!converted) continue;
 			if (engine) editingOriginal = originalFile;
 			file = converted;
@@ -354,7 +368,7 @@ export async function processMediaAssets({
 							// 1.0.73: the editing copy is made at the import (the tile's own progress), the user's file kept for the
 							// export; cancelling the conversion keeps the original
 							const userFile = file;
-							if (needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
+							if (videoData.canDecode && needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
 								editingOriginal = userFile;
 								videoData = await readVideoFile({ file });
 							}
@@ -418,7 +432,7 @@ export async function processMediaAssets({
 				onProgress({ progress: percent });
 			}
 		} catch (error) {
-			console.error("Error processing file:", file.name, error);
+			if (!(error instanceof ImportCancelled)) console.error("Error processing file:", file.name, error);
 			if (!(error instanceof ReportedError)) {
 				toast.error(t("Couldn't import {name}", { name: file.name }), {
 					description: importFailure(file),

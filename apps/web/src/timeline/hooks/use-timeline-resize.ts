@@ -11,8 +11,8 @@ import {
 } from "@/timeline/controllers/resize-controller";
 import type { ResizeSide } from "@/timeline/group-resize";
 import type { SnapPoint } from "@/timeline/snapping";
-import { isRetimableElement, type TimelineElement } from "@/timeline";
-import { applyElementUpdate } from "@/timeline/update-pipeline";
+import type { TimelineElement } from "@/timeline";
+import { buildTrimPreviewUpdates } from "@/timeline/group-resize/preview";
 import { RateStretchController, type StretchHost, mountStretchController } from "@/timeline/retime/stretch-controller";
 import { rateStretchOn } from "@/timeline/retime/tool";
 
@@ -50,34 +50,7 @@ export function useTimelineResize({
 		discardPreview: () => editor.timeline.discardPreview(),
 		previewElements: (updates) => {
 			const tracks = editor.scenes.getActiveScene().tracks;
-			const all = [tracks.main, ...tracks.overlay, ...tracks.audio];
-			editor.timeline.previewElements({
-				updates: updates.map(({ trackId, elementId, patch }) => {
-					const element = all.find((track) => track.id === trackId)?.elements.find((e) => e.id === elementId);
-					// Reuse the exact update-pipeline result (keyframes, beats, fades, and sliced speed-ramp
-					// retime curves) so live preview matches commit, audio, marks, and export (EDIT-05).
-					const applied = element
-						? applyElementUpdate({ element, patch: patch as Partial<TimelineElement>, context: { tracks, trackId } })
-						: undefined;
-					const previewUpdates: Partial<TimelineElement> = applied
-						? {
-								...patch,
-								trimStart: applied.trimStart,
-								trimEnd: applied.trimEnd,
-								startTime: applied.startTime,
-								duration: applied.duration,
-								animations: applied.animations,
-								...("beats" in applied ? { beats: applied.beats } : {}),
-								...(isRetimableElement(applied) && "retime" in patch ? { retime: applied.retime } : {}),
-							}
-						: (patch as Partial<TimelineElement>);
-					return {
-						trackId,
-						elementId,
-						updates: previewUpdates,
-					};
-				}),
-			});
+			editor.timeline.previewElements({ updates: buildTrimPreviewUpdates(tracks, updates) });
 		},
 		commitElements: (updates) =>
 			editor.timeline.updateElements({

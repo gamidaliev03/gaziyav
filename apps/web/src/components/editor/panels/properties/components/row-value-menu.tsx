@@ -10,6 +10,10 @@ import {
 } from "@/components/ui/context-menu";
 import { EditorCore } from "@/core";
 import type { ParamValue } from "@/params";
+import { resolveAnimationPathValueAtTime } from "@/animation";
+import { getElementParams } from "@/params/registry";
+import { buildParamUpdates } from "../hooks/apply-params";
+import { getElementPlayhead } from "../hooks/use-element-playhead";
 import { type CopiedValues, setCopiedValues, useParamValueClipboard } from "@/params/value-clipboard";
 import { applyParamValues, type ClipScope, countParamTargets, paramValuesPatch, readParamValues } from "@/actions/apply-to-all";
 import { toast } from "sonner";
@@ -35,7 +39,8 @@ function selectedClips() {
 
 /** The selected clips' own params behind a row (Position, Scale, Opacity, Volume…). */
 function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
-	const keys = ROW_PARAM_KEYS[rowId] ?? [rowId];
+	const grouped = ROW_PARAM_KEYS[rowId];
+	const keys = grouped ?? [rowId];
 	const mapped = (copied: CopiedValues): Record<string, ParamValue> | null => {
 		if (keys.every((key) => key in copied.values)) return Object.fromEntries(keys.map((key) => [key, copied.values[key]]));
 		const values = Object.values(copied.values);
@@ -46,7 +51,21 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 		copy: () => {
 			for (const { element } of selectedClips()) {
 				const values = readParamValues(element, keys);
-				if (values) return { values, label };
+				if (!values) continue;
+				if (grouped) {
+					const { localTime } = getElementPlayhead({
+						playheadTime: EditorCore.getInstance().playback.getCurrentTime(),
+						startTime: element.startTime,
+						duration: element.duration,
+					});
+					for (const key of keys) values[key] = resolveAnimationPathValueAtTime({
+						animations: element.animations,
+						propertyPath: key,
+						localTime,
+						fallbackValue: values[key],
+					});
+				}
+				return { values, label };
 			}
 			return null;
 		},
@@ -56,7 +75,29 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 		},
 		paste: (copied) => {
 			const values = mapped(copied);
-			if (values) applyParamValues(EditorCore.getInstance(), values, "selected");
+			if (!values) return;
+			const editor = EditorCore.getInstance();
+			if (!grouped) {
+				applyParamValues(editor, values, "selected");
+				return;
+			}
+			const playheadTime = editor.playback.getCurrentTime();
+			// Position and Scale represent two axes. Use the same key-aware update
+			// as typing in their fields, with one Undo for all selected clips.
+			const updates = selectedClips().flatMap(({ track, element }) => {
+				const params = getElementParams({ element });
+				const entries = Object.entries(values).flatMap(([key, value]) => {
+					const param = params.find((p) => p.key === key);
+					return param ? [{ param, value }] : [];
+				});
+				if (entries.length !== keys.length) return [];
+				const patch = buildParamUpdates({
+					element, entries,
+					...getElementPlayhead({ playheadTime, startTime: element.startTime, duration: element.duration }),
+				});
+				return Object.keys(patch).length > 0 ? [{ trackId: track.id, elementId: element.id, patch }] : [];
+			});
+			editor.timeline.updateElements({ updates });
 		},
 	};
 }

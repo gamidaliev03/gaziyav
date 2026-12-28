@@ -433,6 +433,24 @@ describe("Risk #6 — Node canvas graph safety, wired-source badges, take switch
 		expect(freshness(shownBoard(useNodesStore.getState())!, id)).toBe("fresh");
 	});
 
+	test("an accepted AI receipt still exposes Retry and Stop when a source is selected", () => {
+		EditorCore.reset();
+		registerAssets([makeMockAsset({ id: "m-source-receipt", name: "source.png", type: "image", thumbnailUrl: IMG_SVG })]);
+		const s = useNodesStore.getState();
+		s.openFor("receipt-source-card", undefined);
+		const id = s.addNode("picture", { x: 0, y: 0 }, { mode: "generate" });
+		s.setJob(id, { api: "cloud", id: "fixture-order", startedAt: 1, sig: nodeSig(shownBoard(useNodesStore.getState())!, id) });
+		s.setSourceWithMode(id, "media", { from: "media", id: "m-source-receipt" });
+		s.setRun(id, { status: "error", error: "Fixture disconnect" });
+		const retry = renderCardHtml(id);
+		expect(retry).toContain("data-node-retry=");
+		expect(retry).not.toContain("data-node-make=");
+		s.setRun(id, { status: "running", progress: 0.3 });
+		const running = renderCardHtml(id);
+		expect(running).toContain("data-node-stop=");
+		expect(running).toContain('data-node-result="m-source-receipt"');
+	});
+
 	test("timeline span with trim×speed (2× retime) persists cleanly and survives save & reload JSON round-trip with 0 leaked File objects", () => {
 		EditorCore.reset();
 		const clipAsset = makeMockAsset({ id: "m-fast", name: "action.mp4", type: "video", thumbnailUrl: VID_THUMB, duration: 20 });

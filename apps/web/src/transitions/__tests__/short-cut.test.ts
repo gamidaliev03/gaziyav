@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { beginTransitionEdit, commitTransitionEdit } from "../edit-session";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { TProject } from "@/project/types";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
@@ -64,4 +65,103 @@ test("joining a split preserves its original end fade and refuses to discard cha
 		expect(transitions.joinCut(cut)).toBe(false);
 		expect(editor.scenes.getActiveScene().tracks).toBe(before);
 	}
+});
+
+test("transition duration preview never saves or changes history and Escape cancels it", async () => {
+	const { editor, cuts: [cut] } = sceneWithClips();
+	expect(transitions.applyTransition({ cut, type: "pro.transition.zoomPunch" })).toBe(true);
+	const before = editor.scenes.getActiveScene().tracks;
+	const initial = transitions.getTransitions(before.main)[0].duration;
+	const next = initial > second / 2 ? second / 3 : second;
+	const depth = editor.command.depth();
+	const txn = beginTransitionEdit();
+	transitions.previewTransitionPatch(cut, { duration: Math.round(next) }, txn);
+	expect(transitions.getTransitions(editor.timeline.getPreviewTracks()!.main)[0].duration).toBe(Math.round(next));
+	expect(editor.scenes.getActiveScene().tracks).toBe(before);
+	expect(editor.command.depth()).toBe(depth);
+	const { cancelInteraction } = await import("@/editor/cancel-interaction");
+	expect(cancelInteraction()).toBe(true);
+	commitTransitionEdit(txn);
+	expect(editor.scenes.getActiveScene().tracks).toBe(before);
+	expect(editor.command.depth()).toBe(depth);
+
+});
+
+test("release of a transition drag after switching scenes never creates an undo step in the new scene", () => {
+	const { editor, cuts: [cut] } = sceneWithClips();
+	expect(transitions.applyTransition({ cut, type: "pro.transition.zoomPunch" })).toBe(true);
+	const next = second;
+	const oldScene = editor.scenes.getActiveScene();
+	const another = scenes.buildDefaultScene({ name: "Another", isMain: false });
+	const secondBefore = another.tracks;
+	const stale = beginTransitionEdit();
+	transitions.previewTransitionPatch(cut, { duration: Math.round(next) }, stale);
+	editor.scenes.setScenes({ scenes: [oldScene, another], activeSceneId: another.id });
+	const secondDepth = editor.command.depth();
+	commitTransitionEdit(stale);
+	expect(editor.scenes.getActiveScene().tracks).toBe(secondBefore);
+	expect(editor.command.depth()).toBe(secondDepth);
+});
+
+test("a transition edit commits once, keeps its ID and neighbors, and a drag back adds no history", () => {
+	const { editor, cuts: [cut] } = sceneWithClips();
+	expect(transitions.applyTransition({ cut, type: "pro.transition.zoomPunch" })).toBe(true);
+	const before = editor.scenes.getActiveScene().tracks;
+	const saved = transitions.getTransitions(before.main)[0];
+	const depth = editor.command.depth();
+	const edit = beginTransitionEdit();
+	transitions.previewTransitionPatch(cut, { duration: second, params: { ...saved.params, strength: 0.5 } }, edit);
+	expect(transitions.findCut(cut, editor.timeline.getPreviewTracks())?.transition).toMatchObject({
+		id: saved.id, duration: second, params: { strength: 0.5 },
+	});
+	expect(editor.scenes.getActiveScene().tracks).toBe(before);
+	commitTransitionEdit(edit);
+	commitTransitionEdit(edit); // pointer-up and value-commit can both fire
+	const committed = editor.scenes.getActiveScene().tracks;
+	expect(editor.command.depth()).toBe(depth + 1);
+	expect(transitions.getTransitions(committed.main)[0]).toMatchObject({ id: saved.id, duration: second, params: { strength: 0.5 } });
+	expect(committed.main.elements).toEqual(before.main.elements);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	editor.command.redo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(committed);
+
+	const neutral = beginTransitionEdit();
+	transitions.previewTransitionPatch(cut, { duration: second / 2 }, neutral);
+	transitions.previewTransitionPatch(cut, { duration: second }, neutral);
+	commitTransitionEdit(neutral);
+	expect(editor.scenes.getActiveScene().tracks).toEqual(committed);
+	expect(editor.command.depth()).toBe(depth + 1);
+});
+
+test("adjustment-layer parameters preview and cancel through the same transaction, then undo correctly", async () => {
+	const { editor } = sceneWithClips();
+	const { buildEffectElement } = await import("@/timeline/element-utils");
+	const { applyLayerTransition, findLayer, previewLayerTransitionPatch } = await import("../layer-commands");
+	editor.timeline.insertElement({ element: buildEffectElement({ effectType: "studio.color", startTime: 0 as never }), placement: { mode: "auto", trackType: "effect", newTrack: true } });
+	const track = editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+	const layer = { trackId: track.id, elementId: track.elements[0].id };
+	expect(applyLayerTransition({ layer, type: "pro.transition.zoomPunch" })).toBe(true);
+	const before = editor.scenes.getActiveScene().tracks;
+	const transition = findLayer(before, layer)!.transition!;
+	const depth = editor.command.depth();
+	const read = (tracks: SceneTracks | null) => tracks && findLayer(tracks, layer)?.transition;
+	const txn = beginTransitionEdit();
+	previewLayerTransitionPatch(layer, transition, { strength: 0.4 }, txn);
+	expect(read(editor.timeline.getPreviewTracks())?.params.strength).toBe(0.4);
+	expect(editor.scenes.getActiveScene().tracks).toBe(before);
+	const { cancelInteraction } = await import("@/editor/cancel-interaction");
+	expect(cancelInteraction()).toBe(true);
+	// Events from the cancelled pointer cannot start another edit.
+	previewLayerTransitionPatch(layer, transition, { strength: 0.8 }, txn);
+	commitTransitionEdit(txn);
+	expect(editor.scenes.getActiveScene().tracks).toBe(before);
+	expect(editor.command.depth()).toBe(depth);
+	const another = beginTransitionEdit();
+	previewLayerTransitionPatch(layer, transition, { strength: 0.25 }, another);
+	commitTransitionEdit(another);
+	expect(read(editor.scenes.getActiveScene().tracks)?.params.strength).toBe(0.25);
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(read(editor.scenes.getActiveScene().tracks)).toEqual(transition);
 });

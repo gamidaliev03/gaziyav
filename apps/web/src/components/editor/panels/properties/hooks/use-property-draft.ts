@@ -46,6 +46,7 @@ export function usePropertyDraft<T>({
 	const [draft, setDraft] = useState("");
 	const cancelled = useRef(false);
 	const previewed = useRef(false);
+	const initialNumericValue = useRef<T | null>(null);
 	const releaseSelection = useRef<() => void>(() => {});
 	useEffect(() => () => releaseSelection.current(), []);
 
@@ -69,6 +70,7 @@ export function usePropertyDraft<T>({
 			previewed.current = false;
 			setIsEditing(true);
 			setDraft(sourceDisplay);
+			initialNumericValue.current = numeric ? parseTyped(sourceDisplay) : null;
 			onStartEditing?.();
 			const field = event?.currentTarget;
 			// Settings outside the clip inspector may manage their own pending values.
@@ -135,11 +137,18 @@ export function usePropertyDraft<T>({
 			const nextDraft = event.target.value;
 			// The text may have become incomplete after a valid intermediate preview (e.g. "40+").
 			// Enter or blur must discard that intermediate value, not silently save an invalid final edit.
-			if (numeric && parseTyped(nextDraft) === null) {
-				if (hadPreview) onCancel();
-				setIsEditing(false);
-				setDraft("");
-				return;
+			if (numeric) {
+				const finalValue = parseTyped(nextDraft);
+				// A draft typed back to its original displayed number is also a no-op.
+				// Keep the original animation curve instead of committing an interpolated
+				// value as an extra key. Mixed has no original number, so entering a
+				// value still intentionally sets all selected clips.
+				if (finalValue === null || (hadPreview && initialNumericValue.current !== null && finalValue === initialNumericValue.current)) {
+					if (hadPreview) onCancel();
+					setIsEditing(false);
+					setDraft("");
+					return;
+				}
 			}
 			// A numeric field already previewed what was typed (expressions included) while typing; previewing the shown
 			// value again on leave put a keyframe at the playhead of an animated value that nobody had changed.

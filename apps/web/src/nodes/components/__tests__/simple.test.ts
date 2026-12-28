@@ -27,7 +27,11 @@ const node = (b: Board, kind: Parameters<typeof makeNode>[0], mode?: Parameters<
 	return n;
 };
 
-beforeEach(() => S().unload());
+beforeEach(() => {
+	const off = S().setSaver(() => true);
+	S().unload();
+	off();
+});
 
 describe("no card on a card", () => {
 	test("twenty cards added at the same point never lie on each other", () => {

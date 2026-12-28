@@ -124,6 +124,7 @@ const micros = (seconds: number) => Math.trunc(1e6 * (1 + Number.EPSILON) * seco
 export class BuildExporter extends EventEmitter<BuildEvents> {
 	private renderer: CanvasRenderer;
 	private isCancelled = false;
+	private abortController = new AbortController();
 	private bytesWritten = 0;
 	private primingEdit: PrimingEdit | null = null;
 	private soundFeed: SoundFeed | null = null;
@@ -137,10 +138,16 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 
 	cancel(): void {
 		this.isCancelled = true;
+		this.abortController.abort();
 	}
 
 	async export({ rootNode }: { rootNode: RootNode }): Promise<ArrayBuffer | { bytes: number } | null> {
-		await this.renderer.acquireExclusive({ background: true });
+		try {
+			await this.renderer.acquireExclusive({ background: true, signal: this.abortController.signal });
+		} catch (error) {
+			if (this.isCancelled && error instanceof DOMException && error.name === "AbortError") return null;
+			throw error;
+		}
 		try {
 			if (this.isCancelled) return null;
 			try {
@@ -157,10 +164,26 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				this.params.kept = await this.params.cache.have(this.params.segments.map((segment) => segment.key));
 				return await this.run(rootNode, true);
 			}
+		} catch (error) {
+			if (this.isCancelled && error instanceof DOMException && error.name === "AbortError") {
+				this.emit("cancelled");
+				return null;
+			}
+			throw error;
 		} finally {
 			this.renderer.releaseExclusive();
 			this.renderer.videoCache.clearAll();
 		}
+	}
+
+	private throwIfCancelled(): void {
+		if (this.abortController.signal.aborted) throw new DOMException("Export cancelled", "AbortError");
+	}
+
+	private async renderFrame(node: RootNode, time: Parameters<CanvasRenderer["render"]>[0]["time"]): Promise<void> {
+		this.throwIfCancelled();
+		await this.renderer.render({ node, time, signal: this.abortController.signal });
+		this.throwIfCancelled();
 	}
 
 	private async run(rootNode: RootNode, lookAtAll: boolean): Promise<ArrayBuffer | { bytes: number } | null> {
@@ -216,9 +239,11 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		});
 		/** What this Mac's encoder writes for (its decoder configuration), asked with the film's first frame on the canvas — a canvas nothing was drawn on can't be read. */
 		const describe = async () => {
-			await this.renderer.render({ node: rootNode, time: 0 });
+			await this.renderFrame(rootNode, 0);
 			if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
-			return toBase64(await encoder.describe(picture));
+			const description = await encoder.describe(picture);
+			this.throwIfCancelled();
+			return toBase64(description);
 		};
 		const onlyOf = (wanted: string | null) => {
 			for (const [index, info] of hits) if (info.head.description !== wanted) hits.delete(index);
@@ -428,13 +453,13 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				// looked at before it is trusted: the first of a run of kept stretches, then one in every `lookEvery` seconds
 				const look = lookAtAll || !previousWasReused || sinceLook >= lookEvery;
 				if (look) {
-					await this.renderer.render({ node: rootNode, time: timing(segment.start).ticks });
+					await this.renderFrame(rootNode, timing(segment.start).ticks);
 					if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 					this.report.lookedAt++;
 					sinceLook = 0;
 					let matches = sameFingerprint(fingerprinter.of(picture), fromBase64(entry.head.first as string));
 					if (matches && segment.frames > 1 && entry.head.last) {
-						await this.renderer.render({ node: rootNode, time: timing(segment.start + segment.frames - 1).ticks });
+						await this.renderFrame(rootNode, timing(segment.start + segment.frames - 1).ticks);
 						if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 						matches = sameFingerprint(fingerprinter.of(picture), fromBase64(entry.head.last));
 					}
@@ -449,6 +474,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			if (entry) {
 				await settle();
 				for (let i = 0; i < entry.packets.length; i++) {
+					if (this.isCancelled) return cancelled();
 					const at = timing(segment.start + i);
 					if (sound) await sound.until(at.seconds + AUDIO_AHEAD_SECONDS);
 					await addVideo(entry.packets[i].data, entry.packets[i].key, at.seconds, at.length);
@@ -476,7 +502,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				const at = timing(frame);
 				// The sound first, then the frame is drawn and taken at once (an await between the two let a flash slip a frame).
 				if (sound) await sound.until(at.seconds + AUDIO_AHEAD_SECONDS);
-				await this.renderer.render({ node: rootNode, time: at.ticks });
+				await this.renderFrame(rootNode, at.ticks);
 				if (scaled && scaledContext) scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 				if (i === 0) open.first = fingerprinter.of(picture);
 				if (i === segment.frames - 1) open.last = segment.frames === 1 ? open.first : fingerprinter.of(picture);
@@ -528,12 +554,22 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		if ("packets" in audio) {
 			const { head, packets } = audio;
 			const codec = head.codec.startsWith("mp4a") ? "aac" : head.codec === "opus" ? "opus" : null;
-			if (head.v !== KEY_VERSION || head.key !== audio.key || !codec || !head.sampleRate || !head.channels) throw new BuildFallback("the kept mix can't be read");
+			if (head.v !== KEY_VERSION || head.kind !== "audio" || head.key !== audio.key || !codec || !head.sampleRate || !head.channels) throw new BuildFallback("the kept mix can't be read");
+			// Preserve the fresh encode's edit length. Without it the cached path exposes AAC padding.
+			let priming: PrimingEdit | null = null;
+			if (head.primingSamples) {
+				if (!params.master && (!Number.isSafeInteger(head.samples) || (head.samples ?? 0) <= 0)) throw new BuildFallback("the kept mix length can't be read");
+				priming = {
+					primingSamples: head.primingSamples,
+					sampleRate: head.sampleRate,
+					...(params.master ? {} : { samples: head.samples! + Math.round(lead * head.sampleRate) }),
+				};
+			}
 			const decoderConfig: AudioDecoderConfig = { codec: head.codec, sampleRate: head.sampleRate, numberOfChannels: head.channels, ...(head.description ? { description: fromBase64(head.description) } : {}) };
 			this.report.audio = "reused";
 			return {
 				codec,
-				priming: head.primingSamples ? { primingSamples: head.primingSamples, sampleRate: head.sampleRate } : null,
+				priming,
 				packetRoom: packets.length + 64,
 				packets: packets.map((packet, index) => ({ packet: new EncodedPacket(packet.data, "key", packet.timestamp, packet.duration), meta: index === 0 ? { decoderConfig } : undefined })),
 				ready: async () => {},

@@ -11,7 +11,7 @@ import { deleteSelectionWithNotice } from "./delete-notice";
 import { splitTargets } from "@/timeline/split-targets";
 import { useActionHandler } from "@/actions/use-action-handler";
 import { useEditor } from "@/editor/use-editor";
-import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
+import { useElementSelectionActions } from "@/timeline/hooks/element/use-element-selection";
 import { SplitElementsCommand } from "@/commands/timeline/element/split-elements";
 import type { EditorCore } from "@/core";
 import type { ElementRef } from "@/timeline/types";
@@ -71,7 +71,7 @@ function getActiveProjectId(editor: EditorCore): string | null {
  */
 export function useHotkeyActions() {
 	const editor = useEditor();
-	const { selectedElements, setElementSelection } = useElementSelection();
+	const { setElementSelection } = useElementSelectionActions();
 	const [shuttle] = useState(
 		() =>
 			new ShuttleController({
@@ -106,7 +106,8 @@ export function useHotkeyActions() {
 	useEffect(() => () => stopAtOutRef.current?.(), []);
 
 	const getTargets = (): ElementRef[] => {
-		if (selectedElements.length > 0) return selectedElements;
+		const selected = editor.selection.getSelectedElements();
+		if (selected.length > 0) return selected;
 		return getElementsUnderPlayhead({
 			tracks: withoutLockedClips(editor.scenes.getActiveScene().tracks),
 			time: editor.playback.getCurrentTime(),
@@ -443,7 +444,7 @@ export function useHotkeyActions() {
 		() => {
 			// Only the selection (register B6): nothing selected used to copy the clip under the playhead — an element
 			// the user never named. The precondition says «Nothing selected» before this runs; this keeps it true.
-			const [first] = editor.timeline.getElementsWithTracks({ elements: selectedElements });
+			const [first] = editor.timeline.getElementsWithTracks({ elements: editor.selection.getSelectedElements() });
 			if (!first) {
 				toast.info("Select a clip to copy its attributes");
 				return;
@@ -461,7 +462,7 @@ export function useHotkeyActions() {
 				toast.info("Copy a clip first (⌘C or ⌥⌘C)");
 				return;
 			}
-			if (selectedElements.length === 0) {
+			if (editor.selection.getSelectedElements().length === 0) {
 				toast.info("Select the clips to paste onto");
 				return;
 			}

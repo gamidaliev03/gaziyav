@@ -30,14 +30,14 @@ import {
 	type CutRef,
 	applyTransition,
 	clampTransitionTicks,
-	commitTransitionEdit,
 	moveTransition,
 	previewTransitionPatch,
 	removeTransition,
-	snapshotTracks,
 	type CutInfo,
 	useSelectedCut,
 } from "../commands";
+
+import { beginTransitionEdit, cancelTransitionEdit, commitTransitionEdit } from "../edit-session";
 
 const TRANSITION_DRAG_MIME = "application/x-studio-transition";
 /** A chip dragged off its cut: the cut it came from, so a drop on another cut moves it there (one undo step). */
@@ -449,7 +449,8 @@ function CutMarkerImpl({
 	const transitionsOpen = useAssetsPanelStore((state) => state.activeTab === "transitions");
 	const isTransitionDrag = useTransitionDrag((state) => state.active);
 	const [dropHover, setDropHover] = useState(false);
-	const dragRef = useRef<{ before: ReturnType<typeof snapshotTracks> } | null>(null);
+	const dragRef = useRef<(() => void) | null>(null);
+	useEffect(() => () => dragRef.current?.(), []);
 	const markerRef = useRef<HTMLDivElement>(null);
 	// A press on the "+" that turned into a trim: its click must not select the cut.
 	const trimmedRef = useRef(false);
@@ -488,23 +489,39 @@ function CutMarkerImpl({
 		event.stopPropagation();
 		event.preventDefault();
 		if (!transition) return;
-		dragRef.current = { before: snapshotTracks() };
+		dragRef.current?.();
+		const edit = beginTransitionEdit();
+		if (!edit) return;
 		const target = event.currentTarget as HTMLElement;
-		target.setPointerCapture(event.pointerId);
+		const pointerId = event.pointerId;
+		target.setPointerCapture(pointerId);
 		const pxPerSecond = getTimelinePixelsPerSecond({ zoomLevel });
 		const originX = event.clientX - halfPx;
 		const onMove = (moveEvent: PointerEvent) => {
+			if (moveEvent.pointerId !== pointerId) return;
 			const half = Math.max(0, moveEvent.clientX - originX) / pxPerSecond;
-			previewTransitionPatch(cut, { duration: clampTransitionTicks(half * 2 * TICKS_PER_SECOND, cut) });
+			previewTransitionPatch(cut, { duration: clampTransitionTicks(half * 2 * TICKS_PER_SECOND, cut) }, edit);
 		};
-		const onUp = () => {
+		const detach = () => {
 			target.removeEventListener("pointermove", onMove);
 			target.removeEventListener("pointerup", onUp);
-			commitTransitionEdit(dragRef.current?.before ?? null);
+			target.removeEventListener("pointercancel", onCancel);
+			target.removeEventListener("lostpointercapture", onCancel);
 			dragRef.current = null;
 		};
+		const cancel = () => { detach(); cancelTransitionEdit(edit); };
+		const onCancel = (cancelEvent: PointerEvent) => { if (cancelEvent.pointerId === pointerId) cancel(); };
+		const onUp = (upEvent: PointerEvent) => {
+			if (upEvent.pointerId !== pointerId) return;
+			detach();
+			onMove(upEvent);
+			commitTransitionEdit(edit);
+		};
+		dragRef.current = cancel;
 		target.addEventListener("pointermove", onMove);
 		target.addEventListener("pointerup", onUp);
+		target.addEventListener("pointercancel", onCancel);
+		target.addEventListener("lostpointercapture", onCancel);
 	};
 
 	return (

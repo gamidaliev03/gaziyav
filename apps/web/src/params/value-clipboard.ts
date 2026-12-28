@@ -27,7 +27,10 @@ export function pastableValue(param: ParamDefinition, copied: CopiedValues | nul
 		return null;
 	}
 	if (param.type === "number" && typeof value === "number") {
-		return Math.min(param.max ?? Number.POSITIVE_INFINITY, Math.max(param.min, value));
+		// Clipboard values are stored units, while Inspector number rows can
+		// declare their bounds in display units (opacity 0–100% = stored 0–1).
+		const multiplier = param.displayMultiplier ?? 1;
+		return Math.min((param.max ?? Number.POSITIVE_INFINITY) / multiplier, Math.max(param.min / multiplier, value));
 	}
 	if (param.type === "select") {
 		const options = (param as { options?: Array<{ value: ParamValue }> }).options;

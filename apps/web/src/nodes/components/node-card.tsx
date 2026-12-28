@@ -782,7 +782,7 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 				{!(isSourceMode(mode) && !node.source) && <NodeResult node={node} />}
 				<StateLine node={node} notice={notice} fresh={fresh} />
 				{!(isSourceMode(mode) && !node.source) && <NextSteps node={node} board={board} />}
-				{runnable && (
+				{(runnable || canRetry || busy) && (
 					<MakeButton
 						node={node}
 						board={board}

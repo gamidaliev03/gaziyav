@@ -28,7 +28,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:PAGES_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Supply the immutable tested Pages commit' }
-          node --test desktop/windows/server.test.cjs
+          node --test desktop/windows/server.test.cjs desktop/windows/export-verify.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@v4
         with:
@@ -62,7 +62,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "GAZIYAV_PORTABLE=$output" >> $env:GITHUB_ENV
           "GAZIYAV_VERSION=$version" >> $env:GITHUB_ENV
-      - name: Windows x64 executable smoke — edit, undo/redo and real cold reopen
+      - name: Prepare pinned independent media decoder (test tools only)
+        shell: pwsh
+        run: |
+          # FFmpeg.org links Gyan's Windows binaries. Pin a versioned release asset and its SHA-256.
+          # A 7z file is ~37 MB; the GitHub Windows runner already provides 7zip. Never put these tools in Gaziyav.
+          $decoderArchive = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.1-essentials_build.7z'
+          Invoke-WebRequest -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z' -OutFile $decoderArchive
+          if ((Get-Item -LiteralPath $decoderArchive).Length -ne 36671021 -or (Get-FileHash -LiteralPath $decoderArchive -Algorithm SHA256).Hash.ToLowerInvariant() -cne '835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c') { throw 'Pinned FFmpeg asset size or SHA-256 mismatch' }
+          $decoderDir = Join-Path $env:RUNNER_TEMP 'gaziyav-ci-decoder'
+          New-Item -ItemType Directory $decoderDir | Out-Null
+          $seven = Get-Command 7z.exe -ErrorAction SilentlyContinue
+          $sevenPath = if ($seven) { $seven.Source } else { Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+          if (-not (Test-Path -LiteralPath $sevenPath)) { throw 'Missing runner 7zip' }
+          & $sevenPath x $decoderArchive "-o$decoderDir" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probes = @(Get-ChildItem $decoderDir -Recurse -File -Filter ffprobe.exe)
+          $decoders = @(Get-ChildItem $decoderDir -Recurse -File -Filter ffmpeg.exe)
+          if ($probes.Count -ne 1 -or $decoders.Count -ne 1 -or $probes[0].DirectoryName -ne $decoders[0].DirectoryName) { throw 'Incorrect decoder archive layout' }
+          $env:GAZIYAV_CI_FFPROBE = $probes[0].FullName
+          $env:GAZIYAV_CI_FFMPEG = $decoders[0].FullName
+          "GAZIYAV_CI_FFPROBE=$env:GAZIYAV_CI_FFPROBE" >> $env:GITHUB_ENV
+          "GAZIYAV_CI_FFMPEG=$env:GAZIYAV_CI_FFMPEG" >> $env:GITHUB_ENV
+          node --test desktop/windows/export-verify.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows x64 executable smoke — edit, undo/redo, cold reopen and actual MP4 export
         shell: pwsh
         run: |
           node desktop/windows/smoke.mjs "$env:GAZIYAV_PORTABLE/Gaziyav.exe" "$env:RUNNER_TEMP/gaziyav-windows-evidence"
@@ -78,6 +102,10 @@ jobs:
             ${{ runner.temp }}/gaziyav-windows-evidence/*/01-before-edit.png
             ${{ runner.temp }}/gaziyav-windows-evidence/*/02-after-redo.png
             ${{ runner.temp }}/gaziyav-windows-evidence/*/03-cold-reopened.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/04-export-dialog.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/05-export-finished.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/save-dialog.log
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/downloads/gaziyav-windows-smoke.mp4
           if-no-files-found: ignore
       - name: Make portable archive and its SHA-256 after passing the executable smoke
         shell: pwsh
@@ -85,8 +113,8 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP "Gaziyav-$env:GAZIYAV_VERSION-Windows-x64-portable.zip"
           tar.exe -a -cf $zip -C (Split-Path $env:GAZIYAV_PORTABLE -Parent) (Split-Path $env:GAZIYAV_PORTABLE -Leaf)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+          node desktop/windows/sha-sidecar.cjs $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: Gaziyav-Windows-x64-portable

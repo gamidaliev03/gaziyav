@@ -15,9 +15,41 @@ import { type MediaTime, TICKS_PER_SECOND, ZERO_MEDIA_TIME, roundMediaTime } fro
 
 type ElementUpdateField = keyof TimelineElement | string;
 
+type StartEntry = { id: string; startTime: MediaTime };
+interface MainStartBounds {
+	elements: readonly TimelineElement[];
+	first: StartEntry | null;
+	second: StartEntry | null;
+}
+
+/**
+ * A group trim previews many elements against a single, committed main row. Only its two earliest distinct
+ * IDs matter for the "first clip starts at zero" rule, whatever the row's storage order. Prepare them once
+ * for that preview; a later edit/new row cannot accidentally reuse the result.
+ */
+export function prepareMainStartBounds(elements: readonly TimelineElement[]): MainStartBounds | undefined {
+	let first: StartEntry | null = null;
+	let second: StartEntry | null = null;
+	for (const element of elements) {
+		const id = element.id;
+		const startTime = element.startTime;
+		// Preserve the original scan even for a malformed old project, whose NaN comparisons may depend on order.
+		if (!Number.isFinite(startTime)) return undefined;
+		if (!first || startTime < first.startTime) {
+			if (first && first.id !== id) second = first;
+			first = { id, startTime };
+		} else if (first.id !== id && (!second || startTime < second.startTime)) {
+			second = { id, startTime };
+		}
+	}
+	return { elements, first, second };
+}
+
 export interface ElementUpdateContext {
 	tracks: SceneTracks;
 	trackId: string;
+	/** Only group-trim preview supplies this, scoped to its committed row. Commands still perform the ordinary scan. */
+	mainStartBounds?: MainStartBounds;
 }
 
 interface ElementUpdateRuleResult {
@@ -231,14 +263,17 @@ const enforceRules: ElementUpdateRule[] = [
 				};
 			}
 
-			const earliestElement = context.tracks.main.elements
-				.filter((candidate) => candidate.id !== element.id)
-				.reduce<TimelineElement | null>((earliest, candidate) => {
-					if (!earliest || candidate.startTime < earliest.startTime) {
-						return candidate;
-					}
-					return earliest;
-				}, null);
+			const { mainStartBounds } = context;
+			const earliestElement = mainStartBounds?.elements === context.tracks.main.elements
+				? (mainStartBounds.first?.id === element.id ? mainStartBounds.second : mainStartBounds.first)
+				: context.tracks.main.elements
+					.filter((candidate) => candidate.id !== element.id)
+					.reduce<TimelineElement | null>((earliest, candidate) => {
+						if (!earliest || candidate.startTime < earliest.startTime) {
+							return candidate;
+						}
+						return earliest;
+					}, null);
 
 			return {
 				element: {

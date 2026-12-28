@@ -94,7 +94,8 @@ export function decodeHead(bytes: Uint8Array): { head: EntryHead; end: number } 
 	if (length > 1_000_000 || bytes.length < start + length) return null;
 	try {
 		const head = JSON.parse(new TextDecoder().decode(bytes.subarray(start, start + length))) as EntryHead;
-		if (head?.v !== 1 || (head.kind !== "video" && head.kind !== "audio") || typeof head.key !== "string") return null;
+		// Both known key schemas share this binary entry layout. Callers still require the current key version.
+		if ((head?.v !== 1 && head?.v !== 2) || (head.kind !== "video" && head.kind !== "audio") || typeof head.key !== "string") return null;
 		return { head, end: start + length };
 	} catch {
 		return null;

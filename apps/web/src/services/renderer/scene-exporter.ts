@@ -127,7 +127,12 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	}: {
 		rootNode: RootNode;
 	}): Promise<ArrayBuffer | { bytes: number } | null> {
-		await this.renderer.acquireExclusive({ background: true });
+		try {
+			await this.renderer.acquireExclusive({ background: true, signal: this.abortController.signal });
+		} catch (error) {
+			if (this.isCancelled && error instanceof DOMException && error.name === "AbortError") return null;
+			throw error;
+		}
 		try {
 			if (this.isCancelled) return null;
 			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));

@@ -681,3 +681,87 @@ describe("ordered non-destructive effect chain", () => {
 		expect(editor.media.getAssets()).toEqual([source, reverse]);
 	});
 });
+
+test.each(["clip", "layer"] as const)("saved sparse %s effect keeps newly authored keys in both preview and strict render", async (kind) => {
+	const { editor, trackId, elementId, clip } = setup();
+	const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+	const { resolveRenderTree } = await import("@/services/renderer/resolve");
+	const { colourParamsAtPlayhead, resolveElementColorTarget } = await import("@/effects/components/adjustment-view");
+	const { storageService } = await import("@/services/storage/service");
+	let ref = { trackId, elementId };
+	let effectId: string;
+	if (kind === "layer") {
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: { ...layer, params: { look: "none" } }, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const row = editor.scenes.getActiveScene().tracks.overlay[0];
+		ref = { trackId: row.id, elementId: row.elements[0].id };
+		effectId = ref.elementId;
+	} else {
+		effectId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color" })!;
+		// Older project data can omit a setting that the current effect definition supplies.
+		editor.timeline.updateElements({ updates: [{ ...ref, patch: {
+			effects: clip().effects!.map(effect => effect.id === effectId ? { ...effect, params: { look: "none" } } : effect),
+		} }] });
+	}
+	const read = () => editor.timeline.getElementsWithTracks({ elements: [ref] })[0].element;
+	const actualParams = () => {
+		const element = read();
+		return element.type === "effect" ? element.params : (element as VideoElement).effects!.find(effect => effect.id === effectId)!.params;
+	};
+	expect(actualParams()).toEqual({ look: "none" });
+	const path = `effects.${effectId}.params.exposure` as const;
+	editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey: "exposure", time: 0 as never, value: 0.5 });
+	editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey: "exposure", time: (2 * S) as never, value: 1.5 });
+	expect(read().animations![path]).toBeDefined();
+	expect(actualParams()).toEqual({ look: "none" }); // authoring a key never rewrites legacy base params
+	editor.playback.seek({ time: S as never });
+	expect(colourParamsAtPlayhead(resolveElementColorTarget(ref.trackId, read())!).exposure).toBe(1);
+	const { resolveEffectParamsAtTime, buildEffectParamPath } = await import("@/animation");
+	const { colorEffect } = await import("@/effects/definitions/studio/color");
+	const params = actualParams();
+	const orphanPath = buildEffectParamPath({ effectId, paramKey: "previousPackRetiredSetting" });
+	const wrongEffectPath = buildEffectParamPath({ effectId: "other-effect", paramKey: "exposure" });
+	const withOrphan = { ...read().animations, [orphanPath]: read().animations![path], [wrongEffectPath]: read().animations![path] };
+	expect(resolveEffectParamsAtTime({ effectId, params, animations: withOrphan, localTime: S, paramDefinitions: colorEffect.params })).toEqual({ look: "none", exposure: 1 });
+	expect(params).toEqual({ look: "none" }); // no mutation or invented base setting
+
+	const canvas = { width: 320, height: 180 } as unknown as OffscreenCanvas;
+	const renderer = {
+		width: 320, height: 180, fps: { numerator: 30, denominator: 1 },
+		videoCache: { getFrameAt: async () => ({ canvas, timestamp: 0, duration: 1 / 30 }), shownFrame: () => ({ canvas, timestamp: 0, duration: 1 / 30 }) },
+	} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+	const media: MediaAsset = { ...aiAsset("source", "fixture"), width: 320, height: 180, fps: 30 };
+	const now = () => editor.scenes.getActiveScene().tracks;
+	const renderValue = async (tracks: import("@/timeline").SceneTracks, tick: number, isPreview: boolean) => {
+		const scene = sceneBuilder.buildScene({ tracks, mediaAssets: [media], duration: 4 * S, canvasSize: { width: 320, height: 180 }, background: { type: "color", color: "#000000" }, isPreview });
+		const result = await resolveRenderTree({ node: scene, renderer, time: tick, strict: !isPreview });
+		expect(result.issues).toEqual([]);
+		if (kind === "layer") {
+			const node = scene.children.find(node => node instanceof EffectLayerNode && node.params.effectId === effectId) as InstanceType<typeof EffectLayerNode>;
+			return (node?.resolved?.passes.find(pass => pass.shader === "studio.color")?.uniforms.u_params as number[] | undefined)?.[0];
+		}
+		const node = scene.children.find(node => node instanceof VideoNode && node.params.elementId === ref.elementId) as InstanceType<typeof VideoNode>;
+		return (node.resolved?.effectPasses.flat().find(pass => pass.shader === "studio.color")?.uniforms.u_params as number[] | undefined)?.[0];
+	};
+	const checkAt = async (tracks: import("@/timeline").SceneTracks, tick: number, expected: number | undefined) => {
+		const values = await Promise.all([renderValue(tracks, tick, true), renderValue(tracks, tick, false)]);
+		expect(values).toEqual([expected, expected]);
+	};
+	const saved = now();
+	await checkAt(saved, S, 1);
+	await checkAt(saved, 0, 0.5);
+	await checkAt(saved, 2 * S, 1.5);
+	const stored = storageService.deserializeProject({ serializedProject: JSON.parse(JSON.stringify(storageService.serializeProject({
+		project: { ...editor.project.getActive(), scenes: editor.scenes.getScenes() },
+	}))) });
+	await checkAt(stored.scenes[0].tracks, S, 1);
+	editor.command.undo();
+	await checkAt(now(), S, 0.5);
+	editor.command.redo();
+	await checkAt(now(), S, 1);
+	editor.timeline.toggleClipEffect({ ...ref, effectId });
+	await checkAt(now(), S, undefined);
+	editor.command.undo();
+	await checkAt(now(), S, 1);
+	expect(actualParams()).toEqual({ look: "none" });
+});

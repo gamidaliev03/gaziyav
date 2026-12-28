@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { freshness, nodeSig, validateBoards } from "../model";
+import { emptyDoc, freshness, nodeSig, validateBoards, type BoardsDoc } from "../model";
 import { canRedo, canUndo, shownBoard, useNodesStore } from "../store";
 
 const S = () => useNodesStore.getState();
 const board = () => shownBoard(S()) ?? (() => { throw new Error("no board"); })();
 
 beforeEach(() => {
+	// A separate fixture case is a fresh project after the previous case saved.
+	const off = S().setSaver(() => true);
 	S().unload();
+	off();
 });
 
 describe("the canvas store", () => {
@@ -216,6 +219,68 @@ describe("the canvas store", () => {
 		// the project is opened again: the change is there, not lost
 		S().openFor("p-kept", undefined);
 		expect(board().nodes[0]?.params.prompt).toBe("cat");
+	});
+
+	test("saver detaching after the active project changes cannot discard an unsaved paid result", () => {
+		const first = "detach-save-original";
+		const second = "detach-save-other";
+		let active = first;
+		const saved: Record<string, BoardsDoc> = {};
+		const writes: string[] = [];
+		const installSaver = () => S().setSaver((pid, doc) => {
+			// CanvasHost's actual saver refuses any project other than the editor's active one.
+			if (pid !== active) return false;
+			writes.push(pid);
+			saved[pid] = JSON.parse(JSON.stringify(doc)) as BoardsDoc;
+			return true;
+		});
+		const off = installSaver();
+		S().openFor(first, undefined);
+		const id = S().addNode("picture", { x: 0, y: 0 }, { mode: "generate", params: { prompt: "Before" } });
+		expect(S().flushSave()).toBe(true);
+		S().setParams(id, { prompt: "Unsaved edit" });
+		S().setOutput(id, { type: "picture", mediaId: "synthetic-paid-result", sig: nodeSig(board(), id), madeAt: 2 });
+
+		active = second;
+		off(); // React cleanup tries to save after the active project has changed, then removes the saver.
+		const couldWriteWhileDetached = S().flushSave();
+		S().openFor(second, emptyDoc());
+		const off2 = installSaver();
+		try {
+			S().flushSave();
+			const unrelatedWrites = writes.filter((pid) => pid === second);
+			active = first;
+			S().openFor(first, saved[first]); // disk still has the old version, not the unsaved edit/result
+			expect(board().nodes[0]?.params.prompt).toBe("Unsaved edit");
+			expect(board().nodes[0]?.output?.mediaId).toBe("synthetic-paid-result");
+			expect(couldWriteWhileDetached).toBe(false);
+			expect(unrelatedWrites).toEqual([]);
+			expect(S().flushSave()).toBe(true);
+			expect(saved[first].list[0].nodes[0]?.output?.mediaId).toBe("synthetic-paid-result");
+		} finally {
+			off2();
+		}
+	});
+
+	test("a dirty board waits for a saver and is written when one is attached", () => {
+		const id = "detached-editor-reopen";
+		S().openFor(id, undefined);
+		S().addNode("text", { x: 0, y: 0 }, { params: { text: "Retain pending words" } });
+		const detachedWrite = S().flushSave();
+		const writes: string[] = [];
+		const off = S().setSaver((pid, doc) => {
+			if (pid !== id) return false;
+			writes.push(String(doc.list[0].nodes[0]?.params.text));
+			return true;
+		});
+		try {
+			expect(detachedWrite).toBe(false);
+			expect(writes).toEqual(["Retain pending words"]);
+			expect(S().flushSave()).toBe(true);
+			expect(writes).toHaveLength(1);
+		} finally {
+			off();
+		}
 	});
 
 	test("run statuses", () => {

@@ -94,6 +94,10 @@ function drag({
 	copy = false,
 	magnet = true,
 	altAfterMove,
+	snapping = false,
+	suspendInitially = false,
+	suspendAfterMove,
+	lateMoveBy,
 }: {
 	tracks: SceneTracks;
 	selected: string[];
@@ -103,6 +107,12 @@ function drag({
 	magnet?: boolean;
 	/** ⌥ pressed after the pointer stopped (no move after it). */
 	altAfterMove?: boolean;
+	snapping?: boolean;
+	suspendInitially?: boolean;
+	/** Shift or Cmd changed while the pointer was stationary. */
+	suspendAfterMove?: boolean;
+	/** A second pointer move whose requestAnimationFrame has not yet run. */
+	lateMoveBy?: number;
 }) {
 	const editor = setupEditor(tracks, magnet);
 	const rows = display(tracks);
@@ -117,10 +127,12 @@ function drag({
 	const anchorElement = rows[anchorTrackIndex].elements.find((e) => e.id === anchor) as TimelineElement;
 	const scroll = { getBoundingClientRect: () => rect(0, 2000), scrollLeft: 0, scrollTop: 0 } as unknown as HTMLDivElement;
 	let isCopy = copy;
+	let suspended = suspendInitially;
+	const snapChanges: unknown[] = [];
 	const view = () => controller.view;
 	const deps = {
 		viewport: { getZoomLevel: () => 1, getTracksScrollEl: () => scroll, getTracksContainerEl: () => scroll, getHeaderEl: () => null },
-		input: { isShiftHeld: () => false },
+		input: { isShiftHeld: () => suspended },
 		scene: { getTracks: () => editor.scenes.getActiveScene().tracks, getActiveFps: () => ({ numerator: 30, denominator: 1 }) },
 		selection: {
 			getSelected: () => selected.map(refOf),
@@ -132,7 +144,7 @@ function drag({
 		},
 		playback: { getCurrentTime: () => sec(0) },
 		timeline: { moveElements: (args: Parameters<typeof altDrag.moveOrDuplicateOnAltDrag>[0]) => altDrag.moveOrDuplicateOnAltDrag({ ...args, editor, duplicate: isCopy }) },
-		snap: { isEnabled: () => false },
+		snap: { isEnabled: () => snapping, onChange: (value: unknown) => snapChanges.push(value) },
 		magnet: {
 			getTrackId: () => (editor.command.isRippleEnabled ? editor.scenes.getActiveScene().tracks.main.id : null),
 			getTrackRowRect: () => {
@@ -157,6 +169,15 @@ function drag({
 		track: rows[anchorTrackIndex],
 	});
 	mouse("mousemove", x + by * PX_PER_S);
+	const initialView = view();
+	if (initialView.kind !== "dragging") throw new Error("no drag");
+	const initialLanding = initialView.landing;
+	const initialSnap = snapChanges.at(-1);
+	if (lateMoveBy !== undefined) mouse("mousemove", x + lateMoveBy * PX_PER_S);
+	if (suspendAfterMove !== undefined) {
+		suspended = suspendAfterMove;
+		document.dispatchEvent(new Event(suspended ? "keydown" : "keyup"));
+	}
 	if (altAfterMove !== undefined) {
 		isCopy = altAfterMove;
 		document.dispatchEvent(new Event("keydown"));
@@ -164,9 +185,10 @@ function drag({
 	const shown = view();
 	if (shown.kind !== "dragging") throw new Error("no drag");
 	const landing = shown.landing;
+	const shownSnap = snapChanges.at(-1);
 	const line = shown.dropTarget?.isNewTrack ? shown.dropTarget.trackIndex : null;
-	mouse("mouseup", x + by * PX_PER_S);
-	return { before: tracks, after: editor.scenes.getActiveScene().tracks, landing, line, copy: isCopy };
+	mouse("mouseup", x + (lateMoveBy ?? by) * PX_PER_S);
+	return { before: tracks, after: editor.scenes.getActiveScene().tracks, landing, line, copy: isCopy, initialLanding, initialSnap, shownSnap };
 }
 
 /** Where a landing spot really is after the drop: [row (an existing track's id, or `new@<line>`), start s]. */
@@ -252,6 +274,43 @@ describe("a selection dragged by mouse lands where its ghost is", () => {
 		expect(spot.newTrackAt).toBeDefined();
 		expectGhostIsResult(result, { p2: [`new@${spot.newTrackAt}`, 10] });
 	});
+	test("group drag: Shift/Cmd held while mouse is stationary immediately removes the snap line and changes the ghost to the exact release", () => {
+		const result = drag({tracks: scene(), selected: ["p1", "p2"], anchor: "p1", by: 0.9, magnet: false, snapping: true, suspendAfterMove: true});
+		expect(Object.fromEntries(result.initialLanding.map(spot => [spot.elementId, shownAt(spot)]))).toEqual({p1:["O0",2],p2:["O0",8]});
+		expect(result.initialSnap).not.toBeNull();
+		expect(result.shownSnap).toBeNull();
+		expectGhostIsResult(result, {p1:["O0",1.9],p2:["O0",7.9]});
+	});
+
+	test("group drag: letting go of Shift/Cmd while mouse is stationary immediately restores the snap line and the exact drop", () => {
+		const result = drag({tracks: scene(), selected: ["p1", "p2"], anchor: "p1", by: 0.9, magnet: false, snapping: true, suspendInitially: true, suspendAfterMove: false});
+		expect(Object.fromEntries(result.initialLanding.map(spot => [spot.elementId, shownAt(spot)]))).toEqual({p1:["O0",1.9],p2:["O0",7.9]});
+		expect(result.initialSnap).toBeNull();
+		expect(result.shownSnap).not.toBeNull();
+		expectGhostIsResult(result, {p1:["O0",2],p2:["O0",8]});
+	});
+
+	test("a queued pointer sample is flushed with the new snap modifier, before the next animation frame or release", () => {
+		const oldRaf = globalThis.requestAnimationFrame;
+		const oldCancel = globalThis.cancelAnimationFrame;
+		let scheduled = 0;
+		const cancelled: number[] = [];
+		// Do not let the expensive animation-frame preview run: the key must flush the latest sample itself.
+		globalThis.requestAnimationFrame = () => ++scheduled;
+		globalThis.cancelAnimationFrame = (id) => { cancelled.push(id); };
+		try {
+			const result = drag({tracks: scene(), selected: ["p1", "p2"], anchor: "p1", by: 0.9, magnet: false, snapping: true, lateMoveBy: 1.3, suspendAfterMove: true});
+			expect(Object.fromEntries(result.initialLanding.map(spot => [spot.elementId, shownAt(spot)]))).toEqual({p1:["O0",2],p2:["O0",8]});
+			expect(result.shownSnap).toBeNull();
+			expectGhostIsResult(result, {p1:["O0",2.3],p2:["O0",8.3]});
+			expect(scheduled).toBe(1);
+			expect(cancelled).toEqual([1]);
+		} finally {
+			globalThis.requestAnimationFrame = oldRaf;
+			globalThis.cancelAnimationFrame = oldCancel;
+		}
+	});
+
 });
 
 describe("resolveGroupMove: one track per track the clips came from", () => {

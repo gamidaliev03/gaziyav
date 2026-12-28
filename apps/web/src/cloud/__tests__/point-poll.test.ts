@@ -140,6 +140,41 @@ test("Stop reads a newer status even if a pre-cancellation poll was already in f
 	expect(point.getState().jobs[0]).toMatchObject({ id: job.id, state: "failed", error: "Cancelled" });
 });
 
+test("history must keep a stopped receipt with Retry available and preserve prior charge guards", () => {
+	const job = generation("stopped-receipt", { backend: "wavespeed", state: "failed", error: "Cancelled" });
+	expect(activity.dismissStoppedPointJob({ ...job, canResume: true })).toBe(false);
+	expect(activity.dismissStoppedPointJob({ ...job, canResume: false, terminal: true })).toBe(true);
+	expect(activity.dismissStoppedPointJob({ ...job, backend: "modal", chargePending: true })).toBe(false);
+	expect(activity.dismissStoppedPointJob({ ...job, backend: "modal", chargedUsd: 0.02 })).toBe(false);
+	expect(activity.dismissStoppedPointJob({ ...job, backend: "modal", chargedUsd: 0 })).toBe(true);
+	expect(activity.dismissStoppedPointJob({ ...job, state: "succeeded" })).toBe(false);
+	expect(activity.dismissStoppedPointJob(undefined)).toBe(false);
+});
+
+test("Retry identifies the exact saved generation and its backend even after changing active service", async () => {
+	const job = generation("stored-wave", { backend: "wavespeed", state: "failed", cost: 0.25, input: { kind: "image", backend: "wavespeed", prompt: "fixture", model: "fixture-wave-model" } });
+	const oldStatus = point.getState().status;
+	const calls: string[] = [];
+	let sent: unknown;
+	respondTo((url, init) => {
+		calls.push(`${init?.method ?? "GET"} ${url}`);
+		if (url === "/api/cloud/generate") {
+			sent = JSON.parse(String(init?.body));
+			return Response.json({ jobId: job.id, backend: "wavespeed", cost: job.cost, same: { state: "running" } });
+		}
+		if (url === `/api/cloud/job/${job.id}`) return Response.json({ ...job, state: "running" });
+		throw new Error(`Unexpected request: ${url}`);
+	});
+	point.setState({ jobs: [job], status: { connected: true, backend: "modal" } });
+	try {
+		expect((await point.getState().retry(job.id, true)).id).toBe(job.id);
+		expect(sent).toMatchObject({ backend: "wavespeed", retry: true, resumeOnly: true, retryJobId: job.id });
+		expect(calls).toEqual(["POST /api/cloud/generate", `GET /api/cloud/job/${job.id}`]);
+	} finally {
+		point.setState({ status: oldStatus });
+	}
+});
+
 test("the Point summary prioritizes the project's running image and keeps queued jobs free of placeholder percentages", () => {
 	const t = (text: string) => text;
 	const foreign = generation("foreign-running", { projectId: "other", state: "running", progress: 84 });

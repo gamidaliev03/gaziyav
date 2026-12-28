@@ -289,6 +289,8 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			// back when that project is opened again
 			const { projectId, doc } = get();
 			if (!written && projectId && doc) keptDocs.set(projectId, doc);
+			// The dirty state now belongs to keptDocs, not the next active project.
+			pending = false;
 			set({ open: false, projectId: null, doc: null, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
 		},
 
@@ -672,6 +674,9 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 
 		setSaver(fn) {
 			saver = fn;
+			// A save may have waited while no editor was attached. Retry as soon as
+			// a saver is available, even if the person does not make another edit.
+			if (saver && pending) get().flushSave();
 			return () => {
 				if (saver === fn) {
 					get().flushSave();
@@ -684,7 +689,10 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			saveTimer = null;
 			const { projectId, doc } = get();
 			if (!pending) return true;
-			if (!saver || !projectId || !doc) return true;
+			if (!projectId || !doc) return true;
+			// A detached saver is not a successful write. In particular React can
+			// unmount the old host after switching projects but before unload().
+			if (!saver) return false;
 			// the saver says whether the boards were written: when it could not, they wait (they are written when
 			// that project is the active one again) — never dropped
 			if (saver(projectId, doc) === false) return false;

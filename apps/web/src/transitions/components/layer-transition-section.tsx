@@ -19,13 +19,11 @@ import type { SceneTracks, TimelineElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { getTransitionDefinition, LIBRARY_TRANSITIONS, TRANSITION_CATEGORY_ORDER } from "../definitions";
 import { layerTransitionMode, layerTransitionWindow, tracksBelowLayer } from "../layer";
-import { applyLayerTransition, type LayerRef, removeLayerTransition } from "../layer-commands";
+import { applyLayerTransition, type LayerRef, previewLayerTransitionPatch, removeLayerTransition } from "../layer-commands";
 import { layerWithTransition, useSelectedLayerTransition } from "../layer-selection";
 import { TransitionParameterFields } from "./parameter-fields";
-import { useRef } from "react";
-import { EditorCore } from "@/core";
-import { snapshotTracks, commitTransitionEdit } from "../commands";
-import { withLayerTransition } from "../layer-commands";
+import { useEffect, useRef } from "react";
+import { beginTransitionEdit, cancelTransitionEdit, commitTransitionEdit, type TransitionEdit } from "../edit-session";
 
 const byCategory = () => {
 	const groups = new Map<string, typeof LIBRARY_TRANSITIONS>();
@@ -44,7 +42,11 @@ const byCategory = () => {
 /** The picked layer's transition in the «Transition» panel. Nothing when the layer or its transition is gone. */
 export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 	const t = useT();
-	const beforeEdit = useRef<SceneTracks | null>(null);
+	const beforeEdit = useRef<TransitionEdit | null>(null);
+	useEffect(() => () => {
+		cancelTransitionEdit(beforeEdit.current);
+		beforeEdit.current = null;
+	}, [layer.trackId, layer.elementId]);
 	const tracks = useEditor((editor) => editor.timeline.getPreviewTracks()) as SceneTracks | null;
 	const element = layerWithTransition(tracks, layer);
 	const transition = element?.transition;
@@ -97,18 +99,20 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 			))}
 			<TransitionParameterFields key={transition.id + transition.type} definition={definition} values={transition.params}
 				onPreview={(key, value) => {
-					const current = snapshotTracks();
-					const item = current && layerWithTransition(current, layer)?.transition;
-					if (!current || current.overlay.some((track) => track.id === layer.trackId && track.locked) || !item || item.id !== transition.id || item.type !== transition.type) return;
-					beforeEdit.current ??= current;
-					EditorCore.getInstance().timeline.updateTracks(withLayerTransition(current, layer, {
-						...item, params: { ...item.params, [key]: value },
-					}));
+					beforeEdit.current ??= beginTransitionEdit();
+					previewLayerTransitionPatch(layer, transition, { [key]: value }, beforeEdit.current);
 				}}
-				onCommit={() => queueMicrotask(() => {
-					commitTransitionEdit(beforeEdit.current);
+				onCancel={() => {
+					cancelTransitionEdit(beforeEdit.current);
 					beforeEdit.current = null;
-				})}
+				}}
+				onCommit={() => {
+					const edit = beforeEdit.current;
+					queueMicrotask(() => {
+						if (beforeEdit.current === edit) beforeEdit.current = null;
+						commitTransitionEdit(edit);
+					});
+				}}
 			/>
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
 				<span className="text-muted-foreground shrink-0 text-[11px]">{t("Swap for")}</span>

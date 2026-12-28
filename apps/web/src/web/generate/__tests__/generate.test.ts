@@ -9,6 +9,7 @@ import { createGenerator, resultName } from "../engine";
 function fakeProvider(o: { states?: QueueState[]; answer?: Record<string, unknown> } = {}) {
 	const asked: Array<{ endpoint: string; input: Record<string, unknown>; resumeKey?: string }> = [];
 	const uploads: string[] = [];
+	const followed: string[] = [];
 	const states = [...(o.states ?? [{ state: "queued" } as QueueState, { state: "working" } as QueueState, { state: "done" } as QueueState])];
 	let cancelled = 0;
 	const provider = {
@@ -27,13 +28,13 @@ function fakeProvider(o: { states?: QueueState[]; answer?: Record<string, unknow
 				cancelUrl: `https://api.wavespeed.ai/api/v3/predictions/r${asked.length}/cancel`,
 			};
 		},
-		status: async (): Promise<QueueState> => (states.length > 1 ? (states.shift() as QueueState) : states[0]),
+		status: async (req: QueuedRequest): Promise<QueueState> => { followed.push(req.requestId); return states.length > 1 ? (states.shift() as QueueState) : states[0]; },
 		answer: async () => o.answer ?? { images: [{ url: "https://cdn.wavespeed.ai/out/r1.png" }] },
 		cancel: async () => void cancelled++,
 		download: async (url: unknown, _signal?: AbortSignal, output?: "image" | "video" | "audio") =>
 			new Blob([`bytes of ${String(url)}`], { type: output === "video" ? "video/mp4" : "image/png" }),
 	} as unknown as Provider;
-	return { provider, asked, uploads, cancelled: () => cancelled };
+	return { provider, asked, uploads, followed, cancelled: () => cancelled };
 }
 
 const until = async (check: () => Promise<boolean>) => {
@@ -112,6 +113,126 @@ describe("AI image and AI video via browser WaveSpeed BYOK", () => {
 		await until(async () => (await second.job(jobId))?.state === "succeeded");
 		expect(slow.asked.length).toBe(1);
 		expect(done.asked.length).toBe(0);
+	});
+
+	const currentReceipt: QueuedRequest = {
+		endpoint: FAL_DEFAULTS.image, requestId: "previous-paid",
+		statusUrl: "https://api.wavespeed.ai/api/v3/predictions/previous-paid/result",
+		responseUrl: "https://api.wavespeed.ai/api/v3/predictions/previous-paid/result",
+		cancelUrl: "https://api.wavespeed.ai/api/v3/predictions/previous-paid/cancel",
+	};
+	const retiredReceipt: QueuedRequest = {
+		endpoint: "modal/old-model", requestId: "old-paid",
+		statusUrl: "/api/modal/jobs/old-paid/status", responseUrl: "/api/modal/jobs/old-paid", cancelUrl: "/api/modal/jobs/old-paid/cancel",
+	};
+
+	function parked(id: string, req?: QueuedRequest, state: "queued" | "failed" = "queued") {
+		return { view: { id, kind: "image", model: "Previous model", state, progress: 0, cost: 0.25, error: state === "failed" ? "Fixture disconnect" : null, files: [] }, task: "image", endpoint: FAL_DEFAULTS.image, input: { prompt: "fixture" }, prompt: "fixture", expect: 1, at: 1, ...(req && { req }) };
+	}
+
+	test.each([
+		["retired-provider", retiredReceipt],
+		["unconfirmed-submission", undefined],
+		["mixed-provider-receipt", { ...currentReceipt, cancelUrl: retiredReceipt.cancelUrl }],
+	] as const)("opening a %s browser generation never creates a replacement order", async (id, req) => {
+		const fake = fakeProvider({ states: [{ state: "done" }] });
+		const park = memoryPark();
+		const g = createGenerator({ provider: fake.provider, park, hasKey: () => true, pollMs: 1 });
+		await park.putFact(`gen:${id}`, parked(id, req));
+		const view = await g.job(id); // a GET on a partially recorded previous generation
+		expect(fake.asked).toEqual([]);
+		expect(fake.followed).toEqual([]);
+		expect(view).toMatchObject({ id, state: "failed", files: [] });
+		expect((await park.getFact<ReturnType<typeof parked>>(`gen:${id}`))?.req).toEqual(req);
+		expect(await g.cancel(id)).toBe(false);
+		expect(fake.cancelled()).toBe(0);
+	});
+
+	test("browser Retry follows the exact accepted receipt, not a new WaveSpeed purchase", async () => {
+		const fake = fakeProvider({ states: [{ state: "done" }] });
+		const park = memoryPark();
+		const id = "saved-wavespeed-order";
+		await park.putFact(`gen:${id}`, parked(id, currentReceipt, "failed"));
+		const g = createGenerator({ provider: fake.provider, park, hasKey: () => true, pollMs: 1 });
+		const adapter = createGenerateAdapter(g);
+		const path = "/api/cloud/generate";
+		const input = { kind: "image", model: FAL_DEFAULTS.image, prompt: "fixture", backend: "wavespeed", retry: true, resumeOnly: true, retryJobId: id };
+		const response = await adapter.answer(path, { method: "POST", body: JSON.stringify(input) }, new URL(`https://fixture.test${path}`));
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ jobId: id, cost: 0.25 });
+		await until(async () => (await g.job(id))?.state === "succeeded");
+		expect((await g.file(id, 0))?.type).toBe("image/png");
+		expect(fake.asked).toHaveLength(0);
+		expect(fake.followed).toEqual([currentReceipt.requestId]);
+	});
+
+	test("a browser cannot silently reroute Retry from the previous provider or without a matching receipt", async () => {
+		const fake = fakeProvider();
+		const park = memoryPark();
+		const id = "retired-retry";
+		await park.putFact(`gen:${id}`, parked(id, retiredReceipt, "failed"));
+		await park.putFact("gen:unknown-retry", parked("unknown-retry", undefined, "failed"));
+		const g = createGenerator({ provider: fake.provider, park, hasKey: () => true, pollMs: 1 });
+		const adapter = createGenerateAdapter(g);
+		const path = "/api/cloud/generate";
+		const base = { kind: "image", model: FAL_DEFAULTS.image, prompt: "fixture", retry: true };
+		for (const input of [
+			{ ...base, backend: "modal", retryJobId: id },
+			{ ...base, backend: "local", retryJobId: id },
+			{ ...base, backend: "wavespeed", retryJobId: id },
+			{ ...base, backend: "wavespeed", retryJobId: "unknown-retry" },
+			{ ...base, backend: "wavespeed" },
+		]) {
+			const result = await adapter.answer(path, { method: "POST", body: JSON.stringify(input) }, new URL(`https://fixture.test${path}`));
+			expect(result.status).toBe(400);
+		}
+		expect(fake.asked).toHaveLength(0);
+		expect(fake.followed).toHaveLength(0);
+		expect((await park.getFact<ReturnType<typeof parked>>(`gen:${id}`))?.req).toEqual(retiredReceipt);
+	});
+
+	test("Stop retains the accepted browser receipt; Retry after reopening only follows that prediction", async () => {
+		const slow = fakeProvider({ states: [{ state: "working" }] });
+		const park = memoryPark();
+		const id = "stopping-saved-wave";
+		await park.putFact(`gen:${id}`, parked(id, currentReceipt));
+		const g = createGenerator({ provider: slow.provider, park, hasKey: () => true, pollMs: 1 });
+		await until(async () => (await g.job(id))?.state === "running");
+		expect(await g.cancel(id)).toBe(true);
+		await until(async () => (await g.job(id))?.state === "failed");
+		expect((await g.job(id))?.canResume).toBe(true);
+		expect((await park.getFact<ReturnType<typeof parked>>(`gen:${id}`))?.req).toEqual(currentReceipt);
+		expect(slow.cancelled()).toBe(1);
+		expect(slow.asked).toEqual([]);
+
+		const done = fakeProvider({ states: [{ state: "done" }] });
+		const reopened = createGenerator({ provider: done.provider, park, hasKey: () => true, pollMs: 1 });
+		expect((await reopened.retry(id)).jobId).toBe(id);
+		await until(async () => (await reopened.job(id))?.state === "succeeded");
+		expect(done.asked).toEqual([]);
+		expect(done.followed).toEqual([currentReceipt.requestId]);
+	});
+
+	test("a deliberate new variant after checking its price is separate from the rejected old receipt", async () => {
+		const fake = fakeProvider({ states: [{ state: "done" }] });
+		const park = memoryPark();
+		const id = "retired-but-kept";
+		await park.putFact(`gen:${id}`, parked(id, retiredReceipt, "failed"));
+		const g = createGenerator({ provider: fake.provider, park, hasKey: () => true, pollMs: 1 });
+		const adapter = createGenerateAdapter(g);
+		const path = "/api/cloud/generate";
+		const model = g.models("image").models.find((m) => m.default)!.id;
+		const base = { kind: "image" as const, model, prompt: "explicit new fixture", backend: "wavespeed" };
+		const quote = await g.estimate(base);
+		expect(fake.asked).toEqual([]);
+		// Mimic the explicitly approved new variant action, not a passive GET or Retry.
+		const result = await adapter.answer(path, { method: "POST", body: JSON.stringify({ ...base, again: true, allowed: quote.cost }) }, new URL(`https://fixture.test${path}`));
+		expect(result.status).toBe(200);
+		const started = await result.json() as { jobId: string };
+		expect(started.jobId).not.toBe(id);
+		await until(async () => (await g.job(started.jobId))?.state === "succeeded");
+		expect(fake.asked).toHaveLength(1);
+		expect((await park.getFact<ReturnType<typeof parked>>(`gen:${id}`))?.req).toEqual(retiredReceipt);
 	});
 
 	test("a clip from a start picture uploads lazily and submits its WaveSpeed URL", async () => {

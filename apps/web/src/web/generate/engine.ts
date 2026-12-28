@@ -23,6 +23,7 @@ import { wsGenModel } from "@/wavespeed/gen-catalog";
 import { wsDefaults, type WsField, wsFromGeneric, wsInput, wsLimits, wsListPrice, type WsValues } from "@/wavespeed/schema";
 import type { Park } from "../lipsync/park";
 import type { Provider, QueuedRequest } from "../lipsync/provider";
+import { mayCarryKey } from "../lipsync/hosts";
 import { isUploadedUrl, migrateModelId } from "../models";
 
 export type Kind = "video" | "image" | "audio";
@@ -80,6 +81,9 @@ export interface GenerateInput {
 
 export interface JobView {
 	id: string;
+	backend?: "wavespeed";
+	canResume?: boolean;
+	terminal?: boolean;
 	kind: Kind;
 	model: string;
 	state: "queued" | "running" | "succeeded" | "failed";
@@ -90,6 +94,9 @@ export interface JobView {
 }
 
 export class GenerateError extends Error {}
+
+const UNMATCHED = "The previous WaveSpeed job could not be matched. Nothing new was submitted.";
+const UNCONFIRMED = "The previous WaveSpeed submission is unconfirmed. Check your WaveSpeed history before starting another generation.";
 
 const IMAGE_SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
 const VIDEO_SHAPES = ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"];
@@ -415,13 +422,17 @@ export function createGenerator(d: EngineDeps) {
 					const status = await d.provider.status(req, abort.signal);
 					if (status.state === "done") break;
 					if (status.state === "failed") {
+						view.terminal = true;
 						throw new GenerateError(
 							status.refused
 								? "WaveSpeed's safety filter refused this request. Adjust the prompt or picture."
 								: status.error || "WaveSpeed could not finish this job. Press Retry.",
 						);
 					}
-					if (status.state === "stopped") throw new GenerateError(`WaveSpeed stopped the job (${status.status}). Press Retry.`);
+					if (status.state === "stopped") {
+						view.terminal = true;
+						throw new GenerateError(`WaveSpeed stopped the job (${status.status}). Press Retry.`);
+					}
 					view.state = status.state === "queued" ? "queued" : "running";
 					if (view.state === "running") {
 						view.progress =
@@ -446,14 +457,18 @@ export function createGenerator(d: EngineDeps) {
 						blob,
 						at: now(),
 					});
-					view.files.push({ path: `${view.id}/${index}`, name, kind: view.kind });
+					const filePath = `${view.id}/${index}`;
+					view.files = [...view.files.filter((file) => file.path !== filePath), { path: filePath, name, kind: view.kind }];
 					index++;
 				}
 				if (!view.files.length) throw new GenerateError("WaveSpeed finished without returning a file. Press Retry.");
 				view.state = "succeeded";
 				view.progress = 100;
+				view.canResume = false;
 			} catch (error) {
 				view.state = "failed";
+				// A network/download error or Stop is not proof that the provider ended the order.
+				view.canResume = !view.terminal;
 				view.error =
 					(error as Error)?.name === "AbortError"
 						? "Cancelled"
@@ -467,12 +482,16 @@ export function createGenerator(d: EngineDeps) {
 		})();
 	}
 
-	async function accept(kept: Kept): Promise<void> {
-		if (kept.req && !kept.req.statusUrl.startsWith("https://api.wavespeed.ai/")) {
-			kept.req = undefined;
-			await keep(kept);
-		}
-		if (kept.req) return;
+	/** An existing receipt is only followed on the service that accepted it. Never erase it to start over. */
+	function checkedReceipt(kept: Kept): QueuedRequest {
+		const req = kept.req;
+		if (!req) throw new GenerateError(UNCONFIRMED);
+		if (![req.statusUrl, req.responseUrl, req.cancelUrl].every(mayCarryKey)) throw new GenerateError(UNMATCHED);
+		kept.view.backend = "wavespeed";
+		return req;
+	}
+
+	async function acceptNew(kept: Kept): Promise<void> {
 		if (!kept.endpoint || !kept.input) throw new GenerateError("This generation cannot be resumed. Start it again.");
 		kept.req = await d.provider.submit(kept.endpoint, kept.input, undefined, { resumeKey: kept.view.id, output: kept.task });
 		await keep(kept);
@@ -484,10 +503,12 @@ export function createGenerator(d: EngineDeps) {
 		if (pending) return pending;
 		const made = (async () => {
 			try {
-				await accept(kept);
+				checkedReceipt(kept);
 				follow(kept);
 			} catch (error) {
 				kept.view.state = "failed";
+				// The uncertainty is not a terminal provider result; keep the record for recovery.
+				kept.view.canResume = true;
 				kept.view.error = error instanceof GenerateError ? error.message : (error as Error)?.message || "The generation could not be resumed.";
 				await keep(kept).catch(() => {});
 			}
@@ -535,7 +556,7 @@ export function createGenerator(d: EngineDeps) {
 			const request = await buildRequest(g);
 			const id = `gen-${now().toString(36)}-${rand()}`;
 			const kept: Kept = {
-				view: { id, kind: g.kind, model: request.title, state: "queued", progress: 0, cost, error: null, files: [] },
+				view: { id, backend: "wavespeed", kind: g.kind, model: request.title, state: "queued", progress: 0, cost, error: null, files: [] },
 				task: request.task,
 				endpoint: request.endpoint,
 				input: request.input,
@@ -545,15 +566,39 @@ export function createGenerator(d: EngineDeps) {
 			};
 			await keep(kept);
 			try {
-				await accept(kept);
+				await acceptNew(kept);
 			} catch (error) {
 				kept.view.state = "failed";
+				kept.view.canResume = true;
 				kept.view.error = (error as Error)?.message || "The generation could not be submitted.";
 				await keep(kept).catch(() => {});
 				throw error;
 			}
 			follow(kept);
 			return { jobId: id, cost };
+		},
+
+		/** Retry an accepted job by its exact browser ID, never by the current model or input. */
+		async retry(id: string) {
+			const summary = (view: JobView) => ({
+				jobId: id, cost: view.cost, ...(view.backend && { backend: view.backend }),
+				same: { state: view.state === "queued" ? "running" as const : view.state },
+			});
+			await resuming.get(id);
+			const running = live.get(id);
+			if (running) return summary(running.kept.view);
+			const kept = await d.park.getFact<Kept>(FACT(id));
+			if (!kept) throw new GenerateError(UNMATCHED);
+			if (kept.view.state === "succeeded") return summary(kept.view);
+			checkedReceipt(kept);
+			if (kept.view.terminal) throw new GenerateError("The previous job ended without a result. Check the price before starting it again.");
+			if (!d.hasKey()) throw new GenerateError("Connect your WaveSpeed API key in Settings → Services.");
+			// The existing receipt is the only thing the resume path can follow.
+			kept.view.state = "queued";
+			kept.view.error = null;
+			await keep(kept);
+			await resume(kept);
+			return summary(kept.view);
 		},
 
 		async job(id: string): Promise<JobView | null> {

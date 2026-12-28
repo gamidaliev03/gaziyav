@@ -57,6 +57,7 @@ import {
 	type TimelineRenderWindow,
 } from "./timeline-track";
 import { getDisplayShortcut, TimelineElementContextMenuContent } from "./timeline-element";
+import { captureClipMenuTarget, isClipMenuTargetCurrent, type ClipMenuTarget } from "@/extend/clip-menu-target";
 import { KeyframeContextMenuItems } from "./keyframe-context-menu";
 import type { SelectedKeyframeRef } from "@/animation/types";
 import type { MediaAsset } from "@/media/types";
@@ -799,7 +800,7 @@ export function Timeline() {
 	// tree per element). The right-clicked target is kept in state.
 	const [contextTarget, setContextTarget] = useState<
 		| { kind: "keyframe"; refs: SelectedKeyframeRef[] }
-		| { kind: "element"; trackId: string; elementId: string }
+		| { kind: "element"; target: ClipMenuTarget }
 		| { kind: "track"; trackId: string; time: number }
 		| { kind: "empty" }
 		| null
@@ -816,11 +817,13 @@ export function Timeline() {
 			"[data-timeline-element-id]",
 		);
 		if (elementNode?.dataset.timelineElementId && elementNode.dataset.timelineTrackId) {
-			setContextTarget({
-				kind: "element",
+			const rect = elementNode.getBoundingClientRect();
+			const clickFraction = rect.width > 0 ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0.5;
+			const clipTarget = captureClipMenuTarget(editor, {
 				trackId: elementNode.dataset.timelineTrackId,
 				elementId: elementNode.dataset.timelineElementId,
-			});
+			}, clickFraction);
+			setContextTarget(clipTarget ? { kind: "element", target: clipTarget } : null);
 			return;
 		}
 		const trackNode = target?.closest<HTMLElement>("[data-timeline-track-row]");
@@ -837,7 +840,7 @@ export function Timeline() {
 		}
 		// Empty area: only "New Remotion AI Composition".
 		setContextTarget({ kind: "empty" });
-	}, []);
+	}, [editor]);
 
 	return (
 		<section
@@ -1027,11 +1030,13 @@ export function Timeline() {
 								</ContextMenuContent>
 							)}
 							{contextTarget?.kind === "element" && (
-								<ContextMenuContent className="w-64">
-									<TimelineElementContextMenuContent
-										trackId={contextTarget.trackId}
-										elementId={contextTarget.elementId}
-									/>
+								<ContextMenuContent className="w-64" onClickCapture={(event) => {
+									if (!isClipMenuTargetCurrent(editor, contextTarget.target)) {
+										event.preventDefault();
+										event.stopPropagation();
+									}
+								}}>
+									<TimelineElementContextMenuContent target={contextTarget.target} />
 								</ContextMenuContent>
 							)}
 							{contextTarget?.kind === "track" && (

@@ -19,6 +19,7 @@ const ROUTES: Array<[string, RegExp]> = [
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const kindOf = (v: string | null): Kind => (v === "video" || v === "audio" ? v : "image");
+type GenerateCommand = GenerateInput & { backend?: string; retry?: boolean; resumeOnly?: boolean; retryJobId?: unknown };
 
 async function body<T>(init: RequestInit | undefined): Promise<T> {
 	const b = init?.body;
@@ -56,7 +57,19 @@ export function createGenerateAdapter(engine: Generator, { fileOfUpload, cut }: 
 					return json(named && isVideoMode(mode) ? { ...list, resolved: engine.resolveVideoModel(named, mode) } : list);
 				}
 				if (tail[0] === "estimate" || tail[0] === "estimate-variant") return json(await engine.estimate(await body<GenerateInput>(init)));
-				if (tail[0] === "generate") return json(await engine.generate(await body<GenerateInput>(init)));
+				if (tail[0] === "generate") {
+					const command = await body<GenerateCommand>(init);
+					if (command.backend && command.backend !== "wavespeed") {
+						throw new GenerateError(command.backend === "modal" ? "The previous Modal job could not be matched. Nothing new was submitted." : "The previous WaveSpeed job could not be matched. Nothing new was submitted.");
+					}
+					if (command.retry || command.resumeOnly) {
+						if (typeof command.retryJobId !== "string" || !/^[\w-]{1,180}$/.test(command.retryJobId)) {
+							throw new GenerateError("The previous WaveSpeed job could not be matched. Nothing new was submitted.");
+						}
+						return json(await engine.retry(command.retryJobId));
+					}
+					return json(await engine.generate(command));
+				}
 				if (tail[0] === "cancel" && method === "POST") return json({ cancelled: await engine.cancel(tail[1]) });
 				if (tail[0] === "stop-dispatch" && method === "POST") return json({ prevented: true });
 				if (tail[0] === "job") {
