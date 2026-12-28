@@ -93,6 +93,20 @@ async function readError(res: Response, fallback: string): Promise<string> {
 	return (data && typeof data.error === "string" && data.error) || fallback;
 }
 
+const cancelled = () => new DOMException("Cancelled", "AbortError");
+
+function waitForPoll(signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(cancelled());
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, 500);
+		const onAbort = () => { clearTimeout(timer); reject(cancelled()); };
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
 function upload(
 	file: File,
 	kind: MediaType | "repair" | "still" | "editing",
@@ -100,7 +114,10 @@ function upload(
 	signal?: AbortSignal,
 ): Promise<ConvertJob> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) { reject(cancelled()); return; }
 		const xhr = new XMLHttpRequest();
+		const onAbort = () => xhr.abort();
+		const cleanup = () => signal?.removeEventListener("abort", onAbort);
 		xhr.open(
 			"POST",
 			`${BASE}/convert?name=${encodeURIComponent(file.name)}&kind=${kind}`,
@@ -110,6 +127,7 @@ function upload(
 			if (event.lengthComputable) onProgress(event.loaded / event.total);
 		};
 		xhr.onload = () => {
+			cleanup();
 			let data: (ConvertJob & { error?: string }) | null = null;
 			try {
 				data = JSON.parse(xhr.responseText);
@@ -122,11 +140,13 @@ function upload(
 				reject(new Error(data?.error || "Couldn't send the file for conversion."));
 			}
 		};
-		xhr.onerror = () =>
+		xhr.onerror = () => {
+			cleanup();
 			reject(new ConvertUnavailableError("The app's local server isn't responding. Restart the app and try again."));
-		signal?.addEventListener("abort", () => xhr.abort(), { once: true });
-		xhr.onabort = () => reject(new DOMException("Cancelled", "AbortError"));
-		xhr.send(file);
+		};
+		xhr.onabort = () => { cleanup(); reject(cancelled()); };
+		signal?.addEventListener("abort", onAbort, { once: true });
+		try { xhr.send(file); } catch (error) { cleanup(); reject(error); }
 	});
 }
 
@@ -161,16 +181,23 @@ export async function convertForImport({
 	const report = (value: number) => onProgress?.(Math.max(0, Math.min(1, value)));
 	let job = await upload(file, still ? "still" : repair && kind === "video" ? "repair" : editing && kind === "video" ? "editing" : kind, (v) => report(v * 0.2), signal);
 
-	while (job.status === "running") {
-		await new Promise((resolve) => setTimeout(resolve, 500));
-		if (signal?.aborted) {
-			void fetch(`${BASE}/jobs/${job.id}`, { method: "DELETE", headers: { "X-Studio": "1" } }).catch(() => {});
-			throw new DOMException("Cancelled", "AbortError");
+	// Stop both the caller's pending read and the local converter when Cancel
+	// (or an export taking priority) arrives in the delay or the status fetch.
+	try {
+		while (job.status === "running") {
+			await waitForPoll(signal);
+			if (signal?.aborted) throw cancelled();
+			const res = await fetch(`${BASE}/jobs/${job.id}`, { headers: { "X-Studio": "1" }, signal });
+			if (!res.ok) throw new Error(await readError(res, "Lost track of the conversion. Try importing again."));
+			job = (await res.json()) as ConvertJob;
+			report(0.2 + (job.stages[0]?.progress ?? 0) * 0.75);
 		}
-		const res = await fetch(`${BASE}/jobs/${job.id}`, { headers: { "X-Studio": "1" } });
-		if (!res.ok) throw new Error(await readError(res, "Lost track of the conversion. Try importing again."));
-		job = (await res.json()) as ConvertJob;
-		report(0.2 + (job.stages[0]?.progress ?? 0) * 0.75);
+	} catch (error) {
+		if (signal?.aborted && job.status === "running") {
+			void fetch(`${BASE}/jobs/${job.id}`, { method: "DELETE", headers: { "X-Studio": "1" } }).catch(() => {});
+			throw cancelled();
+		}
+		throw error;
 	}
 
 	if (job.status !== "done" || !job.result) {
@@ -178,8 +205,9 @@ export async function convertForImport({
 	}
 
 	const { fileId, name, mime, probe } = job.result;
-	if (probe) onProbe?.(probe);
 	try {
+		if (signal?.aborted) throw cancelled();
+		if (probe) onProbe?.(probe);
 		const res = await fetch(`${BASE}/file/${fileId}`, { signal });
 		if (!res.ok) throw new Error(await readError(res, "Couldn't read the converted file."));
 		const blob = await res.blob();

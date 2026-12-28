@@ -1,0 +1,61 @@
+import { beforeAll, expect, test } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import type { EffectElement } from "@/timeline";
+
+beforeAll(async()=>{await installOpenCutWasm()});
+
+test("a primary standalone effect exposes lanes, edits keyframes and changes its own base instead of its same-kind child",async()=>{
+	const { EditorCore }=await import("@/core");
+	const { buildDefaultScene }=await import("@/timeline/scenes");
+	const { buildEffectElement }=await import("@/timeline/element-utils");
+	const { resolveAnimationTarget }=await import("@/timeline/animation-targets");
+	const { laneLabel,addableLanes }=await import("@/timeline/keyframes/labels");
+	const { buildEffectParamPath,resolveEffectParamsAtTime }=await import("@/animation");
+	EditorCore.reset();
+	const editor=EditorCore.getInstance();
+	editor.save.stop();
+	const scene=buildDefaultScene({name:"Primary FX",isMain:true});
+	editor.project.setActiveProject({ project: { metadata: { id:"fx-primary", name:"Primary", createdAt:new Date(0), updatedAt:new Date(0) },
+		scenes:[scene], currentSceneId:scene.id, settings:{fps:{numerator:30,denominator:1},canvasSize:{width:640,height:360},background:{type:"color",color:"#000"}},version:1
+	} as unknown as import("@/project/types").TProject });
+	editor.scenes.setScenes({scenes:[scene],activeSceneId:scene.id});
+	editor.timeline.insertElement({element:buildEffectElement({effectType:"studio.sharpen",startTime:0 as never}),placement:{mode:"auto",trackType:"effect",newTrack:true}});
+	const track=()=>editor.scenes.getActiveScene().tracks.overlay[0], read=()=>track().elements[0] as EffectElement;
+	const ref={trackId:track().id,elementId:read().id};
+	const secondaryId=editor.timeline.addClipEffect({...ref,effectType:"studio.sharpen",params:{amount:0.8}})!;
+	const primaryPath=buildEffectParamPath({effectId:ref.elementId,paramKey:"amount"});
+	const secondaryPath=buildEffectParamPath({effectId:secondaryId,paramKey:"amount"});
+	const before=read();
+	const lanes=addableLanes(before,new Set()).flatMap(group=>group.items);
+	expect(lanes).toContainEqual({path:primaryPath,label:"Amount"});
+	expect(lanes).toContainEqual({path:secondaryPath,label:"Amount"});
+	expect(laneLabel(before,primaryPath)).toBe("Amount");
+	const descriptor=resolveAnimationTarget({element:before,path:primaryPath})!;
+	expect(descriptor).not.toBeNull();
+	const edited=descriptor.setBaseValue({value:0.3}) as EffectElement;
+	expect(edited.params.amount).toBeCloseTo(0.3);
+	expect(edited.effects).toEqual(before.effects);
+	editor.timeline.upsertEffectParamKeyframe({...ref,effectId:ref.elementId,paramKey:"amount",time:0 as never,value:0.3});
+	editor.timeline.upsertEffectParamKeyframe({...ref,effectId:ref.elementId,paramKey:"amount",time:120000 as never,value:0.9});
+	expect(read().animations?.[primaryPath]).toBeDefined();
+	expect(read().animations?.[secondaryPath]).toBeUndefined();
+	const resolved=resolveEffectParamsAtTime({effectId:ref.elementId,params:read().params,animations:read().animations,localTime:120000 as never});
+	expect(resolved.amount).toBeCloseTo(0.9);
+	expect(read().effects?.[0].params.amount).toBe(0.8);
+	const saved=read();
+	editor.playback.seek({time:120000 as never});
+	const { StandaloneEffectTab } = await import("@/effects/components/effects-tab");
+	const html = renderToStaticMarkup(React.createElement(TooltipProvider,null,React.createElement(StandaloneEffectTab,{ element:saved, trackId:ref.trackId })));
+	expect((html.match(/data-keyframe-toggle=/g) ?? []).length).toBe(2);
+	expect(html).toMatch(/<input[^>]*aria-label="Amount"[^>]*value="0\.9"/);
+	editor.command.undo();editor.command.undo();
+	expect(read()).toEqual(before);
+	editor.command.redo();editor.command.redo();
+	expect(read()).toEqual(saved);
+	const unknown={...saved,effectType:"unavailable.effect"} as EffectElement;
+	expect(resolveAnimationTarget({element:unknown,path:primaryPath})).toBeNull();
+	expect(addableLanes(unknown,new Set()).flatMap(group=>group.items).some(lane=>lane.path===primaryPath)).toBe(false);
+});

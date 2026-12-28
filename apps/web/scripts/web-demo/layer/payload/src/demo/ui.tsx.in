@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import {
 	Dialog,
 	DialogContent,
+	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
@@ -626,6 +627,7 @@ export function DemoExportButton() {
 				<DialogContent className="max-w-[460px] gap-4 p-5" data-browser-export-dialog>
 					<DialogHeader>
 						<DialogTitle className="text-[15px]">{tr("Export project")}</DialogTitle>
+						<DialogDescription className="sr-only">{tr("Encoded locally in your browser without watermarks.")}</DialogDescription>
 					</DialogHeader>
 
 					{/* Mode switcher */}

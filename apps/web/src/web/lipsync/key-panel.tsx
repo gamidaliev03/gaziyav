@@ -49,7 +49,7 @@ export function KeyPanel({ lang = "ru", compact = false, onConnected }: { lang?:
 
 	const handleConnect = async () => {
 		const raw = draft.trim();
-		if (!raw) return;
+		if (busy || !raw) return;
 		if (raw.length < 8 || /\s/.test(raw)) {
 			setError(ru ? "Это не похоже на API-ключ WaveSpeed. Скопируйте ключ целиком." : "That doesn't look like a valid WaveSpeed API key.");
 			return;
@@ -62,7 +62,10 @@ export function KeyPanel({ lang = "ru", compact = false, onConnected }: { lang?:
 				setError(check.error || (ru ? "WaveSpeed не принял этот ключ." : "WaveSpeed rejected this key."));
 				return;
 			}
-			saveKey(raw);
+			if (!saveKey(raw)) {
+				setError(ru ? "Браузер не сохранил ключ. Проверьте разрешение на хранение данных сайта и повторите." : "Your browser did not save the key. Allow site storage and try again.");
+				return;
+			}
 			setDraft("");
 			setBalance(check.balance ?? null);
 			await syncAllAiStores();
@@ -74,7 +77,10 @@ export function KeyPanel({ lang = "ru", compact = false, onConnected }: { lang?:
 	};
 
 	const handleDisconnect = async () => {
-		forgetKey();
+		if (!forgetKey()) {
+			setError(ru ? "Не удалось удалить ключ из хранилища браузера." : "The key could not be removed from browser storage.");
+			return;
+		}
 		setBalance(null);
 		setError(null);
 		await syncAllAiStores();
@@ -136,6 +142,7 @@ export function KeyPanel({ lang = "ru", compact = false, onConnected }: { lang?:
 						<div className="flex gap-2">
 							<Input
 								type="password"
+								aria-label={ru ? "API-ключ WaveSpeed" : "WaveSpeed API key"}
 								value={draft}
 								onChange={(e) => {
 									setDraft(e.target.value);
@@ -192,7 +199,7 @@ export function KeyPanel({ lang = "ru", compact = false, onConnected }: { lang?:
 							</p>
 						</div>
 						<Select value={llmModel} onValueChange={(v) => saveBrowserLlm(v)}>
-							<SelectTrigger className="h-8 text-[12px]" data-web-llm-select>
+							<SelectTrigger aria-label={ru ? "Модель ИИ-монтажёра" : "AI Editor model"} className="h-8 text-[12px]" data-web-llm-select>
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>

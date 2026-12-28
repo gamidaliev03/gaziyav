@@ -21,6 +21,7 @@ import {
 	type NodeOutput,
 	nodeById,
 	nodeSig,
+	outputKey,
 	OUT_TYPE,
 	planRun,
 	portsOf,
@@ -149,8 +150,12 @@ function readyInputs(board: Board, node: BoardNode): NodeInputs {
 }
 
 /** The settings the user agreed to run, excluding results that may be produced by this chain. */
-function stepSettings(board: Board, node: BoardNode): string {
-	const wires = edgesInto(board, node.id).map((edge) => [edge.from, edge.to.port]);
+function stepSettings(board: Board, node: BoardNode, steps: ReadonlySet<string>): string {
+	// An input supplied by this press changes legitimately as its feeder finishes. A picked
+	// clip or already-made take outside the plan, however, was agreed exactly as it was.
+	const wires = edgesInto(board, node.id).map(({ from, to }) => [
+		from, to.port, steps.has(from.node) ? null : outputKey(nodeById(board, from.node)?.output),
+	]);
 	return stableJson([node.kind, node.mode ?? null, node.params, node.source ?? null, wires]);
 }
 
@@ -267,34 +272,43 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			const board0 = hooks.board(plan.boardId);
 			if (!board0) return { ...report, failed: { nodeId: plan.target, error: NOT_HERE } };
 			if (!plan.steps.length) return report;
-			const price = await priceSteps(table, plan, board0);
-			if (!isActive(projectId)) return { ...report, cancelled: true };
-			if (price.blocking) {
-				const at = plan.steps.find((s) => price.perNode[s.nodeId]?.blocking === price.blocking || !price.perNode[s.nodeId])?.nodeId ?? plan.target;
-				return fail(at, price.blocking);
-			}
-			if (displayedPrice) {
-				const changedAccount = plan.steps.find(({ nodeId }) => {
-					const account = displayedPrice.perNode[nodeId]?.account;
-					const current = price.perNode[nodeId];
-					return account && !current?.cached && account !== current?.account;
-				});
-				if (changedAccount) return fail(changedAccount.nodeId, "The generation account changed. Check the price and run again.");
-				if (price.usd > displayedPrice.usd + 1e-9) {
-					const changed = plan.steps.find(({ nodeId }) => {
-						const current = price.perNode[nodeId];
-						const shown = displayedPrice.perNode[nodeId];
-						return !!current && !current.cached && current.usd > (shown?.cached ? 0 : shown?.usd ?? 0);
-					});
-					return fail(plan.target || changed?.nodeId || plan.steps[0].nodeId, "The price has changed. Check the new price and run again.");
+			const chain = { ac: new AbortController(), nodes: new Set(plan.steps.map((s) => s.nodeId)), projectId };
+			// Stop (including deleting a node) must cover pricing and spend confirmation, not
+			// just an already submitted job. An overlapping press may still be in either phase.
+			chains.add(chain);
+			let price: ChainPrice;
+			let limit: number;
+			try {
+				price = await priceSteps(table, plan, board0);
+				if (chain.ac.signal.aborted || !isActive(projectId)) return { ...report, cancelled: true };
+				if (price.blocking) {
+					const at = plan.steps.find((s) => price.perNode[s.nodeId]?.blocking === price.blocking || !price.perNode[s.nodeId])?.nodeId ?? plan.target;
+					return fail(at, price.blocking);
 				}
+				if (displayedPrice) {
+					const changedAccount = plan.steps.find(({ nodeId }) => {
+						const account = displayedPrice.perNode[nodeId]?.account;
+						const current = price.perNode[nodeId];
+						return account && !current?.cached && account !== current?.account;
+					});
+					if (changedAccount) return fail(changedAccount.nodeId, "The generation account changed. Check the price and run again.");
+					if (price.usd > displayedPrice.usd + 1e-9) {
+						const changed = plan.steps.find(({ nodeId }) => {
+							const current = price.perNode[nodeId];
+							const shown = displayedPrice.perNode[nodeId];
+							return !!current && !current.cached && current.usd > (shown?.cached ? 0 : shown?.usd ?? 0);
+						});
+						return fail(plan.target || changed?.nodeId || plan.steps[0].nodeId, "The price has changed. Check the new price and run again.");
+					}
+				}
+				limit = options.limitUsd?.() ?? Number.POSITIVE_INFINITY;
+				if (price.usd > limit + 1e-9 && options.confirm && !(await options.confirm(price, plan))) return { ...report, cancelled: true };
+				if (chain.ac.signal.aborted || !isActive(projectId)) return { ...report, cancelled: true };
+			} finally {
+				chains.delete(chain);
 			}
-			const limit = options.limitUsd?.() ?? Number.POSITIVE_INFINITY;
-			if (price.usd > limit + 1e-9 && options.confirm && !(await options.confirm(price, plan))) return { ...report, cancelled: true };
-			if (!isActive(projectId)) return { ...report, cancelled: true };
 			// A priced button authorizes its displayed ceiling. Programmatic plans still use the configured limit.
 			const agreed = displayedPrice?.usd ?? Math.max(price.usd, Number.isFinite(limit) ? limit : price.usd);
-			const chain = { ac: new AbortController(), nodes: new Set(plan.steps.map((s) => s.nodeId)), projectId };
 			chains.add(chain);
 			for (const s of plan.steps) if (!flights.has(flightKey(s.nodeId))) setRun(projectId, s.nodeId, { status: "waiting", stage: undefined, progress: undefined, error: undefined, price: price.perNode[s.nodeId] });
 
@@ -326,7 +340,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					const node = board && nodeById(board, id);
 					const runner = node && runnerFor(table, node);
 					if (!board || !node || !runner || !planned) throw new Error(NOT_HERE);
-					if (stepSettings(board, node) !== stepSettings(board0, planned)) throw new Error("An input changed during the run. Check the price and run again.");
+					if (stepSettings(board, node, chain.nodes) !== stepSettings(board0, planned, chain.nodes)) throw new Error("An input changed during the run. Check the price and run again.");
 					const before = flights.get(flightKey(id));
 					if (before) {
 						if (before.sig === nodeSig(board, id)) {

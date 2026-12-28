@@ -4,14 +4,15 @@ import { ANIMATION_PROPERTY_PATHS, type AnimationPath } from "@/animation/types"
 import { effectsRegistry, registerDefaultEffects } from "@/effects";
 import { resolveAnimationTarget } from "@/timeline/animation-targets";
 import { getPropertyLabel } from "@/timeline/components/expanded-layout";
-import { isEffectTarget } from "@/effects/targets";
+import { isEffectTarget, primaryEffectInstance } from "@/effects/targets";
 import type { TimelineElement } from "@/timeline/types";
 import { buildEffectParamPath } from "@/animation/param-paths";
 
 export function laneLabel(element: TimelineElement, path: AnimationPath): string {
 	const effectPath = parseEffectParamPath({ propertyPath: path });
 	if (effectPath && isEffectTarget(element)) {
-		const effect = element.effects?.find((candidate) => candidate.id === effectPath.effectId);
+		const primary = primaryEffectInstance(element);
+		const effect = primary?.id === effectPath.effectId ? primary : element.effects?.find((candidate) => candidate.id === effectPath.effectId);
 		if (effect) {
 			registerDefaultEffects();
 			const definition = effectsRegistry.has(effect.type) ? effectsRegistry.get(effect.type) : null;
@@ -44,9 +45,11 @@ export function addableLanes(element: TimelineElement, shown: ReadonlySet<Animat
 			.map((path) => ({ path, label: getPropertyLabel(path) }));
 		if (items.length) groups.push({ name: null, items });
 	}
-	if (isEffectTarget(element) && element.effects?.length) {
+	if (isEffectTarget(element)) {
 		registerDefaultEffects();
-		for (const effect of element.effects) {
+		const primary = primaryEffectInstance(element);
+		const effects = primary ? [primary, ...(element.effects ?? [])] : element.effects ?? [];
+		for (const effect of effects) {
 			if (!effectsRegistry.has(effect.type)) continue;
 			const definition = effectsRegistry.get(effect.type);
 			const items = definition.params

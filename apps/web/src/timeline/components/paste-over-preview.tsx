@@ -266,6 +266,7 @@ export function PasteOverwritePreviewBar() {
 	const switchMode = (replaceRange: boolean) => {
 		editor.clipboard.previewOverwrite({
 			time: meta.time,
+			targetTrackId: meta.owner?.explicitTarget,
 			replaceRange,
 			notifyLocked: true,
 		});

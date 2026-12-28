@@ -25,7 +25,7 @@ import {
 	getElementParam,
 } from "@/params/registry";
 import type { TimelineElement } from "@/timeline";
-import { isEffectTarget } from "@/effects/targets";
+import { isEffectTarget, primaryEffectInstance } from "@/effects/targets";
 
 export interface AnimationPathDescriptor {
 	channelLayout: ParamChannelLayout;
@@ -144,12 +144,13 @@ function buildEffectParamDescriptor({
 		return null;
 	}
 
-	const effect = element.effects?.find((candidate) => candidate.id === effectId);
-	if (!effect) {
-		return null;
-	}
+	const primary = primaryEffectInstance(element);
+	const isPrimary = primary?.id === effectId;
+	const effect = isPrimary ? primary : element.effects?.find((candidate) => candidate.id === effectId);
+	if (!effect) return null;
 
 	registerDefaultEffects();
+	if (!effectsRegistry.has(effect.type)) return null;
 	const definition = effectsRegistry.get(effect.type);
 	const param = definition.params.find((candidate) => candidate.key === paramKey);
 	if (!param) {
@@ -159,7 +160,7 @@ function buildEffectParamDescriptor({
 	return buildParamDescriptor({
 		param,
 		baseParams: effect.params,
-		setParams: (params) => ({
+		setParams: (params) => isPrimary ? { ...element, params } : ({
 			...element,
 			effects:
 				element.effects?.map((candidate) =>

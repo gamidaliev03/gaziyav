@@ -1,3 +1,5 @@
+import { canElementGoOnTrack } from "@/timeline/placement/compatibility";
+import { generateUUID } from "@/utils/id";
 import type { TimelineElement } from "@/timeline";
 import type { EditorCore } from "@/core";
 import { toast } from "sonner";
@@ -17,7 +19,6 @@ import {
 	computePasteDestructiveRanges,
 	getActivePasteOverwriteMeta,
 	getActivePasteOverwritePreview,
-	PasteCommand,
 	type PasteMode,
 	preflightElementsPaste,
 	setActivePasteOverwritePreview,
@@ -121,7 +122,8 @@ export class ClipboardManager {
 	private bumpRevision(): void {
 		this.revision += 1;
 		this.copiedAt = Date.now();
-		this.marker = `${INTERNAL_CLIPBOARD_MARKER_PREFIX}${this.revision}`;
+		// Counters restart in every window: a marker must identify this exact copy, not just its local revision.
+		this.marker = `${INTERNAL_CLIPBOARD_MARKER_PREFIX}${this.revision}:${generateUUID()}`;
 		this.writeSystemClipboardMarker(this.marker);
 	}
 
@@ -154,16 +156,27 @@ export class ClipboardManager {
 		}
 	}
 
+	/** An explicit menu target must accommodate the first copied lane. Never silently overwrite its source elsewhere. */
+	canPreviewOverwriteOn(targetTrackId: string): boolean {
+		const entry = this.entry;
+		const target = this.editor.timeline.getTrackById({ trackId: targetTrackId });
+		if (!target || entry?.type !== "elements" || !entry.items.length) return false;
+		const source = entry.items[0].trackId;
+		return entry.items.every((item) => item.trackId !== source || canElementGoOnTrack({ elementType: item.element.type, trackType: target.type }));
+	}
+
 	/**
 	 * Previews the hatched destructive intervals before committing an overwrite ("over") or
 	 * explicit whole-range replacement ("replace-range") paste (EDIT-20, DATA-REVIEW-09).
 	 */
 	previewOverwrite({
 		time,
+		targetTrackId: explicitTarget,
 		replaceRange = false,
 		notifyLocked = false,
 	}: {
 		time?: MediaTime;
+		targetTrackId?: string;
 		replaceRange?: boolean;
 		notifyLocked?: boolean;
 	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
@@ -172,12 +185,12 @@ export class ClipboardManager {
 			return [];
 		}
 		const activeScene = this.editor.scenes.getActiveSceneOrNull();
-		if (!activeScene) {
+		if (!activeScene || (explicitTarget !== undefined && !this.canPreviewOverwriteOn(explicitTarget))) {
 			setActivePasteOverwritePreview(null);
 			return [];
 		}
 		const context = this.getPasteContext({ time });
-		const targetTrackId = context.selectedElements[0]?.trackId ?? this.entry.items[0].trackId;
+		const targetTrackId = explicitTarget ?? context.selectedElements[0]?.trackId ?? this.entry.items[0].trackId;
 		const preflight = preflightElementsPaste({
 			tracks: activeScene.tracks,
 			clipboardItems: this.entry.items,
@@ -206,6 +219,7 @@ export class ClipboardManager {
 			mode: replaceRange ? "replace-range" : "over",
 			sceneId: activeScene.id,
 			clipboardRevision: this.revision,
+			owner: { explicitTarget, session: this.editor.project.getSessionRevision(), tracks: activeScene.tracks, selectedTrackId: context.selectedElements[0]?.trackId ?? null },
 		});
 		return ranges;
 	}
@@ -232,8 +246,18 @@ export class ClipboardManager {
 			setActivePasteOverwritePreview(null);
 			return "unchanged";
 		}
+		// Toolbar subscriptions clear stale hatching after render. Native/menu actions can arrive
+		// before those effects have run: never re-plan a confirmed destructive edit elsewhere.
+		const owner = meta.owner;
+		if (!owner || owner.session !== this.editor.project.getSessionRevision()
+			|| activeScene?.tracks !== owner.tracks
+			|| (this.editor.selection.getSelectedElements()[0]?.trackId ?? null) !== owner.selectedTrackId) {
+			setActivePasteOverwritePreview(null);
+			return "unchanged";
+		}
 		const status = this.pasteWithStatus({
 			time: meta.time,
+			targetTrackId: owner.explicitTarget,
 			mode: meta.mode,
 			replaceRange: meta.mode === "replace-range",
 		});
@@ -245,10 +269,12 @@ export class ClipboardManager {
 
 	pasteWithStatus({
 		time,
+		targetTrackId: explicitTarget,
 		mode,
 		replaceRange = false,
 	}: {
 		time?: MediaTime;
+		targetTrackId?: string;
 		mode?: PasteMode;
 		replaceRange?: boolean;
 	} = {}): CommandCommitStatus {
@@ -264,13 +290,12 @@ export class ClipboardManager {
 
 		const baseContext = this.getPasteContext({ time });
 		const effectiveReplaceRange = replaceRange || mode === "replace-range";
-		const contextMode: "insert" | "over" | undefined =
-			mode === "replace-range" ? "over" : mode;
+		const contextMode = effectiveReplaceRange ? "replace-range" : mode;
 
 		// 1. Preflight destination and locks BEFORE cloning persistent composition scenes (EDIT-17).
 		if (this.entry.type === "elements") {
 			const targetTrackId = contextMode
-				? (baseContext.selectedElements[0]?.trackId ?? this.entry.items[0]?.trackId)
+				? (explicitTarget ?? baseContext.selectedElements[0]?.trackId ?? this.entry.items[0]?.trackId)
 				: undefined;
 			const preflight = preflightElementsPaste({
 				tracks: activeScene.tracks,
@@ -296,24 +321,12 @@ export class ClipboardManager {
 			propagateCopiedElementsExtras(this.entry, prepared.entry);
 		}
 
-		let command = buildPasteClipboardCommand({
+		const command = buildPasteClipboardCommand({
 			entry: prepared.entry,
-			context: { ...baseContext, mode: contextMode },
+			context: { ...baseContext, targetTrackId: explicitTarget, mode: contextMode },
 		});
 		if (!command) {
 			return "unchanged";
-		}
-
-		if (effectiveReplaceRange && command instanceof PasteCommand && prepared.entry.type === "elements") {
-			const targetTrackId =
-				baseContext.selectedElements[0]?.trackId ?? prepared.entry.items[0]?.trackId;
-			command = new PasteCommand({
-				time: baseContext.time,
-				clipboardItems: prepared.entry.items,
-				targetTrackId,
-				mode: "replace-range",
-				replaceRange: true,
-			});
 		}
 
 		let reachableScenes = prepared.scenes;

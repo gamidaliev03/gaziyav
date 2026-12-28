@@ -43,9 +43,10 @@ export function readKey(kv: KV | null = store()): string | null {
 
 export function saveKey(raw: string, kv: KV | null = store()): boolean {
 	const key = raw.trim();
-	if (key.length < 8 || /\s/.test(key)) return false;
+	if (!kv || key.length < 8 || /\s/.test(key)) return false;
 	try {
-		kv?.setItem(KEY_SLOT, key);
+		kv.setItem(KEY_SLOT, key);
+		if (kv.getItem(KEY_SLOT) !== key) return false;
 		notify();
 		return true;
 	} catch {
@@ -53,11 +54,16 @@ export function saveKey(raw: string, kv: KV | null = store()): boolean {
 	}
 }
 
-export function forgetKey(kv: KV | null = store()): void {
+export function forgetKey(kv: KV | null = store()): boolean {
+	if (!kv) return false;
 	try {
-		kv?.removeItem(KEY_SLOT);
+		kv.removeItem(KEY_SLOT);
+		if (kv.getItem(KEY_SLOT) !== null) return false;
 		notify();
-	} catch {}
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export function keyHint(key: string | null): string | null {

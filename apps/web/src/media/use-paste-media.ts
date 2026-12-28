@@ -57,7 +57,7 @@ export type ClipboardPasteRoute =
 	| { kind: "internal-timeline"; reason: "marker-match" | "internal-fallback" }
 	| { kind: "external-media"; files: File[] }
 	| { kind: "external-youtube"; url: string }
-	| { kind: "native-passthrough"; reason: "external-text" | "empty" };
+	| { kind: "native-passthrough"; reason: "external-text" | "foreign-data" | "empty" };
 
 function readInternalClipboardMarker(clipboardData: DataTransfer | null): string {
 	if (!clipboardData || typeof clipboardData.getData !== "function") return "";
@@ -135,15 +135,23 @@ export function resolveClipboardPasteRoute({
 		return { kind: "external-media", files };
 	}
 
-	const pastedText = clipboardData?.getData("text/plain")?.trim() ?? "";
+	const rawText = clipboardData?.getData("text/plain") ?? "";
+	const pastedText = rawText.trim();
 	if (looksLikeYouTubeVideo(pastedText)) {
 		return { kind: "external-youtube", url: pastedText };
 	}
 
 	// Non-empty external plain text that does not carry our internal marker belongs to a newer
 	// external copy (not a timeline clip); leave native paste untouched instead of pasting stale clips.
-	if (pastedText.length > 0) {
+	if (rawText.length > 0) {
 		return { kind: "native-passthrough", reason: "external-text" };
+	}
+
+	// A marker from another copy/window or foreign non-text data (e.g. HTML only/PDF) is not
+	// an empty paste. Never substitute an unrelated clip cached in this window. Browsers that
+	// stripped our custom MIME may expose only an empty text/plain; preserve that fallback.
+	if (internalMarker || Array.from(clipboardData?.types ?? []).some((type) => type !== "text/plain")) {
+		return { kind: "native-passthrough", reason: "foreign-data" };
 	}
 
 	if (hasInternalEntry) {

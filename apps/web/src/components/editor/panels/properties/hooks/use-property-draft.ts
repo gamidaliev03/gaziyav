@@ -124,6 +124,7 @@ export function usePropertyDraft<T>({
 			event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
 			releaseSelection.current();
+			const hadPreview = previewed.current;
 			previewed.current = false;
 			if (cancelled.current) {
 				cancelled.current = false;
@@ -132,6 +133,14 @@ export function usePropertyDraft<T>({
 				return;
 			}
 			const nextDraft = event.target.value;
+			// The text may have become incomplete after a valid intermediate preview (e.g. "40+").
+			// Enter or blur must discard that intermediate value, not silently save an invalid final edit.
+			if (numeric && parseTyped(nextDraft) === null) {
+				if (hadPreview) onCancel();
+				setIsEditing(false);
+				setDraft("");
+				return;
+			}
 			// A numeric field already previewed what was typed (expressions included) while typing; previewing the shown
 			// value again on leave put a keyframe at the playhead of an animated value that nobody had changed.
 			if (!numeric && supportsExpressions && looksLikeExpression({ input: nextDraft })) {

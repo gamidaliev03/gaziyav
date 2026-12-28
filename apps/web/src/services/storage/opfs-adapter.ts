@@ -1,6 +1,16 @@
 import { isLeftoverName } from "./cut-copies";
 import { writeOpfsFile } from "./opfs-write";
 import type { StorageAdapter } from "./types";
+import { t } from "@/i18n";
+
+/** Old Safari's worker truncates a file before writing. A protected overwrite
+ * must fail before touching it, not report success or try to restore partial bytes. */
+export class UnsafeMediaOverwriteError extends Error {
+	constructor() {
+		super(t("This browser can't safely replace an existing media file. The original is unchanged. Use a newer browser to replace it."));
+		this.name = "UnsafeMediaOverwriteError";
+	}
+}
 
 export class OPFSAdapter implements StorageAdapter<File> {
 	private directoryName: string;
@@ -38,8 +48,12 @@ export class OPFSAdapter implements StorageAdapter<File> {
 	}): Promise<void> {
 		const directory = await this.getDirectory();
 		const fileHandle = await directory.getFileHandle(key, { create: true });
-		// createWritable where the browser has it (a swap file, swapped in atomically; on failure aborted, so a
-		// half-written file never replaces the old one); older Safari writes through a worker — see opfs-write.ts.
+		// The legacy worker writes in place and truncates before writing, so it is
+		// safe only for new/empty media files. Never expose an existing nonempty
+		// media file to that path. The modern swap-file writer remains unchanged.
+		if (typeof fileHandle.createWritable !== "function" && (await fileHandle.getFile()).size > 0) {
+			throw new UnsafeMediaOverwriteError();
+		}
 		await writeOpfsFile({ handle: fileHandle, path: [this.directoryName], name: key, parts: [file] });
 	}
 

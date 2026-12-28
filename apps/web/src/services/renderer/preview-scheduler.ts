@@ -308,15 +308,17 @@ export class PreviewFrameScheduler {
 		const seq = ++this.requestSequence;
 		this.metrics.renderAttempts += 1;
 
-		this.options.onBeforeRender?.(snapshot, renderer);
-
 		const stillFrame = !snapshot.playing;
-		renderer
-			.render({
+		// Preroll and a renderer implementation may throw synchronously. Put both
+		// inside the same promise so the retry and in-flight cleanup always run.
+		(async () => {
+			this.options.onBeforeRender?.(snapshot, renderer);
+			return renderer.render({
 				node: snapshot.scene,
 				time: snapshot.time,
 				scrubBudgetMs: stillFrame ? this.scrubBudgetMs : undefined,
-			})
+			});
+		})()
 			.then((rendered) => {
 				if (this.stopped || key.rendererGen !== this.rendererGen) return;
 

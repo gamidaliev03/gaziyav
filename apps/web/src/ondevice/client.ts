@@ -73,7 +73,7 @@ export const ondeviceApi = {
 	status: () => request<OndeviceState>("status"),
 	install: (id: ModelId) => request<JobState>(`install/${id}`, { method: "POST" }),
 	repair: (id: ModelId) => request<JobState>(`repair/${id}`, { method: "POST" }),
-	cancel: (id: ModelId) => request<{ cancelled: boolean }>(`cancel/${id}`, { method: "POST" }),
+	cancel: (id: ModelId) => request<{ cancelled: boolean }>(`cancel/${id}`, { method: "POST", signal: AbortSignal.timeout(10_000) }),
 	remove: (id: ModelId) => request<{ removed: boolean }>(`remove/${id}`, { method: "POST" }),
 	background: (body: { project?: true; busy?: string[]; large?: boolean }) =>
 		request<BackgroundStatus>("background", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
@@ -89,16 +89,24 @@ interface Store {
 	refresh: () => Promise<OndeviceState | null>;
 }
 
-export const useOndeviceStore = create<Store>((set) => ({
+let requestedStatus = 0;
+let appliedStatus = 0;
+export const useOndeviceStore = create<Store>((set, get) => ({
 	state: null,
 	error: null,
 	prompt: null,
 	refresh: async () => {
+		const revision = ++requestedStatus;
+		const latest = () => get().error ? null : get().state;
 		try {
 			const state = await ondeviceApi.status();
+			if (revision < appliedStatus) return latest();
+			appliedStatus = revision;
 			set({ state, error: null });
 			return state;
 		} catch (error) {
+			if (revision < appliedStatus) return latest();
+			appliedStatus = revision;
 			set({ error: (error as Error).message });
 			return null;
 		}
@@ -160,9 +168,60 @@ export const modelJobId = (id: ModelId) => `model-${id}`;
  * ↻ after a failure, durable). Started in Settings or by a feature, it is the same download: each shows it. A dead host
  * is said within seconds (download.ts CONTACT_MS) in one sentence. The one question: not enough free disk space.
  */
+interface ModelFlight {
+	controller: AbortController;
+	consumers: Set<ModelWait>;
+	done: Promise<void>;
+}
+const modelFlights = new Map<ModelId, ModelFlight>();
+
 export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<void> {
+	wait.signal?.throwIfAborted();
+	let flight = modelFlights.get(id);
+	if (flight?.controller.signal.aborted) {
+		// The last waiter stopped the previous installer. Let it finish releasing its job
+		// before a new request (for example Retry) takes the same server slot.
+		await flight.done.catch(() => {});
+		return requireModel(id, wait);
+	}
+	if (!flight) {
+		const controller = new AbortController();
+		const consumers = new Set<ModelWait>();
+		const created: ModelFlight = { controller, consumers, done: Promise.resolve() };
+		created.done = Promise.resolve().then(() => installAndWait(id, {
+			signal: controller.signal,
+			onProgress: (fraction, label) => { for (const w of consumers) w.onProgress?.(fraction, label); },
+		})).finally(() => {
+			if (modelFlights.get(id) === created) modelFlights.delete(id);
+		});
+		modelFlights.set(id, created);
+		flight = created;
+	}
+	const shared = flight;
+	// Each invocation owns its interest in the model, even when callers share a signal or options.
+	const consumer = { ...wait };
+	shared.consumers.add(consumer);
+	return new Promise<void>((resolve, reject) => {
+		const detach = () => {
+			wait.signal?.removeEventListener("abort", onAbort);
+			shared.consumers.delete(consumer);
+		};
+		const onAbort = () => {
+			detach();
+			if (!shared.consumers.size) shared.controller.abort();
+			reject(new DOMException("Cancelled", "AbortError"));
+		};
+		wait.signal?.addEventListener("abort", onAbort, { once: true });
+		shared.done.then(() => { detach(); resolve(); }, (error) => { detach(); reject(error); });
+	});
+}
+
+async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
+	wait.signal?.throwIfAborted();
 	const state = await useOndeviceStore.getState().refresh();
-	const model = state?.models.find((m) => m.id === id);
+	wait.signal?.throwIfAborted();
+	if (!state) throw new Error(useOndeviceStore.getState().error || "Could not check the local model status.");
+	const model = state.models.find((m) => m.id === id);
 	if (model?.installed) return;
 	if (model?.unsupported) throw new Error(model.unsupported);
 	if (!model) throw new Error("This feature isn't in this build of the app.");
@@ -173,6 +232,7 @@ export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<v
 		throw new Error(`Not enough free space for ${model.title}: it needs ${formatBytes(model.installBytes)} to download and set up, the disk has ${formatBytes(state.disk.free)} free.`);
 	}
 	const { jobCenter } = await import("@/jobs/store");
+	wait.signal?.throwIfAborted();
 	const jobId = modelJobId(id);
 	const retry = () => void requireModel(id).catch(() => {});
 	jobCenter.start({
@@ -214,14 +274,22 @@ export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<v
 			} else reject(outcome === "cancelled" ? new DOMException("Cancelled", "AbortError") : new Error(calm));
 		};
 		const onAbort = () => {
-			void ondeviceApi.cancel(id).catch(() => {});
-			end("cancelled");
+			if (timer) clearInterval(timer);
+			timer = null;
+			// Waiters detach immediately; keep the shared slot until the server has received
+			// the old cancellation, so a late POST cannot cancel a freshly started Retry.
+			void ondeviceApi.cancel(id).catch(() => {}).finally(() => end("cancelled"));
 		};
 		if (wait.signal?.aborted) return onAbort();
 		wait.signal?.addEventListener("abort", onAbort, { once: true });
+		let checking = false;
 		const tick = async () => {
-			const m = (await useOndeviceStore.getState().refresh())?.models.find((x) => x.id === id);
-			if (!m || !timer) return;
+			if (checking) return;
+			checking = true;
+			const current = await useOndeviceStore.getState().refresh().finally(() => { checking = false; });
+			if (!timer || !current) return;
+			const m = current.models.find((x) => x.id === id);
+			if (!m) return void end("failed", "This feature isn't in this build of the app.");
 			if (m.installed) return void end("done");
 			if (m.unsupported) return void end("failed", m.unsupported);
 			const status = m.job?.status;

@@ -493,3 +493,78 @@ describe("EDIT-20: sparse multi-track Paste Over and explicit replace-range prev
 		expect("detachedFrom" in pastedAudio && pastedAudio.detachedFrom).toBe(pastedV1Main.id);
 	});
 });
+
+describe("Replace Range keeps the copied montage together", () => {
+	test.each(["group", "transition", "detached audio"])("%s belongs to the copies, not to the originals", async (aspect) => {
+		const editor = setupEditor();
+		const main = () => editor.scenes.getActiveScene().tracks.main;
+		for (const [name, start] of [["A", 0], ["B", 2]] as const) {
+			const el = elemUtilsMod.buildElementFromMedia({ mediaId: name, mediaType: "video", name, startTime: sec(start), duration: sec(2) });
+			editor.timeline.insertElement({ element: { ...el, isSourceAudioEnabled: false } as never, placement: { mode: "explicit", trackId: main().id } });
+		}
+		const [a, b] = main().elements;
+		const sound = elemUtilsMod.buildElementFromMedia({ mediaId: "A", mediaType: "audio", name: "detached", startTime: sec(0), duration: sec(2) });
+		editor.timeline.insertElement({ element: { ...sound, detachedFrom: a.id } as never, placement: { mode: "auto", trackType: "audio", newTrack: true } });
+		const transition = (await import("../paste-transition")).buildTransitionPasteCommand({ tracks: editor.scenes.getActiveScene().tracks,
+			transition: { type: "gl.transition.fade", duration: sec(0.4), params: { strength: 0.6 } },
+			selectedElementIds: [a.id], selectedCut: null });
+		if (!transition) throw Error("fixture transition missing");
+		editor.command.execute({ command: transition });
+		editor.selection.setSelectedElements({ elements: [a,b].map(el => ({ trackId: main().id, elementId: el.id })) });
+		expect((await import("@/timeline/groups")).groupSelection(editor)).toBe(true);
+		expect(editor.clipboard.copy()).toBe(true);
+		const before = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		expect(editor.clipboard.previewOverwrite({ time: sec(7), replaceRange: true }).length).toBeGreaterThan(0);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		const a2 = main().elements.find(el => el.startTime === sec(7))!;
+		const b2 = main().elements.find(el => el.startTime === sec(9))!;
+		if (aspect === "group") {
+			expect(a2.groupId).toBeTruthy();
+			expect(a2.groupId).toBe(b2.groupId);
+			expect(a2.groupId).not.toBe(main().elements[0].groupId);
+		} else if (aspect === "transition") {
+			const copied = (await import("@/transitions/commands")).getTransitions(main()).find(t => t.fromElementId === a2.id && t.toElementId === b2.id);
+			expect(copied?.type).toBe("gl.transition.fade");
+			expect(copied?.params).toEqual({ strength: 0.6 });
+		} else {
+			const a2Sound = editor.scenes.getActiveScene().tracks.audio.flatMap(t => t.elements).find(el => el.startTime === sec(7));
+			expect(a2Sound && "detachedFrom" in a2Sound && a2Sound.detachedFrom).toBe(a2.id);
+		}
+		const after = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		editor.command.undo();
+		expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+		editor.command.redo();
+		expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(after);
+	});
+});
+
+describe("ordinary clipboard paste keeps audio ownership across lane placement", () => {
+	test.each(["picture-first", "sound-first", "in-place-sound-first"] as const)("%s: each copy has its own sound and Undo/Redo is exact", (order) => {
+		const editor = setupEditor();
+		const tracks = () => editor.scenes.getActiveScene().tracks;
+		const picture = elemUtilsMod.buildElementFromMedia({ mediaId: "pair", mediaType: "video", name: "Picture", startTime: sec(0), duration: sec(2) });
+		editor.timeline.insertElement({ element: { ...picture, isSourceAudioEnabled: false } as never, placement: { mode: "explicit", trackId: tracks().main.id } });
+		const source = tracks().main.elements[0];
+		const sound = elemUtilsMod.buildElementFromMedia({ mediaId: "pair", mediaType: "audio", name: "Sound", startTime: sec(0), duration: sec(2) });
+		editor.timeline.insertElement({ element: { ...sound, detachedFrom: source.id } as never, placement: { mode: "auto", trackType: "audio", newTrack: true } });
+		const a = tracks().audio[0];
+		const videoRef = { trackId: tracks().main.id, elementId: source.id };
+		const soundRef = { trackId: a.id, elementId: a.elements[0].id };
+		editor.selection.setSelectedElements({ elements: order === "picture-first" ? [videoRef] : [soundRef, videoRef] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const before = JSON.stringify(tracks());
+		expect(editor.clipboard.paste({ time: sec(7), mode: order === "in-place-sound-first" ? undefined : "insert" })).toBe(true);
+		const all = [tracks().main, ...tracks().overlay, ...tracks().audio].flatMap(t => [...t.elements] as TimelineElement[]);
+		const copies = all.filter(el => el.id !== source.id && el.id !== soundRef.elementId);
+		const video = copies.find(el => el.type === "video");
+		const audio = copies.find(el => el.type === "audio");
+		expect(video).toBeDefined();
+		expect(audio && "detachedFrom" in audio && audio.detachedFrom).toBe(video!.id);
+		expect(audio!.startTime).toBe(video!.startTime);
+		const oldAudio = all.find(el => el.id === soundRef.elementId);
+		expect(oldAudio && "detachedFrom" in oldAudio && oldAudio.detachedFrom).toBe(source.id);
+		const after = JSON.stringify(tracks());
+		editor.command.undo(); expect(JSON.stringify(tracks())).toBe(before);
+		editor.command.redo(); expect(JSON.stringify(tracks())).toBe(after);
+	});
+});

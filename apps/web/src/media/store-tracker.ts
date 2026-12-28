@@ -6,47 +6,47 @@
 // offline (gaziyav-pro-reliable crash, rc34/rc35: the export refused at 0.0 %, Reverse said the media file is missing).
 // This is the one list of the copies still being written, so that work which can wait for them does.
 
-const storing = new Map<string, Promise<void>>();
-/** The file each copy is written from (the user's original, or the import itself): what the clip plays meanwhile. */
-const writing = new Map<string, File>();
+// Duplicating a project reuses its asset IDs. Pending File objects and IO
+// therefore belong to (project, asset), never to the asset ID alone.
+type Write = { settled: Promise<void>; file?: File };
+const writes = new Map<string, Map<string | undefined, Write>>();
 const listeners = new Set<(id: string) => void>();
 
-/** `store` writes the project's copy of asset `id` (from `file`); until it settles the asset counts as being stored. */
-export function trackStore(id: string, store: Promise<unknown>, file?: File): void {
-	const done = store.then(
-		() => true,
-		() => false,
-	);
-	const settled = done.then(() => undefined);
-	storing.set(id, settled);
-	if (file) writing.set(id, file);
-	else writing.delete(id);
+/** A projectless consumer may wait for IO, but cannot borrow a different project's bytes. */
+export function trackStore(id: string, store: Promise<unknown>, file?: File, projectId?: string): void {
+	const done = store.then(() => true, () => false);
+	const entry: Write = { settled: done.then(() => {}), file };
+	let group = writes.get(id);
+	if (!group) { group = new Map(); writes.set(id, group); }
+	const own = group;
+	own.set(projectId, entry);
 	void done.then((ok) => {
-		if (storing.get(id) !== settled) return; // stored again meanwhile: that one tells
-		storing.delete(id);
-		writing.delete(id);
+		if (own.get(projectId) !== entry) return; // a newer store in this same project superseded it
+		own.delete(projectId);
+		if (!own.size) writes.delete(id);
 		if (!ok) return;
 		for (const listener of [...listeners]) {
-			try {
-				listener(id);
-			} catch {}
+			try { listener(id); } catch {}
 		}
 	});
 }
 
-/** The file the copy of this asset is being written from, while it is (a project opened meanwhile plays it). */
-export function fileBeingStored(id: string): File | undefined {
-	return writing.get(id);
+/** No fallback across projects, including when the same asset ID is being stored in a duplicate. */
+export function fileBeingStored(id: string, projectId?: string): File | undefined {
+	return writes.get(id)?.get(projectId)?.file;
 }
 
-/** The project's copy of this asset is still being written. */
-export function isStoring(id: string): boolean {
-	return storing.has(id);
+export function isStoring(id: string, projectId?: string): boolean {
+	const group = writes.get(id);
+	return projectId !== undefined ? !!group?.has(projectId) : !!group?.size;
 }
 
-/** Resolves once the project's copy of this asset is written (or its store failed); at once when none is running. */
-export function whenStored(id: string): Promise<void> {
-	return storing.get(id) ?? Promise.resolve();
+/** Legacy consumers that do not know the project conservatively wait for all matching stores. */
+export function whenStored(id: string, projectId?: string): Promise<void> {
+	const group = writes.get(id);
+	if (!group) return Promise.resolve();
+	if (projectId !== undefined) return group.get(projectId)?.settled ?? Promise.resolve();
+	return Promise.all([...group.values()].map(entry => entry.settled)).then(() => {});
 }
 
 /** `listener(id)` each time an asset's copy has been written. Returns the unsubscribe function. */

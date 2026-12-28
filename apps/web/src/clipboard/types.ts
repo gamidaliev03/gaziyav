@@ -1,3 +1,4 @@
+import type { PasteMode } from "@/commands/timeline/clipboard/paste";
 import type { Effect } from "@/effects/types";
 import type { ElementAnimations } from "@/animation/types";
 import type { TimelineTransition } from "@/transitions/types";
@@ -83,7 +84,9 @@ export interface PasteContext {
 	selectedKeyframes: SelectedKeyframeRef[];
 	time: MediaTime;
 	/** ⌘V: "insert" into the selected clip's track (or the copied clips' own), ⌥V: "over"; none = beside them. */
-	mode?: "insert" | "over";
+	mode?: PasteMode;
+	/** Invoked context-menu lane, independent of the current clip selection. */
+	targetTrackId?: string;
 }
 
 export interface ClipboardHandler<TType extends ClipboardEntryType> {

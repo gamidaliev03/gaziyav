@@ -1477,6 +1477,9 @@ function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number })
 	const editor = useEditor();
 	const track = useEditor((e) => e.timeline.getTrackById({ trackId }), ["scenes", "timeline"]);
 	if (!track) return null;
+	const menuTime = Number.isFinite(time) && time >= 0 ? mediaTime({ ticks: Math.round(time) }) : undefined;
+	const fps = editor.project.getActiveOrNull()?.settings.fps;
+	const pasteTime = menuTime !== undefined && fps ? roundFrameTime({ time: menuTime, fps }) : menuTime;
 	const gapHere = time >= 0 && closeGapAt(track, time) !== null;
 	const anyGap = closeAllGaps(track) !== null;
 	return (
@@ -1522,22 +1525,22 @@ function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number })
 				Paste
 			</ContextMenuItem>
 			<ContextMenuItem
-				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 				textRight={getDisplayShortcut({ action: "paste-over" })}
 				data-track-menu="paste-over"
 				onClick={(event: React.MouseEvent) => {
 					event.stopPropagation();
-					editor.clipboard.previewOverwrite({ replaceRange: false, notifyLocked: true });
+					editor.clipboard.previewOverwrite({ targetTrackId: trackId, time: pasteTime, replaceRange: false, notifyLocked: true });
 				}}
 			>
 				Paste Over…
 			</ContextMenuItem>
 			<ContextMenuItem
-				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 				data-track-menu="paste-replace-range"
 				onClick={(event: React.MouseEvent) => {
 					event.stopPropagation();
-					editor.clipboard.previewOverwrite({ replaceRange: true, notifyLocked: true });
+					editor.clipboard.previewOverwrite({ targetTrackId: trackId, time: pasteTime, replaceRange: true, notifyLocked: true });
 				}}
 			>
 				Replace Range…

@@ -282,6 +282,72 @@ describe("DATA-REVIEW-09: Paste Over visual hatching overlay, explicit Replace R
 		expect(editor.scenes.getActiveScene().tracks.main.id).toBe(mainId);
 	});
 
+	test.each(["project", "tracks", "selection"])("confirming a stale destructive preview cannot overwrite the new %s", (change) => {
+		const { editor } = setupContinuousBedTimeline();
+		editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+			mediaId: "fixture-b", mediaType: "video", name: "Other bed", startTime: sec(8), duration: sec(12),
+		}), placement: { mode: "auto", trackType: "video", newTrack: true } });
+		const second = editor.scenes.getActiveScene().tracks.overlay[0].id;
+		const originalScene = editor.scenes.getActiveScene();
+		const source = originalScene.tracks.main.elements[0];
+		editor.selection.setSelectedElements({ elements: [{ trackId: originalScene.tracks.main.id, elementId: source.id }] });
+		expect(editor.clipboard.previewOverwrite({ time: sec(10), replaceRange: true }).length).toBeGreaterThan(0);
+		if (change === "project") {
+			const owner = editor.project.getActive();
+			// Project duplicates legitimately preserve every scene/track/clip ID.
+			editor.project.setActiveProject({ project: { ...owner, metadata: { ...owner.metadata, id: "duplicate-copy" } } });
+		} else if (change === "tracks") {
+			editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+				mediaId: "inserted", mediaType: "image", name: "New edit", duration: sec(2), startTime: sec(21),
+			}), placement: { mode: "explicit", trackId: originalScene.tracks.main.id } });
+		} else {
+			const other = originalScene.tracks.overlay.find(t => t.id === second)!;
+			editor.selection.setSelectedElements({ elements: [{ trackId: second, elementId: other.elements[0].id }] });
+		}
+		const afterChange = JSON.stringify(editor.scenes.getActiveScene().tracks);
+		const depth = editor.command.depth();
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("unchanged");
+		expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(afterChange);
+		expect(editor.command.depth()).toBe(depth);
+		expect(pasteMod.getActivePasteOverwritePreview()).toBeNull();
+	});
+
+	test.each([false, true])("right-click overwrite (whole range=%s) previews and edits only the invoked video lane", (replaceRange) => {
+		const { editor, mainId } = setupContinuousBedTimeline();
+		editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+			mediaId: "other-bed", mediaType: "video", name: "Overlay bed", startTime: sec(8), duration: sec(10),
+		}), placement: { mode: "auto", trackType: "video", newTrack: true } });
+		const scene = editor.scenes.getActiveScene();
+		const trackId = scene.tracks.overlay[0].id;
+		const src = scene.tracks.main.elements.find(el => el.name === "SrcA")!;
+		editor.selection.setSelectedElements({ elements: [{ trackId: mainId, elementId: src.id }] });
+		const selection = editor.selection.getSelectedElements();
+		const before = JSON.stringify(scene.tracks);
+		const ranges = editor.clipboard.previewOverwrite({ time: sec(10), targetTrackId: trackId, replaceRange });
+		expect(ranges.map(r => r.trackId)).toEqual(replaceRange ? [trackId] : [trackId, trackId]);
+		expect(editor.selection.getSelectedElements()).toEqual(selection);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		const after = editor.scenes.getActiveScene().tracks;
+		expect(after.main).toEqual(scene.tracks.main);
+		expect(after.overlay[0].elements.filter(el => el.name === "SrcA" || el.name === "SrcB")).toHaveLength(2);
+		editor.command.undo();
+		expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+	});
+	test("an explicit missing or incompatible menu lane cannot redirect replacement onto the selected clip", () => {
+		const { editor } = setupContinuousBedTimeline();
+		editor.timeline.insertElement({ element: elemUtilsMod.buildElementFromMedia({
+			mediaId: "sound", mediaType: "audio", name: "Audio", startTime: sec(8), duration: sec(10),
+		}), placement: { mode: "auto", trackType: "audio", newTrack: true } });
+		const tracks = editor.scenes.getActiveScene().tracks;
+		const original = tracks.main.elements[0];
+		editor.selection.setSelectedElements({ elements: [{ trackId: tracks.main.id, elementId: original.id }] });
+		for (const trackId of [tracks.audio[0].id, "missing"]) {
+			expect(editor.clipboard.previewOverwrite({ time: sec(10), targetTrackId: trackId })).toEqual([]);
+			expect(editor.clipboard.commitActiveOverwritePreview()).toBe("unchanged");
+			expect(editor.scenes.getActiveScene().tracks).toBe(tracks);
+		}
+	});
+
 	test("UI consumers wire preview overlay, preview bar, context menus, paste-over action, and Escape cancellation", () => {
 		const timelineSrc = fs.readFileSync(
 			path.resolve(import.meta.dir, "../../../../timeline/components/index.tsx"),

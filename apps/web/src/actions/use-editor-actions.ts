@@ -485,6 +485,7 @@ export function useEditorActions() {
 				if (hasExplicitReplaceRange && requestedMode !== activeMeta.mode) {
 					editor.clipboard.previewOverwrite({
 						time: activeMeta.time,
+						targetTrackId: activeMeta.owner?.explicitTarget,
 						replaceRange: requestedReplaceRange,
 						notifyLocked: true,
 					});

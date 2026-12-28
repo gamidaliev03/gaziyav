@@ -78,7 +78,8 @@ export class MediaManager {
 		asset: Omit<MediaAsset, "id"> & { id?: string; editingOriginal?: File };
 	}): Promise<MediaAsset | null> {
 		const { editingOriginal, id, copyBehind, ...rest } = asset as typeof asset & { copyBehind?: boolean };
-		const current = () => this.editor.project.getActiveOrNull()?.metadata.id === projectId;
+		const sessionToken = this.sessionToken;
+		const current = () => this.isSessionActive(projectId, sessionToken);
 		const visible = current();
 		const newAsset: MediaAsset = {
 			...rest,
@@ -106,16 +107,19 @@ export class MediaManager {
 			if (saved.source) newAsset.source = saved.source;
 			if (saved.inPlace) newAsset.inPlace = true;
 			if (current()) this.editor.project.ratchetFpsForImportedMedia({ importedAssets: [newAsset] });
-			if (editingOriginal) await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal });
+			// A reopen can reuse the project AND clip IDs. Never overwrite the
+			// mapping (including on disk) owned by that newer session.
+			const supersededOriginal = !current() && this.editor.project.getActiveOrNull()?.metadata.id === projectId && this.originals.has(newAsset.id);
+			if (editingOriginal && !supersededOriginal) await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal, sessionToken });
 		})();
 		if (visible) {
-			trackStore(newAsset.id, stored, newAsset.file);
+			trackStore(newAsset.id, stored, newAsset.file, projectId);
 			this.notify();
 		}
 
 		try {
 			await stored;
-			if (current() && copyBehind && !editingOriginal) this.queueEditingCopy({ projectId, assetId: newAsset.id });
+			if (current() && copyBehind && !editingOriginal) this.queueEditingCopy({ projectId, assetId: newAsset.id, sessionToken });
 			return newAsset;
 		} catch (error) {
 			console.error("Failed to save media asset:", error);
@@ -305,7 +309,7 @@ export class MediaManager {
 		cancel: () => void;
 		sessionToken?: number;
 	}): Promise<void> {
-		await whenStored(assetId);
+		await whenStored(assetId, projectId);
 		const asset = this.liveAsset(projectId, assetId, sessionToken);
 		if (!asset || signal.aborted || this.originals.has(assetId) || asset.type !== "video") return;
 		const userFile = asset.file;
@@ -418,7 +422,7 @@ export class MediaManager {
 			return true;
 		})();
 		// what reads the whole file meanwhile reads the user's file (it is what plays until the swap)
-		trackStore(asset.id, write, userFile);
+		trackStore(asset.id, write, userFile, projectId);
 		try {
 			const committed = await write;
 			if (!committed || !this.isSessionActive(projectId, sessionToken)) {
@@ -575,7 +579,7 @@ export class MediaManager {
 			this.originals = originals;
 			// an import whose copy is still being written (a relink reloads the list meanwhile) stays as it is shown
 			const loaded = new Set(shown.map((asset) => asset.id));
-			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id)
+			const writing = this.assets.filter((asset) => isStoring(asset.id, projectId) && !loaded.has(asset.id)
 				&& (!isHeldForRemoval(projectId, asset.id) || needed.has(asset.id)));
 			this.assets = [...shown, ...writing];
 			this.notify();
@@ -676,7 +680,8 @@ export class MediaManager {
 
 	/** Files of the project used where they are (no copy in the project), originals behind editing copies included. */
 	getInPlaceAssets(): MediaAsset[] {
-		return [...this.assets, ...this.originals.values()].filter((asset) => asset.inPlace && !isStoring(asset.id));
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id;
+		return [...this.assets, ...this.originals.values()].filter((asset) => asset.inPlace && !isStoring(asset.id, projectId));
 	}
 
 	/**
@@ -690,7 +695,7 @@ export class MediaManager {
 		for (const [i, asset] of todo.entries()) {
 			onProgress?.(i, todo.length);
 			const copy = storageService.collectMediaAsset({ projectId, asset });
-			trackStore(asset.id, copy, asset.file);
+			trackStore(asset.id, copy, asset.file, projectId);
 			try {
 				if (await copy) {
 					asset.inPlace = undefined;

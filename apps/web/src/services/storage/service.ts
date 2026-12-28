@@ -7,7 +7,7 @@ import { getProjectDurationFromScenes } from "@/timeline/scenes";
 import type { MediaAsset } from "@/media/types";
 import { includeMediaDependencies } from "@/media/references";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
-import { OPFSAdapter } from "./opfs-adapter";
+import { OPFSAdapter, UnsafeMediaOverwriteError } from "./opfs-adapter";
 import { forgetDamaged, markDamaged, storedFileDamaged } from "@/relink/damaged";
 import { attachOriginals, importSourceOf } from "@/media/originals";
 import { fileBeingStored, isStoring, trackStore } from "@/media/store-tracker";
@@ -718,7 +718,9 @@ class StorageService {
 		} catch (error) {
 			// An atomic write's failure can leave the prior file intact. Only clean
 			// up the new file from this attempt, never a file that existed beforehand.
-			if (fileWriteAttempted && !hadFile) {
+			// A legacy-safety rejection can also mean another window created a
+			// nonempty file after our first read: do not delete that file either.
+			if (fileWriteAttempted && !hadFile && !(error instanceof UnsafeMediaOverwriteError)) {
 				await mediaAssetsAdapter.remove(mediaAsset.id).catch(() => {});
 			}
 			if (metadataWritten) {
@@ -776,11 +778,13 @@ class StorageService {
 
 	/** Media → Replace file: keep an old source available to rendered effects without showing a second tile. */
 	async setMediaEphemeral({ projectId, id, ephemeral }: { projectId: string; id: string; ephemeral?: boolean }): Promise<void> {
-		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
-		const current = await mediaMetadataAdapter.get(id);
-		if (!current || current.ephemeral === ephemeral) return;
-		await mediaMetadataAdapter.set({ key: id, value: { ...current, ephemeral } });
-		this.copyToDisk(projectId);
+		return this.writeMedia(projectId, id, async () => {
+			const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+			const current = await mediaMetadataAdapter.get(id);
+			if (!current || current.ephemeral === ephemeral) return;
+			await mediaMetadataAdapter.set({ key: id, value: { ...current, ephemeral } });
+			this.copyToDisk(projectId);
+		});
 	}
 
 	/** Rewrites the AI-effect info of a stored asset; its file stays as it is. */
@@ -793,10 +797,12 @@ class StorageService {
 		id: string;
 		neural: MediaAssetData["neural"];
 	}): Promise<void> {
-		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
-		const current = await mediaMetadataAdapter.get(id);
-		if (!current) return;
-		await mediaMetadataAdapter.set({ key: id, value: { ...current, neural } });
+		return this.writeMedia(projectId, id, async () => {
+			const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+			const current = await mediaMetadataAdapter.get(id);
+			if (!current) return;
+			await mediaMetadataAdapter.set({ key: id, value: { ...current, neural } });
+		});
 	}
 
 	/** The media list's entry and the stored copy of one file (the copy null when there is none). */
@@ -886,7 +892,7 @@ class StorageService {
 		const ids = await mediaMetadataAdapter.list();
 		// what copies cut by a crash left behind (Chromium's half-written «<id>.crswap», never used again) goes —
 		// never one being written now
-		if (opening) await mediaAssetsAdapter.removeLeftovers((name) => !isStoring(name.replace(/\.crswap$/, ""))).catch(() => 0);
+		if (opening) await mediaAssetsAdapter.removeLeftovers((name) => !isStoring(name.replace(/\.crswap$/, ""), projectId)).catch(() => 0);
 		return this.loadMediaAssetsByIds({ projectId, ids, redo: opening });
 	}
 
@@ -917,7 +923,7 @@ class StorageService {
 			.map((entry, index) => ({ ...entry, index }))
 			.filter(
 				(e): e is { metadata: MediaAssetData; stored: File | null; index: number } =>
-					!!e.metadata?.source && !fileBeingStored(e.metadata.id) && (!!e.metadata.inPlace || cutCopy(e.metadata, e.stored)),
+					!!e.metadata?.source && !fileBeingStored(e.metadata.id, projectId) && (!!e.metadata.inPlace || cutCopy(e.metadata, e.stored)),
 			);
 		const originals = wanted.length ? await attachOriginals(wanted.map((e) => e.metadata.source as ImportSource)) : [];
 		const fromOriginal = new Map(wanted.map((e, k) => [e.index, originals[k]]));
@@ -929,7 +935,7 @@ class StorageService {
 			if (!metadata) return;
 			try {
 				// its copy is being written in this window right now: the clip plays the file it is written from
-				const writing = fileBeingStored(metadata.id);
+				const writing = fileBeingStored(metadata.id, projectId);
 				if (writing) {
 					results[index] = await this.assetOf(metadata, asNamedFile(writing, metadata.name));
 					return;
@@ -946,7 +952,7 @@ class StorageService {
 					return;
 				}
 				// a file used in place has no copy: what is there is left by a «Collect» a crash cut short
-			if (redo && metadata.inPlace && stored && !isStoring(metadata.id)) void mediaAssetsAdapter.remove(metadata.id).catch(() => {});
+			if (redo && metadata.inPlace && stored && !isStoring(metadata.id, projectId)) void mediaAssetsAdapter.remove(metadata.id).catch(() => {});
 			// renamed, moved, or changed in place: the list follows it
 				const now: MediaAssetData = original.source ? { ...metadata, source: original.source, size: original.source.size, lastModified: original.source.lastModified } : metadata;
 				if (original.source) await mediaMetadataAdapter.set({ key: metadata.id, value: now }).catch(() => {});
@@ -957,7 +963,7 @@ class StorageService {
 					// the copy a crash cut short is made again from the original, behind the clip that plays now
 					redone++;
 					const copy = mediaAssetsAdapter.set({ key: metadata.id, value: original.file }).then(() => this.copyToDisk(projectId));
-					trackStore(metadata.id, copy, original.file);
+					trackStore(metadata.id, copy, original.file, projectId);
 					copy.catch((error) => console.warn("[storage] could not copy the original again", metadata.name, error));
 				}
 			} catch (error) {
@@ -980,14 +986,23 @@ class StorageService {
 	 * by a crash, the line still says «where it is» (the original is used) and the half copy is cleared at the next open.
 	 */
 	async collectMediaAsset({ projectId, asset }: { projectId: string; asset: MediaAsset }): Promise<boolean> {
-		const { mediaMetadataAdapter, mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
-		const listed = await mediaMetadataAdapter.get(asset.id).catch(() => null);
-		if (!listed?.inPlace) return false;
-		await mediaAssetsAdapter.set({ key: asset.id, value: asset.file });
-		const { inPlace: _inPlace, ...copied } = listed;
-		await mediaMetadataAdapter.set({ key: asset.id, value: { ...copied, size: asset.file.size, lastModified: asset.file.lastModified } });
-		this.copyToDisk(projectId);
-		return true;
+		return this.writeMedia(projectId, asset.id, async () => {
+			const { mediaMetadataAdapter, mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
+			const listed = await mediaMetadataAdapter.get(asset.id);
+			if (!listed?.inPlace) return false;
+			// Collect snapshots the whole list before copying, sometimes minutes
+			// before this item. Never put an earlier source under a later relink.
+			const before = asset.source, now = listed.source;
+			if (before?.path !== now?.path || before?.size !== now?.size ||
+				before?.lastModified !== now?.lastModified || before?.dev !== now?.dev || before?.ino !== now?.ino) {
+				throw new Error("The source changed before collection. Collect its current file instead.");
+			}
+			await mediaAssetsAdapter.set({ key: asset.id, value: asset.file });
+			const { inPlace: _inPlace, ...copied } = listed;
+			await mediaMetadataAdapter.set({ key: asset.id, value: { ...copied, size: asset.file.size, lastModified: asset.file.lastModified } });
+			this.copyToDisk(projectId);
+			return true;
+		});
 	}
 
 	async deleteMediaAsset({

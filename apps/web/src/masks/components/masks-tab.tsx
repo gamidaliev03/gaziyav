@@ -29,7 +29,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { TextParamInput } from "@/components/editor/panels/properties/components/property-param-field";
 import {
 	clamp,
 	formatNumberForDisplay,
@@ -508,26 +508,18 @@ function TextMaskFields({
 	onCommit: () => void;
 	fontSizeParam: NumberParamDefinition;
 }) {
-	const content = usePropertyDraft({
-		displayValue: mask.params.content,
-		parse: (input) => input,
-		onPreview: (value) => previewParam("content")(value),
-		onCommit,
-	});
-
 	const previewNumberParam = (key: string) => (value: number) =>
 		previewParam(key)(value);
 
 	return (
 		<>
 			<InspectorRow rowId="mask.content" label="Text" stacked>
-				<Textarea
-					value={content.displayValue}
-					aria-label="Mask text"
-					className="min-h-14 resize-y text-sm"
-					onFocus={content.onFocus}
-					onChange={content.onChange}
-					onBlur={content.onBlur}
+				<TextParamInput
+					value={mask.params.content}
+					label="Mask text"
+					multiline
+					onPreview={previewParam("content")}
+					onCommit={onCommit}
 				/>
 			</InspectorRow>
 			<InspectorRow rowId="mask.font" label="Font">
@@ -639,6 +631,7 @@ function MaskNumberField({
 	};
 
 	const draft = usePropertyDraft({
+		numeric: true,
 		displayValue: formatNumberForDisplay({
 			value: displayValue,
 			maxFractionDigits,

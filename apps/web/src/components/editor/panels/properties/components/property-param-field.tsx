@@ -391,7 +391,7 @@ function MixedOverlay({
 }
 
 /** Text: typing previews live, leaving the field (or ⌘Enter / Enter on one line) commits, Esc reverts. */
-function TextParamInput({
+export function TextParamInput({
 	value,
 	multiline,
 	label,

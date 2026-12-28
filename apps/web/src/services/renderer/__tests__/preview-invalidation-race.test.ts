@@ -42,3 +42,26 @@ test("clean same-frame result is deduplicated", async () => {
  expect(h.draws()).toBe(1);
  h.scheduler.dispose();
 });
+
+test("a synchronous preroll failure clears the in-flight flag and a following frame can render", async () => {
+ let calls = 0, draws = 0;
+ const renderer: PreviewRendererLike = {
+  fps: { numerator: 30, denominator: 1 }, lastFrameLate: null,
+  showsOwnFrame: () => true, isCompositorBlocked: () => false,
+  render: async () => { draws++; return true; },
+ };
+ const scene = {} as PreviewSnapshot["scene"];
+ const scheduler = new PreviewFrameScheduler({
+  getRenderer: () => renderer, getSnapshot: () => ({scene,time:0,frame:0,playing:false,scrubbing:false}),
+  onCompositorAvailable: () => () => {}, onBeforeRender: () => {if (++calls === 1) throw Error('synthetic preroll failure');},
+  requestFrame: () => 1, cancelFrame: () => {}, retryDelayMs: 2000,
+ });
+ try {
+  expect(() => scheduler.tickNow()).not.toThrow();
+  await settle();
+  expect(scheduler.getMetrics().failedAttempts).toBe(1);
+  scheduler.tickNow(); await settle();
+  expect(draws).toBe(1);
+  expect(scheduler.getPresentedKey()?.frame).toBe(0);
+ } finally {scheduler.dispose();}
+});

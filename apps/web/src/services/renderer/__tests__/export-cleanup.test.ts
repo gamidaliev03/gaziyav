@@ -25,3 +25,17 @@ test("a failed frame cancels the started muxer before releasing the renderer", a
   Object.defineProperty(globalThis, "OffscreenCanvas", { configurable: true, writable: true, value: originalCanvas });
  }
 });
+
+test("alpha cleanup error does not mask the original export error or keep the exclusive renderer", async () => {
+ const acquire = spyOn(CanvasRenderer.prototype, "acquireExclusive").mockResolvedValue(undefined);
+ const release = spyOn(CanvasRenderer.prototype, "releaseExclusive").mockImplementation(() => {});
+ const alphaRelease = spyOn(CanvasRenderer.prototype, "releaseAlphaFrames").mockImplementation(() => { throw Error("synthetic GPU cleanup failed"); });
+ try {
+  const exporter = new SceneExporter({ width: 2, height: 2, fps: {numerator:30,denominator:1}, format:'mov', quality:'high', alpha:{
+    start: async () => { throw Error('synthetic alpha encoder failure'); }, write: async () => {}, finish: async () => 0,
+    cancel: async () => { throw Error('synthetic alpha cancellation failure'); },
+  }});
+  await expect(exporter.export({rootNode:new RootNode({duration:TICKS_PER_SECOND})})).rejects.toThrow('synthetic alpha encoder failure');
+  expect(release).toHaveBeenCalledTimes(1);
+ } finally {acquire.mockRestore();release.mockRestore();alphaRelease.mockRestore();}
+});

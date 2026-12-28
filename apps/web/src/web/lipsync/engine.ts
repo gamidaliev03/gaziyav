@@ -14,6 +14,7 @@ import type { Media } from "./media";
 import type { Park, ParkedJob, StageId } from "./park";
 import { cloneUsd, lipUsd, runPrice, TTS_MODEL, voiceUsd, webLipModel } from "./price";
 import type { Provider, QueuedRequest } from "./provider";
+import { mayCarryKey } from "./hosts";
 import { APP_CHEAPER, keyOf, type Lang, say, WebLipError } from "./sentences";
 import { keepClone, knownClone } from "../voice/clones";
 import { wsLipsyncInput } from "@/wavespeed/catalog";
@@ -135,7 +136,7 @@ export function createEngine(d: EngineDeps) {
 		for (const other of await d.park.jobs()) {
 			if (other.id === rec.id || other.runKey !== rec.runKey || other.input.delivered || other.state.status === "cancelled") continue;
 			const req = other.reqs[stage];
-			if (req && !live.has(other.id)) return { other, req };
+			if (req && mayCarryKey(req.statusUrl) && !live.has(other.id)) return { other, req };
 		}
 		return null;
 	}
@@ -143,12 +144,6 @@ export function createEngine(d: EngineDeps) {
 	/** Submit (once), park the id, poll to the end, park the answer. Every paid request of the page goes through here. */
 	async function follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: (resumeKey: string) => Promise<QueuedRequest>, expectSeconds: number, slot: string = stage): Promise<T> {
 		let req = rec.reqs[slot];
-		// Drop parked requests from retired endpoints that cannot be resumed on WaveSpeed.
-		if (req && !req.statusUrl.startsWith("https://api.wavespeed.ai/")) {
-			delete rec.reqs[slot];
-			req = undefined;
-			await save(rec);
-		}
 		if (req?.answer) return req.answer as T;
 		if (!req) {
 			const found = await paidElsewhere(rec, slot);
@@ -366,6 +361,11 @@ export function createEngine(d: EngineDeps) {
 	const kinds = new Map<string, KindBody>();
 	const tools: KindTools = { step, follow, patchStage, keepResult, getBlob, save };
 	const bodyOf = (rec: ParkedJob) => (signal: AbortSignal) => {
+		// Opening a receipt is not consent to send the same inputs to a new provider.
+		// Check before even preparing/uploading the media and retain the old receipt.
+		if (Object.values(rec.reqs).some(req => req && !mayCarryKey(req.statusUrl))) {
+			throw new WebLipError("web.previous_provider");
+		}
 		if (rec.kind === "voiceover") return voiceBody(rec, signal);
 		if (rec.kind === "lipsync") return lipBody(rec, signal);
 		const body = kinds.get(rec.kind);

@@ -51,25 +51,41 @@ export class MoveElementCommand extends Command {
 			});
 		}
 
+		// A multi-clip drag used to scan the source row from its beginning for every
+		// selected clip. Build an index only on the second lookup of that row:
+		// moving one clip keeps the cheap single lookup, even in a huge project.
+		const sourceRows = new Map<string, TimelineTrack>();
+		const sourceIndexes = new Map<string, Map<string, TimelineElement>>();
+		const targetRows = new Map<string, TimelineTrack>();
 		const movedElementsById = new Map<string, TimelineElement>();
 		for (const move of this.moves) {
-			const sourceTrack = findTrackInSceneTracks({
-				tracks: this.savedState,
-				trackId: move.sourceTrackId,
-			});
-			const sourceElement = sourceTrack?.elements.find(
-				(trackElement) => trackElement.id === move.elementId,
-			);
-			if (!sourceTrack || !sourceElement) {
-				throw new Error("Source track or element not found");
+			let sourceElement: TimelineElement | undefined;
+			const row = sourceRows.get(move.sourceTrackId);
+			if (row) {
+				let index = sourceIndexes.get(row.id);
+				if (!index) {
+					index = new Map();
+					for (const element of row.elements) {
+						if (!index.has(element.id)) index.set(element.id, element);
+					}
+					sourceIndexes.set(row.id, index);
+				}
+				sourceElement = index.get(move.elementId);
+			} else {
+				const track = findTrackInSceneTracks({ tracks: this.savedState, trackId: move.sourceTrackId });
+				if (track) {
+					sourceRows.set(track.id, track);
+					sourceElement = track.elements.find((element) => element.id === move.elementId);
+				}
 			}
+			if (!sourceElement) throw new Error("Source track or element not found");
 
-			const targetTrack = findTrackInSceneTracks({
-				tracks: tracksToUpdate,
-				trackId: move.targetTrackId,
-			});
+			let targetTrack = targetRows.get(move.targetTrackId);
 			if (!targetTrack) {
-				throw new Error("Target track not found");
+				const track = findTrackInSceneTracks({ tracks: tracksToUpdate, trackId: move.targetTrackId });
+				if (!track) throw new Error("Target track not found");
+				targetTrack = track;
+				targetRows.set(track.id, track);
 			}
 
 			const validation = validateElementTrackCompatibility({
@@ -102,15 +118,14 @@ export class MoveElementCommand extends Command {
 
 		const updatedTracks = mapSceneTracks({
 			tracks: tracksToUpdate,
-			update: (track) => ({
-				...track,
-				elements: [
-					...track.elements.filter(
-						(element) => !movedElementIds.has(element.id),
-					),
-					...(movedElementsByTargetTrackId.get(track.id) ?? []),
-				],
-			}),
+			update: (track) => {
+				const incoming = movedElementsByTargetTrackId.get(track.id);
+				if (!incoming && !track.elements.some((element) => movedElementIds.has(element.id))) return track;
+				return {
+					...track,
+					elements: [...track.elements.filter((element) => !movedElementIds.has(element.id)), ...(incoming ?? [])],
+				};
+			},
 		});
 
 		editor.timeline.updateTracks(updatedTracks);

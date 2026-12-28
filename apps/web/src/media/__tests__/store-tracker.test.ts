@@ -73,3 +73,21 @@ test("while a copy is written, the file it is written from is at hand (a project
 	await tick();
 	expect(fileBeingStored("a4")).toBeUndefined();
 });
+
+test("a store settling in one project does not unblock a write in its duplicate", async () => {
+	const a = deferred(), b = deferred();
+	const id = "same-id-in-copies";
+	trackStore(id, a.promise, new File(["a"], "clip"), "one");
+	trackStore(id, b.promise, new File(["b"], "clip"), "two");
+	let allDone = false;
+	const all = whenStored(id).then(() => { allDone = true; });
+	expect(fileBeingStored(id)).toBeUndefined();
+	expect(isStoring(id, "third")).toBe(false);
+	b.resolve(); await whenStored(id, "two"); await tick();
+	expect(isStoring(id, "one")).toBe(true);
+	expect(isStoring(id, "two")).toBe(false);
+	expect(allDone).toBe(false);
+	a.resolve(); await all;
+	expect(allDone).toBe(true);
+	expect(isStoring(id)).toBe(false);
+});

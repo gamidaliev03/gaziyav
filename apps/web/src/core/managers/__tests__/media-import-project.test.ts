@@ -67,3 +67,26 @@ test("an import started in the active project does not apply late side effects t
 		save.mockRestore();
 	}
 });
+
+test("reopening the SAME project while a late import finishes does not replace the reopened original or change its FPS", async () => {
+	const { manager, fpsUpdates } = setup("origin");
+	const pending = Promise.withResolvers<{ inPlace: boolean }>();
+	const save = spyOn(storage, "saveMediaAsset")
+		.mockImplementationOnce(() => pending.promise)
+		.mockResolvedValue({ inPlace: false });
+	const sameId = "durable-clip";
+	try {
+		const importing = manager.addMediaAsset({ projectId: "origin", asset: { ...video, id: sameId, editingOriginal: video.file } });
+		manager.beginSession();
+		const reopened = { ...video, id: sameId, file: new File(["new source"], "take.mp4") };
+		manager.setAssets({ assets: [reopened] });
+		const original = manager.rememberEditingOriginal({ of: reopened, file: reopened.file });
+		pending.resolve({ inPlace: false });
+		const result = await importing;
+		expect(result?.id).toBe(sameId);
+		expect(save.mock.calls.map(([request]) => request.projectId)).toEqual(["origin"]);
+		expect(manager.getEditingOriginal(sameId)).toBe(original);
+		expect(manager.getAssets()).toEqual([reopened]);
+		expect(fpsUpdates()).toBe(0);
+	} finally { save.mockRestore(); }
+});

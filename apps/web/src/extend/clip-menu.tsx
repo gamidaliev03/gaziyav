@@ -474,9 +474,10 @@ export function ClipContextMenuContent({
 						icon={<HugeiconsIcon icon={ClipboardIcon} />}
 						textRight={getActionShortcutLabel({ action: "paste-over" })}
 						data-clip-menu="paste-over"
+						disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 						onClick={(event) => {
 							event.stopPropagation();
-							editor.clipboard.previewOverwrite({ replaceRange: false, notifyLocked: true });
+							editor.clipboard.previewOverwrite({ targetTrackId: trackId, replaceRange: false, notifyLocked: true });
 						}}
 					>
 						{t("Paste Over…")}
@@ -484,9 +485,10 @@ export function ClipContextMenuContent({
 					<ContextMenuItem
 						icon={<HugeiconsIcon icon={ClipboardIcon} />}
 						data-clip-menu="paste-replace-range"
+						disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 						onClick={(event) => {
 							event.stopPropagation();
-							editor.clipboard.previewOverwrite({ replaceRange: true, notifyLocked: true });
+							editor.clipboard.previewOverwrite({ targetTrackId: trackId, replaceRange: true, notifyLocked: true });
 						}}
 					>
 						{t("Replace Range…")}

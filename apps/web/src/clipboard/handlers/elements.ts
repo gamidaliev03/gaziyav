@@ -97,7 +97,7 @@ export const ElementsClipboardHandler = {
 
 		// The track of the selected clip (after ⌘C the copied clips are still selected: their own track), else the
 		// track the first copied clip came from.
-		const targetTrackId = context.mode ? (context.selectedElements[0]?.trackId ?? entry.items[0].trackId) : undefined;
+		const targetTrackId = context.mode ? (context.targetTrackId ?? context.selectedElements[0]?.trackId ?? entry.items[0].trackId) : undefined;
 		// Pasted clips of a group (⌘G) are a new group of their own, never more members of the copied one.
 		const regrouped = regroupCopies(entry.items.map((item) => item.element as Parameters<typeof regroupCopies>[0][number]));
 		return new PasteCommand({

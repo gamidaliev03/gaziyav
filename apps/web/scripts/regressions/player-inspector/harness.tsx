@@ -171,6 +171,11 @@ function Harness() {
 				if (!clip) throw new Error("Fixture clip not found");
 				editor.selection.setSelectedElements({ elements: [{ trackId, elementId: clip.id }] });
 			},
+			maskState: () => {
+				const clip = editor.scenes.getActiveScene().tracks.main.elements[0];
+				const mask = clip && "masks" in clip ? clip.masks?.[0] : undefined;
+				return { params: mask?.params ?? null, history: editor.command.depth(), preview: editor.timeline.isPreviewActive() };
+			},
 			draftState: () => ({
 				previewActive: editor.timeline.isPreviewActive(),
 				history: editor.command.depth(),

@@ -37,3 +37,7 @@ Run just the mixed-opacity check on current sources with
 `GAZIYAV_TEST_CASES=mixed-reset.mjs bun apps/web/scripts/regressions/player-inspector/run.mjs`.
 For the standalone focused-field case on current sources, use
 `GAZIYAV_TEST_CASES=draft-selection.mjs bun apps/web/scripts/regressions/player-inspector/run.mjs`.
+
+For incomplete numeric input, use `GAZIYAV_TEST_CASES=invalid-draft.mjs`. It checks that a valid prefix followed by an unfinished expression is discarded on Enter and Tab, preserves a single Undo for a completed expression, and captures each final Inspector state.
+
+For the real text mask shape, use `GAZIYAV_TEST_CASES=mask-draft.mjs`. This covers literal text, Esc, unfinished size edits, Russian decimal line height, and recorded Undo steps.

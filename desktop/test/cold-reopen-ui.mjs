@@ -31,19 +31,25 @@ delete process.env.STUDIO_TEST_MODELS;
 delete process.env.STUDIO_TEST_STAY;
 delete process.env.STUDIO_EXTRA_ARGS;
 
-async function localPort() {
+async function localPort(requested = 0) {
 	return await new Promise((resolve, reject) => {
 		const server = net.createServer();
 		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
+		server.listen(requested, "127.0.0.1", () => {
 			const port = server.address().port;
 			server.close(() => resolve(port));
 		});
 	});
 }
-const originPort = await localPort();
+const assignedOrigin = Number(process.env.STUDIO_COLD_PORT || 0);
+const assignedDebug = Number(process.env.STUDIO_COLD_DEBUG_PORT || 0);
+assert(Number.isInteger(assignedOrigin) && assignedOrigin >= 0 && assignedOrigin <= 65535);
+assert(Number.isInteger(assignedDebug) && assignedDebug >= 0 && assignedDebug <= 65535);
+assert(!assignedOrigin || !assignedDebug || assignedOrigin !== assignedDebug, "Ports must differ");
+const originPort = await localPort(assignedOrigin);
 let debugPort;
-do { debugPort = await localPort(); } while (debugPort === originPort);
+do { debugPort = await localPort(assignedDebug); } while (debugPort === originPort && !assignedDebug);
+assert(debugPort !== originPort, "Ports must differ");
 process.env.STUDIO_PORT = String(originPort);
 process.env.STUDIO_DEBUG_PORT = String(debugPort);
 const L = await import("./editor4-lib.mjs");

@@ -3,6 +3,7 @@
 export type Lang = "ru" | "en";
 
 export const SENTENCES = {
+	"web.previous_provider": { ru: "Эту задачу принял другой сервис. Новая генерация не запускалась. Чтобы начать заново, выберите модель и подтвердите стоимость.", en: "Another service accepted this job. No new generation was started. To start again, choose a model and confirm its price." },
 	"web.no_key": { ru: "Подключите API-ключ WaveSpeed в Настройки → Сервисы и нажмите «Повторить».", en: "Connect your WaveSpeed API key in Settings → Services and press Retry." },
 	"web.key_refused": { ru: "WaveSpeed не принял ключ: проверьте его в Настройки → Сервисы и нажмите «Повторить».", en: "WaveSpeed didn't accept the key: check it in Settings → Services and press Retry." },
 	"web.balance": { ru: "На счёте WaveSpeed недостаточно средств: пополните баланс и нажмите «Повторить» — ничего не списано.", en: "Your WaveSpeed balance is empty: top it up and press Retry — nothing was charged." },

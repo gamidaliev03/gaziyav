@@ -664,3 +664,54 @@ describe("the node engine", () => {
 		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.job).toBeUndefined();
 	});
 });
+
+test("changing a wired text after its price is shown does not submit the new words under old approval", async () => {
+	const b = lipsyncBoard();
+	const words: string[] = [];
+	let replaceText = true;
+	const engine = createEngine({
+		voice: {
+			price: () => ({ usd: 0.1, steps: 1 }),
+			run: async (_node, inputs) => { words.push(inputs.text?.[0]?.text ?? ""); return out("audio"); },
+		},
+	}, b.hooks, { limitUsd: () => 0, confirm: async () => {
+		if (replaceText) {
+			replaceText = false;
+			b.board = settle({ ...b.board, nodes: b.board.nodes.map(node => node.id === b.ids.text
+				? { ...node, params: { text: "A new private draft" } } : node) });
+		}
+		return true;
+	} });
+	const first = await engine.run(engine.plan(b.board, b.ids.voice));
+	expect(first.failed?.error).toContain("An input changed");
+	expect(words).toEqual([]);
+	const second = await engine.run(engine.plan(b.board, b.ids.voice));
+	expect(second.done).toEqual([b.ids.voice]);
+	expect(words).toEqual(["A new private draft"]);
+});
+
+test.each(["price", "consent"])("stopping while a %s is pending cannot later submit a node", async (stage) => {
+	const b = lipsyncBoard();
+	let wait!: () => void, proceed!: () => void;
+	const entered = new Promise<void>(resolve => { wait = resolve; });
+	const gate = new Promise<void>(resolve => { proceed = resolve; });
+	let orders = 0;
+	const engine = createEngine({
+		voice: {
+			price: async () => {
+				if (stage === "price") { wait(); await gate; }
+				return { usd: 0.1, steps: 1 };
+			},
+			run: async () => { orders++; return out("audio"); },
+		},
+	}, b.hooks, { limitUsd: () => 0, confirm: async () => {
+		if (stage === "consent") { wait(); await gate; }
+		return true;
+	} });
+	const running = engine.run(engine.plan(b.board, b.ids.voice));
+	await entered;
+	engine.cancel(b.ids.voice);
+	proceed();
+	expect(await running).toMatchObject({ cancelled: true, done: [] });
+	expect(orders).toBe(0);
+});

@@ -104,26 +104,9 @@ function ItemButton({
 	);
 }
 
-/** An effect's settings as rows (a preview while dragging, one ⌘Z on release). */
-function EffectParams({
-	effect,
-	renderParams,
-	previewParam,
-	onCommit,
-}: {
-	effect: Effect;
-	renderParams: ParamValues;
-	previewParam: (key: string) => (value: number | string | boolean) => void;
-	onCommit: () => void;
-}) {
-	const definition = effectsRegistry.get(effect.type);
-	return (
-		<>
-			{definition.params.map((param) => (
-				<PropertyParamField key={param.key} param={param} value={renderParams[param.key] ?? param.default} onPreview={previewParam(param.key)} onCommit={onCommit} />
-			))}
-		</>
-	);
+/** Abort the pending effect edit, including any key inserted during the drag. */
+export function discardEffectPreview() {
+	EditorCore.getInstance().timeline.discardPreview();
 }
 
 /** An effect layer on the timeline: its settings under its name (a filter or adjustment layer: the Color section). */
@@ -154,7 +137,18 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 			trailing={<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: t(name) })} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
 		>
 			{definition && <div className="flex flex-col gap-2">
-				<EffectParams effect={effect} renderParams={(renderElement as EffectElement).params} previewParam={previewParam} onCommit={commit} />
+				{definition.params.map((param) => (
+					<EffectParamRow
+						key={param.key}
+						element={element}
+						trackId={trackId}
+						effectId={effect.id}
+						param={param}
+						base={(renderElement as EffectElement).params[param.key] ?? param.default}
+						onPreviewBase={previewParam(param.key)}
+						onCommit={commit}
+					/>
+				))}
 			</div>}
 		</InspectorGroup>
 	);
@@ -601,9 +595,11 @@ function EffectParamRow({
 		isPlayheadWithinElementRange,
 		resolvedValue: resolved as number | string | boolean,
 		buildBaseUpdates: ({ value }) =>
-			({
-				effects: (element.effects ?? []).map((existing) => (existing.id === effectId ? { ...existing, params: { ...existing.params, [param.key]: value } } : existing)),
-			}),
+			element.type === "effect" && element.id === effectId
+				? { params: { ...element.params, [param.key]: value } }
+				: {
+					effects: (element.effects ?? []).map((existing) => (existing.id === effectId ? { ...existing, params: { ...existing.params, [param.key]: value } } : existing)),
+				},
 	});
 	const animated = numeric && keyed.hasAnimatedKeyframes;
 	const editor = EditorCore.getInstance();
@@ -621,6 +617,7 @@ function EffectParamRow({
 			value={resolved}
 			onPreview={(value) => (animated && isPlayheadWithinElementRange ? keyed.onPreview(value as number) : onPreviewBase(value as number | string | boolean))}
 			onCommit={onCommit}
+			onScrubCancel={discardEffectPreview}
 			keyframe={
 				numeric
 					? {

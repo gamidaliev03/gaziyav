@@ -1,9 +1,10 @@
 // «Copy grade» / «Paste grade»: the whole grade of a clip or an adjustment layer — its Color effect's settings and its
 // grade nodes in order — onto every selected clip and layer, replacing their grade, as one ⌘Z step.
-// Each node carries its keyframes to the destination clip or adjustment layer.
-import { buildEffectParamPath, parseEffectParamPath, filterSelectedKeyframesForRemovedPaths } from "@/animation/effect-param-channel";
+// Color and each node carry their bypass state and keyframes to the destination clip or adjustment layer.
+import { buildEffectParamPath, parseEffectParamPath } from "@/animation/effect-param-channel";
 import { cloneAnimations } from "@/animation/keyframes";
-import type { ElementAnimations } from "@/animation/types";
+import { getElementKeyframes } from "@/animation/keyframe-query";
+import type { ElementAnimations, SelectedKeyframeRef } from "@/animation/types";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
@@ -11,8 +12,9 @@ import { type Target, resolveElementColorTarget, tracksNow, withParams } from "@
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import type { Effect } from "@/effects/types";
+import { isEffectTarget, primaryEffectInstance } from "@/effects/targets";
 import type { ParamValues } from "@/params";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
 import { findElementOnTrack } from "@/timeline/element-index";
 import { isTrackLocked } from "@/timeline/track-lock";
 import { generateUUID } from "@/utils/id";
@@ -23,6 +25,10 @@ import { COLOR_MASK_TRACK_KEY, colorMaskTrack } from "./secondaries/tracked-mask
 export interface CopiedGrade {
 	/** The Color effect's settings (null: the source had none). */
 	color: ParamValues | null;
+	/** Present for newly copied grades; old Gallery stills/presets have no explicit aggregate Color bypass. */
+	colorEnabled?: boolean;
+	/** An explicitly empty map means the copied Color is static; omitted on old stills and imported presets. */
+	colorKeys?: Record<string, unknown>;
 	nodes: Array<{ params: ParamValues; enabled: boolean; /** The node's keyframes by setting (a clip's). */ keys?: Record<string, unknown> }>;
 }
 
@@ -43,13 +49,20 @@ function nodeKeys(animations: ElementAnimations | undefined, nodeId: string): Re
 /** The copied grade (one per session, like the effect clipboard). */
 export const useGradeClipboard = create<{ grade: CopiedGrade | null }>(() => ({ grade: null }));
 
+function colorInstance(trackId: string, element: TimelineElement | null): Effect | null {
+	if (!element) return null;
+	const target = resolveElementColorTarget(trackId, element);
+	if (!target) return null;
+	return target.kind === "layer" ? primaryEffectInstance(element) ?? null : target.effect;
+}
+
 export function gradeOf(target: Target, tracks: SceneTracks | null = tracksNow()): CopiedGrade {
 	const element = findElement(tracks, target) ?? target.element;
 	const effects = ("effects" in element ? element.effects : undefined) ?? [];
-	const color =
-		target.kind === "layer" ? (element.type === "effect" && element.effectType ? element.params : null) : (effects.find((e) => e.type === COLOR_EFFECT_TYPE)?.params ?? null);
+	const color = colorInstance(target.trackId, element);
 	return {
-		color: color ? { ...color } : null,
+		color: color ? { ...color.params } : null,
+		...(color ? { colorEnabled: color.enabled !== false, colorKeys: structuredClone(nodeKeys(animationsOf(element), color.id) ?? {}) } : {}),
 		nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => {
 			const keys = nodeKeys(animationsOf(element), e.id);
 			return { params: { ...e.params }, enabled: e.enabled, ...(keys ? { keys: structuredClone(keys) } : {}) };
@@ -98,11 +111,26 @@ export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrad
 	}
 	const originalEffects = (element as { effects?: Effect[] } | null)?.effects ?? [];
 	const oldIds = new Set(originalEffects.filter(e => e.type === GRADE_EFFECT_TYPE || (!grade.color && target.kind === "clip" && e.type === COLOR_EFFECT_TYPE)).map(e => e.id));
-	// Resetting a primary adjustment to neutral must also clear its animation, otherwise the old settings
-	// still render at keyed frames. On clips, removing Color must not leave dangling keyframe paths.
-	if (!grade.color && target.kind === "layer" && element?.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) oldIds.add(element.id);
+	// Resetting Color (or replacing it with a copied animation, including a static grade) must not leave
+	// the recipient's old keyed values active. Legacy stills/presets without colorKeys keep old behavior.
+	const prevColor = colorInstance(target.trackId, element);
+	if (prevColor && (!grade.color || grade.colorKeys !== undefined)) oldIds.add(prevColor.id);
+	const pastedColor = grade.color ? colorInstance(target.trackId, findElement(next, target)) : null;
+	if (pastedColor && grade.colorEnabled !== undefined) {
+		const enabled = grade.colorEnabled;
+		next = updateElementInSceneTracks({
+			tracks: next, trackId: target.trackId, elementId: target.element.id,
+			update: (element) => {
+				if (element.type === "effect" && element.id === pastedColor.id) return { ...element, primaryEffectEnabled: enabled };
+				if (!isEffectTarget(element)) return element;
+				return { ...element, effects: element.effects?.map(effect => effect.id === pastedColor.id ? { ...effect, enabled } : effect) };
+			},
+		});
+	}
 	next = withEffects(next, target, (effects) => replaceNodes(effects, nodes));
-	return withNodeKeys(next, target, oldIds, grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys })));
+	const added = grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys }));
+	if (pastedColor && grade.colorKeys !== undefined) added.push({ id: pastedColor.id, keys: grade.colorKeys });
+	return withNodeKeys(next, target, oldIds, added);
 }
 
 /** The clip's animations without its old nodes' keys and with the pasted nodes' keys under their new ids. */
@@ -148,12 +176,19 @@ export function pasteGrade(targets: Target[], grade: CopiedGrade | null = useGra
 		if (!target) continue;
 		const next = withGrade(after, target, grade);
 		if (next !== after) {
-			const remaining = animationsOf(findElementOnTrack({ tracks: next, ...ref })?.element ?? null) ?? {};
-			const removedPaths = Object.keys(animationsOf(found.element) ?? {}).filter(path => !(path in remaining));
-			const pruned = filterSelectedKeyframesForRemovedPaths({ ...ref, selectedKeyframes, anchorKeyframe, removedPaths });
-			selectedKeyframes = pruned.selectedKeyframes;
-			anchorKeyframe = pruned.anchorKeyframe;
-			selectionChanged ||= pruned.changed;
+			// A replacement animation can use the old path with new key IDs. Do not retain a selected key
+			// merely because its path still exists. Preserve the selection of keys from other effects/clips.
+			const belongs = (key: SelectedKeyframeRef) => key.trackId === ref.trackId && key.elementId === ref.elementId;
+			if (selectedKeyframes.some(belongs) || (anchorKeyframe && belongs(anchorKeyframe))) {
+				const remaining = animationsOf(findElementOnTrack({ tracks: next, ...ref })?.element ?? null);
+				const live = new Set(getElementKeyframes({ animations: remaining }).map(key => JSON.stringify([key.propertyPath, key.id])));
+				const keep = (key: SelectedKeyframeRef) => !belongs(key) || live.has(JSON.stringify([key.propertyPath, key.keyframeId]));
+				const pruned = selectedKeyframes.filter(keep);
+				const anchor = anchorKeyframe && keep(anchorKeyframe) ? anchorKeyframe : null;
+				selectionChanged ||= pruned.length !== selectedKeyframes.length || anchor !== anchorKeyframe;
+				selectedKeyframes = pruned;
+				anchorKeyframe = anchor;
+			}
 			after = next;
 			changed++;
 		}

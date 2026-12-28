@@ -119,7 +119,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		if (this.isCancelled) return;
 		this.isCancelled = true;
 		this.abortController.abort();
-		void this.alpha?.cancel();
+		void this.alpha?.cancel().catch((error) => console.warn("[export] failed to cancel alpha output", error));
 	}
 
 	async export({
@@ -132,11 +132,21 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			if (this.isCancelled) return null;
 			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));
 		} finally {
-			await this.alpha?.cancel();
-			if (this.alpha) this.renderer.releaseAlphaFrames();
-			this.renderer.releaseExclusive();
-			this.renderer.videoCache.clearAll();
-			if (this.alpha) requestCompositorRedraw();
+			// Cleanup must not mask the original encoder failure or strand a lock.
+			try {
+				await this.alpha?.cancel();
+			} catch (error) {
+				console.warn("[export] failed to cancel alpha output", error);
+			}
+			try {
+				if (this.alpha) this.renderer.releaseAlphaFrames();
+			} catch (error) {
+				console.warn("[export] failed to release alpha frames", error);
+			} finally {
+				this.renderer.releaseExclusive();
+				this.renderer.videoCache.clearAll();
+				if (this.alpha) requestCompositorRedraw();
+			}
 		}
 	}
 

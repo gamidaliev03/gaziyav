@@ -64,6 +64,7 @@ export interface PasteOverwritePreviewMeta {
 	mode: "over" | "replace-range";
 	sceneId: string | null;
 	clipboardRevision: number | null;
+	owner: { explicitTarget?: string; session: number; tracks: SceneTracks; selectedTrackId: string | null } | null;
 }
 
 let activeDestructivePastePreview: DestructiveTrackRange[] | null = null;
@@ -89,6 +90,7 @@ export function setActivePasteOverwritePreview(
 			mode: meta?.mode ?? ranges[0].mode,
 			sceneId: meta?.sceneId ?? null,
 			clipboardRevision: meta?.clipboardRevision ?? null,
+			owner: meta?.owner ?? null,
 		};
 	} else {
 		activeDestructivePastePreview = null;
@@ -648,9 +650,10 @@ export class PasteCommand extends Command {
 				: undefined;
 		}
 
+		const globalOldToNew = new Map<string, string>();
 		const remaining =
 			this.mode === "insert" && this.targetTrackId
-				? this.pasteInsertOnTargetTrack()
+				? this.pasteInsertOnTargetTrack(globalOldToNew)
 				: this.clipboardItems;
 		if (remaining.length === 0) {
 			return this.pastedElements.length > 0
@@ -692,7 +695,6 @@ export class PasteCommand extends Command {
 		const shift =
 			cut === null ? 0 : cut - Math.min(...mainElements.map((element) => element.startTime));
 
-		const globalOldToNew = new Map<string, string>(mainBuilt?.oldToNew ?? []);
 
 		for (const [trackId, items] of itemsByTrackId) {
 			const builtInfo =
@@ -708,17 +710,7 @@ export class PasteCommand extends Command {
 			for (const [oldId, nextId] of builtInfo.oldToNew) {
 				globalOldToNew.set(oldId, nextId);
 			}
-			const built = builtInfo.elements.map((el) => {
-				if (
-					el.type === "audio" &&
-					el.sourceType === "upload" &&
-					el.detachedFrom &&
-					globalOldToNew.has(el.detachedFrom)
-				) {
-					return { ...el, detachedFrom: globalOldToNew.get(el.detachedFrom) };
-				}
-				return el;
-			});
+			const built = builtInfo.elements;
 
 			const elementsToAdd = shift
 				? built.map((element) => ({
@@ -894,7 +886,7 @@ export class PasteCommand extends Command {
 			return { status: "unchanged" };
 		}
 
-		editor.timeline.updateTracks(updatedTracks);
+		editor.timeline.updateTracks(relinkInsertedSounds(updatedTracks, this.pastedElements, globalOldToNew));
 		return createElementSelectionResult(this.pastedElements);
 	}
 
@@ -902,7 +894,7 @@ export class PasteCommand extends Command {
 	 * The clips that fit the target track go on it at the paste time as an insert; returns
 	 * the ones that don't fit (placed the usual way). Uses pure track-scoped splitting.
 	 */
-	private pasteInsertOnTargetTrack(): ElementClipboardItem[] {
+	private pasteInsertOnTargetTrack(idMap: Map<string, string>): ElementClipboardItem[] {
 		const editor = EditorCore.getInstance();
 		const initialTracks = editor.scenes.getActiveScene().tracks;
 		const target = findTrackById(initialTracks, this.targetTrackId);
@@ -1022,6 +1014,7 @@ export class PasteCommand extends Command {
 			overlay: tracks.overlay.map(update),
 			audio: tracks.audio.map(update),
 		});
+		for (const [oldId, newId] of builtInfo.oldToNew) idMap.set(oldId, newId);
 		for (const element of pasted) {
 			this.pastedElements.push({ trackId: target.id, elementId: element.id });
 		}
@@ -1038,6 +1031,28 @@ export class PasteCommand extends Command {
 	getPastedElements(): { trackId: string; elementId: string }[] {
 		return this.pastedElements;
 	}
+}
+
+/** The targeted insert and remaining lanes can be placed in either order. Resolve ownership only
+ * after their IDs are known, and only for new elements actually placed (never an original sound). */
+function relinkInsertedSounds(tracks: SceneTracks, refs: readonly ElementRef[], oldToNew: ReadonlyMap<string, string>): SceneTracks {
+	if (!tracks.audio.length || !oldToNew.size) return tracks;
+	const pastedIds = new Set(refs.map((ref) => ref.elementId));
+	const pastedTracks = new Set(refs.map((ref) => ref.trackId));
+	let changed = false;
+	const audio = tracks.audio.map((track) => {
+		if (!pastedTracks.has(track.id)) return track;
+		let changedTrack = false;
+		const elements = track.elements.map((sound) => {
+			if (sound.sourceType !== "upload" || !sound.detachedFrom || !pastedIds.has(sound.id)) return sound;
+			const source = oldToNew.get(sound.detachedFrom);
+			if (!source || !pastedIds.has(source)) return sound;
+			changed = changedTrack = true;
+			return { ...sound, detachedFrom: source };
+		});
+		return changedTrack ? { ...track, elements } : track;
+	});
+	return changed ? { ...tracks, audio } : tracks;
 }
 
 function groupClipboardItemsByTrackId({

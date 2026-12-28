@@ -215,6 +215,90 @@ describe("a grade node's reset", () => {
 	});
 
 
+	test("copying a bypassed Color grade between a clip and an adjustment layer preserves the bypass both ways", async () => {
+		const { editor, trackId, main, clip } = setup();
+		const ref = { trackId, elementId: clip.id };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { look: "night", exposure: 0.45 } });
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId });
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const overlay = () => editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+		const lref = { trackId: overlay().id, elementId: overlay().elements[0].id };
+		const { gradeOf, pasteGrade } = await import("../clipboard");
+		const { resolveElementColorTarget } = await import("@/effects/components/adjustment-view");
+		const sourceTarget = () => resolveElementColorTarget(ref.trackId, main().elements[0])!;
+		const layerTarget = () => resolveElementColorTarget(lref.trackId, overlay().elements[0])!;
+		const copied = gradeOf(sourceTarget());
+		expect(pasteGrade([layerTarget()], copied)).toBe(1);
+		expect(overlay().elements[0].primaryEffectEnabled).toBe(false);
+		expect(overlay().elements[0].params).toMatchObject({ look: "night", exposure: 0.45 });
+		const grainId = editor.timeline.addClipEffect({ ...lref, effectType: "studio.grain" });
+		const { buildScene } = await import("@/services/renderer/scene-builder");
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		for (const isPreview of [true,false]) {
+			const tree = buildScene({ tracks: editor.scenes.getActiveScene().tracks, mediaAssets: [], duration: 4 * S as never, canvasSize: { width: 640, height: 360 },
+				background: { type: "color", color: "#000" }, isPreview });
+			expect(tree.children.filter(node => node instanceof EffectLayerNode).map(node => node.params.effectId)).not.toContain(lref.elementId);
+			expect(tree.children.filter(node => node instanceof EffectLayerNode).map(node => node.params.effectId)).toContain(grainId);
+		}
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId });
+		expect(main().elements[0].effects!.find(e => e.id === colorId)?.enabled).toBe(true);
+		expect(pasteGrade([sourceTarget()], gradeOf(layerTarget()))).toBe(1);
+		expect(main().elements[0].effects!.find(e => e.id === colorId)?.enabled).toBe(false);
+		editor.command.undo();
+		expect(main().elements[0].effects!.find(e => e.id === colorId)?.enabled).toBe(true);
+		editor.command.redo();
+		expect(main().elements[0].effects!.find(e => e.id === colorId)?.enabled).toBe(false);
+	});
+
+	test("copying animated Color replaces the recipient's former keys, remaps IDs and retains unrelated effects", async () => {
+		const { editor, trackId, main, clip } = setup();
+		const ref = { trackId, elementId: clip.id };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { exposure: 0.3 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 0.25 });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: colorId, paramKey: "exposure", time: S as never, value: 0.5 });
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const overlay = () => editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+		const lref = { trackId: overlay().id, elementId: overlay().elements[0].id };
+		const grain = editor.timeline.addClipEffect({ ...lref, effectType: "studio.grain" });
+		editor.timeline.upsertEffectParamKeyframe({ ...lref, effectId: grain, paramKey: "amount", time: 0 as never, value: 0.7 });
+		editor.timeline.updateClipEffectParams({ ...lref, effectId: lref.elementId, params: { exposure: 0.6 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...lref, effectId: lref.elementId, paramKey: "exposure", time: 0 as never, value: 1.5 });
+		const path = `effects.${lref.elementId}.params.exposure`;
+		const sourcePath = `effects.${colorId}.params.exposure`;
+		const grainPath = `effects.${grain}.params.amount`;
+		const keyList = (element: import("@/timeline").TimelineElement, key: string) => (element.animations![key] as { keys: Array<{ id: string; time: number; value: number }> }).keys;
+		const old = overlay().elements[0];
+		expect(Object.keys(old.animations ?? {})).toContain(path);
+		const former = keyList(old, path)[0], grainKey = keyList(old, grainPath)[0];
+		const selection = { ...lref, propertyPath: path, keyframeId: former.id }, kept = { ...lref, propertyPath: grainPath, keyframeId: grainKey.id };
+		editor.selection.setSelectedElements({ elements: [lref] });
+		editor.selection.setSelectedKeyframes({ keyframes: [selection, kept], anchorKeyframe: selection });
+		const { gradeOf, pasteGrade } = await import("../clipboard");
+		const { resolveElementColorTarget } = await import("@/effects/components/adjustment-view");
+		const target = resolveElementColorTarget(lref.trackId, overlay().elements[0])!;
+		const sourceTarget = resolveElementColorTarget(ref.trackId, main().elements[0])!;
+		const copied = gradeOf(sourceTarget);
+		expect(pasteGrade([target], copied)).toBe(1);
+		const saved = overlay().elements[0], pastedKeys = keyList(saved, path), sourceKeys = keyList(main().elements[0], sourcePath);
+		expect(pastedKeys.map(k=>[k.time,k.value])).toEqual(sourceKeys.map(k=>[k.time,k.value]));
+		expect(pastedKeys.every(k=>!sourceKeys.some(s=>s.id===k.id)&&k.id!==former.id)).toBe(true);
+		expect(keyList(saved, grainPath)).toEqual([grainKey]);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([kept]);
+		expect(editor.selection.getKeyframeSelectionAnchor()).toBeNull();
+		const { storageService } = await import("@/services/storage/service");
+		const persisted = storageService.deserializeProject({ serializedProject: JSON.parse(JSON.stringify(storageService.serializeProject({ project: { ...editor.project.getActive(), scenes: editor.scenes.getScenes() } }))) });
+		expect(persisted.scenes[0].tracks.overlay[0].elements[0].animations).toEqual(saved.animations);
+		editor.command.undo();
+		expect(overlay().elements[0]).toEqual(old);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([selection,kept]);
+		editor.command.redo();
+		expect(overlay().elements[0]).toEqual(saved);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([kept]);
+	});
+
+
 	test("one ⌘Z brings the node's keys back", () => {
 		const { editor, trackId, main, clip } = setup();
 		editor.timeline.upsertKeyframes({

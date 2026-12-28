@@ -189,7 +189,13 @@ export class CanvasRenderer {
 	releaseExclusive() {
 		if (exclusiveRenderer !== this) return;
 		const wasForegroundExclusive = !this.background;
-		if (this.background) exportCompositor.disposeExport();
+		// A lost GPU device can throw while disposing the exclusive background
+		// compositor. Always release the global gate for the next renderer.
+		try {
+			if (this.background) exportCompositor.disposeExport();
+		} catch (error) {
+			console.warn("[export] could not dispose compositor", error);
+		}
 		this.background = false;
 		exclusiveRenderer = null;
 		for (const ready of exclusiveWaiters.splice(0)) ready();

@@ -2,6 +2,8 @@ import { cloneAnimations } from "@/animation";
 import type { ElementAnimations } from "@/animation/types";
 import type { MediaAsset } from "@/media/types";
 import { DEFAULTS } from "@/timeline/defaults";
+import { getBuiltInElementParams } from "@/params/registry";
+import { AUDIO_FX, fxAppliedKey } from "@/sounds/mix/fx";
 import type {
 	CreateUploadAudioElement,
 	SceneTracks,
@@ -125,6 +127,17 @@ export function buildSeparatedAudioElement({
 }: {
 	sourceElement: VideoElement;
 }): CreateUploadAudioElement {
+	// Detaching changes who plays the source audio, not how it sounds. Copy only
+	// registered audio controls (plus the per-effect knobs), never picture params.
+	const controls = getBuiltInElementParams({ type: "audio" });
+	const audioKeys = new Set(controls.map(({ key }) => key));
+	const mix = Object.fromEntries(Object.entries(sourceElement.params).filter(([key]) =>
+		audioKeys.has(key) || AUDIO_FX.some(({ id, param }) => key.startsWith(param + ".") || key === fxAppliedKey(id)),
+	));
+	const keys: ElementAnimations = {};
+	for (const { key, keyframable } of controls) {
+		if (keyframable !== false && sourceElement.animations?.[key]) keys[key] = sourceElement.animations[key];
+	}
 	return {
 		type: "audio",
 		sourceType: "upload",
@@ -137,6 +150,7 @@ export function buildSeparatedAudioElement({
 		trimEnd: sourceElement.trimEnd,
 		sourceDuration: sourceElement.sourceDuration,
 		params: {
+			...mix,
 			volume:
 				typeof sourceElement.params.volume === "number"
 					? sourceElement.params.volume
@@ -147,11 +161,11 @@ export function buildSeparatedAudioElement({
 			? {
 					rate: sourceElement.retime.rate,
 					maintainPitch: sourceElement.retime.maintainPitch,
+					...(sourceElement.retime.mode ? { mode: sourceElement.retime.mode } : {}),
+					...(sourceElement.retime.curve ? { curve: { ...sourceElement.retime.curve, points: sourceElement.retime.curve.points.map(p => ({ ...p })) } } : {}),
 				}
 			: undefined,
-		animations: cloneVolumeAnimations({
-			animations: sourceElement.animations,
-		}),
+		animations: cloneAnimations({ animations: keys, shouldRegenerateKeyframeIds: true }),
 	};
 }
 
@@ -163,20 +177,4 @@ export function getSourceAudioActionLabel({
 	return isSourceAudioSeparated({ element })
 		? "Recover audio"
 		: "Extract audio";
-}
-
-function cloneVolumeAnimations({
-	animations,
-}: {
-	animations: ElementAnimations | undefined;
-}): ElementAnimations | undefined {
-	const volumeData = animations?.volume;
-	if (!volumeData) {
-		return undefined;
-	}
-
-	return cloneAnimations({
-		animations: { volume: volumeData },
-		shouldRegenerateKeyframeIds: true,
-	});
 }

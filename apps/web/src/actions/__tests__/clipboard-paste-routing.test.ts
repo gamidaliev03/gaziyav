@@ -22,6 +22,7 @@ function makeDataTransfer({
 	}));
 	return {
 		items,
+		get types() { return [...store.keys()]; },
 		getData: (type: string) => store.get(type) ?? "",
 		setData: (type: string, value: string) => {
 			store.set(type, value);
@@ -133,6 +134,45 @@ describe("EDIT-19: clipboard routing, external priority, and focus guards", () =
 			matchesInternalMarker: (candidate) => candidate === `${INTERNAL_CLIPBOARD_MARKER_PREFIX}2`,
 		});
 		expect(route.kind).toBe("external-media");
+	});
+
+	test("two editor windows at the same revision cannot paste each other's unrelated local entry", () => {
+		const first = new ClipboardManager({} as never);
+		const second = new ClipboardManager({} as never);
+		const copy = (manager: ClipboardManager, id: string) => manager.copyEffect({
+			element: { effects: [{ id, type: "blur", enabled: true, params: { amount: 2 } }] } as never,
+			effectId: id,
+		});
+		expect(copy(first, "first")).toBe(true);
+		expect(copy(second, "second")).toBe(true);
+		expect(first.getRevision()).toBe(second.getRevision());
+		expect(first.getMarker()).not.toBe(second.getMarker());
+		const pasteInFirst = (marker: string) => resolveClipboardPasteRoute({
+			clipboardData: makeDataTransfer({ types: { [INTERNAL_CLIPBOARD_MIME]: marker } }),
+			defaultPrevented: false, activeElement: null, isOverlayOpen: false, hasInternalEntry: true,
+			matchesInternalMarker: (candidate) => first.matchesMarker(candidate),
+		});
+		expect(pasteInFirst(first.getMarker()!)).toEqual({ kind: "internal-timeline", reason: "marker-match" });
+		expect(pasteInFirst(second.getMarker()!).kind).toBe("native-passthrough");
+		const old = first.getMarker()!;
+		copy(first, "new");
+		expect(pasteInFirst(old).kind).toBe("native-passthrough");
+	});
+
+	test.each(["text/html", "text/plain"])("a real external payload never resurrects the old timeline copy: %s", (type) => {
+		const types = { [type]: type === "text/plain" ? "   " : "<b>abc</b>" };
+		expect(resolveClipboardPasteRoute({
+			clipboardData: makeDataTransfer({ types }), defaultPrevented: false, activeElement: null,
+			isOverlayOpen: false, hasInternalEntry: true, matchesInternalMarker: () => false,
+		}).kind).toBe("native-passthrough");
+	});
+
+	test("a known stale marker cannot fall through to the local timeline when no external file is attached", () => {
+		expect(resolveClipboardPasteRoute({
+			clipboardData: makeDataTransfer({ types: { [INTERNAL_CLIPBOARD_MIME]: "gaziyav:clipboard:v1:removed" } }),
+			defaultPrevented: false, activeElement: null, isOverlayOpen: false, hasInternalEntry: true,
+			matchesInternalMarker: () => false,
+		}).kind).toBe("native-passthrough");
 	});
 
 	test("empty OS clipboard falls back to internal timeline entry when one exists", () => {
@@ -296,7 +336,7 @@ describe("EDIT-19: clipboard routing, external priority, and focus guards", () =
 			expect(effectCopied).toBe(true);
 			expect(manager.getRevision()).toBe(1);
 			const marker = manager.getMarker();
-			expect(marker).toBe(`${INTERNAL_CLIPBOARD_MARKER_PREFIX}1`);
+			expect(marker?.startsWith(`${INTERNAL_CLIPBOARD_MARKER_PREFIX}1:`)).toBe(true);
 			expect(manager.matchesMarker(marker)).toBe(true);
 			expect(manager.matchesMarker(`${INTERNAL_CLIPBOARD_MARKER_PREFIX}99`)).toBe(false);
 			expect(manager.isRecentCopy()).toBe(true);
