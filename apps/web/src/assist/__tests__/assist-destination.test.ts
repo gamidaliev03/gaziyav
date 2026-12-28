@@ -82,7 +82,7 @@ test("Beat markers Undo does not undo a newer edit that left the markers alone",
 	await finish();
 	expect(editor.scenes.getActiveScene().bookmarks).toHaveLength(2);
 	const { toast } = await import("sonner");
-	const notice = [...toast.getHistory()].reverse().find((t) => typeof t.title === "string" && t.title.includes("120 BPM"));
+	const notice = [...toast.getHistory()].reverse().find((t) => "title" in t && typeof t.title === "string" && t.title.includes("120 BPM"));
 	if (!notice || !("action" in notice) || !notice.action || typeof notice.action !== "object" || !("onClick" in notice.action)) throw Error("Missing beat Undo");
 	const { UpdateProjectSettingsCommand } = await import("@/commands/project/update-project-settings");
 	editor.command.execute({ command: new UpdateProjectSettingsCommand({ canvasSize: { width: 220, height: 110 } }) });
@@ -111,10 +111,11 @@ test("Split scenes does not cut the identically numbered clip in the next projec
 	const started = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
 	const upload = spyOn(api, "uploadOnce").mockResolvedValue({ fileId: "synthetic" } as Awaited<ReturnType<typeof api.uploadOnce>>);
-	const request = spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+	const syntheticFetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
 		if (String(url) !== "/api/assist/scenes") throw Error("Unexpected test request");
 		return Response.json({ id: "local-fixture" });
-	});
+	}, { preconnect() { throw Error("Unexpected test preconnect"); } });
+	const request = spyOn(globalThis, "fetch").mockImplementation(syntheticFetch);
 	const follow = spyOn(api, "followJob").mockImplementation(async () => {
 		started.resolve();
 		await release.promise;
