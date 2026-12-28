@@ -1,12 +1,19 @@
 // K9, 10.11 12:00: after a restart every media file came back from the app's storage as a File named by its id with no
 // type, so an MP4 export of a song piece was taken for an MP3 («audio/mpeg» guessed) and an avatar model refused it.
 // The file comes back with its name and the type its name says.
-import { beforeAll, expect, mock, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import * as damage from "@/relink/damaged";
 
 // the stub file is 8 bytes of a header, not a whole MP4: the damage check on open is not what this file tests
 // (relink/__tests__/damaged.test.ts does) — polish, 11.11
-mock.module("@/relink/damaged", () => ({ storedFileDamaged: async () => false, markDamaged: () => {}, forgetDamaged: () => {}, isDamaged: () => false }));
+// These tests exercise storage metadata, not media parsing. Stub only the
+// header decoder for the deliberately tiny fixtures; retain real damage-state
+// exports and restore the stub before any unrelated relink test runs.
+let decoder: ReturnType<typeof spyOn>;
+beforeEach(() => { decoder = spyOn(damage, "storedFileDamaged").mockResolvedValue(false); });
+afterEach(() => { decoder.mockRestore(); });
+
 
 let S: typeof import("@/services/storage/service");
 beforeAll(async () => {

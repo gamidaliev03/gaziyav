@@ -1,14 +1,16 @@
 // The probe (codec, colour, timecode, tracks) is what the engine plan reads: without it the project opens
 // without it — the editing copy cannot resume, the relink by timecode finds nothing, the colour tags are gone.
-import { beforeAll, expect, mock, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import * as damage from "@/relink/damaged";
 
-mock.module("@/relink/damaged", () => ({
-	storedFileDamaged: async () => false,
-	markDamaged: () => {},
-	forgetDamaged: () => {},
-	isDamaged: () => false,
-}));
+// These tests exercise storage metadata, not media parsing. Stub only the
+// header decoder for the deliberately tiny fixtures; retain real damage-state
+// exports and restore the stub before any unrelated relink test runs.
+let decoder: ReturnType<typeof spyOn>;
+beforeEach(() => { decoder = spyOn(damage, "storedFileDamaged").mockResolvedValue(false); });
+afterEach(() => { decoder.mockRestore(); });
+
 
 let S: typeof import("@/services/storage/service");
 beforeAll(async () => {
