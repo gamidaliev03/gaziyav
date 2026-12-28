@@ -41,6 +41,35 @@ test("Windows portable uses only the local chooser feature switch, never OPFS or
   assert(!smoke.includes("--disable-blink-features"),"exercise the normal packaged runtime, not a special CI feature switch");
   assert(smoke.includes("settings.picker===false")&&smoke.includes("result.toDisk===false"),"actual ordinary download path is required");
 });
+test("actual portable close and unload hooks never permit unload without a confirmed save or explicit native discard",async()=>{
+  const vm=require("node:vm"),{EventEmitter}=require("node:events");
+  const source=fs.readFileSync(path.join(__dirname,"main.cjs"),"utf8");
+  const begin=source.indexOf("let mayClose=false, awaiting=false;"),end=source.indexOf('windowRef.once("ready-to-show"',begin);
+  assert(begin>=0&&end>begin,"actual wrapper binding present");
+  for(const [acknowledgement,response,allowed] of [[true,0,true],[false,0,false],[false,1,true],["true",0,false]]){
+    const win=new EventEmitter(),wc=new EventEmitter(),events=[];
+    let closes=0;win.close=()=>{closes++;};win.isDestroyed=()=>false;win.webContents=wc;
+    wc.getURL=()=>"http://127.0.0.1:47931/editor/";
+    wc.executeJavaScript=async text=>{assert(text.includes("e.save.flush()"));return acknowledgement;};
+    vm.runInNewContext(source.slice(begin,end),{windowRef:win,lifecycle:(event,detail)=>events.push({event,detail}),isLocal:()=>true,dialog:{showMessageBox:async()=>({response})},setTimeout,clearTimeout});
+    const event=()=>({prevented:false,preventDefault(){this.prevented=true;}});
+    const before=event();wc.emit("will-prevent-unload",before);assert.equal(before.prevented,false);
+    win.emit("close",event());await new Promise(resolve=>setImmediate(resolve));
+    const after=event();wc.emit("will-prevent-unload",after);
+    assert.equal(after.prevented,allowed);assert.equal(closes,allowed?1:0);
+    if(acknowledgement!==true)assert(events.some(e=>e.event==="unsaved-warning-open"),"the user must see the genuine warning before any discard");
+  }
+});
+test("owned native close script is classic PowerShell compatible and validates its process/window",()=>{
+  const file=path.join(__dirname,"close-window.ps1"),bytes=fs.readFileSync(file);
+  assert(bytes.every(byte=>byte<128));
+  const text=bytes.toString("ascii");
+  assert(text.includes("GetWindowThreadProcessId")&&text.includes("$ownerPid -ne $TargetPid")&&text.includes("IsWindowVisible")&&text.includes("PostMessageW($hwnd,0x10"));
+  assert(!text.includes("Stop-Process")&&!text.includes("SendKeys"));
+  if(process.platform==="win32"){
+    execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","$tokens=$null; $errors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:GAZIYAV_SAVE_DIALOG_SCRIPT,[ref]$tokens,[ref]$errors); if($errors.Count -gt 0){$errors|Out-String|Write-Error;exit 1}"],{env:{...process.env,GAZIYAV_SAVE_DIALOG_SCRIPT:file},windowsHide:true,timeout:15000});
+  }
+});
 const ffmpeg=process.env.GAZIYAV_CI_FFMPEG,ffprobe=process.env.GAZIYAV_CI_FFPROBE;
 test("real independent MP4 verification accepts a generated test card and rejects an incorrect count or truncated file",{skip:!ffmpeg||!ffprobe},t=>{
   const root=scratch(t),file=path.join(root,"card.mp4");

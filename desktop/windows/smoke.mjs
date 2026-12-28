@@ -6,6 +6,7 @@ import path from "node:path";
 import net from "node:net";
 import http from "node:http";
 import {spawn,spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import verifier from "./export-verify.cjs";
 assert(process.platform==="win32"&&process.arch==="x64"&&process.env.GITHUB_ACTIONS==="true","Windows x64 CI only");
 const [exe,out]=process.argv.slice(2).map(p=>path.resolve(p));
@@ -28,6 +29,13 @@ async function retry(fn,ms=120000,label="condition"){
   const end=Date.now()+ms;let last;
   while(Date.now()<end){try{const value=await fn();if(value)return value;}catch(e){last=e;}await nap(150);}
   throw Error("Timed out: "+label+" "+(last?.message??""));
+}
+function lifecycle(pid){
+  const file=path.join(run,"native-lifecycle.jsonl");
+  if(!fs.existsSync(file))return [];
+  return fs.readFileSync(file,"utf8").split("\n").filter(Boolean).flatMap(line=>{
+    try{const value=JSON.parse(line);return value.pid===pid?[value]:[];}catch{return [];}
+  });
 }
 async function launch(){
   const port=await freePort();
@@ -110,6 +118,10 @@ async function ordinaryExport(p,prior) {
       return {...m,fileBytes:size};
     },300000,"real completed Windows MP4 export in scratch Downloads");
     record("genuine browser MP4 download written by the app",result.fileBytes>1000&&result.toDisk===false,{...result,name,mode:"browser-download"});
+    // The file may exist a moment before Chromium declares the download complete. Wait for the actual
+    // DownloadItem.done event, rather than closing while that native resource is still being finalized.
+    const completed=await retry(()=>lifecycle(child.pid).find(e=>e.event==="download-done"&&e.filename===name+".mp4"),15000,"actual Electron download completion");
+    record("Electron download completed with the exact MP4 bytes",completed.state==="completed"&&completed.bytes===result.fileBytes,completed);
     await p.shot("05-export-finished.png");
     const proof=verifier.decodeExport({file,ffprobe:process.env.GAZIYAV_CI_FFPROBE,ffmpeg:process.env.GAZIYAV_CI_FFMPEG,expected});
     record("independent full picture and sound decode; exact dimensions and frame count",proof.fullDecode&&proof.video.decodedFrames===proof.video.expectedFrames,proof);
@@ -123,13 +135,29 @@ async function ordinaryExport(p,prior) {
     throw error;
   }
 }
-async function nativeClose(){
+async function nativeClose(p){
   const pid=child.pid;
+  const ready=await retry(()=>lifecycle(pid).find(e=>e.event==="editor-window-ready"),5000,"owned native editor HWND");
+  assert(/^[1-9][0-9]{0,18}$/.test(ready.hwnd),"exact editor HWND is present");
+  const readState=()=>p.read(`(()=>{const e=window.__studioBridge?.editor?.(),s=e?.project.getExportState();return {dirty:e?.save.getIsDirty(),viewPending:e?.save.hasViewPending(),paused:e?.save.getIsPaused(),exporting:s?.isExporting,toasts:[...document.querySelectorAll("[data-sonner-toast]")].map(n=>n.textContent?.slice(0,300))};})()`);
+  const before=await readState().catch(()=>null);
   const exit=new Promise(r=>child.once("exit",(code,signal)=>r({code,signal})));
-  const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","$p=Get-Process -Id "+pid+"; if(-not $p.CloseMainWindow()){exit 2}"],{windowsHide:true});
-  assert.equal(result.status,0,"the OS sent close to the exact test window");
-  let timer;const closed=await Promise.race([exit,new Promise(r=>{timer=setTimeout(()=>r(null),30000);})]);clearTimeout(timer);
-  record("native close completed",closed?.code===0&&closed.signal===null,closed);
+  const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",fileURLToPath(new URL("./close-window.ps1",import.meta.url)),"-TargetPid",String(pid),"-TargetHwnd",ready.hwnd],{windowsHide:true,encoding:"utf8",timeout:15000});
+  console.log("NATIVE CLOSE REQUEST",JSON.stringify({pid,hwnd:ready.hwnd,before,status:result.status,stdout:result.stdout,stderr:result.stderr}));
+  let timer;
+  const closed=result.status===0?await Promise.race([exit,new Promise(r=>{timer=setTimeout(()=>r(null),30000);})]):null;
+  clearTimeout(timer);
+  const events=lifecycle(pid);
+  const saved=events.some(e=>e.event==="flush-result"&&e.saved===true)&&events.some(e=>e.event==="close-approved"&&e.saved===true);
+  const detail={pid,hwnd:ready.hwnd,closed,before,closeStatus:result.status,stdout:result.stdout,stderr:result.stderr,lifecycle:events};
+  const ok=closed?.code===0&&closed.signal===null&&saved&&events.some(e=>e.event==="editor-window-closed")&&!events.some(e=>e.event==="unsaved-warning-open");
+  if(!ok){
+    const state=await readState().catch(e=>({error:String(e)}));
+    try{await p.shot("native-close-failure-"+pid+".png");}catch{}
+    fs.writeFileSync(path.join(run,"native-close-failure-"+pid+".json"),JSON.stringify({...detail,state,rendererErrors:p.errors},null,2));
+    console.error("NATIVE CLOSE FAILURE",JSON.stringify({...detail,state}));
+  }
+  record("native close completed",ok,detail);
   ws.close();ws=undefined;child=undefined;
 }
 try{
@@ -154,18 +182,24 @@ try{
   record("Ctrl+Shift+Z redo maintains the edited film",committed.main.length===after.main.length,committed);
   await p.shot("02-after-redo.png");
   record("no unexpected renderer exceptions",p.errors.length===0,p.errors);
-  await nativeClose();
+  await nativeClose(p);
   p=await launch();
   const reopened=await p.snapshot();
   record("cold Windows restart kept same project and exact edited timeline",reopened.project===committed.project&&JSON.stringify(reopened.main)===JSON.stringify(committed.main),reopened);
   await p.shot("03-cold-reopened.png");
   record("cold launch no renderer exceptions",p.errors.length===0,p.errors);
-  await nativeClose();
+  await nativeClose(p);
   // Keep the original eleven edit/save/close checks unchanged. A third process tests the packaged wrapper's
   // actual default browser-download path, not the unverified direct-to-disk File System Access picker.
   p=await launch();
   await ordinaryExport(p,reopened);
-  await nativeClose();
+  await nativeClose(p);
+  // Closing after the render must also be durable: start the packaged app one more time without changing the edit.
+  p=await launch();
+  const afterExport=await p.snapshot();
+  record("cold restart after export retained the exact edited project",afterExport.project===reopened.project&&JSON.stringify(afterExport.main)===JSON.stringify(reopened.main)&&afterExport.audio===reopened.audio&&afterExport.overlay===reopened.overlay,afterExport);
+  await p.shot("06-post-export-reopen.png");
+  await nativeClose(p);
 }catch(error){
   fs.writeFileSync(path.join(run,"error.txt"),String(error.stack??error));throw error;
 }finally{

@@ -14,6 +14,12 @@ fs.mkdirSync(profile,{recursive:true});
 app.setPath("userData",profile);
 const isLocal=url=>{try{const u=new URL(url);return u.protocol==="http:"&&u.origin===origin&&!u.username&&!u.password;}catch{return false;}};
 let windowRef,server;
+// Only a disposable CI run records its own native window lifecycle, never user data or media bytes.
+function lifecycle(event,detail={}){
+  if(!ciProfile)return;
+  try{fs.appendFileSync(path.join(path.dirname(ciProfile),"native-lifecycle.jsonl"),JSON.stringify({at:Date.now(),pid:process.pid,event,...detail})+"\n");}
+  catch(error){console.error("CI lifecycle evidence could not be written",error?.message);}
+}
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance",()=>{
@@ -34,7 +40,10 @@ else {
       fs.mkdirSync(downloads,{recursive:true});
       ses.on("will-download",(_event,item,contents)=>{
         if(contents===windowRef?.webContents && isLocal(contents.getURL()) && item.getFilename()==="gaziyav-windows-smoke.mp4"){
-          item.setSavePath(path.join(downloads,item.getFilename()));
+          const filename=item.getFilename();
+          item.once("done",(_event,state)=>lifecycle("download-done",{filename,state,bytes:item.getReceivedBytes()}));
+          item.setSavePath(path.join(downloads,filename));
+          lifecycle("download-start",{filename});
         }
       });
     }
@@ -55,30 +64,51 @@ else {
     // Browser saves are asynchronous. Closing a native window must not discard an edit while IndexedDB/OPFS flushes.
     let mayClose=false, awaiting=false;
     windowRef.on("close",event=>{
+      lifecycle("close-request",{mayClose,awaiting});
       if(mayClose) return;
       event.preventDefault();
       if(awaiting) return;
       awaiting=true;
       const win=windowRef;
       (async()=>{
-        let saved=false,timer;
+        let saved=false,timer,phase="unavailable";
+        lifecycle("flush-start");
         try {
-          if(isLocal(win.webContents.getURL())) saved=(await Promise.race([
+          if(isLocal(win.webContents.getURL())) {
+            const result=await Promise.race([
             win.webContents.executeJavaScript("(async()=>{ const e=window.__studioBridge?.editor?.(); if(!e?.project.getActiveOrNull()) return true; return (await e.save.flush())===true; })()"),
-            new Promise(resolve=>{timer=setTimeout(()=>resolve(false),15000);}),
-          ]))===true;
-        }catch{}finally{clearTimeout(timer);}
+            new Promise(resolve=>{timer=setTimeout(()=>resolve("timeout"),15000);}),
+            ]);
+            saved=result===true;
+            phase=result==="timeout"?"timeout":saved?"saved":"not-confirmed";
+          }
+        }catch(error){phase="exception";lifecycle("flush-exception",{message:String(error?.message||error).slice(0,300)});}finally{clearTimeout(timer);}
+        lifecycle("flush-result",{saved,phase});
         if(win.isDestroyed()) return;
         if(!saved) {
+          lifecycle("unsaved-warning-open");
           const answer=await dialog.showMessageBox(win,{type:"warning",title:"Gaziyav",message:"Не удалось подтвердить сохранение проекта.",detail:"Вернитесь в редактор и подождите сохранения или закройте программу без подтверждения сохранения.",buttons:["Вернуться","Закрыть без подтверждения"],defaultId:0,cancelId:0,noLink:true});
+          lifecycle("unsaved-warning-answer",{response:answer.response});
           if(answer.response!==1){awaiting=false;return;}
         }
-        mayClose=true;win.close();
-      })().catch(()=>{awaiting=false;});
+        mayClose=true;lifecycle("close-approved",{saved});win.close();
+      })().catch(error=>{lifecycle("close-error",{message:String(error?.message||error).slice(0,300)});awaiting=false;});
     });
-    windowRef.once("ready-to-show",()=>windowRef.show());
+    // Like the Mac shell, allow the renderer unload only after the native guard got a durable save
+    // acknowledgement or the user explicitly chose to discard. Never bypass an unapproved close.
+    windowRef.webContents.on("will-prevent-unload",event=>{
+      lifecycle("renderer-unload-veto",{mayClose,awaiting});
+      if(mayClose) event.preventDefault();
+    });
+    windowRef.once("ready-to-show",()=>{
+      windowRef.show();
+      if(ciProfile){
+        const handle=windowRef.getNativeWindowHandle();
+        lifecycle("editor-window-ready",{hwnd:handle.readBigUInt64LE().toString()});
+      }
+    });
     await windowRef.loadURL(origin+"/editor/");
-    windowRef.on("closed",()=>{windowRef=null;});
+    windowRef.on("closed",()=>{lifecycle("editor-window-closed");windowRef=null;});
   }).catch(error=>{
     dialog.showErrorBox("Gaziyav — не удалось запустить редактор",error?.code==="EADDRINUSE"
       ? "Локальный порт 47931 уже занят. Закройте другую программу, которая его использует, затем запустите Gaziyav. Сохранения не затронуты."
