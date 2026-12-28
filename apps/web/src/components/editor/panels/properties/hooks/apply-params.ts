@@ -8,6 +8,7 @@ import { writeElementParamValue, type ElementParamDefinition } from "@/params/re
 import { getChannelEntriesFromData } from "@/animation/channel-data";
 import type { EditorCore } from "@/core";
 import type { TimelineElement } from "@/timeline";
+import { findElementById } from "@/timeline/element-index";
 import { addMediaTime, mediaTime, type MediaTime } from "@/wasm";
 
 /**
@@ -130,7 +131,6 @@ export function keyStepper({
 	editor,
 	element,
 	paths,
-	localTime,
 }: {
 	editor: EditorCore;
 	element: TimelineElement;
@@ -145,10 +145,22 @@ export function keyStepper({
 	}
 	if (times.size === 0) return {};
 	const sorted = [...times].sort((a, b) => a - b);
-	const now = Number(localTime);
+	// Local time from the property row is clamped to the clip. Outside it that
+	// excluded the first/last key from navigation; derive the *unclamped* time
+	// from current playback and the live clip place instead.
+	const liveClip = () => {
+		const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+		return tracks ? findElementById({ tracks, elementId: element.id })?.element : undefined;
+	};
+	const start = (liveClip() ?? element).startTime;
+	const now = Number(editor.playback.getCurrentTime()) - Number(start);
 	const prev = [...sorted].reverse().find((time) => time < now);
 	const next = sorted.find((time) => time > now);
-	const seek = (time: number) => editor.playback.seek({ time: addMediaTime({ a: element.startTime, b: mediaTime({ ticks: time }) }) });
+	const seek = (time: number) => {
+		const current = liveClip();
+		if (!current) return; // a removed clip has no navigable keys
+		editor.playback.seek({ time: addMediaTime({ a: current.startTime, b: mediaTime({ ticks: time }) }) });
+	};
 	return {
 		onPrev: prev === undefined ? undefined : () => seek(prev),
 		onNext: next === undefined ? undefined : () => seek(next),

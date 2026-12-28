@@ -61,6 +61,18 @@ describe("media: a file that is already in Media", () => {
 		expect(known).toEqual([{ file: picked, assetId: "a1" }]);
 	});
 
+	test("reuses a converted camera file by its original name without merging different footage", async () => {
+		const picked = file("take.mkv", "real");
+		const other = file("take.mkv", "diff");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked, other],
+			assets: [asset("v1", "take.mp4", "proxy-bytes")],
+			originalOf: () => file("take.mkv", "real"),
+		});
+		expect(known).toEqual([{ file: picked, assetId: "v1" }]);
+		expect(fresh).toEqual([other]);
+	});
+
 	test("ignores hidden working copies", async () => {
 		const picked = file("clip.mp4", "clip");
 		const { fresh, known } = await splitKnownFiles({

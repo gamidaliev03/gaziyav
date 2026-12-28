@@ -13,22 +13,23 @@ function updateEffectParamsOnElement({
 	effectId: string;
 	params: Partial<ParamValues>;
 }): EffectTarget {
-	const currentEffects = element.effects ?? [];
-	const updated = currentEffects.map((effect) => {
-		if (effect.id !== effectId) {
-			return effect;
-		}
-
-		const nextParams = { ...effect.params };
+	const withParams = (base: ParamValues): ParamValues => {
+		const next = { ...base };
 		for (const [key, value] of Object.entries(params)) {
-			if (value !== undefined) {
-				nextParams[key] = value;
-			}
+			if (value !== undefined) next[key] = value;
 		}
-
-		return { ...effect, params: nextParams };
-	});
-	return { ...element, effects: updated };
+		return next;
+	};
+	// Primary standalone effects are keyed by the layer ID (the same key as toggle, remove and animation).
+	if (element.type === "effect" && element.id === effectId && element.effectType !== null) {
+		return { ...element, params: withParams(element.params) };
+	}
+	const effects = element.effects;
+	if (!effects?.some(effect => effect.id === effectId)) return element;
+	return {
+		...element,
+		effects: effects.map(effect => effect.id === effectId ? { ...effect, params: withParams(effect.params) } : effect),
+	};
 }
 
 export class UpdateClipEffectParamsCommand extends Command {

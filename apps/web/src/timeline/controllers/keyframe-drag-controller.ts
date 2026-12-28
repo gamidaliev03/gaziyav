@@ -180,6 +180,7 @@ export class KeyframeDragController {
 	}
 
 	destroy(): void {
+		this.session = { kind: "idle" };
 		this.deactivate();
 		this.subscribers.clear();
 	}
@@ -297,12 +298,14 @@ export class KeyframeDragController {
 	private activate(): void {
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		document.addEventListener("pointercancel", this.cancel);
 		window.addEventListener("blur", this.cancel);
 	}
 
 	private deactivate(): void {
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		document.removeEventListener("pointercancel", this.cancel);
 		window.removeEventListener("blur", this.cancel);
 	}
 
@@ -403,8 +406,13 @@ export class KeyframeDragController {
 		return activated || changed;
 	}
 
-	private handleMouseMove({ clientX }: MouseEvent): void {
-		if (this.updateDrag(clientX)) this.notify();
+	private handleMouseMove(event: MouseEvent): void {
+		// The release may have happened outside this window. The new cursor position is not a drop target.
+		if (event.isTrusted && (event.buttons & 1) === 0) {
+			this.cancel();
+			return;
+		}
+		if (this.updateDrag(event.clientX)) this.notify();
 	}
 
 	private handleMouseUp({ button, clientX }: MouseEvent): void {

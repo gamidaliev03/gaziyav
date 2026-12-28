@@ -4,7 +4,7 @@
 // scrolls to it.
 import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutral } from "@/effects/definitions/studio/color";
 import { EditorCore } from "@/core";
-import { isAdjustmentLayer } from "@/effects/targets";
+import { isAdjustmentLayer, usesPrimaryColorSlot, isEffectTarget } from "@/effects/targets";
 import { isVisualElement } from "@/timeline/element-utils";
 import { scrollBehavior } from "@/utils/scroll";
 import { openInspectorGroups } from "./components/inspector-ui";
@@ -27,7 +27,7 @@ export function revealClipColor({ trackId, elementId }: { trackId: string; eleme
 	if (!layer && !isVisualElement(element)) return;
 	const selected = editor.selection.getSelectedElements();
 	if (!(selected.length === 1 && selected[0].elementId === elementId)) editor.selection.setSelectedElements({ elements: [{ trackId, elementId }] });
-	const params = element.type === "effect" ? element.params : isVisualElement(element) ? ((element.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params ?? {}) : {};
+	const params = usesPrimaryColorSlot(element) ? element.params : isEffectTarget(element) ? ((element.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params ?? {}) : {};
 	const changed = (Object.keys(COLOR_GROUP_KEYS) as ColorGroup[]).filter((group) => !isColorGroupNeutral(group, params));
 	revealInspectorSection(layer ? "layer.color" : "adjust.color", { trackId, elementId });
 	openInspectorGroups(changed.map((group) => `color.${group}`));

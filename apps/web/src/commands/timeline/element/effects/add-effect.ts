@@ -1,7 +1,7 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
 import { updateElementInSceneTracks, type SceneTracks } from "@/timeline";
-import { isAdjustmentLayer, isEffectTarget, type EffectTarget } from "@/effects/targets";
+import { usesPrimaryColorSlot, isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { buildDefaultEffectInstance } from "@/effects";
 import { isColorEffect, withColorEffect } from "@/effects/effect-order";
 import {
@@ -33,7 +33,11 @@ export function replaceLookOnElement({
 		? Object.fromEntries(Object.entries(extraParams).filter(([key]) => !LOOK_RESERVED_KEYS.has(key)))
 		: undefined;
 
-	if (isAdjustmentLayer(element)) {
+	const currentEffects = element.effects ?? [];
+	const existing = currentEffects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
+	// A removed primary can leave a keyed color effect in the stack. Reuse its ID and position
+	// rather than filling the empty primary as well and applying two looks to the same picture.
+	if (usesPrimaryColorSlot(element)) {
 		const isColorPrimary = element.effectType === COLOR_EFFECT_TYPE;
 		const baseParams = isColorPrimary ? { ...defaults, ...element.params, ...cleanExtra } : { ...defaults, ...cleanExtra };
 		const enclosingEnabled = isColorPrimary ? element.primaryEffectEnabled !== false : true;
@@ -49,8 +53,6 @@ export function replaceLookOnElement({
 		};
 	}
 
-	const currentEffects = element.effects ?? [];
-	const existing = currentEffects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
 	if (existing) {
 		const baseParams = { ...defaults, ...existing.params, ...cleanExtra };
 		const replaced = replaceLookParams({

@@ -149,6 +149,34 @@ function Harness() {
 				editor.selection.setSelectedElements({
 					elements: [{ trackId, elementId }],
 				}),
+			// Two synthetic clips, opacity 100% and 25%. Only called by the mixed-selection scenario.
+			selectMixedOpacity: () => {
+				const second = buildElementFromMedia({
+					mediaId, mediaType: "video", name: "Opacity fixture B",
+					duration: sec(4), startTime: sec(12),
+				});
+				editor.timeline.insertElement({
+					element: { ...second, params: { ...second.params, opacity: 0.25 } },
+					placement: { mode: "explicit", trackId },
+				});
+				editor.selection.setSelectedElements({
+					elements: editor.scenes.getActiveScene().tracks.main.elements.map((clip) => ({
+						trackId, elementId: clip.id,
+					})),
+				});
+				editor.command.clear();
+			},
+			selectClipAt: (index: number) => {
+				const clip = editor.scenes.getActiveScene().tracks.main.elements[index];
+				if (!clip) throw new Error("Fixture clip not found");
+				editor.selection.setSelectedElements({ elements: [{ trackId, elementId: clip.id }] });
+			},
+			draftState: () => ({
+				previewActive: editor.timeline.isPreviewActive(),
+				history: editor.command.depth(),
+				active: editor.selection.getSelectedElements().map((ref) => ref.elementId),
+				committed: editor.scenes.getActiveScene().tracks.main.elements.map((clip) => clip.params.opacity ?? 1),
+			}),
 			undo: () => editor.command.undo(),
 			redo: () => editor.command.redo(),
 			snapshot: () => ({

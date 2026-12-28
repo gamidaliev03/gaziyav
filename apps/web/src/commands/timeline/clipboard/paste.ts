@@ -558,6 +558,8 @@ export function planPasteOverwrite({
 
 export class PasteCommand extends Command {
 	private savedState: SceneTracks | null = null;
+	/** Redo repeats the first placement, not the current toolbar magnet. */
+	private magnetAtPaste?: boolean;
 	private pastedElements: { trackId: string; elementId: string }[] = [];
 	private readonly time: MediaTime;
 	private readonly clipboardItems: ElementClipboardItem[];
@@ -599,12 +601,13 @@ export class PasteCommand extends Command {
 		this.savedState = initialTracks;
 		this.pastedElements = [];
 
+		const magnet = this.magnetAtPaste ??= editor.command.isRippleEnabled;
 		const preflight = preflightElementsPaste({
 			tracks: initialTracks,
 			clipboardItems: this.clipboardItems,
 			targetTrackId: this.targetTrackId,
 			mode: this.mode,
-			magnet: editor.command.isRippleEnabled,
+			magnet,
 		});
 		if (!preflight.allowed) {
 			if (preflight.reason === "locked-track") {
@@ -671,7 +674,6 @@ export class PasteCommand extends Command {
 		// The main track with its magnet (CapCut): its clips go in at the cut nearest the paste time, back to back, and
 		// the clips after that cut make room — never over a clip, never a gap. What was copied with them (a title over a
 		// clip, its sound) moves as far, so it stays with its clip.
-		const magnet = editor.command.isRippleEnabled;
 		const mainId = updatedTracks.main.id;
 		const mainItems = magnet ? itemsByTrackId.get(mainId) : undefined;
 		const mainBuilt = mainItems

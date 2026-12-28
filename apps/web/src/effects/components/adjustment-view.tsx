@@ -49,7 +49,7 @@ import { isVisualElement } from "@/timeline/element-utils";
 import { buildEffectElement } from "@/timeline/element-utils";
 import { cn } from "@/utils/ui";
 import { generateUUID } from "@/utils/id";
-import { EFFECT_TARGET_ELEMENT_TYPES, effectsRegistry, resolveEffectPasses } from "@/effects";
+import { effectsRegistry, resolveEffectPasses } from "@/effects";
 import { loadSavedLooks, parseKadrPreset, saveLook, type StudioLook } from "@/effects/luts/kadr-preset";
 import { FxThumbnail } from "./fx-thumbnail";
 import type { EffectPass, EffectTimeContext } from "@/effects/types";
@@ -60,7 +60,7 @@ import { GradingButton } from "@/colour/components/grading-button";
 import { withColorEffect } from "@/effects/effect-order";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { hasColorAdjustment } from "@/effects/clip-effect-list";
-import { isAdjustmentLayer, isEffectTarget, type EffectTarget } from "@/effects/targets";
+import { EFFECT_STACK_TARGET_TYPES, isAdjustmentLayer, usesPrimaryColorSlot, isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { FxSwitch } from "./fx-switch";
 
 export type Target =
@@ -222,13 +222,15 @@ export function resolveTarget(): Target | null {
 		elements: editor.selection.getSelectedElements(),
 	});
 	if (!first) return null;
-	const { track, element } = first;
-	if (isAdjustmentLayer(element)) {
-		return { kind: "layer", trackId: track.id, element: element as TimelineElement & { params: ParamValues } };
-	}
-	if (!isVisualElement(element)) return null;
+	return resolveElementColorTarget(first.track.id, first.element);
+}
+
+/** Resolve the editable Color stage without substituting a blank primary slot for a surviving nested stage. */
+export function resolveElementColorTarget(trackId: string, element: TimelineElement): Target | null {
+	if (usesPrimaryColorSlot(element)) return { kind: "layer", trackId, element };
+	if (!isEffectTarget(element)) return null;
 	const effect = (element.effects ?? []).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null;
-	return { kind: "clip", trackId: track.id, element, effect };
+	return effect || element.type !== "effect" ? { kind: "clip", trackId, element, effect } : null;
 }
 
 export function targetParams(target: Target): ParamValues {
@@ -239,7 +241,7 @@ export function targetParams(target: Target): ParamValues {
 
 function colorParamPatch(element: TimelineElement, target: Target, params: ParamValues, options?: { preserveEnabled?: boolean }): Partial<TimelineElement> {
 	if (target.kind === "layer") return { effectType: COLOR_EFFECT_TYPE, params };
-	if (!isVisualElement(element)) return {};
+	if (!isEffectTarget(element)) return {};
 	const effects = element.effects ?? [];
 	const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
 	return {
@@ -314,7 +316,7 @@ export function applyLookTransaction({
 
 	for (const ref of targetRefs) {
 		const found = findElementOnTrack({ tracks: after, trackId: ref.trackId, elementId: ref.elementId });
-		if (!found || isTrackLocked(found.track) || (!isAdjustmentLayer(found.element) && !isVisualElement(found.element))) {
+		if (!found || isTrackLocked(found.track) || !isEffectTarget(found.element)) {
 			rejected++;
 			continue;
 		}
@@ -361,11 +363,11 @@ export function resetColorTarget({
 	const found = findElementOnTrack({ tracks: before, trackId, elementId });
 	if (!found || isTrackLocked(found.track)) return false;
 	const current = found.element;
-	const isLayer = isAdjustmentLayer(current);
-	if (!isLayer && !isVisualElement(current)) return false;
+	if (!isEffectTarget(current)) return false;
+	const isLayer = usesPrimaryColorSlot(current);
 
 	const defaults = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
-	const existingEffect = !isLayer && isVisualElement(current)
+	const existingEffect = !isLayer && isEffectTarget(current)
 		? (current.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE) ?? null
 		: null;
 	const effectId = isLayer
@@ -392,7 +394,7 @@ export function resetColorTarget({
 		trackId,
 		elementId,
 		update: (element) => {
-			if (isAdjustmentLayer(element)) {
+			if (usesPrimaryColorSlot(element)) {
 				return {
 					...element,
 					effectType: element.effectType ?? COLOR_EFFECT_TYPE,
@@ -400,7 +402,7 @@ export function resetColorTarget({
 					animations: animResult.animations,
 				};
 			}
-			if (!isVisualElement(element)) return element;
+			if (!isEffectTarget(element)) return element;
 			const effects = element.effects ?? [];
 			const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
 			const nextEffects = existing
@@ -496,7 +498,7 @@ export function withColorBypassed(tracks: SceneTracks, target: Target): SceneTra
 			if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
 				return { ...element, primaryEffectEnabled: false };
 			}
-			if (!isVisualElement(element) || !element.effects) return element;
+			if (!isEffectTarget(element) || !element.effects) return element;
 			return { ...element, effects: element.effects.map((effect) => effect.type === COLOR_EFFECT_TYPE ? { ...effect, enabled: false } : effect) };
 		},
 	});
@@ -539,7 +541,7 @@ export function ColorControls({ target }: { target: Target }) {
 	const params = startingParams.current
 		? target.kind === "layer"
 			? { ...NEUTRAL(), ...renderElement.params }
-			: { ...NEUTRAL(), ...(isVisualElement(renderElement) ? renderElement.effects?.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params : undefined) }
+			: { ...NEUTRAL(), ...(isEffectTarget(renderElement) ? renderElement.effects?.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params : undefined) }
 		: committedParams;
 	const latest = useRef(params);
 	latest.current = params;
@@ -1212,7 +1214,7 @@ export function buildLookTileDragData({
 	type: "effect";
 	name: string;
 	effectType: string;
-	targetElementTypes: typeof EFFECT_TARGET_ELEMENT_TYPES;
+	targetElementTypes: typeof EFFECT_STACK_TARGET_TYPES;
 	params: ParamValues;
 } | null {
 	if (id === "none") return null;
@@ -1228,7 +1230,7 @@ export function buildLookTileDragData({
 		type: "effect",
 		name,
 		effectType: COLOR_EFFECT_TYPE,
-		targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES,
+		targetElementTypes: EFFECT_STACK_TARGET_TYPES,
 		params,
 	};
 }

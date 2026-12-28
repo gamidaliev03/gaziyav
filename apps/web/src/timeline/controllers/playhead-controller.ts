@@ -339,7 +339,7 @@ export class PlayheadController {
 	private handleMouseMove(event: MouseEvent): void {
 		if (this.session.kind !== "scrubbing") return;
 		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && (event as { isTrusted?: boolean }).isTrusted) {
-			this.handleMouseUp(event);
+			this.finishScrub(event);
 			return;
 		}
 		this.scrub({ event, isElementSnappingEnabled: true });
@@ -349,6 +349,11 @@ export class PlayheadController {
 	}
 
 	private handleMouseUp(event: MouseEvent): void {
+		if (event.button !== 0) return;
+		this.finishScrub(event);
+	}
+
+	private finishScrub(event: MouseEvent): void {
 		if (this.session.kind !== "scrubbing") return;
 
 		const session = this.session;

@@ -48,7 +48,9 @@ export interface SourceFileDragData extends BaseDragData {
 	mediaType: "image" | "video" | "audio";
 	/** Seconds; 0 for a picture. */
 	dur: number;
-	take: () => Promise<MediaAsset>;
+	/** A multi-selection returns the successful assets in source order for one undoable drop. */
+	take: () => Promise<MediaAsset | MediaAsset[]>;
+	count?: number;
 }
 
 /**

@@ -22,8 +22,7 @@ import { type WorkspaceTool, WorkspaceWindow, WsTextButton } from "@/components/
 import { useEditor } from "@/editor/use-editor";
 import { addColorLayer, resolveTarget, targetParams } from "@/effects/components/adjustment-view";
 import { ColorSlider, CurvesEditor, HslControls, WheelsControls } from "@/effects/components/color-controls";
-import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutral } from "@/effects/definitions/studio/color";
-import { buildDefaultEffectInstance } from "@/effects";
+import { COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutral } from "@/effects/definitions/studio/color";
 import { t as tt, useT } from "@/i18n";
 import { isTextEntryElement } from "@/keyboard/navigation";
 import { useSoundUi } from "@/sound/ui-store";
@@ -205,7 +204,7 @@ function useHeaderTools(target: GradeTarget | null, copied: CopiedGrade | null, 
 		const n = pasteGrade(targets.length > 0 ? targets : [target]);
 		if (n > 1) toast.success(tt("Grade pasted on {n} clips", { n }));
 	};
-	const reset = () => pasteGrade([target], { color: target.kind === "layer" ? buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params : null, nodes: [] });
+	const reset = () => pasteGrade([target], { color: null, nodes: [] });
 	const mask = () => {
 		const state = useGrading.getState();
 		state.setRow(state.row === "colour" ? gradeNodes(target)[0]?.id ?? firstNodeId(target) : activeGradeRow(target, state.row));

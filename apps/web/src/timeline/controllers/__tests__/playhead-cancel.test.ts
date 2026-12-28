@@ -89,8 +89,8 @@ function fakeWindow() {
 	};
 	return {
 		listeners,
-		fire(type: string, clientX: number) {
-			for (const fn of [...(listeners.get(type) ?? [])]) fn({ clientX });
+		fire(type: string, clientX: number, button = 0) {
+			for (const fn of [...(listeners.get(type) ?? [])]) fn({ clientX, button });
 		},
 		restore() {
 			if (hadWindow) global.window = oldWindow;
@@ -152,6 +152,24 @@ test("a playhead drag commits the release position when it is past the last move
 		expect(views).toEqual([t(5)]);
 	} finally {
 		controller?.destroy();
+		win.restore();
+	}
+});
+
+test("releasing the secondary button does not end a primary-button scrub", () => {
+	const win = fakeWindow();
+	const seeks: number[] = [], views: number[] = [];
+	const controller = new PlayheadController({ configRef: { current: playheadConfig({ seeks, views }) as never } });
+	try {
+		controller.onPlayheadMouseDown({ button: 0, clientX: 100, preventDefault() {}, stopPropagation() {} } as unknown as ReactMouseEvent);
+		win.fire("mouseup", 150, 2);
+		expect(controller.isActive).toBe(true);
+		expect(views).toEqual([]);
+		win.fire("mouseup", 250, 0);
+		expect(controller.isActive).toBe(false);
+		expect(views).toEqual([t(5)]);
+	} finally {
+		controller.destroy();
 		win.restore();
 	}
 });

@@ -2,13 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-	BULK_DELETE_NOTICE_MIN,
 	deleteLiveSelection,
 	liveSelectedElements,
 } from "./delete-selection";
 import { toast } from "sonner";
 import { t as translate } from "@/i18n";
-import { countClips } from "@/actions/use-editor-actions";
+import { deleteSelectionWithNotice } from "./delete-notice";
 import { splitTargets } from "@/timeline/split-targets";
 import { useActionHandler } from "@/actions/use-action-handler";
 import { useEditor } from "@/editor/use-editor";
@@ -355,15 +354,7 @@ export function useHotkeyActions() {
 	useActionHandler(
 		"ripple-delete",
 		() => {
-			const before = countClips(editor);
-			const count = deleteLiveSelection({ editor, ripple: true });
-			const linked = Math.max(0, before - countClips(editor) - count);
-			if (count >= BULK_DELETE_NOTICE_MIN || linked > 0) {
-				toast(linked > 0 ? translate("Deleted {n} clips and {m} linked (sound, captions, layers)", { n: count, m: linked }) : translate("Deleted {n} clips", { n: count }), {
-					id: "bulk-delete",
-					action: { label: translate("Undo"), onClick: () => editor.command.undo() },
-				});
-			}
+			deleteSelectionWithNotice(editor, true);
 		},
 		undefined,
 	);

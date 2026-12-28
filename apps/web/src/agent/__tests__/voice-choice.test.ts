@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { MODAL_TTS } from "@/modal/models";
 import { falModel } from "@/fal/models";
 import { useStudioStore } from "@/studio/client/studio-store";
@@ -6,7 +6,9 @@ import { chooseVoice, findVoice, speaks, voiceChoices, voiceListing, speechToSpe
 
 const QWEN = falModel(MODAL_TTS)!;
 
+let previousServer: ReturnType<typeof useStudioStore.getState>["server"];
 beforeAll(() => {
+	previousServer = useStudioStore.getState().server;
 	useStudioStore.setState({
 		server: {
 			voices: [
@@ -15,6 +17,10 @@ beforeAll(() => {
 			],
 		} as never,
 	});
+});
+
+afterAll(() => {
+	useStudioStore.setState({ server: previousServer });
 });
 
 describe("the connector's voices on Modal", () => {

@@ -8,6 +8,8 @@ import { type BuildAudio, BuildExporter, BuildFallback } from "@/export/build/ex
 import { KEY_VERSION } from "@/export/build/key";
 import { planBuild } from "@/export/build/plan";
 import { buildScene } from "@/services/renderer/scene-builder";
+import { unavailableVisualMediaForExport } from "@/services/renderer/visual-media";
+import { offlineExportError } from "@/relink/offline";
 import { waitForNeuralExportQuality } from "@/neural/pending";
 import { cloudPause } from "@/content/client/pause";
 import { waitForLibraryFiles } from "@/library/export-wait";
@@ -184,6 +186,8 @@ export class RendererManager {
 			if (duration === 0) {
 				return { success: false, error: "Project is empty" };
 			}
+			const missingVisual = unavailableVisualMediaForExport({ tracks, mediaAssets, duration });
+			if (missingVisual.length) return { success: false, error: offlineExportError(missingVisual) };
 
 			const exportFps = fps ?? settings.fps;
 			// H.264 takes even sizes only (a project saved with an odd custom size failed at Export).
@@ -201,7 +205,7 @@ export class RendererManager {
 						}, 100)
 					: undefined;
 				try {
-					plan = await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps, signal: planAbort.signal }).catch(() => null);
+					plan = await planBuild({ options: { ...options, includeAudio: expectedAudio }, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps, signal: planAbort.signal }).catch(() => null);
 				} finally {
 					clearInterval(planWatch);
 				}
@@ -266,7 +270,9 @@ export class RendererManager {
 			};
 			// The mix an earlier export of the same sound encoded is used as it is: nothing is mixed or encoded again.
 			let keptSound: BuildAudio | null = null;
-			if (includeAudio) {
+			// The header probe is authoritative for older clips missing hasAudio.
+			// Do not mix/carry a phantom silent track that the final verifier rejects.
+			if (expectedAudio) {
 				if (plan?.audioKey && plan.kept.has(plan.audioKey)) {
 					const entry = await plan.cache.get(plan.audioKey);
 					if (entry?.head.v === KEY_VERSION && entry.head.kind === "audio" && entry.head.key === plan.audioKey && entry.packets.length > 0) {
@@ -289,7 +295,7 @@ export class RendererManager {
 				if (onCancel?.()) return stopped;
 				let last = 0;
 				exporter.on("progress", (progress: number) => {
-					last = includeAudio ? 0.15 + progress * 0.85 : progress;
+					last = expectedAudio ? 0.15 + progress * 0.85 : progress;
 					onProgress?.({ progress: last });
 				});
 				exporter.on("eta", (seconds: number | null) => onProgress?.({ progress: last, etaSeconds: seconds }));
@@ -346,7 +352,7 @@ export class RendererManager {
 					console.warn(`[export] rendered the old way: ${error.message}`);
 					(globalThis as { __exportBuild?: unknown }).__exportBuild = { fallback: error.message, at: Date.now() };
 					await options.toFile?.reset?.();
-					if (includeAudio && (keptSound || hadSound) && !mix.buffer && !(await mixSound())) return stopped;
+					if (expectedAudio && (keptSound || hadSound) && !mix.buffer && !(await mixSound())) return stopped;
 				}
 			}
 
@@ -363,7 +369,7 @@ export class RendererManager {
 				fps: exportFps,
 				format,
 				quality,
-				shouldIncludeAudio: !!includeAudio,
+				shouldIncludeAudio: expectedAudio,
 				audioBuffer: mix.buffer || undefined,
 			});
 			mix.buffer = null;

@@ -1,3 +1,5 @@
+import { runMixedReset } from "./mixed-reset.mjs";
+import { runDraftSelection } from "./draft-selection.mjs";
 const pause = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
 const measure = `(() => {
  const rail = document.querySelector("[data-inspector-tabs]");
@@ -429,5 +431,11 @@ export async function runCases({ evalJs, cdp, openView, shot, baseline }) {
 			return { tabs, player, screenshot };
 		});
 
+	await record("mixed opacity can be reset and undone for both clips", () =>
+		runMixedReset({ evalJs, cdp, openView, shot }),
+	);
+	await record("selection changes during a focused opacity draft", () =>
+		runDraftSelection({ evalJs, cdp, openView, shot }),
+	);
 	return results;
 }

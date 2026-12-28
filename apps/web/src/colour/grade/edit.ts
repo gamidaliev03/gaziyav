@@ -8,7 +8,7 @@ import { buildEffectEntry, effectPastePatches } from "@/clipboard/handlers/effec
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
 import type { ColorEdit } from "@/effects/components/color-controls";
-import { commitFrom, holdColorPreview, previewParams, type Target, targetParams, tracksNow, withColorBypassed, withParams } from "@/effects/components/adjustment-view";
+import { commitFrom, holdColorPreview, previewParams, resolveElementColorTarget, type Target, targetParams, tracksNow, withColorBypassed, withParams } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE, resetGrade } from "@/effects/definitions/studio/grade";
 import type { Effect } from "@/effects/types";
@@ -278,9 +278,7 @@ export function colourEdit(target: Target, beforeRef: { current: SceneTracks | n
 export function refreshed(target: Target): Target {
 	const element = findElement(tracksNow(), target);
 	if (!element) return target;
-	if (target.kind === "layer") return { ...target, element: element as Target["element"] & { params: ParamValues } } as Target;
-	const effect = effectsOf(element).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null;
-	return { kind: "clip", trackId: target.trackId, element, effect };
+	return resolveElementColorTarget(target.trackId, element) ?? target;
 }
 
 /** Holds the picture without the target's whole grade (its Color effect and every node) — preview only. */

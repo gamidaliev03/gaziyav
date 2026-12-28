@@ -24,7 +24,7 @@ import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
 import type { WsField } from "@/wavespeed/schema";
 import { setOwnOnOffer } from "@/owngpu/catalog";
-import type { GenerationBackend } from "@/ai/generation-backend";
+import { DEFAULT_GENERATION_BACKEND, type GenerationBackend } from "@/ai/generation-backend";
 
 export type Kind = "video" | "image" | "audio";
 
@@ -278,7 +278,7 @@ interface State {
 	retry: (id: string, resumeOnly?: boolean, signal?: AbortSignal) => Promise<PointJob>;
 }
 
-export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
+export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? DEFAULT_GENERATION_BACKEND;
 
 const connectionCheckError = "Could not check the connection. Try again.";
 

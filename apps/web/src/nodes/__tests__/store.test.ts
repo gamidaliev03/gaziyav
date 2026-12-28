@@ -94,6 +94,21 @@ describe("the canvas store", () => {
 		expect(board().nodes[0]?.job).toEqual(job);
 	});
 
+	test("picking a source directly on a generated picture preserves the paid take through undo and redo", () => {
+		S().openFor("generate-to-picked", undefined);
+		const id = S().addNode("picture", { x: 0, y: 0 }, { mode: "generate" });
+		S().setOutput(id, { type: "picture", mediaId: "paid", madeAt: 1, sig: nodeSig(board(), id) });
+		S().setSourceWithMode(id, "media", { from: "media", id: "picked" });
+		expect(board().nodes[0].output?.mediaId).toBe("picked");
+		expect(board().nodes[0].takes?.map((take) => take.mediaId)).toEqual(["paid"]);
+		S().undo();
+		expect(board().nodes[0].output?.mediaId).toBe("paid");
+		S().redo();
+		expect(board().nodes[0].takes?.map((take) => take.mediaId)).toEqual(["paid"]);
+		S().setSourceWithMode(id, "media", { from: "media", id: "other" });
+		expect(board().nodes[0].takes?.map((take) => take.mediaId)).toEqual(["paid"]);
+	});
+
 	test("a picked Media asset is the node's output; removing it from Media empties the node", () => {
 		S().openFor("p1", undefined);
 		const id = S().addNode("video", { x: 0, y: 0 }, { mode: "media" });

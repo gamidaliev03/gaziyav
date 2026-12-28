@@ -99,6 +99,28 @@ function renderedVideoIds(editor: import("@/core").EditorCore): string[] {
 }
 
 describe("ordered non-destructive effect chain", () => {
+	test("updating a standalone FX by its primary ID edits its own parameters, not its secondary effects", () => {
+		const { editor } = setup();
+		const layer = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const track = () => editor.scenes.getActiveScene().tracks.overlay[0];
+		const read = () => track().elements[0] as import("@/timeline").EffectElement;
+		const ref = { trackId: track().id, elementId: read().id };
+		const stacked = editor.timeline.addClipEffect({ ...ref, effectType: "studio.sharpen", params: { amount: 0.8 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: ref.elementId, paramKey: "radius", time: 0 as never, value: 1 });
+		const before = read();
+		editor.timeline.updateClipEffectParams({ ...ref, effectId: ref.elementId, params: { amount: 0.2, radius: undefined } });
+		expect(read().params).toEqual({ ...before.params, amount: 0.2 });
+		expect(read().effects).toEqual(before.effects);
+		expect(read().effects![0].id).toBe(stacked);
+		expect(read().animations).toEqual(before.animations);
+		editor.command.undo();
+		expect(read()).toEqual(before);
+		editor.command.redo();
+		expect(read().params.amount).toBe(0.2);
+		expect(read().effects![0].params.amount).toBe(0.8);
+	});
+
 	test("a selected adjustment layer keeps its ordered stack, keyframes and grade nodes through removal and undo", async () => {
 		const { editor, clip } = setup();
 		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });

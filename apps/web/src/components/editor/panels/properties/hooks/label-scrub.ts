@@ -19,6 +19,7 @@ export function labelScrub({
 	perPixel,
 	onPreview,
 	onCommit,
+	onCancel,
 	enabled = true,
 }: {
 	/** The value shown now, in the units of `perPixel` and `onPreview`. */
@@ -26,6 +27,8 @@ export function labelScrub({
 	perPixel: number;
 	onPreview: (value: number) => void;
 	onCommit: () => void;
+	/** Discard an entire preview transaction (mixed clips or newly inserted keys). */
+	onCancel?: () => void;
 	enabled?: boolean;
 }): ((event: React.PointerEvent<HTMLElement>) => void) | undefined {
 	if (!enabled) return undefined;
@@ -43,6 +46,7 @@ export function labelScrub({
 		const stop = () => {
 			document.removeEventListener("pointermove", move);
 			document.removeEventListener("pointerup", up);
+			document.removeEventListener("pointercancel", cancel);
 			document.exitPointerLock?.();
 			stopCanceller();
 		};
@@ -79,10 +83,12 @@ export function labelScrub({
 			released = true;
 			stop();
 			// The value the drag started from, previewed only: no undo step for a drag the user let go of with Esc.
-			onPreview(start);
+			if (onCancel) onCancel();
+			else onPreview(start);
 		};
 		stopCanceller = registerCanceller({ fn: cancel });
 		document.addEventListener("pointermove", move);
 		document.addEventListener("pointerup", up);
+		document.addEventListener("pointercancel", cancel);
 	};
 }

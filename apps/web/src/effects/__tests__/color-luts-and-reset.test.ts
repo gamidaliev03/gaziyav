@@ -77,12 +77,12 @@ function createEditorFixture(projectId = "fx-audit-proj") {
 		return found as EffectElement;
 	};
 
-	const makeDropController = () => {
+	const makeDropController = (scroll: HTMLDivElement | null = null) => {
 		const config: DragDropConfig = {
 			zoomLevel: 1,
 			getContainerEl: () => null,
 			getHeaderEl: () => null,
-			getTracksScrollEl: () => null,
+			getTracksScrollEl: () => scroll,
 			getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }) as never,
 			getActiveProjectId: () => editor.project.getActiveOrNull()?.metadata.id ?? null,
 			getSceneTracks: () => editor.scenes.getActiveScene().tracks,
@@ -115,6 +115,47 @@ function makeIdentityLutEncoded(): string {
 }
 
 describe("FX-01: carry actual imported LUT through drag and drop", () => {
+	test.each(["night", "custom"])("hovering and dropping the %s filter tile edits the existing adjustment layer in place", async (id) => {
+		const { editor, readLayer, makeDropController } = createEditorFixture();
+		const layer = elements.buildEffectElement({ effectType: colorDef.COLOR_EFFECT_TYPE, startTime: 0 as never });
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: { ...layer, primaryEffectEnabled: false, params: { ...layer.params, exposure: 0.5, look: "warmPhone" } },
+		});
+		const row = editor.scenes.getActiveScene().tracks.overlay[0];
+		const ref = { trackId: row.id, elementId: row.elements[0].id };
+		const before = readLayer(ref);
+		const depth = editor.command.depth();
+		const scroll = { getBoundingClientRect: () => ({ left: 0, top: 0 }), scrollLeft: 0, scrollTop: 0 } as unknown as HTMLDivElement;
+		const controller = makeDropController(scroll);
+		const { getTracksTopOffset } = await import("@/timeline/tracks-offset");
+		const lutData = id === "custom" ? makeSwapLutEncoded() : undefined;
+		const tile = adjustmentView.buildLookTileDragData({ id, name: "Tile", lutData });
+		expect(tile).not.toBeNull();
+		const dataTransfer = { types: ["application/x-timeline-drag"], setData() {}, files: [] } as unknown as DataTransfer;
+		const event = { clientX: 25, clientY: getTracksTopOffset() + 12, dataTransfer, preventDefault() {} } as unknown as import("react").DragEvent;
+		try {
+			editor.timeline.dragSource.begin({ dataTransfer, dragData: tile! });
+			controller.onDragOver(event);
+			expect(controller.dropTarget?.targetElement).toEqual(ref);
+			controller.onDrop(event);
+			expect(editor.scenes.getActiveScene().tracks.overlay).toHaveLength(1);
+			expect(readLayer(ref)).toMatchObject({ id: before.id, primaryEffectEnabled: true, params: { look: id, exposure: 0.5 } });
+			expect(colorDef.colorComponentEnabled(readLayer(ref).params, "adjustment")).toBe(false);
+			expect(readLayer(ref).effects ?? []).toHaveLength(0);
+			if (lutData) expect(readLayer(ref).params.lutData).toBe(lutData);
+			expect(editor.command.depth()).toBe(depth + 1);
+			const applied = readLayer(ref);
+			editor.command.undo();
+			expect(readLayer(ref)).toEqual(before);
+			editor.command.redo();
+			expect(readLayer(ref)).toEqual(applied);
+		} finally {
+			editor.timeline.dragSource.end();
+			controller.destroy();
+		}
+	});
+
 	test("dropping custom LUT tile transfers real LUT digest to neutral B, overwrites C's invert LUT, and creates a valid layer on blank space", () => {
 		const { editor, addClip, readClip, makeDropController } = createEditorFixture();
 		const clipA = addClip("A", 0);
@@ -292,6 +333,138 @@ describe("FX-02: truthful thumbnails for imported looks", () => {
 });
 
 describe("FX-03: unify filter replacement across disabled clips and layers", () => {
+	test("a saved FX layer with a secondary color stage reopens at its real settings and edits/bypasses that same stage", async () => {
+		const { editor, readLayer } = createEditorFixture();
+		const layer = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: 0 as never });
+		editor.timeline.insertElement({ placement: { mode: "auto", trackType: "effect", newTrack: true }, element: layer });
+		const row = editor.scenes.getActiveScene().tracks.overlay[0];
+		const ref = { trackId: row.id, elementId: row.elements[0].id };
+		const grainId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain", params: { amount: 0.35 } });
+		const lutData = makeSwapLutEncoded();
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: colorDef.COLOR_EFFECT_TYPE, params: { look: "custom", lutData, lutName: "RB Swap", exposure: 0.5 } });
+		const sharpId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.sharpen" });
+		editor.timeline.toggleClipEffect({ ...ref, effectId: sharpId });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 0.2 });
+		editor.timeline.removeClipEffect({ ...ref, effectId: ref.elementId });
+		editor.timeline.reorderClipEffects({ ...ref, fromIndex: 1, toIndex: 0 });
+		const before = readLayer(ref);
+		const { storageService } = await import("@/services/storage/service");
+		const persisted = JSON.stringify(storageService.serializeProject({ project: { ...editor.project.getActive(), scenes: editor.scenes.getScenes() } }));
+		const reopened = storageService.deserializeProject({ serializedProject: JSON.parse(persisted) });
+		const { EditorCore } = core;
+		EditorCore.reset();
+		const cold = EditorCore.getInstance();
+		cold.save.stop();
+		cold.project.setActiveProject({ project: reopened });
+		cold.scenes.setScenes({ scenes: reopened.scenes, activeSceneId: reopened.currentSceneId });
+		cold.selection.setSelectedElements({ elements: [ref] });
+		const read = () => cold.timeline.getElementsWithTracks({ elements: [ref] })[0].element as EffectElement;
+		expect(read().effects).toEqual(before.effects);
+		expect(read().animations).toEqual(before.animations);
+		expect(read().effects?.map(effect => effect.id)).toEqual([colorId, grainId, sharpId]);
+		const target = adjustmentView.resolveTarget()!;
+		expect(adjustmentView.targetParams(target)).toMatchObject({ look: "custom", exposure: 0.5, lutName: "RB Swap" });
+		const { selectedTargets, gradeOf } = await import("@/colour/grade/clipboard");
+		expect(selectedTargets()).toEqual([target]);
+		expect(gradeOf(target).color).toMatchObject({ look: "custom", exposure: 0.5 });
+		const { buildScene } = await import("@/services/renderer/scene-builder");
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		const rendered = (tracks: import("@/timeline").SceneTracks, isPreview: boolean) => buildScene({ tracks, mediaAssets: [],
+			duration: cold.timeline.getTotalDuration(), canvasSize: { width: 640, height: 360 }, background: { type: "color", color: "#000" }, isPreview })
+			.children.filter(node => node instanceof EffectLayerNode).map(node => node.params);
+		const tracks = cold.scenes.getActiveScene().tracks;
+		const preview = rendered(tracks, true), exported = rendered(tracks, false);
+		expect(preview).toEqual(exported);
+		expect(preview.map(n => n.effectId)).toEqual([colorId, grainId]);
+		expect(preview[0].effectParams.lutData).toBe(lutData);
+		const { CanvasRenderer } = await import("@/services/renderer/canvas-renderer");
+		const { resolveRenderTree } = await import("@/services/renderer/resolve");
+		const renderer = new CanvasRenderer({ width: 640, height: 360, fps: { numerator: 30, denominator: 1 } });
+		const resolve = async (isPreview: boolean) => {
+			const tree = buildScene({ tracks, mediaAssets: [], duration: cold.timeline.getTotalDuration(), canvasSize: { width: 640, height: 360 },
+				background: { type: "color", color: "#000" }, isPreview });
+			await resolveRenderTree({ node: tree, renderer, time: 0 as never });
+			return tree.children.filter(node => node instanceof EffectLayerNode).map(node => node.resolved?.passes);
+		};
+		const previewPasses = await resolve(true);
+		expect(previewPasses).toEqual(await resolve(false));
+		expect(previewPasses[0]?.flatMap(pass => pass.textures ?? [])).toContain(customLutTextureId(lutData));
+		expect(previewPasses[1]?.length).toBeGreaterThan(0);
+		expect(rendered(adjustmentView.withColorBypassed(tracks, target), true).map(n => n.effectId)).toEqual([grainId]);
+		expect(read().effects?.[0].enabled).toBe(true); // compare must not write a bypass into the saved project
+		adjustmentView.applyParams(target, { ...adjustmentView.targetParams(target), contrast: 14 });
+		expect(read().effectType).toBeNull();
+		expect(read().effects?.[0]).toMatchObject({ id: colorId, params: { contrast: 14 } });
+		expect(read().effects?.[1]).toEqual(before.effects?.[1]);
+		expect(adjustmentView.resetColorTarget({ ...ref, scope: "basic" })).toBe(true);
+		expect(read().effectType).toBeNull();
+		expect(read().effects?.[0]).toMatchObject({ id: colorId, params: { contrast: 0, exposure: 0, look: "custom" } });
+		expect(Object.keys(read().animations ?? {})).not.toContain(`effects.${colorId}.params.exposure`);
+		cold.command.undo();
+		expect(read().animations).toEqual(before.animations);
+	});
+
+	test("replacing a look after removing the primary FX reuses the surviving color effect instead of grading twice", async () => {
+		const { editor, readLayer } = createEditorFixture();
+		const layer = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: 0 as never });
+		editor.timeline.insertElement({ placement: { mode: "auto", trackType: "effect", newTrack: true }, element: layer });
+		const row = editor.scenes.getActiveScene().tracks.overlay[0];
+		const ref = { trackId: row.id, elementId: row.elements[0].id };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: colorDef.COLOR_EFFECT_TYPE, params: { look: "night", exposure: 0.5 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 0.2 });
+		editor.timeline.removeClipEffect({ ...ref, effectId: ref.elementId });
+		const before = readLayer(ref);
+		expect(before.effectType).toBeNull();
+		expect(before.effects).toHaveLength(1);
+		expect(Object.keys(before.animations ?? {})).toContain(`effects.${colorId}.params.exposure`);
+		expect(adjustmentView.applyLookTransaction({ targetRefs: [ref], selection: { kind: "builtin", lookId: "tealOrange" } }).changed).toBe(1);
+		const after = readLayer(ref);
+		expect(after.effectType).toBeNull();
+		expect(after.effects).toHaveLength(1);
+		expect(after.effects![0]).toMatchObject({ id: colorId, type: colorDef.COLOR_EFFECT_TYPE, params: { look: "tealOrange", exposure: 0.5 } });
+		expect(after.animations).toEqual(before.animations);
+		const { buildScene } = await import("@/services/renderer/scene-builder");
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		for (const isPreview of [true, false]) {
+			const scene = buildScene({ tracks: editor.scenes.getActiveScene().tracks, mediaAssets: [], duration: editor.timeline.getTotalDuration(),
+				canvasSize: { width: 640, height: 360 }, background: { type: "color", color: "#000" }, isPreview });
+			const fx = scene.children.filter(node => node instanceof EffectLayerNode);
+			expect(fx.map(node => node.params.effectType)).toEqual([colorDef.COLOR_EFFECT_TYPE]);
+			expect(fx[0].params.animation?.effectId).toBe(colorId);
+		}
+		editor.command.undo();
+		expect(readLayer(ref)).toEqual(before);
+	});
+
+	test("applying a filter tile to a selected non-color FX layer keeps its primary effect and edits one secondary look", () => {
+		const { editor, readLayer } = createEditorFixture();
+		const sharpen = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: 0 as never });
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: { ...sharpen, primaryEffectEnabled: false, params: { ...sharpen.params, amount: 0.75 } },
+		});
+		const row = editor.scenes.getActiveScene().tracks.overlay[0];
+		const ref = { trackId: row.id, elementId: row.elements[0].id };
+		editor.selection.setSelectedElements({ elements: [ref] });
+		const before = readLayer(ref);
+		const apply = (lookId: "night" | "tealOrange") => adjustmentView.applyLookTransaction({
+			targetRefs: editor.selection.getSelectedElements(), selection: { kind: "builtin", lookId },
+		});
+		expect(apply("night")).toMatchObject({ status: "applied", changed: 1, rejected: 0 });
+		const withNight = readLayer(ref);
+		expect(withNight).toMatchObject({ effectType: "studio.sharpen", primaryEffectEnabled: false, params: before.params });
+		expect(withNight.effects).toHaveLength(1);
+		expect(withNight.effects![0]).toMatchObject({ type: colorDef.COLOR_EFFECT_TYPE, params: { look: "night" } });
+		expect(apply("tealOrange")).toMatchObject({ status: "applied", changed: 1, rejected: 0 });
+		expect(readLayer(ref).effects).toHaveLength(1);
+		expect(readLayer(ref).effects![0]).toMatchObject({ id: withNight.effects![0].id, params: { look: "tealOrange" } });
+		expect(editor.scenes.getActiveScene().tracks.overlay).toHaveLength(1);
+		editor.command.undo();
+		expect(readLayer(ref)).toEqual(withNight);
+		editor.command.undo();
+		expect(readLayer(ref)).toEqual(before);
+	});
+
 	test("disabled filter row, globally bypassed color effect, and bypassed adjustment layer yield identical effective state across apply & drag-drop", () => {
 		const { editor, addClip, readClip, readLayer } = createEditorFixture();
 		const clip1 = addClip("Clip1", 0);

@@ -112,6 +112,28 @@ const names = (track: { elements: Array<{ name: string; startTime: number }> }) 
 		.map((element) => `${element.name}@${element.startTime / wasm.TICKS_PER_SECOND}`);
 
 describe("⌘V never lays a clip over another", () => {
+	test.each([false, true])("redo after switching the magnet reproduces the exact original paste, magnet initially %s", (magnet) => {
+		const editor = setupEditor({ magnet });
+		const first = place(editor, { type: "video", name: "A", start: 0, length: 5 });
+		place(editor, { type: "image", name: "B", start: 5, length: 3 });
+		editor.selection.setSelectedElements({ elements: [{ trackId: first.trackId, elementId: first.element.id }] });
+		editor.clipboard.copy();
+		editor.playback.seek({ time: sec(2) });
+		const before = structuredClone(tracksOf(editor));
+		expect(editor.clipboard.paste()).toBe(true);
+		const after = structuredClone(tracksOf(editor));
+		const selection = editor.selection.getSelectedElements().map((ref) => ({ ...ref }));
+		expect(allTracks(editor).flatMap((t) => t.elements as Array<{ id: string }>)).toHaveLength(3);
+		editor.command.undo();
+		expect(tracksOf(editor)).toEqual(before);
+		// There are no gaps to pack; toggling the magnet does not add another undo step.
+		editor.command.isRippleEnabled = !magnet;
+		editor.command.redo();
+		expect(tracksOf(editor)).toEqual(after);
+		expect(editor.selection.getSelectedElements()).toEqual(selection);
+		expect(editor.command.isRippleEnabled).toBe(magnet);
+	});
+
 	test("magnet: a main-track copy goes in at the nearest cut, the clips after it move on", () => {
 		const editor = setupEditor({ magnet: true });
 		const video = place(editor, { type: "video", name: "V", start: 0, length: 5 });

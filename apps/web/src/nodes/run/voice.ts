@@ -2,7 +2,7 @@
 // model travels with that runner's normal body; followStudio keeps progress, cancellation and reattach in one place.
 //   params: voice (a voice id of the model, "trend:<id>", or one of My voices; "" = the model's first ready voice),
 //           style (Qwen's free words), lang ("auto" | a code), text (the words when nothing is wired into «Text»)
-import { falChoice, falTts, isCloneVoice, unitPrice } from "@/fal/client";
+import { falChoice, falTts, isCloneVoice, unitPrice, useFal } from "@/fal/client";
 import { compatibleSpeechLanguage } from "@/fal/model-voices";
 import { type FalModel, falModel } from "@/fal/models";
 import { modalParam } from "@/modal/models";
@@ -17,8 +17,15 @@ import type { NodeRunner, PriceQuote, RunCtl } from "../types";
 import type { StepCtl } from "../engine";
 import { aborted, budgetOf, followStudio, keyProblem, mimeOfAudio, outputOf, startStudioJob, str, studioJobOrNull, studioResultToMedia, verifyRun } from "./common";
 
-/** The selected Modal model is always explicit, so a later Settings change cannot reroute this node. */
-const nodeModelId = (node: BoardNode): string => nodeVoiceModel(node.params, falChoice("tts")).id;
+/** Don't route a missing saved Settings choice through the catalog's display-only fallback into a paid job. */
+const nodeModelId = (node: BoardNode): string => {
+	const resolved = nodeVoiceModel(node.params, falChoice("tts")).id;
+	const saved = useFal.getState().status?.choices?.tts;
+	if (!str(node.params.model) && saved && saved !== resolved) {
+		throw new Error("The voice model changed or is unavailable. Choose a supported voice model and check the price again.");
+	}
+	return resolved;
+};
 
 /** Characters a voice is guessed to say when its words are not made yet (a short line). */
 const GUESS_CHARS = 200;
@@ -123,7 +130,7 @@ export const voiceRunner: NodeRunner = {
 		}
 		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), voiceModelId: model, steps: 1, estimated: !known || speech.unit === "speech", ...(blocking && { blocking }) };
 	},
-	run(node, inputs, ctl) {
+	async run(node, inputs, ctl) {
 		return speak({ text: wordsOf(node, inputs) ?? "", model: nodeModelId(node), voice: str(node.params.voice), style: str(node.params.style), lang: str(node.params.lang, "auto") }, ctl);
 	},
 	async reattach(_node: BoardNode, job: NodeJob, ctl) {

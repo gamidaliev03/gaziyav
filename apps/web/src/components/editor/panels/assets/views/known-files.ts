@@ -57,7 +57,12 @@ export async function splitKnownFiles({
 		if (!isMediaPoolAsset(asset)) continue;
 		index(asset.name, asset.file, asset.id);
 		const original = originalOf?.(asset.id);
-		if (original && original !== asset.file) index(asset.name, original, asset.id);
+		if (original) {
+			// A forced import conversion may change the display suffix (take.mkv → take.mp4).
+			// Preserve the display-name alias for existing projects as well as the source filename.
+			if (original !== asset.file) index(asset.name, original, asset.id);
+			if (original.name && original.name !== asset.name) index(original.name, original, asset.id);
+		}
 	}
 
 	const fresh: File[] = [];

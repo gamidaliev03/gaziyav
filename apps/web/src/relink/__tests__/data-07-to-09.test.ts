@@ -123,6 +123,27 @@ describe("DATA-07: refuse weak/conflicting name or stem auto-relinks", () => {
 		expect(offline.pickRelinkFile([f("take.wav", 500, "audio/wav"), mkv], { name: "take.mp4", size: 3000, type: "video" })).toBe(mkv);
 	});
 
+	test("missing media metadata: Relink cannot put a same-stem sound under an offline picture, even after manual selection", async () => {
+		const editor = openProjectWithOfflineClip("proj-missing-meta", "lost-visual", "take.mov");
+		spyOn(storageService, "loadMediaMetadata").mockResolvedValue(null);
+		const save = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+		spyOn(editor.media, "loadProjectMedia").mockResolvedValue(undefined);
+		const wrong = new File(["synthetic"], "take.wav", { type: "audio/wav" });
+		const decode = spyOn(processing, "processMediaAssets").mockResolvedValue([
+			{ file: wrong, name: wrong.name, type: "audio", duration: 15 },
+		] as never);
+		const scan = await offline.relinkFromFiles(editor, [wrong], {});
+		expect(scan.relinked).toEqual([]);
+		expect(decode).not.toHaveBeenCalled();
+		const picked = await offline.relinkCandidateSelection(editor, { mediaId: "lost-visual", file: wrong });
+		expect(picked.ok).toBe(false);
+		expect(save).not.toHaveBeenCalled();
+		const good = new File(["fixture"], "take.mkv", { type: "video/x-matroska" });
+		decode.mockResolvedValue([{ file: good, name: good.name, type: "video", duration: 15 }] as never);
+		expect((await offline.relinkFromFiles(editor, [good], {})).relinked).toEqual(["lost-visual"]);
+		expect(save).toHaveBeenCalledTimes(1);
+	});
+
 	test("relinkFromFiles rejects wrong-duration same-name candidate and writes zero media records", async () => {
 		const editor = openProjectWithOfflineClip("proj-relink-7", "m-take", "take.mov");
 		spyOn(storageService, "loadMediaMetadata").mockResolvedValue({

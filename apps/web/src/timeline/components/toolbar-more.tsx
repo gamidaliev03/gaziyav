@@ -28,6 +28,7 @@ import {
 	Unlink02Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
+import { undoThisStep } from "@/actions/undo-notice";
 import { type TActionWithOptionalArgs, invokeAction } from "@/actions";
 import { ACTIONS } from "@/actions/definitions";
 import { getActionShortcutLabel, useKeybindingsStore } from "@/actions/keybindings-store";
@@ -231,7 +232,7 @@ export function TimelineMoreMenu() {
 							icon={icon(BookmarkRemove02Icon)}
 							onSelect={() => {
 								const n = removeBeatMarkers();
-								if (n) toast.success(t("Removed {n} beat markers", { n }), { action: { label: t("Undo"), onClick: () => editor.command.undo() } });
+								if (n) toast.success(t("Removed {n} beat markers", { n }), { action: { label: t("Undo"), onClick: undoThisStep(editor) } });
 							}}
 						>
 							{t("Remove beat markers ({n})", { n: beatCount })}

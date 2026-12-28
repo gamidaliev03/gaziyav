@@ -1,5 +1,6 @@
 import type { EditorCore } from "@/core";
-import { purgeRemovedMedia } from "@/commands/media/remove-media-asset";
+import { isHeldForRemoval, purgeRemovedMedia } from "@/commands/media/remove-media-asset";
+import { includeMediaDependencies, mediaIdsIn } from "@/media/references";
 import { toast } from "sonner";
 import type { MediaAsset } from "@/media/types";
 import { storageService } from "@/services/storage/service";
@@ -259,7 +260,7 @@ export class MediaManager {
 		const run = this.copyQueue
 			.then(() => {
 				if (!this.isSessionActive(projectId, token)) return;
-				return this.makeEditingCopy({ projectId, assetId, signal: controller.signal, sessionToken: token });
+				return this.makeEditingCopy({ projectId, assetId, signal: controller.signal, cancel: () => controller.abort(), sessionToken: token });
 			})
 			.catch((error) => console.warn("[media] editing copy not made (the clip plays the original):", error))
 			.finally(() => {
@@ -295,11 +296,13 @@ export class MediaManager {
 		projectId,
 		assetId,
 		signal,
+		cancel,
 		sessionToken,
 	}: {
 		projectId: string;
 		assetId: string;
 		signal: AbortSignal;
+		cancel: () => void;
 		sessionToken?: number;
 	}): Promise<void> {
 		await whenStored(assetId);
@@ -312,7 +315,7 @@ export class MediaManager {
 			stage: t("Converting {name}", { name: asset.name }),
 			progress: 0,
 			tab: "media",
-			cancel: () => this.copying.get(assetId)?.abort(),
+			cancel,
 		});
 		let copy: File;
 		try {
@@ -327,8 +330,14 @@ export class MediaManager {
 					onProgress: (value) => jobCenter.update(job, { progress: value }),
 				}),
 			);
-			await this.whenNotPlaying(signal);
-			await whenNoExport(exports, signal);
+			// Playback can resume while waiting for an export to end, or an export
+			// can start while waiting for playback. Both need to be idle together.
+			for (;;) {
+				await this.whenNotPlaying(signal);
+				await whenNoExport(exports, signal);
+				if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+				if (!this.editor.playback?.getIsPlaying() && !exports.isExporting()) break;
+			}
 		} catch (error) {
 			jobCenter.remove(job);
 			if (signal.aborted) return;
@@ -340,8 +349,9 @@ export class MediaManager {
 			return;
 		}
 		try {
-			await this.swapInEditingCopy({ projectId, asset: now, copy });
-			jobCenter.finish(job, t("{name} is ready to edit", { name: now.name }));
+			const swapped = await this.swapInEditingCopy({ projectId, asset: now, copy, signal });
+			if (swapped) jobCenter.finish(job, t("{name} is ready to edit", { name: now.name }));
+			else jobCenter.remove(job);
 		} catch (error) {
 			jobCenter.remove(job);
 			throw error;
@@ -356,22 +366,24 @@ export class MediaManager {
 
 	/** The copy goes in between plays: under a playing clip its decoder would be closed mid-frame. */
 	private whenNotPlaying(signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return Promise.reject(new DOMException("Cancelled", "AbortError"));
 		const playback = this.editor.playback;
 		if (!playback?.getIsPlaying()) return Promise.resolve();
 		return new Promise((resolve, reject) => {
 			const stop = playback.subscribe(() => {
 				if (playback.getIsPlaying()) return;
-				stop();
+				done();
 				resolve();
 			});
-			signal.addEventListener(
-				"abort",
-				() => {
-					stop();
-					reject(new DOMException("Cancelled", "AbortError"));
-				},
-				{ once: true },
-			);
+			const onAbort = () => {
+				done();
+				reject(new DOMException("Cancelled", "AbortError"));
+			};
+			const done = () => {
+				stop();
+				signal.removeEventListener("abort", onAbort);
+			};
+			signal.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
@@ -379,7 +391,9 @@ export class MediaManager {
 	 * Stores the user's file as the asset's original first, then the copy under the asset's id — only then is the
 	 * asset in memory switched to the copy. A failure on the way leaves it as it was: the user's file, nothing lost.
 	 */
-	private async swapInEditingCopy({ projectId, asset, copy }: { projectId: string; asset: MediaAsset; copy: File }): Promise<void> {
+	private async swapInEditingCopy({ projectId, asset, copy, signal }: { projectId: string; asset: MediaAsset; copy: File; signal?: AbortSignal }): Promise<boolean> {
+		const sessionToken = this.sessionToken;
+		if (signal?.aborted || !this.isSessionActive(projectId, sessionToken)) return false;
 		const userFile = asset.file;
 		const url = URL.createObjectURL(copy);
 		const swapped = withEditingCopy(asset, copy, url);
@@ -387,19 +401,32 @@ export class MediaManager {
 		if (asset.probe) original.probe = asset.probe;
 		const write = (async () => {
 			await this.saveEditingOriginal(projectId, original);
+			// Leaving/reopening while the original is being stored cancels the pending
+			// proxy replacement. Retain the safely written original rather than risk
+			// deleting a row the reopened project may have just loaded.
+			if (signal?.aborted || !this.isSessionActive(projectId, sessionToken)) return false;
 			try {
 				await storageService.saveMediaAsset({ projectId, mediaAsset: swapped });
 			} catch (error) {
-				await storageService.deleteMediaAsset({ projectId, id: original.id }).catch(() => {});
+				// A new session or a refresh may already depend on the retained
+				// original row. Never delete a backup that is no longer ours.
+				if (this.isSessionActive(projectId, sessionToken) && this.originals.get(asset.id) === original) {
+					await storageService.deleteMediaAsset({ projectId, id: original.id }).catch(() => {});
+				}
 				throw error;
 			}
+			return true;
 		})();
 		// what reads the whole file meanwhile reads the user's file (it is what plays until the swap)
 		trackStore(asset.id, write, userFile);
 		try {
-			await write;
+			const committed = await write;
+			if (!committed || !this.isSessionActive(projectId, sessionToken)) {
+				URL.revokeObjectURL(url);
+				return false;
+			}
 		} catch (error) {
-			this.originals.delete(asset.id);
+			if (this.originals.get(asset.id) === original) this.originals.delete(asset.id);
 			if (original.url) URL.revokeObjectURL(original.url);
 			URL.revokeObjectURL(url);
 			throw error;
@@ -417,6 +444,7 @@ export class MediaManager {
 		videoCache.clearVideo({ mediaId: asset.id });
 		this.assets = [...this.assets];
 		this.notify();
+		return true;
 	}
 
 	/**
@@ -510,7 +538,9 @@ export class MediaManager {
 		this.notify();
 
 		try {
-			await purgeRemovedMedia(projectId);
+			// Relink refreshes this list with Undo history still alive; those bytes must stay
+			// on disk until leaving the project. Only a genuine open may finalize removals.
+			if (opening) await purgeRemovedMedia(projectId).catch((error) => console.error("Failed to purge removed media:", error));
 			if (!isCurrentLoad()) return;
 			const stored = await storageService.loadAllMediaAssets({
 				projectId,
@@ -523,11 +553,31 @@ export class MediaManager {
 			}
 			const mediaAssets = opening ? this.withoutUnusedCopies(projectId, stored) : stored;
 			const { assets, originals } = splitEditingOriginals(mediaAssets);
+			const hasHeldAssets = [...assets, ...this.assets].some((asset) => isHeldForRemoval(projectId, asset.id));
+			const needed = hasHeldAssets
+				? includeMediaDependencies(
+					mediaIdsIn([this.editor.scenes.getScenes(), this.editor.project.getActiveOrNull()?.boards]),
+					mediaAssets,
+				)
+				: new Set<string>();
+			const shown = assets.filter((asset) => {
+				if (!isHeldForRemoval(projectId, asset.id) || needed.has(asset.id)) return true;
+				this.revokeAssetUrls([asset]);
+				return false;
+			});
+			// The original stays behind a removed editing copy for Undo. A refresh can
+			// miss its disk row (a transient read error), so retain the live original.
+			if (!opening) {
+				for (const [id, original] of this.originals) {
+					if (!originals.has(id) && isHeldForRemoval(projectId, original.id)) originals.set(id, original);
+				}
+			}
 			this.originals = originals;
 			// an import whose copy is still being written (a relink reloads the list meanwhile) stays as it is shown
-			const loaded = new Set(assets.map((asset) => asset.id));
-			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id));
-			this.assets = [...assets, ...writing];
+			const loaded = new Set(shown.map((asset) => asset.id));
+			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id)
+				&& (!isHeldForRemoval(projectId, asset.id) || needed.has(asset.id)));
+			this.assets = [...shown, ...writing];
 			this.notify();
 			if (opening) this.resumeEditingCopies(projectId, expectedSession);
 		} catch (error) {

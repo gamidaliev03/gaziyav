@@ -12,6 +12,9 @@ type SaveManagerOptions = {
 const RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
 /** A view change (zoom, scroll, playhead) with no edit after it is saved this long after it (perf, 13.11). */
 const VIEW_SAVE_MS = 30_000;
+// A Save/close request must not claim success mid-write. Bound the drain so continuous editing cannot
+// keep a manual Save request alive indefinitely; if it does not settle, report failure and leave autosave armed.
+const FLUSH_ATTEMPT_LIMIT = 4;
 
 export type SavePauseScope = {
 	projectId?: string;
@@ -254,7 +257,7 @@ export class SaveManager {
 			this.dirtySince = Date.now();
 		}
 		if (mode === "none" || force) {
-			this.queueSave();
+			this.queueSave({ force });
 		}
 		this.tellDirty();
 	}
@@ -268,12 +271,29 @@ export class SaveManager {
 		this.includePendingBoards();
 		this.dropForeignDirtyState();
 		const owner = this.currentSessionOwner();
-		if (owner) this.dirtyOwner = owner;
+		if (!owner) return true;
+		const stillHere = () => {
+			const active = this.currentSessionOwner();
+			return active?.projectId === owner.projectId && active.sessionRevision === owner.sessionRevision;
+		};
+		// Restoring a version owns the storage transaction; a user or window-triggered Save
+		// must not publish a second snapshot while that transaction is settling.
+		if (this.getPauseMode() !== "none") return false;
+		this.dirtyOwner = owner;
 		this.hasPendingSave = true;
-		if (this.currentSave) {
-			await this.currentSave;
+		for (let attempt = 0; attempt < FLUSH_ATTEMPT_LIMIT; attempt++) {
+			if (this.currentSave) await this.currentSave;
+			if (!stillHere() || this.getPauseMode() !== "none") return false;
+			this.includePendingBoards();
+			if (this.viewPending) {
+				this.hasPendingSave = true;
+				this.dirtyOwner = owner;
+			}
+			if (!(await this.saveNow())) return false;
+			if (!stillHere() || this.getPauseMode() !== "none") return false;
+			if (!this.hasPendingSave && !this.viewPending) return true;
 		}
-		return this.saveNow();
+		return false;
 	}
 
 	getIsDirty(): boolean {
@@ -324,7 +344,7 @@ export class SaveManager {
 		if (nodes.projectId && nodes.projectId === this.editor.project.getActiveOrNull()?.metadata.id) nodes.flushSave();
 	}
 
-	private queueSave({ delayMs }: { delayMs?: number } = {}): void {
+	private queueSave({ delayMs, force = false }: { delayMs?: number; force?: boolean } = {}): void {
 		if (this.isSaving) return;
 		if (this.saveTimer) {
 			clearTimeout(this.saveTimer);
@@ -335,7 +355,8 @@ export class SaveManager {
 			delayMs ??
 			(this.soon ? 0 : Math.max(0, Math.min(this.debounceMs, this.maxWaitMs - waitedMs)));
 		this.saveTimer = setTimeout(() => {
-			void this.saveNow();
+			this.saveTimer = null;
+			if (force || this.getPauseMode() === "none") void this.saveNow();
 		}, delay);
 	}
 

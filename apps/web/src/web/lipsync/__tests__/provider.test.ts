@@ -85,13 +85,13 @@ describe("browser WaveSpeed BYOK provider", () => {
 		expect(st.error).toContain("Invalid API key");
 	});
 
-	test("llm enforces overall deadline and cancels hung predictions", async () => {
-		let cancelled = false;
+	test("cancelling while waiting requests remote cancellation exactly once", async () => {
+		let cancelled = 0;
 		const mockFetch = (async (input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url.endsWith("/any-llm")) return Response.json({ code: 200, data: { id: "ws-hang", status: "created" } });
 			if (url.endsWith("/cancel")) {
-				cancelled = true;
+				cancelled++;
 				return Response.json({ code: 200, data: { cancelled: true } });
 			}
 			return Response.json({ code: 200, data: { id: "ws-hang", status: "processing" } });
@@ -101,6 +101,6 @@ describe("browser WaveSpeed BYOK provider", () => {
 		const ac = new AbortController();
 		setTimeout(() => ac.abort(), 60);
 		await expect(provider.llm({ model: "deepseek/deepseek-v4.1-flash", prompt: "hi", timeoutMs: 5000, signal: ac.signal })).rejects.toThrow();
-		expect(typeof cancelled).toBe("boolean");
+		expect(cancelled).toBe(1);
 	});
 });

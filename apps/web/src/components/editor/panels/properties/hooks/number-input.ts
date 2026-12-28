@@ -31,7 +31,7 @@ export function evaluateNumberInput({
 		return evaluateMathExpression({ input: normalized });
 	}
 	const parsed = Number.parseFloat(normalized);
-	return Number.isNaN(parsed) ? null : parsed;
+	return Number.isFinite(parsed) ? parsed : null;
 }
 
 /**
@@ -53,7 +53,7 @@ export function nudgeNumberInput({
 	if (current === null) return null;
 	const next = current + direction * step * (shiftKey ? 10 : 1);
 	// 0.1 + 0.2 lands on 0.30000000000000004: keep the step's precision
-	return Number(next.toFixed(12));
+	return Number.isFinite(next) ? Number(next.toFixed(12)) : null;
 }
 
 export const SCRUB_UNBOUNDED = 1e9;

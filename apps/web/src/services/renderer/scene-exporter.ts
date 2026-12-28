@@ -226,143 +226,168 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			target: this.outputTarget(),
 		});
 
-		// Export → Resolution: the frame is composed at canvas size, then drawn scaled onto a canvas of the output size.
-		// A cover needs a 2D canvas too: the compositor's canvas can't be drawn on.
-		const composed = this.renderer.getOutputCanvas();
-		const size = this.outputSize ?? (this.cover ? { width: this.renderer.width, height: this.renderer.height } : null);
-		const scaled = size ? document.createElement("canvas") : null;
-		const scaledContext = scaled?.getContext("2d") ?? null;
-		if (scaled && scaledContext && size) {
-			scaled.width = size.width;
-			scaled.height = size.height;
-			scaledContext.imageSmoothingEnabled = true;
-			scaledContext.imageSmoothingQuality = "high";
-		}
-		const videoSource = new CanvasSource(
-			scaled && scaledContext ? scaled : composed,
-			videoEncodingConfig({
-				format: this.format,
-				quality: this.quality,
-				bitrate: this.bitrate,
-				size: size ?? { width: this.renderer.width, height: this.renderer.height },
-				fps: fpsFloat,
-				hardwareEncoding: this.hardwareEncoding,
-			}),
-		);
+		try {
+			// Export → Resolution: the frame is composed at canvas size, then drawn scaled onto a canvas of the output size.
+			// A cover needs a 2D canvas too: the compositor's canvas can't be drawn on.
+			const composed = this.renderer.getOutputCanvas();
+			const size = this.outputSize ?? (this.cover ? { width: this.renderer.width, height: this.renderer.height } : null);
+			const scaled = size ? document.createElement("canvas") : null;
+			const scaledContext = scaled?.getContext("2d") ?? null;
+			if (scaled && scaledContext && size) {
+				scaled.width = size.width;
+				scaled.height = size.height;
+				scaledContext.imageSmoothingEnabled = true;
+				scaledContext.imageSmoothingQuality = "high";
+			}
+			const videoSource = new CanvasSource(
+				scaled && scaledContext ? scaled : composed,
+				videoEncodingConfig({
+					format: this.format,
+					quality: this.quality,
+					bitrate: this.bitrate,
+					size: size ?? { width: this.renderer.width, height: this.renderer.height },
+					fps: fpsFloat,
+					hardwareEncoding: this.hardwareEncoding,
+				}),
+			);
 
-		// (+32: room in the reserved index for the audio track's edit list, export/mp4-edit-list.ts)
-		// (the track counts time in frames of its rate; a cover that is one long frame — a master for «Smooth frames» at
-		// another rate, 0.1 s at 24 — would be cut to whole frames there and the timeline would start early: such a master
-		// counts in ticks, where every frame and the cover's end are whole numbers)
-		const longCover = !!coverDraw && Math.abs(coverDraw.frameSeconds * fpsFloat - 1) > 1e-6;
-		output.addVideoTrack(videoSource, { frameRate: longCover ? TICKS_PER_SECOND : fpsFloat, maximumPacketCount: frameCount + coverFrames + 32 });
+			// (+32: room in the reserved index for the audio track's edit list, export/mp4-edit-list.ts)
+			// (the track counts time in frames of its rate; a cover that is one long frame — a master for «Smooth frames» at
+			// another rate, 0.1 s at 24 — would be cut to whole frames there and the timeline would start early: such a master
+			// counts in ticks, where every frame and the cover's end are whole numbers)
+			const longCover = !!coverDraw && Math.abs(coverDraw.frameSeconds * fpsFloat - 1) > 1e-6;
+			output.addVideoTrack(videoSource, { frameRate: longCover ? TICKS_PER_SECOND : fpsFloat, maximumPacketCount: frameCount + coverFrames + 32 });
 
-		let audioSource: AudioSampleSource | null = null;
-		let audioSkipSamples = 0;
-		if (this.shouldIncludeAudio && this.audioBuffer) {
-			const audioConfig = await audioEncodingConfig({
-				format: this.format,
-				quality: this.quality,
-				sampleRate: this.audioBuffer.sampleRate,
-				numberOfChannels: this.audioBuffer.numberOfChannels,
-			});
-			// AAC's priming: MP4 and MOV get an edit list that skips it, so the whole mix is in the file and on time
-			// (check-export E7: fed early instead, the first 44 ms of the sound were lost). Opus in WebM needs none.
-			const delay = encoderDelaySamples(audioConfig.codec);
-			// (the edit also ends the sound where the picture ends: the encoder's last packet is padded to 1024 samples and
-			// the file's sound ran 25–40 ms past the last frame — exp, 14.11)
-			if (delay > 0 && this.format !== "webm") this.primingEdit = { primingSamples: delay, sampleRate: this.audioBuffer.sampleRate, ...(this.master ? {} : { samples: Math.round((lead + rootNode.duration / TICKS_PER_SECOND) * this.audioBuffer.sampleRate) }) };
-			else audioSkipSamples = delay;
-			audioSource = new AudioSampleSource(audioConfig);
-			output.addAudioTrack(audioSource, { maximumPacketCount: Math.ceil(this.audioBuffer.length / 512) + 64 });
-		}
+			let audioSource: AudioSampleSource | null = null;
+			let audioSkipSamples = 0;
+			if (this.shouldIncludeAudio && this.audioBuffer) {
+				const audioConfig = await audioEncodingConfig({
+					format: this.format,
+					quality: this.quality,
+					sampleRate: this.audioBuffer.sampleRate,
+					numberOfChannels: this.audioBuffer.numberOfChannels,
+				});
+				// AAC's priming: MP4 and MOV get an edit list that skips it, so the whole mix is in the file and on time
+				// (check-export E7: fed early instead, the first 44 ms of the sound were lost). Opus in WebM needs none.
+				const delay = encoderDelaySamples(audioConfig.codec);
+				// (the edit also ends the sound where the picture ends: the encoder's last packet is padded to 1024 samples and
+				// the file's sound ran 25–40 ms past the last frame — exp, 14.11)
+				if (delay > 0 && this.format !== "webm") this.primingEdit = { primingSamples: delay, sampleRate: this.audioBuffer.sampleRate, ...(this.master ? {} : { samples: Math.round((lead + rootNode.duration / TICKS_PER_SECOND) * this.audioBuffer.sampleRate) }) };
+				else audioSkipSamples = delay;
+				audioSource = new AudioSampleSource(audioConfig);
+				output.addAudioTrack(audioSource, { maximumPacketCount: Math.ceil(this.audioBuffer.length / 512) + 64 });
+			}
 
-		await output.start();
+			await output.start();
 
 
-		// The sound goes to its encoder a few seconds ahead of the picture, not the whole mix at once: fed in one go, an
-		// hour of samples queued in the encoder beside the mix itself (final-B D7, 07.11: 4.2 GB for the first minutes).
-		const audioFeed =
-			audioSource && this.audioBuffer
-				? audioFeeder({
-						source: audioSource,
-						buffer: this.audioBuffer,
-						skipSamples: audioSkipSamples,
-						leadSamples: Math.round(lead * this.audioBuffer.sampleRate),
-					})
-				: null;
+			// The sound goes to its encoder a few seconds ahead of the picture, not the whole mix at once: fed in one go, an
+			// hour of samples queued in the encoder beside the mix itself (final-B D7, 07.11: 4.2 GB for the first minutes).
+			const audioFeed =
+				audioSource && this.audioBuffer
+					? audioFeeder({
+							source: audioSource,
+							buffer: this.audioBuffer,
+							skipSamples: audioSkipSamples,
+							leadSamples: Math.round(lead * this.audioBuffer.sampleRate),
+						})
+					: null;
 
-		if (this.cover && scaled && scaledContext) {
-			drawCover(scaledContext, this.cover.image, scaled.width, scaled.height);
-			for (let i = 0; i < coverFrames; i++) await videoSource.add(i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
-		}
+			if (this.cover && scaled && scaledContext) {
+				drawCover(scaledContext, this.cover.image, scaled.width, scaled.height);
+				for (let i = 0; i < coverFrames; i++) {
+					if (this.isCancelled) {
+						await output.cancel();
+						this.emit("cancelled");
+						return null;
+					}
+					await videoSource.add(i * (coverDraw?.frameSeconds ?? 0), coverDraw?.frameSeconds ?? 0);
+				}
+			}
 
-		const loopStarted = performance.now();
-		let etaSaid = 0;
-		for (let i = 0; i < frameCount; i++) {
+			const loopStarted = performance.now();
+			let etaSaid = 0;
+			for (let i = 0; i < frameCount; i++) {
+				if (this.isCancelled) {
+					await output.cancel();
+					this.emit("cancelled");
+					return null;
+				}
+				// the time left, from the speed measured so far (said four times a second)
+				const now = performance.now();
+				if (now - etaSaid > 250) {
+					etaSaid = now;
+					this.emit("eta", i >= 15 && now - loopStarted > 500 ? ((frameCount - i) * ((now - loopStarted) / i)) / 1000 : null);
+				}
+
+				const span = exportedFrameSpan({ index: i, durationTicks: rootNode.duration, ticksPerFrame });
+				const timeTicks = span.start;
+				const timeSeconds = mediaTimeToSeconds({ time: timeTicks });
+				// The sound first, then the frame is drawn and taken at once: an await between the drawing and the take let
+				// the first flash slip a frame (check-export [flow], 07.11).
+				if (audioFeed) await audioFeed.feedUntil(timeSeconds + lead + AUDIO_AHEAD_SECONDS);
+				await this.renderer.render({ node: rootNode, time: timeTicks, signal: this.abortController.signal });
+				if (this.isCancelled) {
+					await output.cancel();
+					this.emit("cancelled");
+					return null;
+				}
+				if (scaled && scaledContext) {
+					scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
+				}
+				await videoSource.add(timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
+
+				this.emit("progress", i / frameCount);
+			}
+
 			if (this.isCancelled) {
 				await output.cancel();
 				this.emit("cancelled");
 				return null;
 			}
-			// the time left, from the speed measured so far (said four times a second)
-			const now = performance.now();
-			if (now - etaSaid > 250) {
-				etaSaid = now;
-				this.emit("eta", i >= 15 && now - loopStarted > 500 ? ((frameCount - i) * ((now - loopStarted) / i)) / 1000 : null);
-			}
 
-			const span = exportedFrameSpan({ index: i, durationTicks: rootNode.duration, ticksPerFrame });
-			const timeTicks = span.start;
-			const timeSeconds = mediaTimeToSeconds({ time: timeTicks });
-			// The sound first, then the frame is drawn and taken at once: an await between the drawing and the take let
-			// the first flash slip a frame (check-export [flow], 07.11).
-			if (audioFeed) await audioFeed.feedUntil(timeSeconds + lead + AUDIO_AHEAD_SECONDS);
-			await this.renderer.render({ node: rootNode, time: timeTicks, signal: this.abortController.signal });
-			if (this.isCancelled) {
-				await output.cancel();
-				this.emit("cancelled");
+			if (audioFeed) {
+				await audioFeed.finish();
+				if (this.isCancelled) {
+					await output.cancel();
+					this.emit("cancelled");
+					return null;
+				}
+				audioSource?.close();
+			}
+			videoSource.close();
+			await output.finalize();
+			this.emit("progress", 1);
+
+			if (this.toFile) {
+				const written = { bytes: this.bytesWritten };
+				this.emit("complete", written);
+				return written;
+			}
+			let buffer = (output.target as BufferTarget).buffer;
+			if (!buffer) {
+				this.emit("error", new Error("Failed to export video"));
 				return null;
 			}
-			if (scaled && scaledContext) {
-				scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
+			if (this.primingEdit) {
+				const edited = withAudioPrimingEdit(new Uint8Array(buffer), this.primingEdit);
+				if (edited) buffer = edited.buffer as ArrayBuffer;
 			}
-			await videoSource.add(timeSeconds + lead, mediaTimeToSeconds({ time: span.length }));
 
-			this.emit("progress", i / frameCount);
+			this.emit("complete", buffer);
+			return buffer;
+		} finally {
+			// A failed decode, encoder rejection, or aborted seek can throw before
+			// the normal cancellation checks. Close the unfinished muxer before
+			// releasing its renderer, without hiding the original failure.
+			if (output.state === "pending" || output.state === "started") {
+				try {
+					await output.cancel();
+				} catch (cleanupError) {
+					console.warn("[export] failed to cancel unfinished output", cleanupError);
+				}
+			}
 		}
-
-		if (this.isCancelled) {
-			await output.cancel();
-			this.emit("cancelled");
-			return null;
-		}
-
-		if (audioFeed) {
-			await audioFeed.finish();
-			audioSource?.close();
-		}
-		videoSource.close();
-		await output.finalize();
-		this.emit("progress", 1);
-
-		if (this.toFile) {
-			const written = { bytes: this.bytesWritten };
-			this.emit("complete", written);
-			return written;
-		}
-		let buffer = (output.target as BufferTarget).buffer;
-		if (!buffer) {
-			this.emit("error", new Error("Failed to export video"));
-			return null;
-		}
-		if (this.primingEdit) {
-			const edited = withAudioPrimingEdit(new Uint8Array(buffer), this.primingEdit);
-			if (edited) buffer = edited.buffer as ArrayBuffer;
-		}
-
-		this.emit("complete", buffer);
-		return buffer;
 	}
 
 	/** In memory for what other code needs as bytes; to disk in 16 MB pieces when a file is given. */

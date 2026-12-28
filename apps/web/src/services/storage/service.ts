@@ -689,37 +689,39 @@ class StorageService {
 			...(where?.inPlace ? { inPlace: true } : {}),
 		};
 
-		// what the list said of this id before (a relink stores under the clip's old id): put back if this fails
-		let listedBefore: MediaAssetData | null | undefined;
+		// Relink and editing-proxy replacement can write an existing media id. Read both
+		// records before changing either one; a missing metadata row is not proof
+		// that its old file can be discarded.
+		const listedBefore = await mediaMetadataAdapter.get(mediaAsset.id);
+		const hadFile = !where?.inPlace && Boolean(await mediaAssetsAdapter.get(mediaAsset.id));
+		let metadataWritten = false;
+		let fileWriteAttempted = false;
+		const list = async () => {
+			await mediaMetadataAdapter.set({ key: mediaAsset.id, value: metadata });
+			metadataWritten = true;
+		};
 		try {
 			if (where?.inPlace) {
-				await mediaMetadataAdapter.set({ key: mediaAsset.id, value: metadata });
+				await list();
 				// a relink of a lost copy under this id: whatever is left of that copy goes
 				await mediaAssetsAdapter.remove(mediaAsset.id).catch(() => {});
-			} else if (where) {
-				listedBefore = await mediaMetadataAdapter.get(mediaAsset.id).catch(() => null);
-				await mediaMetadataAdapter.set({ key: mediaAsset.id, value: metadata });
-				await mediaAssetsAdapter.set({ key: mediaAsset.id, value: mediaAsset.file });
 			} else {
-				await mediaAssetsAdapter.set({
-					key: mediaAsset.id,
-					value: mediaAsset.file,
-				});
-				await mediaMetadataAdapter.set({
-					key: mediaAsset.id,
-					value: metadata,
-				});
+				// For a replacement, list first so a rejected metadata write cannot
+				// overwrite its existing bytes. If the atomic OPFS write is rejected,
+				// restore the prior metadata; the prior bytes are still intact.
+				const listFirst = Boolean(where || listedBefore || hadFile);
+				if (listFirst) await list();
+				fileWriteAttempted = true;
+				await mediaAssetsAdapter.set({ key: mediaAsset.id, value: mediaAsset.file });
+				if (!listFirst) await list();
 			}
-			// the media list in the project's copy on disk follows too
-			this.copyToDisk(projectId);
-			return { inPlace: !!where?.inPlace, ...(where ? { source: where.source } : {}) };
 		} catch (error) {
-			try {
-				await mediaAssetsAdapter.remove(mediaAsset.id);
-			} catch {
-				// Ignore cleanup failures so the original storage error is preserved.
+			// An atomic write's failure can leave the prior file intact. Only clean
+			// up the new file from this attempt, never a file that existed beforehand.
+			if (fileWriteAttempted && !hadFile) {
+				await mediaAssetsAdapter.remove(mediaAsset.id).catch(() => {});
 			}
-			if (listedBefore !== undefined) {
+			if (metadataWritten) {
 				try {
 					if (listedBefore) await mediaMetadataAdapter.set({ key: mediaAsset.id, value: listedBefore });
 					else await mediaMetadataAdapter.remove(mediaAsset.id);
@@ -734,6 +736,9 @@ class StorageService {
 
 			throw error;
 		}
+		// the media list in the project's copy on disk follows too
+		this.copyToDisk(projectId);
+		return { inPlace: !!where?.inPlace, ...(where ? { source: where.source } : {}) };
 	}
 
 	/** Whether any file is stored for the project (its media list or its folder), whatever is shown on screen. */

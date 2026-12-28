@@ -46,13 +46,14 @@ let nextId = 1;
 export const bolt = (n: number) => usd(n);
 
 /** The user's OK for one paid step (null = not allowed: nothing may be spent). */
-export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false, options?: Pick<SpendAsk, "forecast" | "description" | "scope">): Promise<Approval | null> {
-	const run = queue.then(() => askNow(what, cost, prompt, confirm, options));
+export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false, options?: Pick<SpendAsk, "forecast" | "description" | "scope">, signal?: AbortSignal): Promise<Approval | null> {
+	const run = queue.then(() => askNow(what, cost, prompt, confirm, options, signal));
 	queue = run.catch(() => {});
 	return run;
 }
 
-async function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend, options?: Pick<SpendAsk, "forecast" | "description" | "scope">): Promise<Approval | null> {
+async function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend, options?: Pick<SpendAsk, "forecast" | "description" | "scope">, signal?: AbortSignal): Promise<Approval | null> {
+	if (signal?.aborted) return null;
 	let allowance: SpendAllowance | undefined;
 	let canRemember = false;
 	if (pricedAccount(options?.scope, cost) && typeof indexedDB !== "undefined") {
@@ -75,9 +76,13 @@ async function askNow(what: string, cost: number | null, prompt: string | undefi
 		return Promise.resolve({ usd: cost });
 	}
 	return new Promise((resolve) => {
-		settle = resolve;
+		const id = nextId++;
+		const cancel = () => { if (useSpend.getState().ask?.id === id) void answerSpend("no"); };
+		settle = (value) => { signal?.removeEventListener("abort", cancel); resolve(value); };
 		const manual = typeof confirm === "string" ? confirm : undefined;
-		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual, allowance, canRemember, ...options } });
+		signal?.addEventListener("abort", cancel, { once: true });
+		useSpend.setState({ ask: { id, what, cost, prompt, manual, allowance, canRemember, ...options } });
+		if (signal?.aborted) cancel();
 	});
 }
 

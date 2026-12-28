@@ -1,12 +1,13 @@
 import type { EditorCore } from "@/core";
-import type { SelectedKeyframeRef } from "@/animation/types";
+import type { ChannelData, SelectedKeyframeRef } from "@/animation/types";
+import { getChannelEntriesFromData } from "@/animation/channel-data";
 import type {
 	EditorSelectionKind,
 	EditorSelectionPatch,
 	EditorSelectionSnapshot,
 	SelectedMaskPointSelection,
 } from "@/selection/editor-selection";
-import type { ElementRef, SceneTracks } from "@/timeline/types";
+import type { ElementRef, SceneTracks, TimelineElement } from "@/timeline/types";
 
 /**
  * Shared "no keyframes selected" value. Every timeline element subscribes to the
@@ -134,7 +135,16 @@ export class SelectionManager {
 	 */
 	keepPresent({ tracks }: { tracks: SceneTracks }): void {
 		const trackOf = new Map<string, string>();
-		for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) for (const element of track.elements) trackOf.set(element.id, track.id);
+		// Keep only the animation owners we need, so ordinary timeline edits do not build a second clip index.
+		const keyframeOwners = this.selectedKeyframes.length || this.keyframeSelectionAnchor
+			? new Map<string, TimelineElement>()
+			: null;
+		const ownerIds = keyframeOwners ? new Set(this.selectedKeyframes.map((ref) => ref.elementId)) : null;
+		if (this.keyframeSelectionAnchor) ownerIds?.add(this.keyframeSelectionAnchor.elementId);
+		for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) for (const element of track.elements) {
+			trackOf.set(element.id, track.id);
+			if (ownerIds?.has(element.id)) keyframeOwners?.set(element.id, element);
+		}
 		let changed = false;
 		const follow = <T extends { trackId: string; elementId: string }>(ref: T): T | null => {
 			const trackId = trackOf.get(ref.elementId);
@@ -142,9 +152,25 @@ export class SelectionManager {
 			changed = true;
 			return trackId ? { ...ref, trackId } : null;
 		};
+		// An inspector toggle, a removed effect, or an overwritten keyframe can leave the clip in place while the key
+		// is gone. A stale key must not stay the active hotkey target. Index each channel's IDs once for large selections.
+		const keysByData = new Map<ChannelData, Set<string>>();
+		const followKeyframe = (ref: SelectedKeyframeRef): SelectedKeyframeRef | null => {
+			const data = keyframeOwners?.get(ref.elementId)?.animations?.[ref.propertyPath];
+			if (data) {
+				let keys = keysByData.get(data);
+				if (!keys) {
+					keys = new Set(getChannelEntriesFromData({ data }).flatMap(([, channel]) => channel.keys.map((key) => key.id)));
+					keysByData.set(data, keys);
+				}
+				if (keys.has(ref.keyframeId)) return follow(ref);
+			}
+			changed = true;
+			return null;
+		};
 		const elements = this.selectedElements.map(follow).filter((ref): ref is ElementRef => !!ref);
-		const keyframes = this.selectedKeyframes.map(follow).filter((ref): ref is SelectedKeyframeRef => !!ref);
-		const anchor = this.keyframeSelectionAnchor && follow(this.keyframeSelectionAnchor);
+		const keyframes = this.selectedKeyframes.map(followKeyframe).filter((ref): ref is SelectedKeyframeRef => !!ref);
+		const anchor = this.keyframeSelectionAnchor && followKeyframe(this.keyframeSelectionAnchor);
 		const maskPoints = this.selectedMaskPoints && follow(this.selectedMaskPoints);
 		if (!changed) return;
 		this.selectedElements = elements;

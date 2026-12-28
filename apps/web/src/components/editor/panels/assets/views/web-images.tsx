@@ -23,7 +23,6 @@ import type { MediaAsset } from "@/media/types";
 import type { SourceFileDragData } from "@/timeline/drag";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { insertMediaIntoRow } from "../source/source-monitor";
-import { placeRestAfter } from "./web-drop";
 import { nextWebSelection } from "./web-selection";
 
 /** A response body read with its progress (Content-Length known), as a Blob. */
@@ -177,6 +176,7 @@ export function WebImages({ query }: { query: string }) {
 			name: images.length > 1 ? tr("{n} pictures", { n: images.length }) : image.title,
 			mediaType: "image",
 			dur: (Number(stillDuration()) / TICKS_PER_SECOND) * images.length,
+			count: images.length,
 			take: () => takeWebImages(editor, images),
 		};
 		editor.timeline.dragSource.begin({ dataTransfer: event.dataTransfer, dragData });
@@ -377,11 +377,11 @@ export async function fetchWebImage(editor: EditorCore, image: WebImage, assetId
 }
 
 /**
- * The drop of found pictures on the timeline (source-file → take): all fetched at once into Media; the first one is
- * handed to the timeline, which places it where it was dropped; the others go right after it on the same track. The
+ * The drop of found pictures on the timeline (source-file → take): all fetched at once into Media. The timeline places the
+ * successful assets in source order in one command, only if the original drop destination still exists. The
  * ones that failed are left out and said in one line; none fetched — the drop places nothing and says so.
  */
-export async function takeWebImages(editor: EditorCore, images: readonly WebImage[]): Promise<MediaAsset> {
+export async function takeWebImages(editor: EditorCore, images: readonly WebImage[]): Promise<MediaAsset[]> {
 	const settled = await Promise.allSettled(images.map((image) => fetchWebImage(editor, image)));
 	const got = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value.asset] : []));
 	const failed = settled.length - got.length;
@@ -390,8 +390,5 @@ export async function takeWebImages(editor: EditorCore, images: readonly WebImag
 		throw new Error(images.length > 1 ? tr("The pictures could not be fetched.") : ((first?.reason as Error)?.message ?? tr("The picture could not be fetched.")));
 	}
 	if (failed > 0) toast.error(tr("Not fetched: {n} of {m} pictures.", { n: failed, m: images.length }));
-	const [first, ...rest] = got;
-	// the timeline places the first one as it handles the drop (right after this resolves); the rest follow it
-	if (rest.length > 0) window.setTimeout(() => placeRestAfter(editor, first, rest), 0);
-	return first;
+	return got;
 }

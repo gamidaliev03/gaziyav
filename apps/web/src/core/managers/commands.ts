@@ -321,20 +321,15 @@ export class CommandManager {
 		if (this.history.length === 0) return;
 		const entry = this.history.pop();
 		if (entry) {
+			const attempt = this.captureReplayState();
 			this.openSceneOf(entry);
-			const tracksBefore = this.getTracksOrNull();
 			const audited = timelineAuditOn() ? snapshotTimeline(this.editor) : null;
 			const playhead = this.editor.playback.getCurrentTime();
 			try {
 				entry.command.undo();
 				this.restoreFitted(entry.fitBefore);
 			} catch (error) {
-				// A broken entry must not take the editor down or leave the
-				// timeline half-reverted: roll back and drop the entry.
-				this.restoreTracks(tracksBefore);
-				this.redoStack = [];
-				this.reportFailure({ kind: "undo", error });
-				this.notifyHistory();
+				this.failReplay({ kind: "undo", error, attempt });
 				return;
 			}
 			// Only restore selection for commands that explicitly changed it.
@@ -370,6 +365,7 @@ export class CommandManager {
 			return;
 		}
 
+		const attempt = this.captureReplayState();
 		this.openSceneOf(entry);
 		const tracksBefore = this.getTracksOrNull();
 		const fitBefore = snapshotFitted(tracksBefore);
@@ -387,13 +383,18 @@ export class CommandManager {
 				ids: entry.ids,
 				fn: () => entry.command.redo(),
 			});
+			if (result?.status === "rejected" || result?.status === "unchanged") {
+				this.failReplay({ kind: "redo", error: new Error(`Command replay ${result.status}`), attempt });
+				return;
+			}
 			redone = this.getTracksOrNull();
+			if (tracksBefore && redone && lockedTracksChanged(tracksBefore, redone).length > 0) {
+				this.failReplay({ kind: "redo", error: new Error("Command replay would edit a locked track"), attempt });
+				return;
+			}
 			afterCommand = audited ? redone : null;
 		} catch (error) {
-			this.restoreTracks(tracksBefore);
-			this.redoStack = [];
-			this.reportFailure({ kind: "redo", error });
-			this.notifyHistory();
+			this.failReplay({ kind: "redo", error, attempt });
 			return;
 		}
 		const fitEnded = endedByHand(tracksBefore, this.getTracksOrNull());
@@ -519,6 +520,53 @@ export class CommandManager {
 		} catch (restoreError) {
 			console.error("[history] rollback failed", restoreError);
 		}
+	}
+
+	/** A history step may touch many timelines (composition/paste), their selection, the
+	 * magnet and current project metadata. Capture them before even navigating to the step. */
+	private captureReplayState() {
+		return {
+			session: this.editor.project.getSessionRevision(),
+			project: this.editor.project.getActiveOrNull(),
+			scenes: this.editor.scenes.getScenes(),
+			sceneId: this.activeSceneId(),
+			selection: this.getSelectionSnapshot(),
+			magnet: this.isRippleEnabled,
+			playhead: this.editor.playback.getCurrentTime(),
+		};
+	}
+
+	private failReplay({ kind, error, attempt }: {
+		kind: "undo" | "redo";
+		error: unknown;
+		attempt: ReturnType<CommandManager["captureReplayState"]>;
+	}): void {
+		if (this.editor.project.getSessionRevision() !== attempt.session) {
+			this.reportFailure({ kind, error });
+			return;
+		}
+		try {
+			if (this.editor.scenes.getScenes() !== attempt.scenes || this.activeSceneId() !== attempt.sceneId) {
+				this.editor.scenes.setScenes({ scenes: attempt.scenes, activeSceneId: attempt.sceneId ?? undefined });
+			}
+			if (attempt.project && this.editor.project.getActiveOrNull() !== attempt.project) {
+				this.editor.project.setActiveProject({ project: attempt.project });
+			}
+			this.editor.selection.restoreSnapshot({ snapshot: attempt.selection });
+			this.restoreMagnet(attempt.magnet);
+			if (this.editor.playback.getCurrentTime() !== attempt.playhead) {
+				this.editor.playback.seek({ time: attempt.playhead });
+			}
+		} catch (rollbackError) {
+			console.error("[history] replay rollback failed", rollbackError);
+		}
+		this.redoStack = [];
+		// After a failed Undo, earlier commands describe a state we never reached.
+		// Their old snapshots must not silently overwrite the still-applied edit.
+		if (kind === "undo") this.history = [];
+		this.timelineRevision++;
+		this.reportFailure({ kind, error });
+		this.notifyHistory();
 	}
 
 	private reportFailure(failure: {

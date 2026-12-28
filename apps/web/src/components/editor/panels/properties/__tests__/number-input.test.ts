@@ -67,6 +67,13 @@ describe("number field text", () => {
 		expect(evaluateNumberInput({ input: "Mixed" })).toBeNull();
 	});
 
+	test("non-finite pasted values are rejected before preview or arrow nudging", () => {
+		for (const input of ["Infinity", "1e309", "1/0"]) {
+			expect(evaluateNumberInput({ input })).toBeNull();
+			expect(nudgeNumberInput({ input, direction: 1, step: 1, shiftKey: false })).toBeNull();
+		}
+	});
+
 	test("expressions can be turned off", () => {
 		expect(evaluateNumberInput({ input: "10+5", supportsExpressions: false })).toBe(10);
 	});

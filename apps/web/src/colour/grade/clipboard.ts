@@ -1,20 +1,20 @@
 // «Copy grade» / «Paste grade»: the whole grade of a clip or an adjustment layer — its Color effect's settings and its
 // grade nodes in order — onto every selected clip and layer, replacing their grade, as one ⌘Z step.
 // Each node carries its keyframes to the destination clip or adjustment layer.
-import { buildEffectParamPath, parseEffectParamPath } from "@/animation/effect-param-channel";
+import { buildEffectParamPath, parseEffectParamPath, filterSelectedKeyframesForRemovedPaths } from "@/animation/effect-param-channel";
 import { cloneAnimations } from "@/animation/keyframes";
 import type { ElementAnimations } from "@/animation/types";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
-import { type Target, tracksNow, withParams } from "@/effects/components/adjustment-view";
+import { type Target, resolveElementColorTarget, tracksNow, withParams } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
-import { isAdjustmentLayer } from "@/effects/targets";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import type { SceneTracks, TimelineElement } from "@/timeline";
-import { isVisualElement } from "@/timeline/element-utils";
+import { findElementOnTrack } from "@/timeline/element-index";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { generateUUID } from "@/utils/id";
 import { create } from "zustand";
 import { findElement, replaceNodes, withEffects } from "./edit";
@@ -69,11 +69,9 @@ export function selectedTargets(): Target[] {
 	return editor.timeline
 		.getElementsWithTracks({ elements: editor.selection.getSelectedElements() })
 		.flatMap(({ track, element }): Target[] => {
-			if (isAdjustmentLayer(element)) {
-				return [{ kind: "layer", trackId: track.id, element }];
-			}
-			if (!isVisualElement(element)) return [];
-			return [{ kind: "clip", trackId: track.id, element, effect: (element.effects ?? []).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null }];
+			if (isTrackLocked(track)) return [];
+			const target = resolveElementColorTarget(track.id, element);
+			return target ? [target] : [];
 		});
 }
 
@@ -98,7 +96,11 @@ export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrad
 		// the source had no Color effect: the target's goes too
 		next = withEffects(next, target, (effects) => effects.filter((e) => e.type !== COLOR_EFFECT_TYPE));
 	}
-	const oldIds = new Set(((findElement(tracks, target) as { effects?: Effect[] } | null)?.effects ?? []).filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => e.id));
+	const originalEffects = (element as { effects?: Effect[] } | null)?.effects ?? [];
+	const oldIds = new Set(originalEffects.filter(e => e.type === GRADE_EFFECT_TYPE || (!grade.color && target.kind === "clip" && e.type === COLOR_EFFECT_TYPE)).map(e => e.id));
+	// Resetting a primary adjustment to neutral must also clear its animation, otherwise the old settings
+	// still render at keyed frames. On clips, removing Color must not leave dangling keyframe paths.
+	if (!grade.color && target.kind === "layer" && element?.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) oldIds.add(element.id);
 	next = withEffects(next, target, (effects) => replaceNodes(effects, nodes));
 	return withNodeKeys(next, target, oldIds, grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys })));
 }
@@ -128,7 +130,38 @@ export function pasteGrade(targets: Target[], grade: CopiedGrade | null = useGra
 	if (!grade || targets.length === 0) return 0;
 	const before = tracksNow();
 	if (!before) return 0;
-	const after = targets.reduce((tracks, target) => withGrade(tracks, target, grade), before);
-	EditorCore.getInstance().command.execute({ command: new TracksSnapshotCommand({ before, after }) });
-	return targets.length;
+	let after = before;
+	let changed = 0;
+	const editor = EditorCore.getInstance();
+	let selectedKeyframes = editor.selection.getSelectedKeyframes();
+	let anchorKeyframe = editor.selection.getKeyframeSelectionAnchor();
+	let selectionChanged = false;
+	const seen = new Set<string>();
+	for (const requested of targets) {
+		const ref = { trackId: requested.trackId, elementId: requested.element.id };
+		const key = JSON.stringify(ref);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const found = findElementOnTrack({ tracks: after, ...ref });
+		if (!found || isTrackLocked(found.track)) continue;
+		const target = resolveElementColorTarget(ref.trackId, found.element);
+		if (!target) continue;
+		const next = withGrade(after, target, grade);
+		if (next !== after) {
+			const remaining = animationsOf(findElementOnTrack({ tracks: next, ...ref })?.element ?? null) ?? {};
+			const removedPaths = Object.keys(animationsOf(found.element) ?? {}).filter(path => !(path in remaining));
+			const pruned = filterSelectedKeyframesForRemovedPaths({ ...ref, selectedKeyframes, anchorKeyframe, removedPaths });
+			selectedKeyframes = pruned.selectedKeyframes;
+			anchorKeyframe = pruned.anchorKeyframe;
+			selectionChanged ||= pruned.changed;
+			after = next;
+			changed++;
+		}
+	}
+	if (!changed) return 0;
+	const command = editor.command;
+	command.execute({ command: new TracksSnapshotCommand({ before, after,
+		selectionPatch: selectionChanged ? { selectedKeyframes, keyframeSelectionAnchor: anchorKeyframe } : undefined,
+	}) });
+	return command.getLastCommitStatus() === "committed" ? changed : 0;
 }

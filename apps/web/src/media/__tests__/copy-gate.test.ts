@@ -62,3 +62,40 @@ describe("the background copy and the export", () => {
 		expect(e.listening()).toBe(0);
 	});
 });
+
+test("Cancel between the idle gate and starting the converter never starts it", async () => {
+	const exports = exportsOf();
+	const c = new AbortController();
+	let started = 0;
+	const done = runOutsideExports(exports.watch, c.signal, async () => { started++; return "copy"; });
+	c.abort();
+	await expect(done).rejects.toThrow();
+	expect(started).toBe(0);
+	expect(exports.listening()).toBe(0);
+});
+
+test("an export beginning between the idle gate and starting the converter still takes priority", async () => {
+	const exports = exportsOf();
+	let started = 0;
+	const done = runOutsideExports(exports.watch, new AbortController().signal, async () => { started++; return "copy"; });
+	exports.set(true);
+	await tick();
+	const whileExported = started;
+	exports.set(false);
+	expect(await done).toBe("copy");
+	expect(whileExported).toBe(0);
+	expect(started).toBe(1);
+});
+
+test("a converter finishing despite late Cancel cannot return a cancelled copy", async () => {
+	const exports = exportsOf();
+	const c = new AbortController();
+	const began = Promise.withResolvers<void>();
+	const bytes = Promise.withResolvers<string>();
+	const done = runOutsideExports(exports.watch, c.signal, async () => { began.resolve(); return bytes.promise; });
+	await began.promise;
+	c.abort();
+	bytes.resolve("copy");
+	await expect(done).rejects.toThrow();
+	expect(exports.listening()).toBe(0);
+});

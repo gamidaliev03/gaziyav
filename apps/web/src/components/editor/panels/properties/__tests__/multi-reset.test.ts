@@ -109,3 +109,46 @@ describe("↺ of a row with several clips chosen", () => {
 		for (const id of ids) expect(Number(element(id).params["transform.scaleX"])).toBe(-1);
 	});
 });
+
+// Both clips are at 0° on the playhead, but both are animated. The ↺ must still
+// be available: it removes their rotation keys (one Undo for both clips).
+test("multi inspector offers reset at the default when any selected clip has keys", async () => {
+	const { editor, clips } = setup();
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { createElement } = await import("react");
+	const { MultiParamsTab } = await import("../components/multi-params-tab");
+	editor.playback.seek({ time: sec(0) });
+	const html = renderToStaticMarkup(createElement(MultiParamsTab, { items: clips }));
+	const row = html.indexOf('data-inspector-row="transform.rotate"');
+	expect(row).toBeGreaterThan(0);
+	const nextRow = html.indexOf('data-inspector-row="', row + 1);
+	expect(html.slice(row, nextRow < 0 ? undefined : nextRow)).toContain('aria-label="Reset to default"');
+});
+
+test("keyframe navigation can enter an animated clip from either side", async () => {
+	const { editor, ids, element, trackId } = setup();
+	const { keyStepper } = await import("../hooks/apply-params");
+	const scene = editor.scenes.getActiveScene();
+	const clip = { ...element(ids[0]), startTime: sec(2), duration: sec(4) };
+	const following = { ...element(ids[1]), startTime: sec(7) };
+	editor.scenes.updateSceneTracks({ tracks: { ...scene.tracks, main: { ...scene.tracks.main, elements: [clip, following] } } });
+	editor.timeline.upsertKeyframes({ keyframes: [{
+		trackId, elementId: clip.id, propertyPath: "transform.rotate", time: sec(4), value: 45,
+	}] });
+	const nav = (localTime: ReturnType<typeof sec>) => keyStepper({
+		editor, element: element(clip.id), paths: ["transform.rotate"], localTime,
+	});
+	editor.playback.seek({ time: sec(1) });
+	expect(nav(sec(0)).onPrev).toBeUndefined();
+	const first = nav(sec(0)).onNext;
+	expect(first).toBeDefined();
+	first?.();
+	expect(editor.playback.getCurrentTime()).toBe(sec(2));
+
+	editor.playback.seek({ time: sec(7) });
+	expect(nav(sec(4)).onNext).toBeUndefined();
+	const last = nav(sec(4)).onPrev;
+	expect(last).toBeDefined();
+	last?.();
+	expect(editor.playback.getCurrentTime()).toBe(sec(6));
+});

@@ -6,6 +6,7 @@ import { getSourceTimeAtClipTime } from "@/retime";
 import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { SMOOTH_VERSION } from "@/motion/smooth";
 import type { MediaAsset } from "@/media/types";
+import { pickVisualMedia } from "./visual-media";
 import { readCrop } from "@/timeline/crop";
 import { RootNode } from "./nodes/root-node";
 import { VideoNode, type VideoNodeParams } from "./nodes/video-node";
@@ -295,10 +296,7 @@ function buildElementNode({
 			}
 
 			if (element.type === "video" || element.type === "image") {
-				const own = mediaMap.get(element.mediaId);
-				// Effects → AI: the clip shows the fast result; export uses the accurate copy once it's ready.
-				const twin = !isPreview && own?.neural?.exportId ? mediaMap.get(own.neural.exportId) : undefined;
-				const mediaAsset = twin?.file && twin.url ? twin : own;
+				const mediaAsset = pickVisualMedia(element, mediaMap, isPreview);
 				if (!mediaAsset?.file || !mediaAsset?.url) {
 					return;
 				}

@@ -3,6 +3,7 @@ import type { ParamValues } from "@/params";
 import type { DragEvent } from "react";
 import { getTracksTopOffset } from "@/timeline/tracks-offset";
 import { toast } from "sonner";
+import { t } from "@/i18n";
 import { buildLandingElement, buildSourceRangeElement, markedRange } from "@/media/source-marks";
 import { processMediaAssets } from "@/media/processing";
 import { splitKnownFiles } from "@/components/editor/panels/assets/views/known-files";
@@ -25,7 +26,7 @@ import { BatchCommand } from "@/commands";
 import { TracksEditCommand } from "@/actions/tracks-edit-command";
 import type { Command } from "@/commands/base-command";
 import { computeDropTarget, getTrackAtY } from "@/timeline/components/drop-target";
-import { applyTransition, type CutRef, listTrackCuts } from "@/transitions/commands";
+import { acceptsTransition, applyTransition, type CutInfo, type CutRef, listTrackCuts } from "@/transitions/commands";
 import { applyLayerTransition } from "@/transitions/layer-commands";
 import { TRANSITION_DRAG_MIME } from "@/transitions/components/assets-view";
 import type { TimelineDragSource } from "@/timeline/drag-source";
@@ -251,6 +252,7 @@ function orderedTracks({
 export class DragDropController {
 	private state: DragDropState = { kind: "idle" };
 	private enterCount = 0;
+	private lifetime = 0;
 	private readonly subscribers = new Set<() => void>();
 	private readonly configRef: DragDropConfigRef;
 
@@ -296,6 +298,7 @@ export class DragDropController {
 	}
 
 	destroy(): void {
+		this.lifetime++;
 		this.subscribers.clear();
 	}
 
@@ -374,7 +377,7 @@ export class DragDropController {
 			free: event.shiftKey || event.metaKey,
 			targetElementTypes: getTargetElementTypesForDrag({ dragData }),
 		});
-		const count = dragData.type === "media" ? (dragData.ids?.length ?? 1) : 1;
+		const count = dragData.type === "media" ? (dragData.ids?.length ?? 1) : dragData.type === "source-file" ? (dragData.count ?? 1) : 1;
 		// Music is cut to the end of the video where it lands: the ghost shows that length, not the whole song (a 2:48 song
 		// drew 12 000 px and landed as 10 s — targeted test 05.11).
 		const song = dragData.type === "media" && !(dragData.ids && dragData.ids.length > 1) ? this.config.getMediaAssets().find((asset) => asset.id === dragData.id) : undefined;
@@ -515,13 +518,15 @@ export class DragDropController {
 		const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel;
 		const cursor = (coords.mouseX / pixelsPerSecond) * TICKS_PER_SECOND;
 		const reach = (CUT_REACH_PX / pixelsPerSecond) * TICKS_PER_SECOND;
-		let best: DropCut | null = null;
+		let best: CutInfo | null = null;
 		for (const cut of listTrackCuts(track)) {
 			const distance = Math.abs(cut.time - cursor);
 			if (distance > reach || (best && distance >= Math.abs(best.time - cursor))) continue;
-			best = { trackId: cut.trackId, fromElementId: cut.fromElementId, toElementId: cut.toElementId, trackIndex: hit.trackIndex, time: cut.time as MediaTime };
+			best = cut;
 		}
-		return best;
+		// Do not offer a landing that the command must reject, or quietly jump to a different cut.
+		if (!best || !acceptsTransition(best)) return null;
+		return { trackId: best.trackId, fromElementId: best.fromElementId, toElementId: best.toElementId, trackIndex: hit.trackIndex, time: best.time as MediaTime };
 	}
 
 	private lastSnapPoint: SnapPoint | null = null;
@@ -575,6 +580,7 @@ export class DragDropController {
 				files: Array.from(event.dataTransfer.files),
 				mouseX: coords.mouseX,
 				mouseY: coords.mouseY,
+				free: event.shiftKey || event.metaKey,
 			}).catch((error) => {
 				console.error("Failed to process file drop:", error);
 			});
@@ -708,13 +714,40 @@ export class DragDropController {
 				return;
 			}
 			case "source-file":
-				// Into Media first (only now: the user took it), then placed like any media file.
-				void dragData
-					.take()
-					.then((asset) => this.executeMediaDrop({ target, dragData: { type: "media", id: asset.id, name: asset.name, mediaType: dragData.mediaType } }))
-					.catch((e) => toast.error((e as Error).message));
+				void this.executeSourceFileDrop(target, dragData).catch((e) => toast.error((e as Error).message));
 				return;
 		}
+	}
+
+	/** Downloads may finish after the user has opened a different edit. Keep the original drop destination. */
+	private async executeSourceFileDrop(target: DropTarget, source: Extract<TimelineDragData, { type: "source-file" }>): Promise<void> {
+		const projectId = this.config.getActiveProjectId();
+		if (!projectId) return;
+		const sceneId = this.config.getActiveSceneId?.();
+		const lifetime = this.lifetime;
+		const rows = orderedTracks({ sceneTracks: this.config.getSceneTracks() });
+		const rowId = rows[target.trackIndex]?.id;
+		const priorId = rows[target.trackIndex - 1]?.id;
+		const result = await source.take();
+		if (lifetime !== this.lifetime || projectId !== this.config.getActiveProjectId() || sceneId !== this.config.getActiveSceneId?.()) return;
+		const currentScene = this.config.getSceneTracks();
+		const current = orderedTracks({ sceneTracks: currentScene });
+		const index = rowId === undefined ? current.length : current.findIndex((track) => track.id === rowId);
+		if (index < 0 || (!target.isNewTrack && (!current[index] || current[index].locked))) return;
+		// A new row was dropped *between* two rows; if that gap no longer exists, don't invent a different one.
+		if (target.isNewTrack && current[index - 1]?.id !== priorId) return;
+		// A delayed main-track insertion may now point inside another clip. Keep the downloads in Media rather than
+		// move the later clips around a non-existent cut (or apply that main-track edit to a row that has changed role).
+		if (target.insertOnMain &&
+			(current[index]?.id !== currentScene.main.id ||
+				mainTrackCutAt({ elements: currentScene.main.elements, time: target.xPosition }) !== target.xPosition)) {
+			toast.info(t("The timeline changed: the new piece is in the original project's Media."));
+			return;
+		}
+		const ids = Array.isArray(result) ? result.map((a) => a.id) : [result.id];
+		const byId = new Map(this.config.getMediaAssets().map((asset) => [asset.id, asset]));
+		const assets = ids.flatMap((id) => byId.get(id) ?? []);
+		this.placeInRow({ assets, target: { ...target, trackIndex: index, targetElement: null } });
 	}
 
 	private executeTextDrop({
@@ -918,19 +951,23 @@ export class DragDropController {
 		files,
 		mouseX,
 		mouseY,
+		free,
 	}: {
 		files: File[];
 		mouseX: number;
 		mouseY: number;
+		free: boolean;
 	}): Promise<void> {
 		const projectId = this.config.getActiveProjectId();
 		if (!projectId) return;
 		const sceneId = this.config.getActiveSceneId?.();
+		const lifetime = this.lifetime;
+		const dropPlayhead = this.config.getCurrentPlayheadTime();
+		const currentAssets = this.config.getMediaAssets();
 
 		await showMediaUploadToast({
 			filesCount: files.length,
 			promise: async () => {
-				const currentAssets = this.config.getMediaAssets();
 				const { fresh, known } = await splitKnownFiles({ files, assets: currentAssets, originalOf: this.config.originalOf });
 				const assetsById = new Map(currentAssets.map((asset) => [asset.id, asset]));
 				const knownByFile = new Map(known.map(({ file, assetId }) => [file, assetsById.get(assetId)]));
@@ -949,7 +986,7 @@ export class DragDropController {
 					}
 				}
 				if (assets.length === 0) return { uploadedCount: 0, assetNames: [] };
-				if (this.config.getActiveProjectId() !== projectId || this.config.getActiveSceneId?.() !== sceneId) {
+				if (this.lifetime !== lifetime || this.config.getActiveProjectId() !== projectId || this.config.getActiveSceneId?.() !== sceneId) {
 					return { uploadedCount: assets.length, assetNames: assets.map((asset) => asset.name) };
 				}
 
@@ -966,7 +1003,7 @@ export class DragDropController {
 								trackIndex: sceneTracks.overlay.length,
 								isNewTrack: false,
 								insertPosition: null,
-								xPosition: this.config.getCurrentPlayheadTime(),
+								xPosition: dropPlayhead,
 								targetElement: null,
 							}
 						: this.resolveDropTarget({
@@ -976,7 +1013,7 @@ export class DragDropController {
 									ticks: assets.filter((asset) => (asset.type === "audio") === (first.type === "audio")).reduce((sum, asset) => sum + assetDuration(asset), 0),
 								}),
 								isExternalDrop: true,
-								free: false,
+								free,
 							});
 				this.reportSnap(null);
 				this.placeInRow({ assets, target });

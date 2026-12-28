@@ -21,6 +21,8 @@ export interface OfflineClip {
 	elementId: string;
 	mediaId: string;
 	name: string;
+	/** A picture (or its detached sound) still identifies its source kind when the media row itself is gone. */
+	visualSourceKind?: "video" | "image";
 }
 
 /** The media id of a clip that plays a file of the project (not a library sound: those have their own «Missing»). */
@@ -52,7 +54,12 @@ export function offlineClips({
 			const mediaId = clipMediaId(element);
 			if (!mediaId || have.has(mediaId)) continue;
 			if (rendered && (element as { hidden?: boolean }).hidden) continue;
-			out.push({ trackId: track.id, elementId: element.id, mediaId, name: element.name });
+			const visualSourceKind = element.type === "image" || element.type === "video"
+				? element.type
+				: element.type === "audio" && element.sourceType === "upload" && element.detachedFrom
+					? "video" as const
+					: undefined;
+			out.push({ trackId: track.id, elementId: element.id, mediaId, name: element.name, ...(visualSourceKind && { visualSourceKind }) });
 		}
 	}
 	return out;
@@ -650,6 +657,8 @@ export async function relinkFromFiles(
 		editor.project.getActiveOrNull()?.metadata.id === projectId;
 
 	const clips = projectOfflineClips(editor);
+	// An audio-only use of the same ID can occur first in a different scene.
+	const visualKinds = new Map(clips.filter((c) => c.visualSourceKind).map((c) => [c.mediaId, c.visualSourceKind]));
 	const wantedList: WantedAsset[] = [];
 	const seen = new Set<string>();
 	for (const clip of clips) {
@@ -657,12 +666,13 @@ export async function relinkFromFiles(
 		seen.add(clip.mediaId);
 		const meta = await storageService.loadMediaMetadata({ projectId, id: clip.mediaId });
 		const probe = meta?.probe;
+		const type = meta?.type ?? visualKinds.get(clip.mediaId);
 		const sourceName = meta?.source?.path ? meta.source.path.split(/[\\/]/).pop() : undefined;
 		wantedList.push({
 			mediaId: clip.mediaId,
 			name: meta?.name ?? clip.name,
 			size: meta?.size,
-			type: meta?.type,
+			type,
 			duration: probe?.duration || meta?.duration,
 			width: probe?.width || meta?.width,
 			height: probe?.height || meta?.height,
@@ -673,7 +683,7 @@ export async function relinkFromFiles(
 				timecodeStart: probe?.timecodeStart ?? null,
 				duration: probe?.duration || meta?.duration,
 				frameRate: probe?.frameRate ?? meta?.fps,
-				type: meta?.type ?? null,
+				type: type ?? null,
 			},
 		});
 	}
@@ -889,13 +899,14 @@ export async function relinkCandidateSelection(
 		if (!isOwnSession()) {
 			return { ok: false, mediaId, staleSession: true };
 		}
-		if (meta?.type && processed.type !== meta.type) {
+		const expectedKind = meta?.type ?? projectOfflineClips(editor).find((clip) => clip.mediaId === mediaId && clip.visualSourceKind)?.visualSourceKind;
+		if (expectedKind && processed.type !== expectedKind) {
 			return {
 				ok: false,
 				mediaId,
 				error: t("Selected file type ({got}) does not match expected {expected} clip.", {
 					got: processed.type,
-					expected: meta.type,
+					expected: expectedKind,
 				}),
 			};
 		}

@@ -12,6 +12,7 @@ import {
 	snapToStep,
 } from "@/utils/math";
 import { NumberField } from "@/components/ui/number-field";
+import { useT } from "@/i18n";
 import { Switch } from "@/components/ui/switch";
 import { ColorPicker } from "@/components/ui/color-picker";
 import {
@@ -29,6 +30,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { usePropertyDraft } from "../hooks/use-property-draft";
+import { watchDraftSelection } from "../hooks/draft-selection";
 import { labelScrub } from "../hooks/label-scrub";
 import { mixedScrubValue, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/number-input";
 import { InspectorRow, InspectorSlider, Segmented, Split, type RowKeyframe } from "./inspector-ui";
@@ -78,22 +80,27 @@ export function PropertyParamField({
 	value,
 	onPreview,
 	onCommit,
+	onScrubCancel,
 	keyframe,
 	label,
 	unit,
 	mixed = false,
+	mixedHasAnimation = false,
 	onReset: rowReset,
 }: {
 	param: ParamDefinition;
 	value: ParamValue;
 	onPreview: (value: ParamValue) => void;
 	onCommit: () => void;
+	onScrubCancel?: () => void;
 	keyframe?: RowKeyframe;
 	/** Shorter label for this place in the panel (the stored label stays the same). */
 	label?: string;
 	unit?: string;
 	/** Several clips with different values. */
 	mixed?: boolean;
+	/** At least one selected clip animates this parameter: reset must remove its keys even at the default. */
+	mixedHasAnimation?: boolean;
 	/** The row's own reset (several clips chosen): the parameter's keys go and its default comes back, one undo step. */
 	onReset?: () => void;
 }) {
@@ -131,6 +138,7 @@ export function PropertyParamField({
 			onPreview(Math.max(param.min, param.max !== undefined ? Math.min(param.max, snapped) : snapped) / multiplier);
 		},
 		onCommit,
+		onCancel: onScrubCancel,
 	});
 
 	// Right-click «Copy value» / «Paste value»: this param's value, typed (effect params and text style too).
@@ -163,7 +171,7 @@ export function PropertyParamField({
 			stackWhenNarrow={segmented}
 			onLabelPointerDown={scrubLabel}
 			onReset={param.type === "text" ? undefined : reset}
-			isDefault={mixed || isDefaultValue(param, value)}
+			isDefault={!mixed && !mixedHasAnimation && isDefaultValue(param, value)}
 			keyframe={showKeyframe ? keyframe : undefined}
 		>
 			<ParamInput
@@ -175,6 +183,7 @@ export function PropertyParamField({
 				mixed={mixed}
 				onPreview={onPreview}
 				onCommit={onCommit}
+				onScrubCancel={onScrubCancel}
 				onReset={param.type === "text" ? undefined : reset}
 			/>
 		</InspectorRow>
@@ -190,6 +199,7 @@ function ParamInput({
 	mixed,
 	onPreview,
 	onCommit,
+	onScrubCancel,
 	onReset,
 }: {
 	param: ParamDefinition;
@@ -200,6 +210,7 @@ function ParamInput({
 	mixed: boolean;
 	onPreview: (value: ParamValue) => void;
 	onCommit: () => void;
+	onScrubCancel?: () => void;
 	onReset?: () => void;
 }) {
 	if (param.type === "number") {
@@ -213,6 +224,7 @@ function ParamInput({
 				ariaLabel={label}
 				onPreview={onPreview}
 				onCommit={onCommit}
+				onScrubCancel={onScrubCancel}
 				onReset={onReset}
 			/>
 		);
@@ -398,6 +410,9 @@ function TextParamInput({
 	const [draft, setDraft] = useState(value);
 	const editing = useRef(false);
 	const cancelled = useRef(false);
+	const previewed = useRef(false);
+	const releaseSelection = useRef<() => void>(() => {});
+	useEffect(() => () => releaseSelection.current(), []);
 	useEffect(() => {
 		if (!editing.current) setDraft(value);
 	}, [value]);
@@ -405,17 +420,36 @@ function TextParamInput({
 		value: draft,
 		"aria-label": label,
 		onFocus: (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			releaseSelection.current();
 			editing.current = true;
 			cancelled.current = false;
+			previewed.current = false;
+			const field = event.currentTarget;
+			const editor = EditorCore.getInstance();
+			if (field.closest("[data-inspector]")) {
+				releaseSelection.current = watchDraftSelection({
+					selection: editor.selection,
+					onChanged: () => {
+						cancelled.current = true;
+						editing.current = false;
+						if (previewed.current) editor.timeline.discardPreview();
+						field.blur();
+					},
+				});
+			}
 			// A text clip's sample («Text») is selected whole on focus, so typing replaces it (CapCut; the product
 			// review 04.11 typed «TextMy first Reel»).
 			if (selectSample && /^(Text|Default text|Your text|Текст)$/i.test(event.currentTarget.value.trim())) event.currentTarget.select();
 		},
 		onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			if (cancelled.current) return;
 			setDraft(event.currentTarget.value);
+			previewed.current = true;
 			onPreview(event.currentTarget.value);
 		},
 		onBlur: () => {
+			releaseSelection.current();
+			previewed.current = false;
 			editing.current = false;
 			if (cancelled.current) {
 				cancelled.current = false;
@@ -428,6 +462,7 @@ function TextParamInput({
 			event.stopPropagation();
 			if (event.key === "Escape") {
 				cancelled.current = true;
+				releaseSelection.current();
 				EditorCore.getInstance().timeline.discardPreview();
 				event.currentTarget.blur();
 			} else if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
@@ -452,6 +487,7 @@ export function NumberParamField({
 	ariaLabel,
 	onPreview,
 	onCommit,
+	onScrubCancel,
 	onReset,
 }: {
 	param: NumberParamDefinition;
@@ -464,9 +500,11 @@ export function NumberParamField({
 	ariaLabel?: string;
 	onPreview: (value: number) => void;
 	onCommit: () => void;
+	onScrubCancel?: () => void;
 	/** Double-click resets this row's parameter (Scale can need both axes, not just param.default). */
 	onReset?: () => void;
 }) {
+	const t = useT();
 	const { min, max, step, displayMultiplier = 1 } = param;
 	const displayValue = value * displayMultiplier;
 	const clampDisplayValue = (nextDisplayValue: number) =>
@@ -486,7 +524,8 @@ export function NumberParamField({
 	const format = (nextDisplayValue: number) => formatNumberForDisplay({ value: nextDisplayValue, maxFractionDigits });
 
 	const draft = usePropertyDraft({
-		displayValue: mixed ? "Mixed" : format(displayValue),
+		// DOM translation deliberately leaves editable values alone. Localize our sentinel, never user data.
+		displayValue: mixed ? t("Mixed") : format(displayValue),
 		parse: (input) => {
 			const parsed = Number.parseFloat(input);
 			if (Number.isNaN(parsed)) return null;
@@ -518,6 +557,7 @@ export function NumberParamField({
 			// clip's value (it used to set every clip to the distance dragged).
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
+			onScrubCancel={onScrubCancel}
 			onDoubleClick={onReset ? (event) => {
 				// Finish the focused draft so the field displays the reset value immediately.
 				event.currentTarget.blur();

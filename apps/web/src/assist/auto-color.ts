@@ -13,6 +13,9 @@
 import { revealClipColor } from "@/components/editor/panels/properties/reveal";
 import { TracksSnapshotCommand } from "@/commands/timeline/tracks-snapshot";
 import { EditorCore } from "@/core";
+import { t } from "@/i18n";
+import { undoThisStep } from "@/actions/undo-notice";
+import { bindAssistDestination } from "./destination";
 import { buildDefaultEffectInstance } from "@/effects";
 import type { ParamValues } from "@/params";
 import { COLOR_EFFECT, type ColorChange, sampleTimes, tracksOfElementAlone, tracksUnderLayer, withColorParams } from "./color-apply";
@@ -88,22 +91,28 @@ async function samplePicture(editor: EditorCore, clip: ResolvedClip, signal: Abo
  */
 export function autoColor(ref?: ClipRef, { strength = 1 }: { strength?: number } = {}) {
 	const editor = EditorCore.getInstance();
+	const requireDestination = bindAssistDestination(editor);
 	const clips = ref ? [pickClip(editor, ref, isPictureClip)].filter((c): c is ResolvedClip => !!c) : selectedClips(editor).filter(isPictureClip);
 	return runAssist("AI color correction", async (ctl) => {
 		if (!clips.length) throw new Error("Select a clip or an adjustment layer on the timeline first.");
 		const changes: ColorChange[] = [];
+		const sampledTracks = clips.some((clip) => colourSourceOf(clip) === "under") ? editor.scenes.getActiveScene().tracks : null;
 		for (const [i, clip] of clips.entries()) {
+			requireDestination(clip);
 			ctl.stage(clips.length > 1 ? `Balancing colour ${i + 1} of ${clips.length}` : "Balancing colour", i / clips.length);
 			const params = scaleColorParams(autoColorParams(colorStats(await samplePicture(editor, clip, ctl.signal))), strength);
 			changes.push({ trackId: clip.trackId, elementId: clip.element.id, params });
 		}
 		throwIfAborted(ctl.signal);
+		requireDestination(...clips);
+		if (sampledTracks && editor.scenes.getActiveScene().tracks !== sampledTracks) throw new Error(t("The source clip changed. Run the action again."));
 		// one step for all of them, clips and layers alike: ⌘Z puts every one back
 		const before = editor.scenes.getActiveScene().tracks;
-		editor.command.execute({
+		const { status } = editor.command.executeWithStatus({
 			command: new TracksSnapshotCommand({ before, after: withColorParams(before, changes, () => buildDefaultEffectInstance({ effectType: COLOR_EFFECT })) }),
 		});
-		const after = editor.scenes.getActiveScene().tracks;
+		if (status !== "committed") return { message: t("No changes were applied.") };
+		const undo = undoThisStep(editor);
 		// the result where it is edited: the Color tab of the clip or the layer, the groups it changed open
 		revealClipColor(changes[0]);
 		const p: ParamValues = changes[0].params;
@@ -113,9 +122,7 @@ export function autoColor(ref?: ClipRef, { strength = 1 }: { strength?: number }
 				changes.length === 1
 					? `Auto color: exposure ${sign(p.exposure)}, contrast ${sign(p.contrast)}, temperature ${sign(p.temperature)}, tint ${sign(p.tint)}`
 					: `Auto color applied to ${changes.length} clips`,
-			undo: () => {
-				if (editor.scenes.getActiveScene().tracks === after) editor.command.undo();
-			},
+			undo,
 		};
 	});
 }

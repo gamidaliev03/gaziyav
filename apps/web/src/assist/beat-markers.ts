@@ -2,6 +2,9 @@
 // put on every beat inside the clip. Clips snap to markers while moving and trimming (snap-to-beat), so cuts
 // land on the beat. One ⌘Z adds them all; "Remove beat markers" takes them away again.
 import { EditorCore } from "@/core";
+import { t } from "@/i18n";
+import { undoThisStep } from "@/actions/undo-notice";
+import { bindAssistDestination } from "./destination";
 import { DEMO } from "@/demo/flag";
 import type { Bookmark } from "@/timeline";
 import { type BeatAnalysis, detectBeatsFromEnvelope, EnvelopeBuilder, hopFor } from "./beats";
@@ -100,6 +103,7 @@ async function analyse(clip: ResolvedClip, signal: AbortSignal, onProgress: (p: 
 
 export function markBeats(ref?: ClipRef) {
 	const editor = EditorCore.getInstance();
+	const requireDestination = bindAssistDestination(editor);
 	// A music clip first (Kadr: audio clips), else a video with sound.
 	const clip = ref ? pickClip(editor, ref, isSoundClip) : (pickClip(editor, undefined, (c) => c.element.type === "audio" && isSoundClip(c)) ?? pickClip(editor, undefined, isSoundClip));
 	return runAssist("Beat markers", async (ctl) => {
@@ -121,8 +125,9 @@ export function markBeats(ref?: ClipRef) {
 			bpm = r.bpm;
 		}
 		throwIfAborted(ctl.signal);
+		requireDestination(clip);
 		if (!times.length || !(bpm > 0)) return { message: "No clear beat found in this clip" };
-		editor.command.execute({
+		const { status } = editor.command.executeWithStatus({
 			command: new SetBookmarksCommand((current) => {
 				// Earlier beat markers inside this clip are replaced; the user's own markers stay.
 				const kept = current.filter((b) => {
@@ -134,12 +139,10 @@ export function markBeats(ref?: ClipRef) {
 				return [...kept, ...added];
 			}),
 		});
-		const after = editor.scenes.getActiveScene().bookmarks;
+		if (status !== "committed") return { message: t("No changes were applied.") };
 		return {
 			message: `${times.length} beat markers${bars.size ? ` (${times.filter((t) => bars.has(t)).length} bar starts, darker)` : ""} · ${Math.round(bpm)} BPM — clips snap to them`,
-			undo: () => {
-				if (editor.scenes.getActiveScene().bookmarks === after) editor.command.undo();
-			},
+			undo: undoThisStep(editor),
 		};
 	});
 }

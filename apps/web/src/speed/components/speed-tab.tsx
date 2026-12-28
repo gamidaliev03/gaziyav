@@ -14,7 +14,7 @@ import { previewRetimeUpdate } from "@/timeline/retime/preview";
 import type { AudioElement, RetimeConfig, VideoElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { commitConstantSpeed, committedRetimeOf } from "../commit";
-import { formatSpeedPercent, parseSpeedPercent, speedPercent } from "../percent";
+import { formatSpeedPercent, normalizeSpeedFieldText, parseSpeedPercent, speedPercent } from "../percent";
 import { constantRetimeFrom, isSpeedChange, MIN_SPEED } from "../speed-input";
 
 /** The slider runs 0.1× … 10× on a log scale with 1× in the middle (CapCut's speed slider). */
@@ -66,6 +66,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 		displayValue: String(speedPercent(rate)),
 		parse: (input) => parseSpeedPercent(input),
 		numeric: true,
+		normalizeNumericText: normalizeSpeedFieldText,
 		// ↑/↓ change it by 1 % (Shift 10 %)
 		nudge: { step: 1, format: (nextRate) => String(speedPercent(nextRate)) },
 		onPreview: (nextRate) => {
@@ -127,9 +128,9 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 							{ from: 100, to: 500, pixelsPerUnit: 0.48 },
 						]}
 						scrubClamp={{ min: MIN_SPEED * 100, max: MAX_RETIME_RATE * 100 }}
-						onFocus={() => {
+						onFocus={(event) => {
 							pendingRateRef.current = rate;
-							speedDraft.onFocus();
+							speedDraft.onFocus(event);
 						}}
 						onChange={speedDraft.onChange}
 						// Esc throws the typing away (the field turns Esc into a blur, which would otherwise commit).

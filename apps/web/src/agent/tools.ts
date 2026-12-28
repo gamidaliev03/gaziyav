@@ -40,7 +40,7 @@ import { ASPECTS, type AspectId, attachFollower, detachFollower } from "@/motion
 import { freezeFrame } from "@/motion/freeze";
 import { DEFAULT_FX } from "@/motion/tracker";
 import type { TrackerKind } from "@/motion/types";
-import { applyToClip } from "@/neural/apply";
+import { startClipEffect } from "@/neural/apply";
 import type { NeuralFamilyId } from "@/neural/catalog";
 import type { ParamValue } from "@/params";
 import { getElementParam, getElementParams, readElementParamValue, writeElementParamValue } from "@/params/registry";
@@ -69,6 +69,7 @@ import { canSee, lookAt, lookAtMedia, lookAtTimeline, watch } from "./vision";
 import { cutOutSeamless, HEAR_TOOLS, hearTranscript, seamlessTime } from "./hear-tools";
 import { PRODUCE_STEP_LABELS, PRODUCE_TOOLS, rememberSync } from "./produce-tools";
 import { SEAM_FADE } from "@/hear/cuts";
+import { DEFAULT_GENERATION_BACKEND } from "@/ai/generation-backend";
 import { type PointInput, pointModels, pointReference, pointUpload, quotePoint, resultToMedia, usePoint } from "@/cloud/client";
 import { useGraphicsLibrary } from "@/graphics/lottie/library";
 import { insertGraphic } from "@/stickers/insert-graphic";
@@ -185,29 +186,43 @@ function addedSince(before: Set<string>): Found[] {
  * Runs an editor action that reports through the job center (AI effects, tracking, lipsync…) and waits for every
  * job it started, so the agent learns how it ended instead of guessing.
  */
-async function settle(work: () => unknown, signal: AbortSignal, maxMinutes = 30) {
+async function settle(work: (claim: (id: string) => void) => unknown, signal: AbortSignal, maxMinutes = 30) {
+	signal.throwIfAborted();
 	const before = new Set(useJobsStore.getState().jobs.map((j) => j.id));
+	const claimed = new Set<string>();
+	const stopped = new Set<string>();
+	const owned = () => useJobsStore.getState().jobs.filter((j) => claimed.has(j.id));
+	const stop = () => {
+		for (const j of owned()) if (j.status === "running" && j.cancel && !stopped.has(j.id)) {
+			stopped.add(j.id);
+			j.cancel();
+		}
+	};
+	const claim = (id: string) => { claimed.add(id); if (signal.aborted) stop(); };
 	const tracksBefore = editor().scenes.getActiveScene().tracks;
-	const value = await work();
-	await sleep(400);
-	const t0 = Date.now();
-	for (;;) {
-		const mine = useJobsStore.getState().jobs.filter((j) => !before.has(j.id));
-		const running = mine.filter((j) => j.status === "running");
-		if (signal.aborted) {
-			for (const j of running) j.cancel?.();
-			throw new DOMException("Stopped", "AbortError");
+	signal.addEventListener("abort", stop, { once: true });
+	try {
+		const pending = work(claim);
+		// Capture the producer's synchronous starts. Once it yields, only explicit receipts belong to this action.
+		for (const j of useJobsStore.getState().jobs) if (!before.has(j.id)) claim(j.id);
+		const value = await pending;
+		const quality = value && typeof value === "object" && "qualityWork" in value ? value.qualityWork : undefined;
+		if (quality instanceof Promise) await quality;
+		const t0 = Date.now();
+		for (;;) {
+			signal.throwIfAborted();
+			const mine = owned();
+			const running = mine.filter((j) => j.status === "running");
+			if (!running.length || Date.now() - t0 > maxMinutes * 60_000) {
+				const failed = mine.find((j) => j.status === "error");
+				if (failed) fail(`${failed.title}: ${failed.message ?? "failed"}`);
+				return { value, jobs: mine.map((j) => `${j.title}: ${j.status === "running" ? "still running in the background" : (j.message ?? j.status)}`),
+					timelineChanged: editor().scenes.getActiveScene().tracks !== tracksBefore };
+			}
+			await sleep(600);
 		}
-		if (!running.length || Date.now() - t0 > maxMinutes * 60_000) {
-			const failed = mine.find((j) => j.status === "error");
-			if (failed) fail(`${failed.title}: ${failed.message ?? "failed"}`);
-			return {
-				value,
-				jobs: mine.map((j) => `${j.title}: ${j.status === "running" ? "still running in the background" : (j.message ?? j.status)}`),
-				timelineChanged: editor().scenes.getActiveScene().tracks !== tracksBefore,
-			};
-		}
-		await sleep(600);
+	} finally {
+		signal.removeEventListener("abort", stop);
 	}
 }
 
@@ -694,9 +709,15 @@ function addEffect(args: Args) {
 
 function setEffect(args: Args) {
 	const found = find(args.id);
-	const effects = ((found.element as { effects?: Array<{ id: string; type: string }> }).effects ?? []);
-	const key = String(args.effect ?? "");
-	const there = effects.find((f) => f.id.startsWith(key) || f.type === key);
+	const { element } = found;
+	const primary = element.type === "effect" && element.effectType ? [{ id: element.id, type: element.effectType }] : [];
+	const effects = [...primary, ...("effects" in element ? element.effects ?? [] : [])];
+	const key = String(args.effect ?? "").trim();
+	if (!key) fail("Give an effect id or type.");
+	const exact = effects.find((entry) => entry.id === key);
+	const matches = exact ? [exact] : effects.filter((entry) => entry.type === key || entry.id.startsWith(key));
+	if (matches.length > 1) fail(`Multiple effects match "${key}". Specify one id: ${matches.map((entry) => entry.id).join(", ")}.`);
+	const there = matches[0];
 	// a known effect that isn't on the clip yet (the inspector's switches: chroma key…) is added with these params
 	if (!there && !args.remove && effectsRegistry.has(key)) return addEffect({ id: args.id, type: key, params: args.params });
 	const effect = there ?? fail(`No effect "${key}" on this element.`);
@@ -954,7 +975,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	const scope = { projectId: editor().project.getActiveOrNull()?.metadata.id, sceneId: editor().scenes.getActiveSceneOrNull()?.id };
 	const activeScope = () => editor().project.getActiveOrNull()?.metadata.id === scope.projectId && editor().scenes.getActiveSceneOrNull()?.id === scope.sceneId;
 	const status = await pointReady(true);
-	const api = status.backend ?? "modal";
+	const api = status.backend ?? DEFAULT_GENERATION_BACKEND;
 	const providerLabel = API_LABEL[api] ?? api;
 	if (args.kind === "audio") fail("Music and sound generation isn't part of this app: use find_sound for library music, or generate_voice for speech.");
 	const kind = args.kind === "image" ? "image" : "video";
@@ -1366,7 +1387,7 @@ async function generateThing(kind: "voice", args: Args, signal: AbortSignal) {
 	let why = "";
 	const ok = await generate(kind, { ...body, ...approval, ...("account" in price && price.cached ? { maxUsd: 0, expectedAccount: price.account } : {}) }, { queue: true, again: args.again === true, toMedia: (a) => { made = a; serverJobId = useGenerateStore.getState().running.voice?.jobId ?? ""; }, onFail: (reason) => (why = reason) });
 	const asset = made as MediaAsset | null;
-	if (!ok || !asset) fail(`The ${kind} wasn't made${why ? `: ${why}` : " (see the message in the app)"}. Nothing was charged.`);
+	if (!ok || !asset) fail(`The ${kind} wasn't made${why ? `: ${why}` : " (see the message in the app)"}. Check Jobs and provider history before retrying; the charge is unconfirmed.`);
 	const voice = asset as MediaAsset;
 	const measured = serverJobId ? await studioApi.job(serverJobId).then((j) => j.cost).catch(() => undefined) : undefined;
 	const actual = typeof measured === "number" && measured >= 0 ? measured : price.cached ? 0 : price.usd;
@@ -1432,9 +1453,7 @@ async function aiEffect(args: Args, signal: AbortSignal) {
 			values.ref = await histogramOf(file as File, type, atSec);
 		}
 	}
-	const r = await settle(() => {
-		if (!applyToClip(track.id, element.id, pick.family, values)) fail("This clip's file isn't available.");
-	}, signal);
+	const r = await settle((claim) => startClipEffect(track.id, element.id, pick.family, values, claim) ?? fail("This clip's file isn't available."), signal);
 	return r.jobs.join("; ") || "Done.";
 }
 
@@ -2163,7 +2182,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_effect",
-		description: "On-device AI on a clip (free): remove_background, blur_background, color_background, quality (picture quality: params.clean off|light|strong, params.detail off|on, params.size same|2|4 — one new file; enhance, denoise, upscale_2x, upscale_4x are its presets), retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo, or the saved voice id from find_content {kind:\"voice\", purpose:\"speech_to_speech\"}).",
+		description: "AI on a clip (local on desktop; browser background/quality require separate approval for a paid WaveSpeed upload): remove_background, blur_background, color_background, quality (picture quality: params.clean off|light|strong, params.detail off|on, params.size same|2|4 — one new file; enhance, denoise, upscale_2x, upscale_4x are its presets), retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo, or the saved voice id from find_content {kind:\"voice\", purpose:\"speech_to_speech\"}).",
 		parameters: obj({ id: S("Video id"), kind: S("Effect"), params: { type: "object" } }, ["id", "kind"]),
 		run: (a, s) => aiEffect(a, s),
 	},
@@ -2446,6 +2465,7 @@ export async function runTool(name: string, rawArgs: string, signal: AbortSignal
 		return { ok: false, content: "The arguments weren't valid JSON." };
 	}
 	try {
+		signal.throwIfAborted();
 		const out = await tool.run(args, signal);
 		if (out && typeof out === "object" && Array.isArray((out as Seen).images) && typeof (out as Seen).text === "string") {
 			return { ok: true, content: (out as Seen).text, images: (out as Seen).images };

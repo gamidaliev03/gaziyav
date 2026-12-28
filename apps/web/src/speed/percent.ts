@@ -50,3 +50,12 @@ export function parseSpeedPercent(input: string): number | null {
 	if (!Number.isFinite(number) || !/^[x×]?\s*\d*\.?\d+\s*[x×%]?$/.test(text)) return null;
 	return parseSpeedInput({ input: String(times ? number : number / 100) });
 }
+
+
+/** The inspector displays percentages. Keep arithmetic in those units, but convert
+ * an explicit rate before the shared number field evaluates it or nudges it. */
+export function normalizeSpeedFieldText(input: string): string {
+	if (!/[x×%]/i.test(input)) return input;
+	const rate = parseSpeedPercent(input);
+	return rate === null ? "" : String(speedPercent(rate));
+}

@@ -180,3 +180,137 @@ test("a drop that only moves a clip keeps the debounce (one write after it)", as
 	await sleep(330);
 	expect(writes.length).toBe(1);
 });
+
+test.each([true, false])("an already scheduled save waits for an active scoped pause (defer edits=%s)", async (deferDirty) => {
+	const { editor, trackId } = open({ debounceMs: 30 });
+	try {
+		editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: "accepted edit" } }] });
+		const pause = editor.save.pause({ projectId: "p", sessionRevision: editor.project.getSessionRevision(), deferDirty });
+		expect(editor.save.getIsDirty()).toBe(true);
+		await sleep(90);
+		expect(writes.length).toBe(0);
+		expect(editor.save.getIsDirty()).toBe(true);
+		editor.save.resume(pause);
+		await sleep(90);
+		expect(writes.length).toBe(1);
+		expect(writes[0].scenes[0].tracks.main.elements[0].name).toBe("accepted edit");
+		expect(editor.save.getIsDirty()).toBe(false);
+	} finally {
+		editor.save.stop();
+	}
+});
+
+test("Save does not announce completion before an edit made during the in-flight write is persisted", async () => {
+	const { editor, trackId } = open({ debounceMs: 1000 });
+	const { storageService } = await import("@/services/storage/service");
+	const original = storageService.saveSerializedProject;
+	const entered = Promise.withResolvers<void>();
+	const done = Promise.withResolvers<void>();
+	let calls = 0;
+	try {
+		storageService.saveSerializedProject = async ({ serialized }) => {
+			writes.push(serialized);
+			if (++calls === 1) {
+				entered.resolve();
+				await done.promise;
+			}
+		};
+		editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: "first edit" } }] });
+		const save = editor.save.flush();
+		await entered.promise;
+		editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: "second edit" } }] });
+		done.resolve();
+		expect(await save).toBe(true);
+		expect(writes.at(-1)?.scenes[0].tracks.main.elements[0].name).toBe("second edit");
+		expect(editor.save.getIsDirty()).toBe(false);
+	} finally {
+		done.resolve();
+		storageService.saveSerializedProject = original;
+		editor.save.stop();
+	}
+});
+
+test("a flush waiting on the old project must not write or report success for the new project", async () => {
+	const { editor, trackId } = open({ debounceMs: 1000 });
+	const { storageService } = await import("@/services/storage/service");
+	const original = storageService.saveSerializedProject;
+	const entered = Promise.withResolvers<void>();
+	const done = Promise.withResolvers<void>();
+	let calls = 0;
+	try {
+		storageService.saveSerializedProject = async ({ serialized }) => {
+			writes.push(serialized);
+			if (++calls === 1) {
+				entered.resolve();
+				await done.promise;
+			}
+		};
+		editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: "Project A" } }] });
+		const first = editor.save.flush();
+		await entered.promise;
+		const oldFlush = editor.save.flush();
+		const previous = editor.project.getActive();
+		const scene = scenes.buildDefaultScene({ name: "Other", isMain: true });
+		editor.project.closeProject();
+		editor.project.setActiveProject({ project: {
+			...previous, metadata: { ...previous.metadata, id: "other" },
+			scenes: [scene], currentSceneId: scene.id,
+		} });
+		editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
+		editor.project.setTimelineViewState({ viewState: { zoomLevel: 3, scrollLeft: 180, playheadTime: 0 as never } });
+		done.resolve();
+		expect(await Promise.all([first, oldFlush])).toEqual([false, false]);
+		expect(writes.map((w) => w.metadata.id)).toEqual(["p"]);
+		expect(editor.save.hasViewPending()).toBe(true);
+		expect(await editor.save.flush()).toBe(true);
+		expect(writes.map((w) => w.metadata.id)).toEqual(["p", "other"]);
+		expect(writes.at(-1)?.timelineViewState?.scrollLeft).toBe(180);
+	} finally {
+		done.resolve();
+		storageService.saveSerializedProject = original;
+		editor.save.stop();
+	}
+});
+
+
+// While version restore owns the disk transaction, even explicit Save is deferred.
+// This must not erase the dirty edit or lose it after a cancelled restore.
+test("explicit Save fails safely during a scoped restore and resumes with the same edit", async () => {
+	const { editor, trackId } = open();
+	const pause = editor.save.pause({ projectId: "p", sessionRevision: editor.project.getSessionRevision(), deferDirty: true });
+	try {
+		editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: "Edited while restoring" } }] });
+		expect(await editor.save.flush()).toBe(false);
+		expect(writes.length).toBe(0);
+		expect(editor.save.getIsDirty()).toBe(true);
+		editor.save.resume(pause);
+		await sleep(80);
+		expect(writes.at(-1)?.scenes[0].tracks.main.elements[0].name).toBe("Edited while restoring");
+		expect(editor.save.getIsDirty()).toBe(false);
+	} finally {
+		editor.save.stop();
+	}
+});
+
+test("a continuous series of edits cannot make Save falsely succeed or spin without bound", async () => {
+	const { editor, trackId } = open({ debounceMs: 1000 });
+	const { storageService } = await import("@/services/storage/service");
+	const original = storageService.saveSerializedProject;
+	let calls = 0;
+	try {
+		storageService.saveSerializedProject = async ({ serialized }) => {
+			writes.push(serialized);
+			editor.timeline.updateElements({ updates: [{ trackId, elementId: "a", patch: { name: `Edit ${++calls}` } }] });
+		};
+		expect(await editor.save.flush()).toBe(false);
+		expect(calls).toBe(4);
+		expect(editor.save.getIsDirty()).toBe(true);
+		storageService.saveSerializedProject = original;
+		expect(await editor.save.flush()).toBe(true);
+		expect(writes.at(-1)?.scenes[0].tracks.main.elements[0].name).toBe("Edit 4");
+		expect(editor.save.getIsDirty()).toBe(false);
+	} finally {
+		storageService.saveSerializedProject = original;
+		editor.save.stop();
+	}
+});

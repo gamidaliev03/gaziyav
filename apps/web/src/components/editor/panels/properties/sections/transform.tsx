@@ -82,6 +82,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 	const write = (entries: Array<{ param: NumberParam; value: number }>, commit = false) =>
 		applyParamValues({ editor, element, trackId, entries, localTime, isPlayheadWithinElementRange, commit });
 	const commit = () => editor.timeline.commitPreview();
+	const cancel = () => editor.timeline.discardPreview();
 	// ↺ of a row: its keys go and the default comes back, one ⌘Z (it used to add a key with the default instead).
 	const reset = (entries: Array<{ param: NumberParam; value: number }>) => resetParams({ editor, trackId, element, entries });
 	const resetScale = () => reset([{ param: scaleX, value: signX * scaleX.default }, { param: scaleY, value: signY * scaleY.default }]);
@@ -158,7 +159,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						value={x}
 						icon="X"
 						onPreview={(v) => write([{ param: posX, value: v }])}
-						onCommit={commit}
+						onCommit={commit} onScrubCancel={cancel}
 						onReset={() => reset([{ param: posX, value: posX.default }])}
 					/>
 					<NumberParamField
@@ -166,7 +167,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						value={y}
 						icon="Y"
 						onPreview={(v) => write([{ param: posY, value: v }])}
-						onCommit={commit}
+						onCommit={commit} onScrubCancel={cancel}
 						onReset={() => reset([{ param: posY, value: posY.default }])}
 					/>
 				</Split>
@@ -181,7 +182,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					// non-uniform scale, so 200/100 reset to 100/50 and never to default.
 					onReset={resetScale}
 					keyframe={keyframe([scaleX, scaleY], [sx, sy])}
-					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit })}
+					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit, onCancel: cancel })}
 				>
 					<Split slider>
 						<InspectorSlider
@@ -195,7 +196,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							onCommit={commit}
 							onReset={() => write([{ param: scaleX, value: signX * scaleX.default }, { param: scaleY, value: signY * scaleY.default }], true)}
 						/>
-						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} onReset={resetScale} />
+						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} onScrubCancel={cancel} onReset={resetScale} />
 					</Split>
 				</InspectorRow>
 			) : (
@@ -210,7 +211,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							isDefault={Math.abs(Math.abs(v) - param.default) < 1e-6}
 							onReset={() => reset([{ param, value: sign * param.default }])}
 							keyframe={keyframe([param], [v])}
-							onLabelPointerDown={labelScrub({ value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit })}
+							onLabelPointerDown={labelScrub({ value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit, onCancel: cancel })}
 						>
 							<Split slider>
 								<InspectorSlider
@@ -228,7 +229,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									value={Math.abs(v) * 100}
 									unit="%"
 									onPreview={(p) => setAxisScale(param, sign, p)}
-									onCommit={commit}
+									onCommit={commit} onScrubCancel={cancel}
 									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 							</Split>
@@ -246,6 +247,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					perPixel: 1,
 					onPreview: (v) => write([{ param: rotate, value: Math.max(rotate.min, Math.min(rotate.max ?? 360, Math.round(v))) }]),
 					onCommit: commit,
+					onCancel: cancel,
 				})}
 			>
 				<Split slider>
@@ -259,7 +261,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						onChange={(v) => write([{ param: rotate, value: v }])}
 						onCommit={commit}
 					/>
-					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} onReset={resetRotation} />
+					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} onScrubCancel={cancel} onReset={resetRotation} />
 				</Split>
 			</InspectorRow>
 

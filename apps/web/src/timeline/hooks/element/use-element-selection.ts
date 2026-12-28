@@ -31,7 +31,7 @@ export function selectTrackClips(editor: EditorCore, track: TimelineTrack, addit
  * Selection actions that read the LIVE selection when called. Their identities never change, and using
  * them does not subscribe to the selection.
  */
-function buildSelectionActions(editor: EditorCore) {
+export function buildSelectionActions(editor: EditorCore) {
 	const getSelectedElements = () => editor.selection.getSelectedElements();
 	const getTracks = () => editor.scenes.getActiveScene().tracks;
 	// A grouped clip (⌘G) never comes alone: the rest of its group joins the selection.
@@ -78,11 +78,16 @@ function buildSelectionActions(editor: EditorCore) {
 	}: {
 		elements: ElementRef[];
 	}) => {
+		// The box may cover thousands of clips on every pointer move. Index incoming refs once rather than
+		// scanning that box for every already-selected clip. Preserve the previous order and full track+clip identity.
+		const incomingByTrack = new Map<string, Set<string>>();
+		for (const ref of elements) {
+			let ids = incomingByTrack.get(ref.trackId);
+			if (!ids) incomingByTrack.set(ref.trackId, ids = new Set());
+			ids.add(ref.elementId);
+		}
 		const merged = [
-			...getSelectedElements().filter(
-				(selectedElement) =>
-					!elements.some((element) => isSameRef(element, selectedElement)),
-			),
+			...getSelectedElements().filter((ref) => !incomingByTrack.get(ref.trackId)?.has(ref.elementId)),
 			...elements,
 		];
 		setElementSelection({ elements: merged });

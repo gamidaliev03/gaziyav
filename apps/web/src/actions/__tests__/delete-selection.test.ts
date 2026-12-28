@@ -102,3 +102,78 @@ describe("⌫ deletes only the live selection", () => {
 		expect(snapshot.length).toBe(1);
 	});
 });
+
+describe("bulk delete receipt on the editor command stack", () => {
+	async function removeTen(ripple: boolean) {
+		const { editor, main } = await build296();
+		const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+		const { toast } = await import("sonner");
+		const targets = main().elements.slice(0, 10).map((e) => ({ trackId: main().id, elementId: e.id }));
+		editor.selection.setSelectedElements({ elements: targets });
+		expect(deleteSelectionWithNotice(editor, ripple)).toBe(10);
+		const receipt = [...toast.getHistory()].reverse().find((item) => item.id === "bulk-delete");
+		const action = receipt && "action" in receipt ? receipt.action : null;
+		if (!action || typeof action !== "object" || !("onClick" in action)) throw Error("missing undo receipt");
+		const clickUndo = () => action.onClick({} as never);
+		return { editor, main, clickUndo };
+	}
+
+	test.each([false, true])("receipt undoes its deletion once but never an earlier edit (ripple=%s)", async (ripple) => {
+		const { editor, main, clickUndo } = await removeTen(ripple);
+		expect(main().elements).toHaveLength(286);
+		clickUndo();
+		expect(main().elements).toHaveLength(296);
+		const depth = editor.command.depth();
+		clickUndo();
+		expect(editor.command.depth()).toBe(depth);
+		expect(main().elements).toHaveLength(296);
+	});
+
+	test("an older delete notification cannot undo a later edit", async () => {
+		const { editor, main, clickUndo } = await removeTen(false);
+		const target = main().elements[0];
+		editor.selection.setSelectedElements({ elements: [{ trackId: main().id, elementId: target.id }] });
+		expect(del.deleteLiveSelection({ editor })).toBe(1);
+		const depth = editor.command.depth();
+		clickUndo();
+		expect(editor.command.depth()).toBe(depth);
+		expect(main().elements).toHaveLength(285);
+	});
+
+	test("switching projects makes the old Undo receipt inert", async () => {
+		const { editor, clickUndo } = await removeTen(false);
+		const { Command } = await import("@/commands/base-command");
+		const previous = editor.project.getActive();
+		editor.project.closeProject();
+		const { buildDefaultScene } = await import("@/timeline/scenes");
+		const scene = buildDefaultScene({ name: "Main", isMain: true });
+		editor.project.setActiveProject({ project: {
+			...previous, metadata: { ...previous.metadata, id: "second-synthetic" },
+			scenes: [scene], currentSceneId: scene.id,
+		} });
+		editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
+		let undone = 0;
+		class EditInB extends Command {
+			execute() { return undefined; }
+			override undo() { undone++; }
+		}
+		editor.command.execute({ command: new EditInB() });
+		const revision = editor.command.getRevision();
+		clickUndo();
+		expect(undone).toBe(0);
+		expect(editor.command.getRevision()).toBe(revision);
+		expect(editor.project.getActive().metadata.id).toBe("second-synthetic");
+	});
+
+	test.each([false, true])("refused removal does not count locked clips as deleted (ripple=%s)", async (ripple) => {
+		const { editor, main } = await build296();
+		const { toggleTrackLock } = await import("@/timeline/track-lock");
+		toggleTrackLock(editor, main().id);
+		const refs = main().elements.slice(0, 10).map((e) => ({ trackId: main().id, elementId: e.id }));
+		editor.selection.setSelectedElements({ elements: refs });
+		const revision = editor.command.getRevision();
+		expect(del.deleteLiveSelection({ editor, ripple })).toBe(0);
+		expect(editor.command.getRevision()).toBe(revision);
+		expect(main().elements).toHaveLength(296);
+	});
+});

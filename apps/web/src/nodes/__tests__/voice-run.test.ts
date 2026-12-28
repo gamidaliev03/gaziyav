@@ -43,8 +43,14 @@ test("a WaveSpeed voice node quotes and sends its selected model and uses Auto f
 
 		const inherited = { ...node, params: { ...node.params, model: undefined } };
 		useFal.setState(({ status }) => ({ status: status && { ...status, backend: "modal", choices: { ...FAL_DEFAULTS, tts: MODAL_TTS } } }));
+		quote.mockClear();
+		expect((await voiceRunner.price(inherited, {})).blocking).toContain("The voice model changed");
+		expect(quote).not.toHaveBeenCalled();
 		await expect(voiceRunner.run(inherited, {}, ctl)).rejects.toThrow("The voice model changed");
 		expect(fetch).not.toHaveBeenCalled();
+		// An explicit compatible node pick still works even if an old Settings file mentions a retired provider.
+		expect(await voiceRunner.price(node, {})).toMatchObject({ usd: 0.01, voiceModelId: PAID_QWEN_TTS });
+		expect(quote).toHaveBeenCalledTimes(1);
 	} finally {
 		quote.mockRestore();
 		fetch.mockRestore();

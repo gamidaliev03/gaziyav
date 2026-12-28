@@ -54,6 +54,7 @@ interface Target {
 }
 
 interface AiRunOptions {
+	onJob?: (id: string) => void;
 	/** The caller computes a replacement chain off the timeline, then commits its final clip patch. */
 	detached?: boolean;
 }
@@ -140,21 +141,21 @@ export function applyNeuralEffect(effectId: string, values: ParamValues): number
 
 /** The inspector's Apply / Re-run (and the Retouch and Audio tools): one clip, a family and its settings. */
 export function applyToClip(trackId: string, elementId: string, family: NeuralFamilyId, values: ParamValues): boolean {
+	return startClipEffect(trackId, elementId, family, values) !== null;
+}
+
+/** Same action as the inspector. Its actual completion and job ids let a chat command wait/cancel only its own work. */
+export function startClipEffect(trackId: string, elementId: string, family: NeuralFamilyId, values: ParamValues, onJob?: (id: string) => void): Promise<unknown> | null {
 	const editor = EditorCore.getInstance();
 	const element = findElement(editor, trackId, elementId);
-	// Picture quality on a photo: one PNG through the same helper (a video keeps its movie pass).
+	if (family === "quality" && !qualityRequest(values)) return null;
 	if (family === "quality" && element?.type === "image") {
-		const photo = editor.media.getAssets().find((a) => a.id === element.mediaId);
-		if (!photo?.file || !qualityRequest(values)) return false;
-		void applyPhotoEffect(editor, trackId, element, photo, "quality", values);
-		return true;
+		const asset = editor.media.getAssets().find((a) => a.id === element.mediaId);
+		return asset?.file ? applyPhotoEffect(editor, trackId, element, asset, family, values, onJob) : null;
 	}
-	if (family === "quality" && !qualityRequest(values)) return false;
-	if (!canRun(FAMILIES[family], element)) return false;
+	if (!canRun(FAMILIES[family], element)) return null;
 	const asset = editor.media.getAssets().find((a) => a.id === element.mediaId);
-	if (!asset?.file) return false;
-	void applyVideoEffect(editor, { trackId, element, asset }, effectFor(family, values), values);
-	return true;
+	return asset?.file ? applyVideoEffect(editor, { trackId, element, asset }, effectFor(family, values), values, onJob) : null;
 }
 
 /**
@@ -195,12 +196,16 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 	const runKey = `${projectId}|${element.id}|${key}`;
 	if (runningOnClip.has(runKey)) return null;
 	runningOnClip.add(runKey);
-	const jobId = jobCenter.start({ kind: "other", title: label, stage: "Finding what to keep", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
+	const controller = new AbortController();
+	const { signal } = controller;
+	const jobId = jobCenter.start({ cancel: () => controller.abort(), kind: "other", title: label, stage: "Finding what to keep", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
 	noteJob(element.id, jobId);
+	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	try {
 		let result = await cachedResult(editor, projectId, key);
+		signal.throwIfAborted();
 		if (!result) {
 			let outBlob: Blob;
 			if (DEMO) {
@@ -210,18 +215,20 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 					family: "background",
 					values,
 					isVideo: false,
+					signal,
 					onProgress: (stage, progress) => jobCenter.update(jobId, { stage, progress }),
 				});
 				outBlob = ws.blob;
 			} else {
 				const query = new URLSearchParams({ key, params: JSON.stringify(params) });
-				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
+				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", signal, headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
 				if (!res.ok) {
 					const data = await res.json().catch(() => null);
 					throw new Error(data?.error || "Remove background failed");
 				}
 				outBlob = await res.blob();
 			}
+			signal.throwIfAborted();
 			jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.9 });
 			const file = new File([outBlob], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
 			result = await addResult(editor, projectId, file, {
@@ -234,6 +241,7 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 				offset: 0,
 			});
 		}
+		signal.throwIfAborted();
 		outcome = result;
 		patch = { mediaId: result.id, aiOff: undefined };
 		const same = context.current() != null;
@@ -241,6 +249,10 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile`);
 	} catch (error) {
 		outcome = null;
+		if (signal.aborted || (error as Error)?.name === "AbortError") {
+			jobCenter.cancelled(jobId);
+			return null;
+		}
 		jobCenter.fail(jobId, error instanceof Error ? error.message : `${label} failed`);
 		if (!options.detached) jobCenter.update(jobId, { retry: () => { if (context.current()) void runOnPhoto(editor, trackId, element, asset, values); } });
 	} finally {
@@ -296,12 +308,16 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 	const runKey = `${projectId}|${element.id}|${key}`;
 	if (runningOnClip.has(runKey)) return null;
 	runningOnClip.add(runKey);
-	const jobId = jobCenter.start({ kind: "other", title: label, stage: "Improving the picture", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
+	const controller = new AbortController();
+	const { signal } = controller;
+	const jobId = jobCenter.start({ cancel: () => controller.abort(), kind: "other", title: label, stage: "Improving the picture", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
 	noteJob(element.id, jobId);
+	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	try {
 		let result = await cachedResult(editor, projectId, key);
+		signal.throwIfAborted();
 		if (!result) {
 			let outBlob: Blob;
 			if (DEMO) {
@@ -311,15 +327,17 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 					family: "quality",
 					values,
 					isVideo: false,
+					signal,
 					onProgress: (stage, progress) => jobCenter.update(jobId, { stage, progress }),
 				});
 				outBlob = ws.blob;
 			} else {
 				const query = new URLSearchParams({ key, params: JSON.stringify(params) });
-				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
+				const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", signal, headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
 				if (!res.ok) throw new Error("This photo couldn't be improved.");
 				outBlob = await res.blob();
 			}
+			signal.throwIfAborted();
 			jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.9 });
 			const file = new File([outBlob], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
 			result = await addResult(editor, projectId, file, {
@@ -332,6 +350,7 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 				offset: 0,
 			});
 		}
+		signal.throwIfAborted();
 		outcome = result;
 		patch = { mediaId: result.id, aiOff: undefined };
 		const same = context.current() != null;
@@ -339,6 +358,10 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile`);
 	} catch (error) {
 		outcome = null;
+		if (signal.aborted || (error as Error)?.name === "AbortError") {
+			jobCenter.cancelled(jobId);
+			return null;
+		}
 		jobCenter.fail(jobId, error instanceof Error ? error.message : `${label} failed`);
 		if (!options.detached) jobCenter.update(jobId, { retry: () => { if (context.current()) void runQualityOnPhoto(editor, trackId, element, asset, values); } });
 	} finally {
@@ -693,6 +716,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		},
 	});
 	noteJob(element.id, jobId);
+	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	let qualityWork: Promise<void> | undefined;
@@ -796,7 +820,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		jobCenter.update(jobId, { messageDetail: "An effect on the clip: its eye or 🗑 in the clip's Effects tab (or ⌘Z) brings the original back" });
 
 		if (!browserWaveSpeed && twoPass && (sameClip || options.detached) && result.neural && !result.neural.exportId) {
-			qualityWork = refineForExport({ editor, projectId, elementId: element.id, preview: result, source, effect, family, params, label, start, length, keyFor, values });
+			qualityWork = refineForExport({ onJob: options.onJob, editor, projectId, elementId: element.id, preview: result, source, effect, family, params, label, start, length, keyFor, values });
 		}
 	} catch (error) {
 		outcome = null;
@@ -852,6 +876,7 @@ function musicElement(clip: VideoElement | UploadAudioElement, music: MediaAsset
 
 /** Remove Background's accurate pass, in the background; export uses it (and waits for it if needed). */
 function refineForExport({
+	onJob,
 	editor,
 	projectId,
 	elementId,
@@ -866,6 +891,7 @@ function refineForExport({
 	keyFor,
 	values,
 }: {
+	onJob?: (id: string) => void;
 	editor: EditorCore;
 	projectId: string;
 	elementId: string;
@@ -896,6 +922,7 @@ function refineForExport({
 			},
 		});
 		noteJob(elementId, jobId);
+		onJob?.(jobId);
 		try {
 			let twin = await cachedResult(editor, projectId, key);
 			if (!twin) {
@@ -1244,19 +1271,19 @@ function replaceBakedStep(
 	});
 }
 
-function applyVideoEffect(editor: EditorCore, target: Target, effect: NeuralEffect, values: ParamValues) {
+function applyVideoEffect(editor: EditorCore, target: Target, effect: NeuralEffect, values: ParamValues, onJob?: (id: string) => void) {
 	const { trackId, element } = target;
 	const replacement = replaceEarlierAiStep(editor, trackId, element, effect, (clip, asset) =>
-		canRun(FAMILIES[effect.family], clip) ? runOnClip(editor, { trackId, element: clip, asset }, effect, values, { detached: true }) : Promise.resolve(null));
+		canRun(FAMILIES[effect.family], clip) ? runOnClip(editor, { trackId, element: clip, asset }, effect, values, { detached: true, onJob }) : Promise.resolve(null));
 	if (replacement) return replacement;
-	return runOnClip(editor, target, effect, values);
+	return runOnClip(editor, target, effect, values, { onJob });
 }
 
-function applyPhotoEffect(editor: EditorCore, trackId: string, element: ImageElement, asset: MediaAsset, family: "quality" | "background", values: ParamValues) {
+function applyPhotoEffect(editor: EditorCore, trackId: string, element: ImageElement, asset: MediaAsset, family: "quality" | "background", values: ParamValues, onJob?: (id: string) => void) {
 	const run = family === "quality" ? runQualityOnPhoto : runOnPhoto;
 	const replacement = replaceEarlierAiStep(editor, trackId, element, effectFor(family, values), (clip, source) =>
-		clip.type === "image" ? run(editor, trackId, clip, source, values, { detached: true }) : Promise.resolve(null));
-	return replacement ?? run(editor, trackId, element, asset, values);
+		clip.type === "image" ? run(editor, trackId, clip, source, values, { detached: true, onJob }) : Promise.resolve(null));
+	return replacement ?? run(editor, trackId, element, asset, values, { onJob });
 }
 
 /** Rebuild the downstream effects away from the live timeline. Only the finished clip patch goes into undo history. */

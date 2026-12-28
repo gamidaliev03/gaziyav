@@ -35,6 +35,9 @@ export function whenNoExport(watch: ExportWatch, signal: AbortSignal): Promise<v
 export async function runOutsideExports<T>(watch: ExportWatch, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
 	for (;;) {
 		await whenNoExport(watch, signal);
+		// The idle gate yielded: an export or Cancel can start before its continuation.
+		if (signal.aborted) throw cancelled();
+		if (watch.isExporting()) continue;
 		const inner = new AbortController();
 		const onAbort = () => inner.abort();
 		signal.addEventListener("abort", onAbort, { once: true });
@@ -46,7 +49,8 @@ export async function runOutsideExports<T>(watch: ExportWatch, signal: AbortSign
 		});
 		try {
 			const result = await work(inner.signal);
-			if (interrupted && !signal.aborted) continue;
+			if (signal.aborted) throw cancelled();
+			if (interrupted) continue;
 			return result;
 		} catch (error) {
 			if (interrupted && !signal.aborted) continue;

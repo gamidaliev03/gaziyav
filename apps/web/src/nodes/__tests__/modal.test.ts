@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MODAL_TTS } from "@/modal/models";
+import { PAID_QWEN_TTS } from "@/wavespeed/paid-speech";
 import { makeNode, migrateNodeParams, validateBoards } from "../model";
 import { nodeLipModel, nodeLipModels, nodeVoiceId, nodeVoiceModel } from "../params";
 import { generationFilePorts, generationInput, generationTextProblem, imageReferenceProblem, modelInMode } from "../generation";
@@ -24,7 +25,9 @@ describe("Modal node migration", () => {
 	});
 
 	test("valid voice and lipsync models stay selected; unknown ones are explicit errors", () => {
-		expect(nodeVoiceModel({ service: "kie", model: MODAL_TTS }).id).toBe(MODAL_TTS);
+		// Old files retain their original model id (migration above); the removed backend must not run or silently change.
+		expect(() => nodeVoiceModel({ service: "kie", model: MODAL_TTS })).toThrow("not available on the selected generation service");
+		expect(nodeVoiceModel({ model: PAID_QWEN_TTS }).id).toBe(PAID_QWEN_TTS);
 		const lipsync = nodeLipModels()[0];
 		expect(lipsync).toBeDefined();
 		expect(nodeLipModel({ service: "own", model: lipsync.id }).id).toBe(lipsync.id);

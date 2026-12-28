@@ -109,6 +109,8 @@ interface NumberFieldProps
 	scrubClamp?: ScrubClamp;
 	onScrub?: (value: number) => void;
 	onScrubEnd?: () => void;
+	/** Roll back all previewed values, not just the displayed one. */
+	onScrubCancel?: () => void;
 	allowExpressions?: boolean;
 	onReset?: () => void;
 	isDefault?: boolean;
@@ -128,6 +130,7 @@ export function beginNumberScrub({
 	dragSensitivity,
 	onScrub,
 	onScrubEnd,
+	onScrubCancel,
 }: {
 	event: { clientX: number };
 	/** The value shown when the drag starts (0 on a «Mixed» field: its onScrub then reads pixels). */
@@ -138,6 +141,8 @@ export function beginNumberScrub({
 	dragSensitivity: DragSensitivity;
 	onScrub: (value: number) => void;
 	onScrubEnd?: () => void;
+	/** Roll back all previewed values, not just the displayed one. */
+	onScrubCancel?: () => void;
 }): void {
 	let cumulativeDelta = 0;
 	let hasReceivedFirstMove = false;
@@ -149,6 +154,7 @@ export function beginNumberScrub({
 	const stop = () => {
 		document.removeEventListener("pointermove", handlePointerMove);
 		document.removeEventListener("pointerup", handlePointerUp);
+		document.removeEventListener("pointercancel", cancel);
 		document.exitPointerLock?.();
 		stopCanceller();
 	};
@@ -203,12 +209,14 @@ export function beginNumberScrub({
 		released = true;
 		stop();
 		// The number the drag started from, previewed only: no undo step for a drag the user let go of with Esc.
-		onScrub(startValue);
+		if (onScrubCancel) onScrubCancel();
+		else onScrub(startValue);
 	};
 
 	stopCanceller = registerCanceller({ fn: cancel });
 	document.addEventListener("pointermove", handlePointerMove);
 	document.addEventListener("pointerup", handlePointerUp);
+	document.addEventListener("pointercancel", cancel);
 }
 
 function NumberField({
@@ -222,6 +230,7 @@ function NumberField({
 	scrubClamp,
 	onScrub,
 	onScrubEnd,
+	onScrubCancel,
 	value,
 	allowExpressions = true,
 	onKeyDown,
@@ -260,6 +269,7 @@ function NumberField({
 			dragSensitivity,
 			onScrub,
 			onScrubEnd,
+			onScrubCancel,
 		});
 	};
 

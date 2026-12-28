@@ -2,6 +2,7 @@
 
 // Extend clip on the timeline clip itself (one line in timeline/components/timeline-element.tsx): the small window at
 // the clip while it is open, and the job's card on the clip while the piece is being made.
+import { DEFAULT_GENERATION_BACKEND } from "@/ai/generation-backend";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -181,7 +182,7 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 	const remembered = useExtend.getState();
 	const element = findClip(clip);
 	const withTail = hasTail(element);
-	const backend = usePoint((state) => state.status?.backend ?? "modal");
+	const backend = usePoint((state) => state.status?.backend ?? DEFAULT_GENERATION_BACKEND);
 	const [loaded, setModels] = useState<{ backend: typeof backend; withTail: boolean; rows: ExtendModel[] } | null>(null);
 	const models = loaded?.backend === backend && loaded.withTail === withTail ? loaded.rows : null;
 	const [loadError, setLoadError] = useState<string | null>(null);

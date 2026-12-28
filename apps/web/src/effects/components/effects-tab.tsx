@@ -47,7 +47,7 @@ import {
 import { cn } from "@/utils/ui";
 import { COLOR_EFFECT_TYPE, colorComponentEnabled } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
-import { ColorControls } from "./adjustment-view";
+import { ColorControls, resolveElementColorTarget } from "./adjustment-view";
 import { FxSwitch } from "./fx-switch";
 import { QuickAddEffectPopover, categoryRank } from "./quick-add-effect";
 import { CHROMA_KEY_EFFECT_TYPE, clipEffectRows, effectCategory, isFilterParam } from "../clip-effect-list";
@@ -134,7 +134,7 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 	if (element.effectType === null || element.effectType === COLOR_EFFECT_TYPE) {
 		return (
 			<div className="pt-2" data-adjust-color data-color-layer>
-				<ColorControls key={element.id} target={{ kind: "layer", trackId, element }} />
+				<ColorControls key={element.id} target={resolveElementColorTarget(trackId, element)!} />
 			</div>
 		);
 	}

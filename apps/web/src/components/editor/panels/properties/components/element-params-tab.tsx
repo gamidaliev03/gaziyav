@@ -115,6 +115,7 @@ export function ElementParamField({
 			unit={unit}
 			onPreview={animatedParam.onPreview}
 			onCommit={animatedParam.onCommit}
+			onScrubCancel={() => EditorCore.getInstance().timeline.discardPreview()}
 			keyframe={
 				param.keyframable === false
 					? undefined

@@ -2,6 +2,10 @@
 // settings, error screens and the toasts they raise. Keyed by the English source text like ru.ts (one line per
 // string); `bun scripts/i18n-missing.mjs` lists what is still missing.
 export const RU_EDITOR: Record<string, string> = {
+	"The project or timeline changed. Nothing was applied.": "Проект или таймлайн сменился. Изменения не внесены.",
+	"The source clip changed. Run the action again.": "Исходный клип изменился. Запустите действие ещё раз.",
+	"No changes were applied.": "Изменения не внесены.",
+	"Edit history changed. Nothing was undone.": "История правок изменилась. Ничего не отменено.",
 	// ── Header, project menu, layouts
 	"Back to home page": "На главную",
 	"Move to Trash": "В корзину",

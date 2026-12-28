@@ -60,9 +60,15 @@ export function intensityToSigma({ intensity, resolution, reference }: { intensi
 	return (intensity / INTENSITY_TO_SIGMA_DIVISOR) * (resolution / reference);
 }
 
+const DEFAULT_INTENSITY = 15;
+const MAX_INTENSITY = 100;
+
 function parseIntensity(effectParams: Record<string, unknown>): number {
 	const raw = effectParams.intensity;
-	return typeof raw === "number" ? raw : Number.parseFloat(String(raw));
+	const value = typeof raw === "number" ? raw : Number.parseFloat(String(raw));
+	// Old project and AI-written values are not necessarily sliders' values. Never pass NaN/Infinity
+	// through to gaussian-pass counts or shader uniforms, and keep the authored slider's legal range.
+	return Number.isFinite(value) ? Math.min(MAX_INTENSITY, Math.max(0, value)) : DEFAULT_INTENSITY;
 }
 
 export const blurEffectDefinition: EffectDefinition = {
@@ -75,9 +81,9 @@ export const blurEffectDefinition: EffectDefinition = {
 			key: "intensity",
 			label: "Intensity",
 			type: "number",
-			default: 15,
+			default: DEFAULT_INTENSITY,
 			min: 0,
-			max: 100,
+			max: MAX_INTENSITY,
 			step: 1,
 		},
 	],

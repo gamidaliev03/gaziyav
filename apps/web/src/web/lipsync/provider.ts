@@ -3,6 +3,7 @@
 // never to third-party domains, output CDN URLs, or redirects.
 import { API_ORIGIN, isProviderUrl, mayCarryKey } from "./hosts";
 import { keyHint, readKey } from "./key";
+import { predictionDelay, withPredictionLifetime } from "./prediction-lifetime";
 import { keyForHttp, WebLipError } from "./sentences";
 
 export const API = `${API_ORIGIN}/api/v3`;
@@ -306,52 +307,40 @@ export function createProvider(o: ProviderOptions = {}) {
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		}): Promise<string> {
-			const deadline = Date.now() + Math.max(5_000, opts.timeoutMs ?? 90_000);
-			const req = await this.submit(
-				"wavespeed-ai/any-llm",
-				{
-					model: opts.model,
-					prompt: opts.prompt,
-					...(opts.system ? { system_prompt: opts.system } : {}),
-					temperature: opts.temperature ?? 0.35,
-					max_tokens: opts.maxTokens ?? 3500,
-				},
-				opts.signal,
-				{ output: "text" },
-			);
-			for (let attempt = 0; attempt < 50; attempt++) {
-				if (opts.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-				const st = await this.status(req, opts.signal);
-				if (st.state === "done") {
-					const ans = await this.answer<{ text?: string }>(req, opts.signal);
-					return String(ans.text ?? "").trim();
+			const timeoutMs = Math.max(5_000, opts.timeoutMs ?? 90_000);
+			return withPredictionLifetime(opts.signal, timeoutMs, () => new WebLipError("web.network", `WaveSpeed LLM timed out after ${Math.ceil(timeoutMs / 1000)} s.`), async (signal, track) => {
+				const req = await this.submit(
+					"wavespeed-ai/any-llm",
+					{
+						model: opts.model,
+						prompt: opts.prompt,
+						...(opts.system ? { system_prompt: opts.system } : {}),
+						temperature: opts.temperature ?? 0.35,
+						max_tokens: opts.maxTokens ?? 3500,
+					},
+					signal,
+					{ output: "text" },
+				);
+				track(() => this.cancel(req));
+				for (let attempt = 0; ; attempt++) {
+					signal.throwIfAborted();
+					const st = await this.status(req, signal);
+					if (st.state === "done") {
+						track(null);
+						const ans = await this.answer<{ text?: string }>(req, signal);
+						return String(ans.text ?? "").trim();
+					}
+					if (st.state === "failed") {
+						track(null);
+						throw new WebLipError(st.refused ? "web.refused" : "web.failed", st.error);
+					}
+					if (st.state === "stopped") {
+						track(null);
+						throw new WebLipError("web.cancelled", st.status);
+					}
+					await predictionDelay(attempt < 6 ? 800 : attempt < 18 ? 1500 : 2500, signal);
 				}
-				if (st.state === "failed") {
-					throw new WebLipError(st.refused ? "web.refused" : "web.failed", st.error);
-				}
-				if (st.state === "stopped") {
-					throw new WebLipError("web.cancelled", st.status);
-				}
-				const remaining = deadline - Date.now();
-				if (remaining <= 0) {
-					void this.cancel(req);
-					throw new WebLipError("web.network", "WaveSpeed LLM timed out after 90 s. Please try again.");
-				}
-				const delay = Math.min(remaining, attempt < 6 ? 800 : attempt < 18 ? 1500 : 2500);
-				await new Promise<void>((resolve, reject) => {
-					const stop = () => {
-						clearTimeout(timer);
-						reject(new DOMException("Cancelled", "AbortError"));
-					};
-					const timer = setTimeout(() => {
-						opts.signal?.removeEventListener("abort", stop);
-						resolve();
-					}, delay);
-					opts.signal?.addEventListener("abort", stop, { once: true });
-				});
-			}
-			void this.cancel(req);
-			throw new WebLipError("web.network", "WaveSpeed LLM timed out after 90 s. Please try again.");
+			});
 		},
 	};
 }

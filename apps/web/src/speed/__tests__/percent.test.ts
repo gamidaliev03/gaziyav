@@ -101,3 +101,19 @@ describe("the one step that sets a speed", () => {
 		expect(calls.length).toBe(1);
 	});
 });
+
+describe("typing a multiplier into the Inspector percentage field", () => {
+	test("matches a clip's speed bar for explicit units without breaking expressions or nudging", async () => {
+		const { normalizeSpeedFieldText } = await import("@/speed/percent");
+		const { evaluateNumberInput, nudgeNumberInput } = await import("@/components/editor/panels/properties/hooks/number-input");
+		const rateFor = (raw: string) => {
+			const value = evaluateNumberInput({ input: normalizeSpeedFieldText(raw) });
+			return value === null ? null : parseSpeedPercent(String(value));
+		};
+		for (const text of ["2x", "x2", "0,5×", "50 %", "2×oops"]) {
+			expect(rateFor(text)).toBe(parseSpeedPercent(text));
+		}
+		expect(rateFor("100+50")).toBe(1.5);
+		expect(nudgeNumberInput({ input: normalizeSpeedFieldText("2x"), step: 1, direction: 1, shiftKey: false })).toBe(201);
+	});
+});

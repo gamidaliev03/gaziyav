@@ -137,6 +137,9 @@ export class PreviewFrameScheduler {
 
 	/** Invalidates the currently presented frame so the next tick redraws even at the same frame/scene. */
 	invalidatePresented(): void {
+		// A font replacement or GPU reset can arrive while the same frame is being
+		// decoded. Do not let that old draw mark the newly invalidated frame clean.
+		this.rendererGen += 1;
 		this.presentedKey = null;
 	}
 
@@ -202,14 +205,14 @@ export class PreviewFrameScheduler {
 	retryShaderFailures(): void {
 		if (this.stopped) return;
 		this.options.onRetryShaderFailures?.();
-		this.presentedKey = null;
+		this.invalidatePresented();
 		this.schedule();
 	}
 
 	/** Called when a background shader compile finishes or a retried shader settles. */
 	onShaderReady(): void {
 		if (!this.incomplete && !this.hasShaderFailure) return;
-		this.presentedKey = null;
+		this.invalidatePresented();
 		this.schedule();
 	}
 

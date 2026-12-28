@@ -34,25 +34,35 @@ interface Store {
 }
 
 let loading: Promise<ServicesState | null> | undefined;
-export const useServices = create<Store>()((set) => ({
+let revision = 0;
+export const useServices = create<Store>()((set, get) => ({
 	state: null,
 	loadFailed: false,
 	load: () => {
 		if (loading) return loading;
 		set({ loadFailed: false });
-		loading = servicesCall<ServicesState>("").then(
+		const started = revision;
+		const request: Promise<ServicesState | null> = servicesCall<ServicesState>("").then(
 			(state) => {
+				if (started !== revision) return get().state;
 				set({ state, loadFailed: false });
 				return state;
 			},
 			() => {
+				if (started !== revision) return get().state;
 				set({ loadFailed: true });
 				return null;
 			},
-		).finally(() => { loading = undefined; });
-		return loading;
+		).finally(() => { if (loading === request) loading = undefined; });
+		loading = request;
+		return request;
 	},
-	set: (state) => set({ state, loadFailed: false }),
+	set: (state) => {
+		// A slower earlier GET must not put old project/provider defaults back on screen.
+		revision++;
+		loading = undefined;
+		set({ state, loadFailed: false });
+	},
 }));
 
 export const checkKey = (service: string) => servicesCall<CheckLine>("/check", { service }).catch((): CheckLine => ({ ok: false, ru: "", en: "", state: "offline" }));

@@ -1,6 +1,9 @@
 // Split Scenes (Kadr: Assist → Split at Scenes): ffmpeg finds the shot changes inside the clip's piece of the
 // file, and the clip — with its detached sound, if any — is cut there. One ⌘Z.
 import { EditorCore } from "@/core";
+import { t } from "@/i18n";
+import { undoThisStep } from "@/actions/undo-notice";
+import { bindAssistDestination } from "./destination";
 import { uploadOnce } from "@/studio/client/api";
 import { mediaTimeFromSeconds, type MediaTime } from "@/wasm";
 import { SplitAtTimesCommand } from "./commands";
@@ -66,17 +69,20 @@ function detachedSound(editor: EditorCore, clip: ResolvedClip): ClipRef[] {
 
 export function splitScenes(ref?: ClipRef, sensitivity = 0.5) {
 	const editor = EditorCore.getInstance();
+	const requireDestination = bindAssistDestination(editor);
 	const clip = pickClip(editor, ref, isVideoClip);
 	return runAssist("Split scenes", async (ctl) => {
 		if (!clip?.asset) throw new Error("Select a video clip on the timeline first.");
 		ctl.stage("Reading the clip", 0);
 		const up = await uploadOnce(`media:${clip.asset.id}`, clip.asset.file, (p) => ctl.stage("Reading the clip", p));
+		requireDestination();
 		const r = await ctl.job<{ cuts: number[] }>(() =>
 			post("scenes", { fileId: up.fileId, start: clip.sourceStart, length: clip.sourceLength, sensitivity }),
 		);
+		requireDestination();
 		// The clip may have been moved or trimmed meanwhile: map onto where it is now.
 		const now = pickClip(editor, { trackId: clip.trackId, elementId: clip.element.id }, isVideoClip);
-		if (!now || now.sourceStart !== clip.sourceStart || now.sourceLength !== clip.sourceLength) {
+		if (!now || now.asset?.file !== clip.asset.file || now.sourceStart !== clip.sourceStart || now.sourceLength !== clip.sourceLength) {
 			throw new Error("The clip changed while scenes were being found. Run Split scenes again.");
 		}
 		// Never closer than a frame to the clip's ends (no 1-frame slivers).
@@ -91,16 +97,14 @@ export function splitScenes(ref?: ClipRef, sensitivity = 0.5) {
 		const ripple = editor.command.isRippleEnabled;
 		editor.command.isRippleEnabled = false; // a split never moves anything
 		try {
-			editor.command.execute({ command: new SplitAtTimesCommand(targets, times) });
+			const { status } = editor.command.executeWithStatus({ command: new SplitAtTimesCommand(targets, times) });
+			if (status !== "committed") return { message: t("No changes were applied.") };
 		} finally {
 			editor.command.isRippleEnabled = ripple;
 		}
-		const after = editor.scenes.getActiveScene().tracks;
 		return {
 			message: `Split into ${times.length + 1} scenes`,
-			undo: () => {
-				if (editor.scenes.getActiveScene().tracks === after) editor.command.undo();
-			},
+			undo: undoThisStep(editor),
 		};
 	});
 }

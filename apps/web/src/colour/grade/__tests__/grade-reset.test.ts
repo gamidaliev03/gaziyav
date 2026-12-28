@@ -132,6 +132,89 @@ describe("a grade node's reset", () => {
 		expect(keys.isNodeAnimated(target, "node-b")).toBe(true);
 	});
 
+	test("replacing a mixed clip/layer grade with a neutral grade removes former Color keys but keeps other effects and their order", async () => {
+		const { editor, trackId, main, clip } = setup();
+		const ref = { trackId, elementId: clip.id };
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const overlay = () => editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+		const lref = { trackId: overlay().id, elementId: overlay().elements[0].id };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { look: "night", exposure: 0.4 } });
+		editor.timeline.updateClipEffectParams({ ...lref, effectId: lref.elementId, params: { exposure: 0.6 } });
+		const setupGrain = (target: typeof ref) => {
+			const id = editor.timeline.addClipEffect({ ...target, effectType: "studio.grain" });
+			editor.timeline.upsertEffectParamKeyframe({ ...target, effectId: id, paramKey: "amount", time: 0 as never, value: 0.3 });
+			return id;
+		};
+		const grainId = setupGrain(ref), layerGrainId = setupGrain(lref);
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 0.2 });
+		editor.timeline.upsertEffectParamKeyframe({ ...lref, effectId: lref.elementId, paramKey: "exposure", time: 0 as never, value: 0.8 });
+		editor.timeline.reorderClipEffects({ ...ref, fromIndex: main().elements[0].effects!.length - 1, toIndex: 0 });
+		const before = editor.scenes.getActiveScene().tracks;
+		editor.selection.setSelectedElements({ elements: [ref, lref] });
+		const colorPath = `effects.${colorId}.params.exposure` as const;
+		const grainPath = `effects.${grainId}.params.amount` as const;
+		const keyFor = (propertyPath: typeof colorPath | typeof grainPath) => ({
+			...ref, propertyPath, keyframeId: (main().elements[0].animations![propertyPath] as { keys: Array<{ id: string }> }).keys[0].id,
+		});
+		const colorSelection = keyFor(colorPath), grainSelection = keyFor(grainPath);
+		editor.selection.setSelectedKeyframes({ keyframes: [colorSelection, grainSelection], anchorKeyframe: colorSelection });
+		const { pasteGrade, selectedTargets } = await import("../clipboard");
+		expect(selectedTargets()).toHaveLength(2);
+		const stepDepth = editor.command.depth();
+		expect(pasteGrade(selectedTargets(), { color: null, nodes: [] })).toBe(2);
+		expect(editor.command.getLastCommitStatus()).toBe("committed");
+		expect(editor.command.depth()).toBe(stepDepth + 1);
+		const current = editor.scenes.getActiveScene().tracks;
+		expect(main().elements[0].effects!.map(e => e.id)).toEqual([grainId]);
+		expect(overlay().elements[0].effects!.map(e => e.id)).toEqual([layerGrainId]);
+		expect(Object.keys(main().elements[0].animations ?? {})).toEqual([`effects.${grainId}.params.amount`]);
+		expect(Object.keys(overlay().elements[0].animations ?? {})).toEqual([`effects.${layerGrainId}.params.amount`]);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([grainSelection]);
+		expect(editor.selection.getKeyframeSelectionAnchor()).toBeNull();
+		const { storageService } = await import("@/services/storage/service");
+		const serialized = JSON.stringify(storageService.serializeProject({ project: { ...editor.project.getActive(), scenes: editor.scenes.getScenes() } }));
+		const restored = storageService.deserializeProject({ serializedProject: JSON.parse(serialized) });
+		const savedMain = restored.scenes[0].tracks.main.elements[0];
+		const savedLayer = restored.scenes[0].tracks.overlay[0].elements[0];
+		expect(savedMain.effects).toEqual(main().elements[0].effects);
+		expect(savedMain.animations).toEqual(main().elements[0].animations);
+		expect(savedLayer.effects).toEqual(overlay().elements[0].effects);
+		expect(savedLayer.animations).toEqual(overlay().elements[0].animations);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([colorSelection, grainSelection]);
+		expect(editor.selection.getKeyframeSelectionAnchor()).toEqual(colorSelection);
+		editor.command.redo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(current);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([grainSelection]);
+	});
+
+
+	test("pasting a grade rechecks retained selections, skips a locked layer and accurately reports the one editable clip", async () => {
+		const { editor, trackId, main, clip } = setup();
+		const ref = { trackId, elementId: clip.id };
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const overlay = () => editor.scenes.getActiveScene().tracks.overlay.find(t => t.type === "effect")!;
+		editor.selection.setSelectedElements({ elements: [ref, { trackId: overlay().id, elementId: overlay().elements[0].id }] });
+		const { pasteGrade, selectedTargets } = await import("../clipboard");
+		const captured = selectedTargets();
+		const { toggleTrackLock } = await import("@/timeline/track-lock");
+		toggleTrackLock(editor, overlay().id);
+		const before = overlay();
+		const depth = editor.command.depth();
+		expect(pasteGrade(captured, { color: { exposure: 0.8 }, nodes: [] })).toBe(1);
+		expect(editor.command.getLastCommitStatus()).toBe("committed");
+		expect(main().elements[0].effects!.find(e => e.type === "studio.color")?.params.exposure).toBe(0.8);
+		expect(overlay()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(main().elements[0].effects!.some(e => e.type === "studio.color")).toBe(false);
+		expect(overlay()).toEqual(before);
+	});
+
+
 	test("one ⌘Z brings the node's keys back", () => {
 		const { editor, trackId, main, clip } = setup();
 		editor.timeline.upsertKeyframes({

@@ -523,7 +523,14 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 				const n = b.nodes.find((x) => x.id === id);
 				if (!n || !MODES[n.kind].includes(mode)) return b;
 				if (modeOf(n) === mode && stableJson(n.source) === stableJson(source)) return b;
-				const changed = mapNode(b, id, (x) => ({ ...x, mode, source }));
+				const changed = mapNode(b, id, (x) => {
+					const next = { ...x, mode, source };
+					if (modeOf(x) === "generate" && (mode === "media" || mode === "file" || mode === "timeline") && x.output) {
+						next.takes = [x.output, ...(x.takes ?? [])].slice(0, MAX_TAKES);
+						delete next.output;
+					}
+					return next;
+				});
 				const edges = changed.edges.filter((e) => e.to.node !== id || canConnect({ ...changed, edges: changed.edges.filter((o) => o.id !== e.id) }, e.from, e.to).ok);
 				return { ...changed, edges };
 			});

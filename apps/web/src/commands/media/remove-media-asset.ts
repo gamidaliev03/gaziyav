@@ -33,14 +33,25 @@ function persistRemoved() {
 	} catch {}
 }
 
-async function deleteRemoved(projectId: string, ids: string[]) {
-	await Promise.all(
-		ids.map((id) =>
-			storageService.deleteMediaAsset({ projectId, id }).catch((error) => {
-				console.error("Failed to delete media item:", error);
-			}),
-		),
-	);
+async function deleteRemoved(projectId: string, pending: Set<string>, ids: string[]) {
+	await Promise.all(ids.map(async (id) => {
+		if (removedMedia.get(projectId) !== pending || !pending.has(id)) return;
+		try {
+			await storageService.deleteMediaAsset({ projectId, id });
+			// Keep the removal journal until the disk deletion succeeded. A short storage outage
+			// must not bring the removed asset back or forget to retry its deletion next time.
+			if (removedMedia.get(projectId) === pending) pending.delete(id);
+		} catch (error) {
+			console.error("Failed to delete media item:", error);
+		}
+	}));
+	if (removedMedia.get(projectId) === pending && !pending.size) removedMedia.delete(projectId);
+	persistRemoved();
+}
+
+/** Hidden from Media while its bytes are retained for Undo (or a deferred disk cleanup). */
+export function isHeldForRemoval(projectId: string, id: string): boolean {
+	return removedMedia.get(projectId)?.has(id) === true;
 }
 
 /**
@@ -76,20 +87,18 @@ export async function purgeRemovedMedia(projectId: string): Promise<void> {
 	if (removedMedia.get(projectId) !== ids) return;
 	const deleting: string[] = [];
 	for (const { id, originalOf } of candidates) {
-		if (!ids.delete(id)) continue;
-		if (!used.has(id) && !(originalOf && used.has(originalOf))) deleting.push(id);
+		if (!ids.has(id)) continue;
+		if (used.has(id) || (originalOf && used.has(originalOf))) ids.delete(id);
+		else deleting.push(id);
 	}
-	if (!ids.size) removedMedia.delete(projectId);
 	persistRemoved();
-	await deleteRemoved(projectId, deleting);
+	await deleteRemoved(projectId, ids, deleting);
 }
 
 /** Deletes from disk what was removed from the project's Media and not brought back (called when leaving it). */
 export async function flushRemovedMedia(projectId: string): Promise<void> {
 	const ids = removedMedia.get(projectId);
 	if (!ids?.size) return;
-	removedMedia.delete(projectId);
-	persistRemoved();
 	const editor = EditorCore.getInstance();
 	const assets = editor.media.getAssets();
 	const kept = mediaIdsIn([editor.scenes.getScenes(), editor.project.getActiveOrNull()?.boards]);
@@ -99,7 +108,9 @@ export async function flushRemovedMedia(projectId: string): Promise<void> {
 		const original = editor.media.getEditingOriginal(id);
 		if (original) kept.add(original.id);
 	}
-	await deleteRemoved(projectId, [...ids].filter((id) => !kept.has(id)));
+	for (const id of kept) ids.delete(id);
+	persistRemoved();
+	await deleteRemoved(projectId, ids, [...ids]);
 }
 
 let visibilityWrites: Promise<unknown> = Promise.resolve();

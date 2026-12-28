@@ -6,6 +6,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { DEMO } from "@/demo/flag";
 import { BookmarkRemove02Icon, FilmRoll01Icon, AiMagicIcon, MoreHorizontalIcon, MusicNote01Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
+import { undoThisStep } from "@/actions/undo-notice";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -100,7 +101,7 @@ export function AssistToolbarMenu() {
 						icon={icon(BookmarkRemove02Icon)}
 						onSelect={() => {
 							const n = removeBeatMarkers();
-							if (n) toast.success(t("Removed {n} beat markers", { n }), { action: { label: t("Undo"), onClick: () => editor.command.undo() } });
+							if (n) toast.success(t("Removed {n} beat markers", { n }), { action: { label: t("Undo"), onClick: undoThisStep(editor) } });
 						}}
 					>
 						{t("Remove beat markers ({n})", { n: beatCount })}

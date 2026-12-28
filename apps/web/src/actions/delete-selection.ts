@@ -25,7 +25,10 @@ export function deleteLiveSelection({
 	editor: EditorCore;
 	ripple?: boolean;
 }): number {
-	const elements = liveSelectedElements(editor);
+	const refs = liveSelectedElements(editor);
+	if (!refs.length) return 0;
+	const elements = editor.timeline.getElementsWithTracks({ elements: refs })
+		.map(({ track, element }) => ({ trackId: track.id, elementId: element.id }));
 	if (elements.length === 0) return 0;
 	if (ripple) {
 		const before = editor.scenes.getActiveScene().tracks;
@@ -40,5 +43,5 @@ export function deleteLiveSelection({
 	} else {
 		editor.timeline.deleteElements({ elements });
 	}
-	return elements.length;
+	return editor.command.getLastCommitStatus() === "committed" ? elements.length : 0;
 }

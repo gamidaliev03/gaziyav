@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorCore } from "@/core";
+import { watchDraftSelection } from "./draft-selection";
 import { evaluateMathExpression } from "@/utils/math";
 import { evaluateNumberInput, looksLikeExpression, nudgeNumberInput } from "./number-input";
 
@@ -20,6 +21,7 @@ export function usePropertyDraft<T>({
 	onCancel = discardTimelinePreview,
 	supportsExpressions = true,
 	numeric = false,
+	normalizeNumericText,
 	nudge,
 }: {
 	displayValue: string;
@@ -31,6 +33,8 @@ export function usePropertyDraft<T>({
 	onCancel?: () => void;
 	supportsExpressions?: boolean;
 	numeric?: boolean;
+	/** Convert alternate unit notation to display units before evaluating or nudging. */
+	normalizeNumericText?: (input: string) => string;
 	nudge?: {
 		/** What one ↑/↓ adds, in the units the field shows. */
 		step: number;
@@ -41,11 +45,14 @@ export function usePropertyDraft<T>({
 	const [isEditing, setIsEditing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const cancelled = useRef(false);
+	const previewed = useRef(false);
+	const releaseSelection = useRef<() => void>(() => {});
+	useEffect(() => () => releaseSelection.current(), []);
 
 	/** The value a typed text gives, or null while it isn't one yet. */
 	const parseTyped = (input: string): T | null => {
 		if (!numeric) return parse(input);
-		const value = evaluateNumberInput({ input, supportsExpressions });
+		const value = evaluateNumberInput({ input: normalizeNumericText ? normalizeNumericText(input) : input, supportsExpressions });
 		return value === null ? null : parse(String(value));
 	};
 
@@ -56,44 +63,68 @@ export function usePropertyDraft<T>({
 			if (parsed !== null) onPreview(parsed);
 		},
 		commitScrub: onCommit,
-		onFocus: () => {
+		onFocus: (event?: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			releaseSelection.current();
 			cancelled.current = false;
+			previewed.current = false;
 			setIsEditing(true);
 			setDraft(sourceDisplay);
 			onStartEditing?.();
+			const field = event?.currentTarget;
+			// Settings outside the clip inspector may manage their own pending values.
+			if (field?.closest("[data-inspector]")) {
+				releaseSelection.current = watchDraftSelection({
+					selection: EditorCore.getInstance().selection,
+					onChanged: () => {
+						cancelled.current = true;
+						if (previewed.current) onCancel();
+						setIsEditing(false);
+						setDraft("");
+						field.blur();
+					},
+				});
+			}
 		},
 		onChange: (
 			event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
+			if (cancelled.current) return;
 			const nextDraft = event.target.value;
 			setDraft(nextDraft);
 
 			const parsed = parseTyped(nextDraft);
 			if (parsed !== null) {
+				previewed.current = true;
 				onPreview(parsed);
 			}
 		},
 		onKeyDown: (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			if (cancelled.current) return;
 			const arrow = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
 			if (nudge && arrow && !event.metaKey && !event.ctrlKey && !event.altKey) {
 				// The field's own number, not a caret move or an editor shortcut.
 				event.preventDefault();
 				event.stopPropagation();
-				const next = nudgeNumberInput({ input: event.currentTarget.value, direction: arrow, step: nudge.step, shiftKey: event.shiftKey });
+				const input = event.currentTarget.value;
+				const next = nudgeNumberInput({ input: normalizeNumericText ? normalizeNumericText(input) : input, direction: arrow, step: nudge.step, shiftKey: event.shiftKey });
 				const parsed = next === null ? null : parse(String(next));
 				if (parsed === null) return;
 				setIsEditing(true);
 				setDraft(nudge.format(Number(parsed)));
+				previewed.current = true;
 				onPreview(parsed);
 				return;
 			}
 			if (event.key !== "Escape") return;
 			cancelled.current = true;
+			releaseSelection.current();
 			onCancel();
 		},
 		onBlur: (
 			event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
 		) => {
+			releaseSelection.current();
+			previewed.current = false;
 			if (cancelled.current) {
 				cancelled.current = false;
 				setIsEditing(false);
