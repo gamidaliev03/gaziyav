@@ -49,12 +49,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $runtime = Join-Path $env:RUNNER_TEMP 'gaziyav-electron'
           New-Item -ItemType Directory $runtime | Out-Null
-          npm install --prefix $runtime --no-save --no-audit --no-fund electron@44.9.1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Official Electron release, exact platform, version and SHA-256 from its SHASUMS256.txt
+          # plus release asset digest. Avoid npm lifecycle-script policy silently omitting dist/.
+          $runtimeZip = Join-Path $env:RUNNER_TEMP 'electron-v44.9.1-win32-x64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/electron/electron/releases/download/v44.9.1/electron-v44.9.1-win32-x64.zip' -OutFile $runtimeZip
+          if ((Get-Item -LiteralPath $runtimeZip).Length -ne 158389896 -or (Get-FileHash -LiteralPath $runtimeZip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '41bd7900bd42d0f49110a81617876137041fbbf473466920248ddb076349ef91') { throw 'Official Electron archive size or SHA-256 mismatch' }
+          Expand-Archive -LiteralPath $runtimeZip -DestinationPath $runtime
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
           $source = (git rev-parse HEAD).Trim()
           $output = Join-Path $env:RUNNER_TEMP "Gaziyav-$version-Windows-x64"
-          node desktop/windows/package.cjs "$runtime/node_modules/electron/dist" "$site" "$output" $version $source $env:PAGES_COMMIT
+          node desktop/windows/package.cjs "$runtime" "$site" "$output" $version $source $env:PAGES_COMMIT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "GAZIYAV_PORTABLE=$output" >> $env:GITHUB_ENV
           "GAZIYAV_VERSION=$version" >> $env:GITHUB_ENV
