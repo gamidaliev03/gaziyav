@@ -1,4 +1,5 @@
 import { splitAnimationsAtTime } from "@/animation";
+import { remapEffectParamAnimationOwner } from "@/animation/param-paths";
 import type { EditorCore } from "@/core";
 import { getSourceSpanAtClipTime, splitRetimeAtClipTime } from "@/retime";
 import { isRetimableElement } from "@/timeline";
@@ -10,6 +11,8 @@ import { generateUUID } from "@/utils/id";
 import { addMediaTime, type MediaTime, mediaTime, roundMediaTime, subMediaTime } from "@/wasm";
 import type { FrameRate } from "opencut-wasm";
 import { keepRange } from "./keep-range";
+import { OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
+import { readMixSettings } from "@/sounds/mix/fades";
 import type { InOutRange } from "./store";
 
 export { keepRange };
@@ -181,7 +184,10 @@ function splitTracksOnceAt({
 					startTime: splitTime,
 					duration: rightVisibleDuration,
 					trimStart: rightTrimStart,
-					animations: rightAnimations,
+					// The new right layer owns its standalone primary effect; stacked effects keep their IDs.
+					animations: element.type === "effect" && element.effectType
+						? remapEffectParamAnimationOwner({ animations: rightAnimations, fromEffectId: element.id, toEffectId: secondElementId })
+						: rightAnimations,
 					beats: splitBeatMarks.right,
 					...(retimeRef !== undefined ? { retime: splitRetime.right } : {}),
 					...withoutSplitEdge(element, "in"),
@@ -265,6 +271,42 @@ export function planSplitTracksAt({
 }
 
 /**
+ * An export range is a window of the authored sound, not a new edit. Ordinary Split clears
+ * the cut edge's fades, and a shortened clip re-scales overlapping fades to its new duration.
+ * For the temporary export snapshot only, use the existing outer gain envelope at its original
+ * clip start/duration (in the marked timeline's new zero-origin coordinates). No new mixer
+ * state or saved parameter is needed; the same equal-power fade math is used.
+ */
+function withRangeAudioFades(tracks: SceneTracks, range: InOutRange): SceneTracks {
+	const map = <T extends TimelineTrack>(track: T): T => ({
+		...track,
+		elements: track.elements.map(element => {
+			if (element.type !== "video" && element.type !== "audio") return element;
+			const end = element.startTime + element.duration;
+			if (end <= range.start || element.startTime >= range.end) return element;
+			const outer = readOuterMix(element.params);
+			const { fadeIn, fadeOut } = readMixSettings(element);
+			const cut = element.startTime < range.start || end > range.end;
+			const carryFade = cut && (fadeIn > 0 || fadeOut > 0);
+			if (!carryFade && outer.length === 0) return element;
+			const shifted = outer.map(layer => ({ ...layer, start: layer.start - range.start }));
+			const layers = carryFade
+				? [...shifted, { start: element.startTime - range.start, duration: element.duration, fadeIn, fadeOut }]
+				: shifted;
+			return {
+				...element,
+				params: {
+					...element.params,
+					...(carryFade ? { fadeIn: 0, fadeOut: 0 } : {}),
+					[OUTER_MIX]: layers,
+				} as unknown as TimelineElement["params"],
+			};
+		}),
+	}) as T;
+	return { ...tracks, main: map(tracks.main), overlay: tracks.overlay.map(map), audio: tracks.audio.map(map) };
+}
+
+/**
  * Pure slice planner cutting immutable tracks (and optional bookmarks) to `[range.start, range.end)`
  * shifted to start at 0, preserving linked audio, transitions, speed ramps, markers, and keyframes.
  */
@@ -282,7 +324,7 @@ export function planSliceSceneToRange({
 	newId?: () => string;
 }): { tracks: SceneTracks; bookmarks: Bookmark[] } {
 	const cut = planSplitTracksAt({
-		tracks,
+		tracks: withRangeAudioFades(tracks, range),
 		times: [range.start, range.end],
 		fps,
 		newId,

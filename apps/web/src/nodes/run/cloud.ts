@@ -103,19 +103,34 @@ async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl
 	return out;
 }
 
+const FOREIGN_RECEIPT = "This generation belongs to another project. Open its original project to recover it.";
+
+/** Legacy receipts without an owner still use their saved node, but an explicit different owner
+ *  must never be polled, retried, cancelled or imported by an old project copy. */
+function requireReceiptOwner(job: Pick<PointJob, "projectId"> | undefined, projectId: string): void {
+	if (job?.projectId && job.projectId !== projectId) throw new Error(FOREIGN_RECEIPT);
+}
+
 /** A finished generation into Media of the press's project. */
 async function cloudResult(job: PointJob, projectId: string, type: "picture" | "video"): Promise<NodeOutput> {
+	requireReceiptOwner(job, projectId);
+	requireReceiptOwner(usePoint.getState().jobs.find((current) => current.id === job.id), projectId);
 	const asset = await resultToMedia({ ...job, projectId });
 	return outputOf(type, asset, { ...(job.cost ? { costUsd: job.cost } : {}), model: job.title || job.model });
 }
 
 /** Follows a generation through the panel's store (its poll), with the node's Stop. */
-async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<PointJob> {
+async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage" | "projectId">): Promise<PointJob> {
 	const store = usePoint.getState;
+	const current = () => store().jobs.find((job) => job.id === id);
+	requireReceiptOwner(current(), ctl.projectId);
 	const { promise: stopped, reject } = Promise.withResolvers<never>();
 	const stop = () => {
-		void store().cancel(id).catch(() => {});
-		reject(new DOMException("Cancelled", "AbortError"));
+		try {
+			requireReceiptOwner(current(), ctl.projectId);
+			void store().cancel(id).catch(() => {});
+			reject(new DOMException("Cancelled", "AbortError"));
+		} catch (error) { reject(error); }
 	};
 	const offCancel = onCancel(ctl.signal, stop);
 	// The poll swallows a network error and writes it on the job; its state stays «running», so a node that only
@@ -124,10 +139,12 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 		let errors = 0;
 		for (;;) {
 			aborted(ctl.signal);
+			requireReceiptOwner(current(), ctl.projectId);
 			await store().poll(id);
 			aborted(ctl.signal);
-			const job = store().jobs.find((j) => j.id === id);
+			const job = current();
 			if (!job) throw new Error("The previous job could not be verified. Retry follows the same job.");
+			requireReceiptOwner(job, ctl.projectId);
 			if (job.state === "succeeded") return job;
 			if (job.state === "failed") throw new Error(job.error || "The generation failed");
 			if (job.error) {
@@ -246,6 +263,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			const job = ctl.again
 				? await withCanvasVariant(source, prepare, (request, resuming, allowed, account) => submit(request.input, request.sceneId, allowed, request.take, resuming, account))
 				: await prepare().then(({ input, sceneId, allowed, account }) => submit(input, sceneId, allowed, undefined, false, account));
+			requireReceiptOwner(job, ctl.projectId);
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);
 			ctl.onStage("Importing the result into Media…", 0.97);
@@ -255,20 +273,30 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			if (!job.id) return null;
 			// the panel's store keeps its generations between launches; the server restores a finished one from disk
 			let known = usePoint.getState().jobs.find((j) => j.id === job.id);
+			requireReceiptOwner(known, ctl.projectId);
 			if (!known) {
 				const v = await readPointJob(job.id, AbortSignal.any([ctl.signal, AbortSignal.timeout(12_000)]));
 				if (v.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
-				known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
-				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs.filter((item) => item.id !== job.id)] }));
+				requireReceiptOwner(v, ctl.projectId);
+				// A local receipt could have appeared while the cold read was pending. Never
+				// replace its known owner with the open copy's id, even if the read is ownerless.
+				known = usePoint.getState().jobs.find((item) => item.id === job.id);
+				requireReceiptOwner(known, ctl.projectId);
+				if (!known) {
+					known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
+					usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs.filter((item) => item.id !== job.id)] }));
+				}
 			}
 			if (known.state === "queued" || known.state === "running") {
 				await usePoint.getState().poll(known.id);
 				known = usePoint.getState().jobs.find((item) => item.id === job.id) ?? known;
+				requireReceiptOwner(known, ctl.projectId);
 			}
 			if (known.state === "failed" && known.canResume) {
 				if (!known.input) throw new Error("The previous job is saved, but its inputs are missing. Check the provider's history.");
 				known = await usePoint.getState().retry(known.id, true, ctl.signal);
 				if (known.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
+				requireReceiptOwner(known, ctl.projectId);
 			}
 			if (known.state === "failed") {
 				if (!known.backend || /no longer known|interrupted|saved generation is missing/i.test(known.error ?? "")) {

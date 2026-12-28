@@ -46,6 +46,9 @@ export interface MediaAssetData {
 	 * 10 → 8 bits). Never in the media pool; removed with that asset.
 	 */
 	editingOriginalOf?: string;
+	/** Forward owner of a replacement: null means the selected file itself,
+	 * undefined permits legacy reverse-only originals. Old original bytes are retained. */
+	editingOriginalId?: string | null;
 	/** Made by an on-device AI effect (Effects → AI) from other media of the project. */
 	neural?: NeuralAssetInfo;
 	/**

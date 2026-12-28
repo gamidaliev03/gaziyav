@@ -1,4 +1,5 @@
 import { cloneAnimations } from "@/animation";
+import { remapEffectParamAnimationOwner } from "@/animation/param-paths";
 import type { TimelineElement } from "@/timeline";
 
 /**
@@ -9,6 +10,11 @@ export function copyElementWithFreshKeyframes(element: TimelineElement, id: stri
 	return {
 		...element,
 		id,
-		animations: cloneAnimations({ animations: element.animations, shouldRegenerateKeyframeIds: true }),
+		animations: cloneAnimations({
+			animations: element.type === "effect" && element.effectType
+				? remapEffectParamAnimationOwner({ animations: element.animations, fromEffectId: element.id, toEffectId: id })
+				: element.animations,
+			shouldRegenerateKeyframeIds: true,
+		}),
 	};
 }

@@ -13,16 +13,15 @@ import { registerCanceller } from "@/editor/cancel-interaction";
 import { hapticTrimLimit } from "@/haptics";
 import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-snap-points";
 import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
-import { endOnFrame } from "@/timeline/frame-grid";
+import { findElementOnTrack } from "@/timeline/element-index";
+import { planElementUpdates } from "@/timeline/element-update-plan";
 import { buildResizeMembers } from "@/timeline/group-resize/members";
 import { applyLinkage } from "@/timeline/linkage";
 import { getPlayheadSnapPoints } from "@/timeline/playhead-snap-source";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
 import { type SnapPoint, buildTimelineSnapPoints, getTimelineSnapThresholdInTicks, resolveTimelineSnap } from "@/timeline/snapping";
-import { updateElementInSceneTracks } from "@/timeline/track-element-update";
 import { isTrackLocked } from "@/timeline/track-lock";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
-import { applyElementUpdate } from "@/timeline/update-pipeline";
 import { TICKS_PER_SECOND, mediaTime } from "@/wasm";
 import type { FrameRate } from "opencut-wasm";
 import { showRetimePreview } from "./preview";
@@ -50,6 +49,7 @@ interface Session {
 	sign: 1 | -1;
 	startX: number;
 	startScrollLeft: number;
+	lastScrollLeft: number;
 	lastClientX: number;
 	maxDeltaX: number;
 	fps: FrameRate;
@@ -83,6 +83,7 @@ export const isStretching = (): boolean => stretching;
 export class RateStretchController {
 	private session: Session | null = null;
 	private readonly subscribers = new Set<() => void>();
+	private unsubscribeContext: (() => void) | null = null;
 
 	constructor(private readonly hostRef: { readonly current: StretchHost }) {
 		this.handleMouseMove = this.handleMouseMove.bind(this);
@@ -133,6 +134,7 @@ export class RateStretchController {
 		const firstOnMain = onMain && tracks.main.elements.every((other) => other.id === element.id || other.startTime >= element.startTime);
 		const keepsStart = side === "left" && (magnetic || firstOnMain);
 		const end = element.startTime + element.duration;
+		const startScrollLeft = this.host.getScrollLeft();
 		editor.timeline.discardPreview();
 		this.session = {
 			trackId: track.id,
@@ -140,7 +142,8 @@ export class RateStretchController {
 			side: keepsStart ? "right" : side,
 			sign: keepsStart ? -1 : 1,
 			startX: event.clientX,
-			startScrollLeft: this.host.getScrollLeft(),
+			startScrollLeft,
+			lastScrollLeft: startScrollLeft,
 			lastClientX: event.clientX,
 			maxDeltaX: 0,
 			fps,
@@ -156,12 +159,30 @@ export class RateStretchController {
 			shown: new Set(),
 			stopCanceller: registerCanceller({ fn: () => this.cancel() }),
 		};
+		// A held edge belongs to the project/session/timeline where it started, not to one opened mid-gesture.
+		// Match the clip drag and classic trim lifetime: even A→B→A must permanently cancel this stretch.
+		const snapshot = () => ({
+			projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+			sessionRevision: editor.project.getSessionRevision(),
+			sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+		});
+		const origin = snapshot();
+		const changedContext = () => {
+			const next = snapshot();
+			if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) this.cancel();
+		};
+		const stopProject = editor.project.subscribe(changedContext);
+		const stopScenes = editor.scenes.subscribe(changedContext);
+		this.unsubscribeContext = () => { stopProject(); stopScenes(); };
 		stretching = true;
 		document.documentElement.setAttribute("data-rate-drag", "");
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
 		if (typeof window !== "undefined") window.addEventListener("blur", this.handleWindowBlur);
 		document.addEventListener("pointercancel", this.handleWindowBlur);
+		document.addEventListener("keydown", this.handleKeyChange);
+		document.addEventListener("keyup", this.handleKeyChange);
+		document.addEventListener("scroll", this.handleScroll, true);
 		this.notify();
 		return true;
 	}
@@ -190,6 +211,8 @@ export class RateStretchController {
 		const session = this.session;
 		if (!session) return;
 		session.stopCanceller();
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 		this.session = null;
 		stretching = false;
 		hapticTrimLimit(false);
@@ -198,6 +221,9 @@ export class RateStretchController {
 		document.removeEventListener("mouseup", this.handleMouseUp);
 		if (typeof window !== "undefined") window.removeEventListener("blur", this.handleWindowBlur);
 		document.removeEventListener("pointercancel", this.handleWindowBlur);
+		document.removeEventListener("keydown", this.handleKeyChange);
+		document.removeEventListener("keyup", this.handleKeyChange);
+		document.removeEventListener("scroll", this.handleScroll, true);
 		this.host.onSnapPointChange?.(null);
 		this.notify();
 	}
@@ -226,9 +252,24 @@ export class RateStretchController {
 		return snap.snapPoint ? snap.snappedTime - edge : raw;
 	}
 
+	/** The same stationary modifier/scroll contract as the ordinary clip trim. */
+	private recompute = (): void => {
+		const session = this.session;
+		if (!session || (session.maxDeltaX === 0 && session.result === null && this.host.getScrollLeft() === session.startScrollLeft)) return;
+		this.dragTo(session.lastClientX);
+	};
+
+	private handleKeyChange = (event: KeyboardEvent): void => {
+		if (!event.repeat && (event.key === "Shift" || event.key === "Meta")) this.recompute();
+	};
+
+	private handleScroll = (): void => {
+		if (this.session && this.host.getScrollLeft() !== this.session.lastScrollLeft) this.recompute();
+	};
+
 	private handleMouseMove(event: MouseEvent): void {
 		if (typeof event.buttons === "number" && (event.buttons & 1) === 0 && (event as { isTrusted?: boolean }).isTrusted) {
-			this.handleMouseUp();
+			this.handleMouseUp(event);
 			return;
 		}
 		this.dragTo(event.clientX);
@@ -239,9 +280,11 @@ export class RateStretchController {
 		if (!session) return;
 		const { editor } = this.host;
 		session.lastClientX = clientX;
-		session.maxDeltaX = Math.max(session.maxDeltaX, Math.abs(clientX - session.startX));
+		session.lastScrollLeft = this.host.getScrollLeft();
+		const scrolledPx = session.lastScrollLeft - session.startScrollLeft;
+		const pointerDelta = clientX - session.startX;
+		session.maxDeltaX = Math.max(session.maxDeltaX, Math.abs(pointerDelta), Math.abs(pointerDelta + scrolledPx));
 		const zoomLevel = this.host.getZoomLevel();
-		const scrolledPx = this.host.getScrollLeft() - session.startScrollLeft;
 		const raw = (((clientX - session.startX + scrolledPx) / (BASE_TIMELINE_PIXELS_PER_SECOND * zoomLevel)) * TICKS_PER_SECOND) * session.sign;
 		const previous = session.result;
 		const result = stretchClip({
@@ -267,14 +310,19 @@ export class RateStretchController {
 		const linkage = editor.command.linkage;
 		if (session.previewBase === tracks && session.previewLinkage === linkage && previous?.duration === result.duration
 			&& previous.startTime === result.startTime && previous.rate === result.rate) return;
-		const next = endOnFrame(applyElementUpdate({
-			element: session.element,
-			patch: stretchPatch(session.side, result),
-			context: { tracks, trackId: session.trackId },
-		}), session.fps);
-		const retimed = updateElementInSceneTracks({
-			tracks, trackId: session.trackId, elementId: session.element.id, update: () => next,
+		// Frame rounding can extend the requested edge beyond an older, off-frame neighbour.
+		// Use the same final room check as UpdateElementsCommand, before laying out the preview and its linked audio.
+		const retimed = planElementUpdates({
+			before: tracks,
+			updates: [{ trackId: session.trackId, elementId: session.element.id, patch: stretchPatch(session.side, result) }],
+			fps: session.fps,
+			magnetic: editor.command.isRippleEnabled,
 		});
+		const next = findElementOnTrack({ tracks: retimed, trackId: session.trackId, elementId: session.element.id })?.element;
+		if (!next) {
+			this.cancel();
+			return;
+		}
 		const grew = next.duration - session.element.duration;
 		const follows = new Map(session.followers.map((follower) => [follower.elementId, follower.startTime]));
 		const draft = follows.size > 0 && grew !== 0 ? {
@@ -302,8 +350,12 @@ export class RateStretchController {
 		if (event && typeof event.buttons === "number" && (event.buttons & 1) !== 0) return;
 		const session = this.session;
 		if (!session) return;
-		// The release commits from its own position (the last move may lie before it); clientX 0 is the window's left edge.
-		if (event && event.clientX !== session.lastClientX) this.dragTo(event.clientX);
+		// The release owns the actual pointer, scroll and snap mode, even if clientX stayed the same.
+		const finalClientX = event ? event.clientX : session.lastClientX;
+		if (session.maxDeltaX > 0 || session.result !== null || finalClientX !== session.startX || this.host.getScrollLeft() !== session.startScrollLeft) {
+			this.dragTo(finalClientX);
+			if (this.session !== session) return;
+		}
 		const { editor } = this.host;
 		const result = session.result;
 		editor.timeline.discardPreview();

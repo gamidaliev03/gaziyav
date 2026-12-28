@@ -1,0 +1,138 @@
+import { beforeAll, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import type { ElementRef, TimelineElement } from "@/timeline/types";
+import type { TProject } from "@/project/types";
+
+let core: typeof import("@/core");
+let utils: typeof import("@/timeline/element-utils");
+let scenes: typeof import("@/timeline/scenes");
+let wasm: typeof import("@/wasm");
+let action: typeof import("@/actions/cut-selection");
+let locks: typeof import("@/timeline/track-lock");
+beforeAll(async()=>{
+	await installOpenCutWasm();
+	core=await import("@/core"); utils=await import("@/timeline/element-utils"); scenes=await import("@/timeline/scenes"); wasm=await import("@/wasm");
+	action=await import("@/actions/cut-selection"); locks=await import("@/timeline/track-lock");
+});
+const sec=(seconds:number)=>wasm.mediaTimeFromSeconds({seconds});
+function fixture(linkage:boolean, lockTitle=false) {
+	core.EditorCore.reset();const editor=core.EditorCore.getInstance();editor.save.stop();
+	const scene=scenes.buildDefaultScene({name:"Synthetic",isMain:true});
+	editor.project.setActiveProject({project:{metadata:{id:"cut-linked",name:"Fixture",createdAt:new Date(0),updatedAt:new Date(0)},settings:{fps:{numerator:30,denominator:1},canvasSize:{width:1920,height:1080},background:{type:"color",color:"#000"}},version:31,timelineModel:1,scenes:[scene],currentSceneId:scene.id} as TProject});
+	editor.scenes.setScenes({scenes:[scene],activeSceneId:scene.id});editor.command.isRippleEnabled=false;editor.command.linkage={enabled:linkage,kinds:["overlay","text","audio","sticker","effect"]};
+	editor.media.setAssets({assets:["Picture A","Picture B"].map(id=>({id,name:id,type:"video" as const,duration:4,hasAudio:true,file:new File(["fixture"],id+".mp4",{type:"video/mp4"})}))});
+	const tracks=()=>editor.scenes.getActiveScene().tracks;
+	const items=()=>{const t=tracks();return [t.main,...t.overlay,...t.audio].flatMap(track=>(track.elements as TimelineElement[]).map(element=>({trackId:track.id,elementId:element.id,element})));};
+	const ref=(name:string):ElementRef=>{const x=items().find(x=>x.element.name===name)!;return {trackId:x.trackId,elementId:x.elementId}};
+	for (const [name,at] of [["Picture A",0],["Picture B",4]] as const) editor.timeline.insertElement({element:utils.buildElementFromMedia({mediaId:name,mediaType:"video",name,duration:sec(4),startTime:sec(at)}),placement:{mode:"explicit",trackId:tracks().main.id}});
+	const A=ref("Picture A");
+	editor.timeline.insertElement({element:utils.buildTextElement({raw:{name:"Linked title",duration:sec(1)},startTime:sec(1)}),placement:{mode:"auto",trackType:"text",newTrack:true}});
+	const cap=utils.buildTextElement({raw:{name:"Caption 1",duration:sec(1)},startTime:sec(2)});
+	editor.timeline.insertElement({element:{...cap,params:{...cap.params,"caption.style":"caption","caption.source":A.elementId}},placement:{mode:"auto",trackType:"text",newTrack:true}});
+	if(lockTitle) locks.toggleTrackLock(editor,ref("Linked title").trackId);
+	const snapshot=()=>JSON.parse(JSON.stringify(tracks()));
+	const names=()=>items().map(x=>x.element.name).sort();
+	const clipboardNames=()=>{const e=editor.clipboard.getEntry();return e?.type==="elements"?e.items.map(x=>x.element.name).sort():[]};
+	return {editor,A,items,ref,names,clipboardNames,snapshot,close:()=>core.EditorCore.reset()};
+}
+
+test.each([{linkage:true,lockTitle:false},{linkage:false,lockTitle:false},{linkage:true,lockTitle:true}])("Cut moves all actually deleted linked text, but never a retained/locked title (%j)",({linkage,lockTitle})=>{
+	const f=fixture(linkage,lockTitle);
+	try {
+		const {editor,A}=f;
+		editor.selection.setSelectedElements({elements:[A]});
+		expect(editor.clipboard.copy()).toBe(true);expect(f.clipboardNames()).toEqual(["Picture A"]); // ordinary Copy unchanged
+		const before=f.snapshot(), depth=editor.command.depth();
+		expect(action.cutSelectedClips(editor)).toBe(true);
+		const retained=["Picture B",...(!linkage||lockTitle?["Linked title"]:[])].sort();
+		expect(f.names()).toEqual(retained);
+		const wanted=["Picture A","Caption 1",...(linkage&&!lockTitle?["Linked title"]:[])].sort();
+		expect(f.clipboardNames()).toEqual(wanted);
+		expect(editor.command.depth()).toBe(depth+1);
+		const cut=f.snapshot();
+		expect(editor.clipboard.paste({time:sec(8),mode:"insert"})).toBe(true);
+		expect(f.names()).toEqual([...retained,...wanted].sort());
+		const restored=f.items().find(x=>x.element.name==="Picture A")!.element;
+		const caption=f.items().find(x=>x.element.name==="Caption 1")!.element;
+		expect(caption.startTime-restored.startTime).toBe(sec(2));
+		expect(caption.params["caption.source"]).toBe(restored.id);
+		if(linkage&&!lockTitle) expect(f.items().find(x=>x.element.name==="Linked title")!.element.startTime-restored.startTime).toBe(sec(1));
+		expect(editor.command.depth()).toBe(depth+2);
+		editor.command.undo();expect(f.snapshot()).toEqual(cut);
+		editor.command.undo();expect(f.snapshot()).toEqual(before);
+		editor.command.redo();expect(f.snapshot()).toEqual(cut);
+	} finally {f.close()}
+});
+
+test("Rejected Cut on locked selected track preserves previous clipboard, project and history",()=>{
+	const f=fixture(true);
+	try {
+		const {editor,A}=f;
+		editor.selection.setSelectedElements({elements:[f.ref("Picture B")]});
+		expect(editor.clipboard.copy()).toBe(true); const original=editor.clipboard.getEntry(), revision=editor.clipboard.getRevision();
+		locks.toggleTrackLock(editor,A.trackId);
+		editor.selection.setSelectedElements({elements:[A]}); // stale programmatic selection: real lock guard still rejects the edit
+		const before=f.snapshot(),d=editor.command.depth();
+		expect(action.cutSelectedClips(editor)).toBe(false);
+		expect(f.snapshot()).toEqual(before);expect(editor.command.depth()).toBe(d);
+		expect(editor.clipboard.getEntry()).toBe(original);expect(editor.clipboard.getRevision()).toBe(revision);
+	} finally {f.close()}
+});
+
+
+test("Paste Over remaps copied caption source only on the new caption, preserving source caption",()=>{
+	const f=fixture(true);
+	try {
+		const {editor,A}=f; const originalCaption=f.items().find(x=>x.element.name==="Caption 1")!.element;
+		editor.selection.setSelectedElements({elements:[A,f.ref("Caption 1")]});
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(editor.clipboard.paste({time:sec(8),mode:"over"})).toBe(true);
+		const copies=f.items().filter(x=>x.element.name==="Picture A" && x.elementId!==A.elementId);
+		const captionCopies=f.items().filter(x=>x.element.name==="Caption 1" && x.elementId!==originalCaption.id);
+		expect(copies).toHaveLength(1);expect(captionCopies).toHaveLength(1);
+		expect(captionCopies[0].element.params["caption.source"]).toBe(copies[0].elementId);
+		expect(f.items().find(x=>x.elementId===originalCaption.id)?.element).toEqual(originalCaption);
+	} finally {f.close()}
+});
+
+
+test("Copy/Paste of one caption without its source leaves the existing source reference alone",()=>{
+	const f=fixture(false);
+	try {
+		const {editor,A}=f;const original=f.ref("Caption 1");
+		editor.selection.setSelectedElements({elements:[original]});
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(editor.clipboard.paste({time:sec(8),mode:"insert"})).toBe(true);
+		const newCaption=f.items().find(x=>x.element.name==="Caption 1" && x.elementId!==original.elementId);
+		expect(newCaption?.element.params["caption.source"]).toBe(A.elementId);
+	} finally {f.close()}
+});
+
+test.each([{linkage:true,locked:false},{linkage:false,locked:false},{linkage:true,locked:true}])("Cut preserves source audio in the destination without modifying a locked detached track (%j)", ({linkage,locked})=>{
+	const f=fixture(linkage);
+	try {
+		const {editor,A}=f;
+		editor.timeline.toggleSourceAudioSeparation(A);
+		const sound=f.items().find(x=>x.element.type==="audio" && x.element.sourceType==="upload" && x.element.detachedFrom===A.elementId)!;
+		expect(sound).toBeDefined();
+		if(locked) locks.toggleTrackLock(editor,sound.trackId);
+		const before=f.snapshot(),depth=editor.command.depth();
+		editor.selection.setSelectedElements({elements:[A]});
+		expect(action.cutSelectedClips(editor)).toBe(true);
+		const current=f.items().find(x=>x.elementId===sound.elementId);
+		if(locked||!linkage) expect(current?.element).toEqual(sound.element); else expect(current).toBeUndefined();
+		const entry=editor.clipboard.getEntry();
+		expect(entry?.type==="elements" && entry.items.filter(i=>i.element.type==="audio")).toHaveLength(1);
+		const cut=f.snapshot();
+		expect(editor.clipboard.paste({time:sec(8),mode:"insert"})).toBe(true);
+		const copy=f.items().find(x=>x.element.type==="video"&&x.element.name==="Picture A")!;
+		const copiedSound=f.items().find(x=>x.element.type==="audio"&&x.elementId!==sound.elementId)!;
+		expect(copiedSound?.element.type).toBe("audio");
+		if (copiedSound?.element.type==="audio" && copiedSound.element.sourceType==="upload") expect(copiedSound.element.detachedFrom).toBe(copy.elementId);
+		expect(copiedSound.element.startTime).toBe(copy.element.startTime);
+		if(locked) expect(f.snapshot().audio.find((t:{id:string})=>t.id===sound.trackId)).toEqual(before.audio.find((t:{id:string})=>t.id===sound.trackId));
+		expect(editor.command.depth()).toBe(depth+2);
+		editor.command.undo();expect(f.snapshot()).toEqual(cut);
+		editor.command.undo();expect(f.snapshot()).toEqual(before);
+	} finally {f.close()}
+});

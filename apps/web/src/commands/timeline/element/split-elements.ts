@@ -8,6 +8,8 @@ import { generateUUID } from "@/utils/id";
 import { EditorCore } from "@/core";
 import { isRetimableElement } from "@/timeline";
 import { splitAnimationsAtTime } from "@/animation";
+import { remapEffectParamAnimationOwner } from "@/animation/param-paths";
+import type { ElementAnimations } from "@/animation/types";
 import { splitBeats } from "@/timeline/beats";
 import { getSourceSpanAtClipTime, splitRetimeAtClipTime } from "@/retime";
 import {
@@ -19,6 +21,12 @@ import {
 import { lockstepSounds, remapSplitAudioOwners } from "@/timeline/linkage";
 
 type Ref = { trackId: string; elementId: string };
+
+/** The standalone primary effect is addressed by its element ID, unlike the separate stack effects. */
+function remapSplitPrimaryEffectAnimations(element: TimelineElement, animations: ElementAnimations | undefined, rightId: string): ElementAnimations | undefined {
+	if (element.type !== "effect" || !element.effectType || !animations) return animations;
+	return remapEffectParamAnimationOwner({ animations, fromEffectId: element.id, toEffectId: rightId });
+}
 
 /**
  * The params of a split half without the fade or In / Out animation of the side the cut made: the clip's fade in stays
@@ -240,7 +248,7 @@ export class SplitElementsCommand extends Command {
 							startTime: this.splitTime,
 							duration: rightVisibleDuration,
 							trimStart: rightTrimStart,
-							animations: rightAnimations,
+							animations: remapSplitPrimaryEffectAnimations(element, rightAnimations, secondElementId),
 							beats: splitBeatMarks.right,
 							...(retimeRef !== undefined ? { retime: splitRetime.right } : {}),
 							...withoutEdge(element, "in"),

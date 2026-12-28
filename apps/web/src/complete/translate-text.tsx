@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { EditorCore } from "@/core";
 import { useAnchor } from "@/extend/on-clip";
+import { installClipPopoverDismiss } from "@/extend/clip-popover-dismiss";
 import { useT } from "@/i18n";
 import { TRANSLATE_LANGUAGES, translateLines } from "@/subtitles/translate";
 import type { TextElement } from "@/timeline/types";
@@ -66,22 +67,9 @@ function TranslateWindow({ trackId, elementId }: { trackId: string; elementId: s
 	const abort = useRef<AbortController | null>(null);
 
 	useEffect(() => {
-		const down = (e: PointerEvent) => {
-			const el = e.target as HTMLElement | null;
-			if (!el || box.current?.contains(el) || el.closest("[data-radix-popper-content-wrapper], [role=listbox]")) return;
-			close();
-		};
-		const key = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && !document.querySelector("[role=listbox]")) {
-				e.stopPropagation();
-				close();
-			}
-		};
-		window.addEventListener("pointerdown", down, true);
-		window.addEventListener("keydown", key, true);
+		const dismiss = installClipPopoverDismiss({ root: () => box.current, close });
 		return () => {
-			window.removeEventListener("pointerdown", down, true);
-			window.removeEventListener("keydown", key, true);
+			dismiss();
 			abort.current?.abort();
 		};
 	}, []);

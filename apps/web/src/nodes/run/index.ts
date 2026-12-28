@@ -45,6 +45,7 @@ export const nodeHooks: EngineHooks = {
 	setOutput: (b, n, o) => S().setOutput(n, o, b),
 	setJob: (b, n, j) => S().setJob(n, j, b),
 	setRun: (n, r) => S().setRun(n, r),
+	deferNodeChange: (p, b, n, change) => S().deferNodeChange(p, b, n, change),
 	projectId: () => S().projectId ?? "",
 };
 

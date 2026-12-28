@@ -4,13 +4,12 @@ import { resolveAnimationPathValueAtTime } from "@/animation";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
 import { PropertyParamField } from "@/components/editor/panels/properties/components/property-param-field";
-import { keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
+import { buildParamUpdates, keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
 import { EditorCore } from "@/core";
 import type { ParamValue, ParamValues } from "@/params";
 import {
 	getElementParams,
 	readElementParamValue,
-	writeElementParamValue,
 	type ElementParamDefinition,
 } from "@/params/registry";
 import type { TimelineElement } from "@/timeline";
@@ -103,8 +102,20 @@ export function ElementParamField({
 		localTime,
 		isPlayheadWithinElementRange,
 		resolvedValue,
-		buildBaseUpdates: ({ value }) =>
-			writeElementParamValue({ element, param, value }),
+		buildBaseUpdates: ({ value }) => {
+			// Placement-free sections can deliberately keep the old element after a timeline move/trim.
+			// Read the committed clip and write just the parameter delta, never its whole cached object.
+			const current = EditorCore.getInstance().timeline.getElementsWithTracks({
+				elements: [{ trackId, elementId: element.id }],
+			})[0]?.element;
+			return current ? buildParamUpdates({
+				element: current,
+				entries: [{ param, value }],
+				localTime,
+				// This callback is the base-value path; the hook handles animation keys separately.
+				isPlayheadWithinElementRange: false,
+			}) : {};
+		},
 	});
 
 	return (

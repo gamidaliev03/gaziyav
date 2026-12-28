@@ -74,7 +74,7 @@ import {
 import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
 import { cn } from "@/utils/ui";
-import { placeFirstVideoIfEmpty, useImportedSelection } from "./auto-place";
+import { finishMediaImport, useImportedSelection } from "./auto-place";
 import { WebImages } from "./web-images";
 import { MediaCompounds, useMediaCompoundItems } from "./media-compounds";
 import { insertMediaIntoRow } from "../source/source-monitor";
@@ -142,12 +142,13 @@ export function MediaView() {
 		}
 		// A file that is already in Media is shown, not added a second time.
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+		const sessionToken = editor.media.getSessionToken();
 		const { fresh: files, known } = await splitKnownFiles({
 			files: picked,
 			assets: editor.media.getAssets(),
 			originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
 		});
-		if (known.length > 0 && editor.project.getActiveOrNull()?.metadata.id === activeProjectId) {
+		if (known.length > 0 && editor.media.getSessionToken() === sessionToken && editor.project.getActiveOrNull()?.metadata.id === activeProjectId) {
 			useAssetsPanelStore.getState().requestRevealMedia(known[0].assetId);
 			toast(known.length === 1 ? t("{name} is already in Media", { name: known[0].file.name }) : t("{n} files are already in Media", { n: known.length }));
 		}
@@ -202,11 +203,7 @@ export function MediaView() {
 					done++;
 				}
 			}
-			if (editor.project.getActiveOrNull()?.metadata.id === activeProjectId && editor.scenes.getActiveSceneOrNull()?.id === sceneId) {
-				placeFirstVideoIfEmpty(editor, added);
-				// shown as new in Media for a moment, NOT selected (place D)
-				useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
-			}
+			finishMediaImport(editor, { projectId: activeProjectId, sceneId, sessionToken }, added);
 		} finally {
 			setIsProcessing(false);
 			setProgress(0);

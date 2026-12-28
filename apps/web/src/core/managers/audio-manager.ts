@@ -1318,61 +1318,52 @@ export class AudioManager {
 				});
 			if (timelineTime >= clipEnd) break;
 
-			const node = audioContext.createBufferSource();
-			node.buffer = buffer;
-			if (clip.retime) {
-				node.playbackRate.value = clampRetimeRate({ rate: clip.retime.rate });
-			}
-			const clipGain = audioContext.createGain();
-			clipGain.gain.value = clip.volume;
-			node.connect(clipGain);
-			clipGain.connect(this.clipOut(clip));
-
 			const startTimestamp =
 				this.playbackStartContextTime +
 				this.playbackLatencyCompensationSeconds +
 				(timelineTime - this.playbackStartTime);
-
-			if (startTimestamp >= audioContext.currentTime) {
+			const rate = clip.retime ? clampRetimeRate({ rate: clip.retime.rate }) : 1;
+			const now = audioContext.currentTime;
+			const offset = now - startTimestamp;
+			// Fully elapsed pieces cannot make sound. Don't allocate or connect nodes
+			// for discarded decode output, including the pieces before a resync.
+			if (offset > 0 && offset * rate >= buffer.duration) {
+				consecutiveDroppedBufferCount += 1;
+				if (consecutiveDroppedBufferCount >= 5) {
+					const nextCompensationSeconds = Math.max(
+						this.playbackLatencyCompensationSeconds,
+						Math.min(0.25, offset + 0.01),
+					);
+					if (
+						nextCompensationSeconds >
+						this.playbackLatencyCompensationSeconds + 0.001
+					) {
+						this.playbackLatencyCompensationSeconds = nextCompensationSeconds;
+						this.setMixOrigin();
+					}
+					const resyncStartTime = this.getPlaybackTime();
+					this.clipIterators.delete(clip.id);
+					void this.runClipIterator({ clip, startTime: resyncStartTime, sessionId });
+					return;
+				}
+				continue;
+			}
+			const node = audioContext.createBufferSource();
+			node.buffer = buffer;
+			if (clip.retime) node.playbackRate.value = rate;
+			const clipGain = audioContext.createGain();
+			clipGain.gain.value = clip.volume;
+			node.connect(clipGain);
+			clipGain.connect(this.clipOut(clip));
+			if (offset <= 0) {
 				startOnGrid(node, startTimestamp, 0);
 				this.openBus(startTimestamp);
-				consecutiveDroppedBufferCount = 0;
 			} else {
-				const offset = audioContext.currentTime - startTimestamp;
-				const rate = node.playbackRate.value;
-				if (offset * rate < buffer.duration) {
-					// A late piece really starts at the next render quantum, a little after `currentTime`, so it would
-					// run that much into the next piece: both played at once for a few ms, a bump and a click as the
-					// mix opened. It ends where it should have ended. The offset is in the buffer's own seconds.
-					node.start(audioContext.currentTime, offset * rate);
-					node.stop(startTimestamp + buffer.duration / rate);
-					consecutiveDroppedBufferCount = 0;
-				} else {
-					consecutiveDroppedBufferCount += 1;
-					if (consecutiveDroppedBufferCount >= 5) {
-						const nextCompensationSeconds = Math.max(
-							this.playbackLatencyCompensationSeconds,
-							Math.min(0.25, offset + 0.01),
-						);
-						if (
-							nextCompensationSeconds >
-							this.playbackLatencyCompensationSeconds + 0.001
-						) {
-							this.playbackLatencyCompensationSeconds = nextCompensationSeconds;
-							this.setMixOrigin();
-						}
-						const resyncStartTime = this.getPlaybackTime();
-						this.clipIterators.delete(clip.id);
-						void this.runClipIterator({
-							clip,
-							startTime: resyncStartTime,
-							sessionId,
-						});
-						return;
-					}
-					continue;
-				}
+				// A late piece ends where it would have ended on time. Don't overlap the next piece.
+				node.start(now, offset * rate);
+				node.stop(startTimestamp + buffer.duration / rate);
 			}
+			consecutiveDroppedBufferCount = 0;
 
 			if (clip.envelope) {
 				// Fades / ducking / keyframed volume for this piece of the clip.
@@ -1678,11 +1669,14 @@ export class AudioManager {
 		cache.set(key, promise, 0);
 		void promise.then(
 			(buffer) => {
-				if (!buffer || !cache.has(key)) return;
+				// A prior decode can finish after a clear/replacement. It must not size
+				// the new entry. A failed decode is not a cacheable audio result.
+				if (cache.peek(key) !== promise) return;
+				if (!buffer) { cache.delete(key); return; }
 				cache.resize(key, buffer.length * buffer.numberOfChannels * 4);
 				noteUse(member);
 			},
-			() => {},
+			() => { if (cache.peek(key) === promise) cache.delete(key); },
 		);
 	}
 

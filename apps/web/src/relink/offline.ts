@@ -15,6 +15,7 @@ import { storageService } from "@/services/storage/service";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
 import { damagedOriginalOf, isDamaged } from "./damaged";
 import { startRelinkSession } from "./relink-session";
+import { generateUUID } from "@/utils/id";
 
 export interface OfflineClip {
 	trackId: string;
@@ -788,12 +789,13 @@ export async function relinkFromFiles(
 				continue;
 			}
 			const { editingOriginal, copyBehind, ...rest } = processed;
-			const asset: MediaAsset = { ...rest, id: matchResult.mediaId, origin: want.origin ?? "source" };
+			const asset: MediaAsset = { ...rest, id: matchResult.mediaId, origin: want.origin ?? "source",
+				editingOriginalId: editingOriginal ? generateUUID() : null };
 			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 			// Persisted metadata now owns thumbnailUrl; processed.url is temporary because loadProjectMedia creates fresh active URLs.
 			ownedTempThumbUrl = null;
 			if (editingOriginal) {
-				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
+				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
 			}
 			if (copyBehind) copiesBehind.push(matchResult.mediaId);
 			relinked.push(matchResult.mediaId);
@@ -939,13 +941,14 @@ export async function relinkCandidateSelection(
 		}
 
 		const { editingOriginal, copyBehind, ...rest } = processed;
-		const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source" };
+		const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source",
+			editingOriginalId: editingOriginal ? generateUUID() : null };
 		try {
 			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 			// Persisted metadata now owns thumbnailUrl if saved; temporary `processed.url` stays owned here.
 			ownedTempThumbUrl = null;
 			if (editingOriginal) {
-				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
+				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
 			}
 		} catch (error) {
 			return {

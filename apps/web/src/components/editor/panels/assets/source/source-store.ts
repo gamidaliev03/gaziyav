@@ -288,12 +288,14 @@ export const mediaDelete: { current: (() => boolean) | null } = { current: null 
 /**
  * ⌫ / Delete with files selected in Media and the focus in the Media panel: the files go, as the tile menu's «Delete»
  * does (the owner, 14.11: the key answered «Nothing selected» with a file plainly selected — it only knew clips).
- * True when the key was Media's.
+ * True when the key was Media's, even with no files selected: Media and Timeline retain independent
+ * selections, so crossing into Timeline would delete an unrelated clip (or join a cut at its playhead).
  */
 export function deleteSelectedMedia(): boolean {
 	const active = document.activeElement;
 	if (!(active instanceof HTMLElement) || !active.closest(`[${SOURCE_SCOPE_ATTR}]`)) return false;
-	return mediaDelete.current ? mediaDelete.current() : false;
+	const handled = mediaDelete.current?.() ?? false;
+	return handled || !!active.closest("[data-assets-panel]");
 }
 
 /** The keys that move the monitor's playhead by themselves. */

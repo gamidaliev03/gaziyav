@@ -13,7 +13,7 @@ import { importToMedia, isActiveProject } from "@/studio/client/editor-bridge";
 import { storageService } from "@/services/storage/service";
 import type { NodeOutput, PortType } from "../model";
 import type { StepCtl } from "../engine";
-import { onCancel, type RunCtl } from "../types";
+import { onCancel, type RunCtl, StudioWaitStopped } from "../types";
 
 export const editor = () => EditorCore.getInstance();
 
@@ -139,6 +139,12 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 		jobCenter.finish(center, "Ready");
 		return s;
 	} catch (e) {
+		if (s.status === "running" && (ctl.signal.aborted || (e as Error)?.name === "AbortError")) {
+			// The cancel call may be disconnected, or accepted while the service
+			// is still finishing paid work. No terminal status was observed.
+			jobCenter.update(center, { status: "cancelled", stage: "Stopped waiting. Retry checks the same job.", cancel: undefined });
+			throw new StudioWaitStopped();
+		}
 		if ((e as Error)?.name === "AbortError") jobCenter.update(center, { status: "cancelled", cancel: undefined });
 		else jobCenter.fail(center, (e as Error).message);
 		throw e;
@@ -148,12 +154,15 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 }
 
 /** A studio job saved on a node, after a reload: its state, or null when the server no longer knows it. */
-export async function studioJobOrNull(id: string | undefined): Promise<JobState | null> {
+export async function studioJobOrNull(id: string | undefined, signal?: AbortSignal): Promise<JobState | null> {
 	if (!id) return null;
 	try {
 		return await studioApi.job(id);
 	} catch (e) {
 		if (e instanceof Error && e.message.startsWith("Job not found")) return null;
+		// Stop during the first status read must not erase a known receipt
+		// just because the transport failed before polling began.
+		if (signal?.aborted) throw new StudioWaitStopped();
 		throw e;
 	}
 }

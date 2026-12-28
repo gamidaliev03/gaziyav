@@ -34,6 +34,18 @@ export function useTimelineResize({
 	const snappingEnabled = useTimelineStore((state) => state.snappingEnabled);
 
 	const config: ResizeConfig = {
+		context: {
+			getSnapshot: () => ({
+				projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+				sessionRevision: editor.project.getSessionRevision(),
+				sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			}),
+			subscribe: (listener) => {
+				const project = editor.project.subscribe(listener);
+				const scene = editor.scenes.subscribe(listener);
+				return () => { project(); scene(); };
+			},
+		},
 		zoomLevel,
 		snappingEnabled,
 		isShiftHeld: () => isShiftHeldRef.current,

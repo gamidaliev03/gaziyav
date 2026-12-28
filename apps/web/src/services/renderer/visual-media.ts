@@ -1,6 +1,7 @@
 import type { MediaAsset } from "@/media/types";
 import type { OfflineClip } from "@/relink/offline";
 import type { ImageElement, SceneTracks, VideoElement } from "@/timeline";
+import { pictureRangeDependencies, type PictureRange } from "./picture-range";
 
 /** Use the same media as the scene builder: export's finished accurate copy, or the authored source/preview. */
 export function pickVisualMedia(
@@ -23,18 +24,22 @@ export function unavailableVisualMediaForExport({
 	tracks,
 	mediaAssets,
 	duration,
+	pictureRange,
 }: {
 	tracks: SceneTracks;
 	mediaAssets: readonly MediaAsset[];
 	duration: number;
+	/** Original timeline range, when the render graph is intentionally not sliced. */
+	pictureRange?: PictureRange;
 }): OfflineClip[] {
 	const mediaMap = new Map(mediaAssets.map(asset => [asset.id, asset]));
 	const missing: OfflineClip[] = [];
-	for (const track of [tracks.main, ...tracks.overlay]) {
+	const required = pictureRange ? pictureRangeDependencies(tracks, pictureRange) : tracks;
+	for (const track of [required.main, ...required.overlay]) {
 		if (track.hidden) continue;
 		for (const element of track.elements) {
 			if (element.type !== "video" && element.type !== "image") continue;
-			if (element.hidden || element.duration <= 0 || element.startTime >= duration || element.startTime + element.duration <= 0) continue;
+			if (element.hidden || element.duration <= 0 || (!pictureRange && (element.startTime >= duration || element.startTime + element.duration <= 0))) continue;
 			const asset = pickVisualMedia(element, mediaMap);
 			if (!asset?.file || !asset.url || asset.type !== element.type) {
 				missing.push({ trackId: track.id, elementId: element.id, mediaId: element.mediaId, name: element.name });

@@ -1,6 +1,6 @@
 // Animation paths of effect and graphic params ("effects.<id>.params.<key>", "params.<key>"). A leaf: no
 // keyframe maths here, so pure edits (paste attributes) can read paths without loading the engine.
-import type { EffectParamPath, GraphicParamPath } from "@/animation/types";
+import type { EffectParamPath, ElementAnimations, GraphicParamPath } from "@/animation/types";
 
 export const EFFECT_PARAM_PATH_PREFIX = "effects.";
 export const EFFECT_PARAM_PATH_SUFFIX = ".params.";
@@ -48,6 +48,26 @@ export function parseEffectParamPath({
 	}
 
 	return { effectId, paramKey };
+}
+
+/** Reassign only channels explicitly owned by the former effect ID, not neighboring stack effects. */
+export function remapEffectParamAnimationOwner({
+	animations,
+	fromEffectId,
+	toEffectId,
+}: {
+	animations: ElementAnimations | undefined;
+	fromEffectId: string;
+	toEffectId: string;
+}): ElementAnimations | undefined {
+	if (!animations || fromEffectId === toEffectId) return animations;
+	return Object.fromEntries(Object.entries(animations).map(([path, channel]) => {
+		const parsed = parseEffectParamPath({ propertyPath: path });
+		const remapped = parsed?.effectId === fromEffectId
+			? buildEffectParamPath({ effectId: toEffectId, paramKey: parsed.paramKey })
+			: path;
+		return [remapped, channel];
+	}));
 }
 
 export const GRAPHIC_PARAM_PATH_PREFIX = "params.";

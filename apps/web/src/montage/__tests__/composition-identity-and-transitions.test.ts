@@ -483,3 +483,113 @@ describe("EDIT-04: remap transition endpoints inside copied compositions", () =>
 		expect(transitions[0].fromElementId).not.toBe("shot-A");
 	});
 });
+
+test.each(["clipboard", "duplicate first-open"] as const)("%s of a nested compound retains its inner standalone effect animation independently", async (method) => {
+	const { flattenCompositions } = await import("@/montage/flatten");
+	const { buildScene } = await import("@/services/renderer/scene-builder");
+	const { resolveRenderTree } = await import("@/services/renderer/resolve");
+	const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+	const { getElementKeyframes, buildEffectParamPath } = await import("@/animation");
+	const main = scenesMod.buildDefaultScene({ name:"Main",isMain:true });
+	const middle = scenesMod.buildDefaultScene({ name:"Compound",isMain:false });
+	middle.nested=true;
+	const deep = scenesMod.buildDefaultScene({ name:"Nested compound",isMain:false });
+	deep.nested=true;
+	const nested = makeCompositionElement({id:"nested-holder",name:"Nested",sceneId:deep.id,startTime:sec(0)});
+	middle.tracks.overlay=[{id:"middle-track",name:"Nested",type:"graphic",hidden:false,elements:[nested]}];
+	const parent = makeCompositionElement({id:"parent-holder",name:"Parent",sceneId:middle.id,startTime:sec(0)});
+	main.tracks.overlay=[{id:"parent-track",name:"Parent",type:"graphic",hidden:false,elements:[parent]}];
+	const video = elemUtilsMod.buildElementFromMedia({mediaId:"fixture-video",mediaType:"video",name:"Fixture",duration:sec(2),startTime:sec(0)});
+	deep.tracks.main.elements=[{...video,id:"deep-video",sourceDuration:sec(2)} as never];
+	const editor=setupProjectWithScenes([main,middle,deep],deep.id);
+	const layer=elemUtilsMod.buildEffectElement({effectType:"studio.color",startTime:sec(0),duration:sec(2)});
+	editor.timeline.insertElement({element:{...layer,params:{look:"none",exposure:.25}},placement:{mode:"auto",trackType:"effect",newTrack:true}});
+	const activeTrack=editor.scenes.getActiveScene().tracks.overlay.find(t=>t.type==="effect")!;
+	const layerId=activeTrack.elements[0].id,ref={trackId:activeTrack.id,elementId:layerId};
+	const sibling=editor.timeline.addClipEffect({...ref,effectType:"studio.sharpen",params:{amount:.3}});
+	for(const [effectId,paramKey,first,last] of [[layerId,"exposure",.5,1.5],[sibling,"amount",.2,.8]] as const){
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:sec(0),value:first});
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:sec(2),value:last});
+	}
+	await editor.scenes.switchToScene({sceneId:main.id});
+	const readScene=(id:string)=>editor.scenes.getScenes().find(s=>s.id===id)!;
+	const originalDeep=structuredClone(readScene(deep.id).tracks);
+	const originalLayer=originalDeep.overlay.find(t=>t.type==="effect")!.elements[0];
+	const originalKeys=getElementKeyframes({animations:originalLayer.animations});
+	const before=editor.scenes.getScenes();
+	const canvas={width:320,height:180} as unknown as OffscreenCanvas;
+	const renderer={
+		width:320,height:180,fps:{numerator:30,denominator:1},
+		videoCache:{getFrameAt:async()=>({canvas,timestamp:0,duration:1/30}),shownFrame:()=>({canvas,timestamp:0,duration:1/30})},
+	} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+	const file=new File(["synthetic"],"fixture.mov",{type:"video/quicktime"});
+	const asset:import("@/media/types").MediaAsset={id:"fixture-video",name:file.name,url:"blob:fixture-video",type:"video",duration:2,width:320,height:180,fps:30,file};
+	const render=async(scenes:TScene[],at:number,isPreview:boolean)=>{
+		const root=scenes.find(s=>s.id===main.id)!;
+		const flat=flattenCompositions({tracks:root.tracks,scenes,canvas:{width:320,height:180},fps:30});
+		const built=buildScene({tracks:flat.tracks,mediaAssets:[asset],canvasSize:{width:320,height:180},duration:sec(6),background:{type:"color",color:"#000000"},isPreview});
+		const result=await resolveRenderTree({node:built,renderer,time:sec(at),strict:!isPreview});
+		expect(result.issues).toEqual([]);
+		const values:{shader:string,value:number|undefined}[]=[];
+		const visit=(node:import("@/services/renderer/nodes/base-node").AnyBaseNode)=>{
+			if(node instanceof EffectLayerNode)for(const pass of node.resolved?.passes??[])values.push({shader:pass.shader,value:(pass.uniforms.u_params as number[]|undefined)?.[0]});
+			node.children.forEach(visit);
+		};
+		visit(built);return values;
+	};
+	const reference=await render(before,1,true);
+	expect(reference.map(p=>p.shader)).toEqual(["studio.color","studio.sharpen"]);
+	expect(reference[0].value).toBeCloseTo(1,5);
+	expect(reference[1].value).toBeCloseTo(.5,5);
+	expect(await render(before,1,false)).toEqual(reference);
+	const parentRef={trackId:"parent-track",elementId:parent.id};
+	editor.selection.setSelectedElements({elements:[parentRef]});
+	let holderId:string;
+	let undoBase:TScene[];
+	if(method==="clipboard"){
+		undoBase=before;
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(editor.clipboard.paste({time:sec(3),mode:"insert"})).toBe(true);
+		holderId=readScene(main.id).tracks.overlay.flatMap<TimelineElement>(t=>t.elements).filter(compMod.isComposition).find(e=>e.id!==parent.id)!.id;
+	}else{
+		const duplicate=editor.timeline.duplicateElements({elements:[parentRef]})[0];
+		holderId=duplicate.elementId;
+		const holder=editor.timeline.getElementsWithTracks({elements:[duplicate]})[0].element;
+		expect((holder as GraphicElement).params.sceneId).toBe(middle.id);
+		undoBase=editor.scenes.getScenes();
+		await compMod.openComposition(holder,editor);
+		expect(editor.scenes.getActiveScene().id).not.toBe(middle.id);
+		await compMod.closeComposition(editor);
+		expect(editor.scenes.getActiveScene().id).toBe(main.id);
+	}
+	const holder=()=>readScene(main.id).tracks.overlay.flatMap<TimelineElement>(t=>t.elements).filter(compMod.isComposition).find(e=>e.id===holderId)!;
+	const middleId=String(holder().params.sceneId);
+	expect(middleId).not.toBe(middle.id);
+	const newNested=readScene(middleId).tracks.overlay.flatMap<TimelineElement>(t=>t.elements).find(compMod.isComposition)!;
+	const deepId=String(newNested.params.sceneId);
+	expect(deepId).not.toBe(deep.id);
+	expect(newNested.id).not.toBe(nested.id);
+	const copyLayer=readScene(deepId).tracks.overlay.find(t=>t.type==="effect")!.elements[0];
+	expect(copyLayer.id).not.toBe(layerId);
+	expect(readScene(deepId).tracks.main.elements[0].id).not.toBe(originalDeep.main.elements[0].id);
+	const localTime=holder().startTime/T+1;
+	const copiedScenes=editor.scenes.getScenes();
+	expect(await render(copiedScenes,localTime,true)).toEqual(reference);
+	expect(await render(copiedScenes,localTime,false)).toEqual(reference);
+	expect(await render(copiedScenes,1,true)).toEqual(reference);
+	const copiedKeys=getElementKeyframes({animations:copyLayer.animations});
+	expect(copiedKeys.filter(k=>k.propertyPath===buildEffectParamPath({effectId:copyLayer.id,paramKey:"exposure"})).map(k=>[k.time,k.value])).toEqual([[0,.5],[2*T,1.5]]);
+	expect(copiedKeys.filter(k=>k.propertyPath===buildEffectParamPath({effectId:sibling,paramKey:"amount"})).map(k=>[k.time,k.value])).toEqual([[0,.2],[2*T,.8]]);
+	expect(copiedKeys.every(k=>!originalKeys.some(old=>old.id===k.id))).toBe(true);
+	expect(copyLayer.animations?.[buildEffectParamPath({effectId:layerId,paramKey:"exposure"})]).toBeUndefined();
+	expect(copyLayer.params).toEqual(originalLayer.params);
+	expect(copyLayer.effects).toEqual(originalLayer.effects);
+	expect(readScene(deep.id).tracks).toEqual(originalDeep);
+	editor.command.undo();
+	expect(editor.scenes.getScenes().map(s=>s.id).sort()).toEqual(undoBase.map(s=>s.id).sort());
+	expect(await render(editor.scenes.getScenes(),1,true)).toEqual(reference);
+	editor.command.redo();
+	expect(String(holder().params.sceneId)).toBe(middleId);
+	expect(readScene(deepId).tracks.overlay.find(t=>t.type==="effect")!.elements[0].id).toBe(copyLayer.id);
+	expect(await render(editor.scenes.getScenes(),localTime,true)).toEqual(reference);
+});

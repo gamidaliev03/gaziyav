@@ -280,6 +280,46 @@ export async function readRecoveryJournalAnywhere({
 	return remote.savedAt > local.savedAt ? remote : local;
 }
 
+/** Reclamation must distinguish an absent journal from a corrupt/unreachable one.
+ * Both local and acknowledged server copies can still be recovery roots. */
+export async function readRecoveryJournalsForMediaRetention(projectId: string): Promise<RecoveryJournalEntry[] | null> {
+	try {
+		const entries: RecoveryJournalEntry[] = [];
+		const state = stateOf(projectId);
+		if (state.queuedMirrorAt > state.acknowledgedMirrorAt) return null;
+		const initial = [state.localSavedAt, state.queuedMirrorAt, state.acknowledgedMirrorAt];
+		if (hasLocalStorage()) {
+			const raw = localStorage.getItem(JOURNAL_PREFIX + projectId);
+			if (raw !== null) {
+				const entry = parseEntry(raw, projectId);
+				if (!entry) return null;
+				entries.push(entry);
+			}
+		} else if (canUseServer()) return null;
+		if (canUseServer()) {
+			const response = await fetch(`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`, {
+				cache: "no-store", signal: AbortSignal.timeout(1000),
+			});
+			// Static web editions have no recovery mirror; the native API answers
+			// JSON null when its journal does not exist, not a 404.
+			const native = Boolean((window as Window & { studioApp?: unknown }).studioApp);
+			if (response.status !== 404 || native) {
+				if (!response.ok) return null;
+				const raw = await response.text();
+				if (raw.trim() !== "null") {
+					const entry = parseEntry(raw, projectId);
+					if (!entry) return null;
+					entries.push(entry);
+				}
+			}
+		}
+		const current = stateOf(projectId);
+		if (current.localSavedAt !== initial[0] || current.queuedMirrorAt !== initial[1] ||
+			current.acknowledgedMirrorAt !== initial[2]) return null;
+		return entries;
+	} catch { return null; }
+}
+
 export function readRecoveryJournal({
 	projectId,
 }: {
@@ -406,9 +446,40 @@ export function isOpenableProject(serialized: unknown): serialized is Serialized
 	});
 }
 
+export class MediaReclamationBusyError extends Error {
+	constructor() {
+		super("Media cleanup is in progress; retry saving the version");
+		this.name = "MediaReclamationBusyError";
+	}
+}
+
 class ProjectBackupStore {
 	private adapter: IndexedDBAdapter<BackupRecord> | null = null;
 	private lastCreatedAt = 0;
+	private retentionChanges = new Map<string, { revision: number; pending: number }>();
+	private mediaReclamations = new Set<string>();
+
+	/** Media reclamation may only use a complete, stable list of retained versions. */
+	mediaRetentionRevision(projectId: string): number | null {
+		const state = this.retentionChanges.get(projectId);
+		return state?.pending || this.mediaReclamations.has(projectId) ? null : state?.revision ?? 0;
+	}
+
+	/** Hold a short per-project lease while already verified-unused bytes are
+	 * reclaimed. A new checkpoint must not publish during destructive IO. */
+	beginMediaReclamation(projectId: string, revision: number): (() => void) | null {
+		if (this.mediaRetentionRevision(projectId) !== revision) return null;
+		this.mediaReclamations.add(projectId);
+		return () => { this.mediaReclamations.delete(projectId); };
+	}
+
+	private beginRetentionChange(projectId: string): () => void {
+		let state = this.retentionChanges.get(projectId);
+		if (!state) this.retentionChanges.set(projectId, state = { revision: 0, pending: 0 });
+		state.revision++;
+		state.pending++;
+		return () => { state!.pending--; };
+	}
 
 	private getAdapter(): IndexedDBAdapter<BackupRecord> {
 		if (!this.adapter) {
@@ -429,15 +500,23 @@ class ProjectBackupStore {
 		reason: ProjectBackup["reason"];
 	}): Promise<void> {
 		const projectId = serialized.metadata.id;
-		// two in the same millisecond (⌘S right after opening) would share a key: the later one gets the next one
-		const createdAt = Math.max(Date.now(), this.lastCreatedAt + 1);
-		this.lastCreatedAt = createdAt;
-		const adapter = this.getAdapter();
-		await adapter.set({
-			key: `${projectId}:${reason === "before-join" ? JOIN_KEY : ""}${createdAt}`,
-			value: { projectId, createdAt, reason, project: serialized },
-		});
-		await this.prune({ projectId });
+		if (this.mediaReclamations.has(projectId)) {
+			// A caller may have captured a snapshot just before the removal.
+			// Do not queue that potentially obsolete snapshot for later publication.
+			throw new MediaReclamationBusyError();
+		}
+		const finish = this.beginRetentionChange(projectId);
+		try {
+			// two in the same millisecond (⌘S right after opening) would share a key: the later one gets the next one
+			const createdAt = Math.max(Date.now(), this.lastCreatedAt + 1);
+			this.lastCreatedAt = createdAt;
+			const adapter = this.getAdapter();
+			await adapter.set({
+				key: `${projectId}:${reason === "before-join" ? JOIN_KEY : ""}${createdAt}`,
+				value: { projectId, createdAt, reason, project: serialized },
+			});
+			await this.prune({ projectId });
+		} finally { finish(); }
 	}
 
 	/**
@@ -470,7 +549,7 @@ class ProjectBackupStore {
 		return match;
 	}
 
-	async list({ projectId }: { projectId: string }): Promise<ProjectBackup[]> {
+	async list({ projectId, requireComplete = false }: { projectId: string; requireComplete?: boolean }): Promise<ProjectBackup[]> {
 		const keys = await this.getAdapter().list();
 		const own = keys
 			.filter((key) => key.startsWith(`${projectId}:`))
@@ -482,7 +561,7 @@ class ProjectBackupStore {
 			if (record) {
 				const { id: _id, ...backup } = record;
 				backups.push(backup);
-			}
+			} else if (requireComplete) throw new Error("Could not read a retained version");
 		}
 		return backups;
 	}
@@ -501,12 +580,15 @@ class ProjectBackupStore {
 	}
 
 	async removeAll({ projectId }: { projectId: string }): Promise<void> {
-		const keys = await this.getAdapter().list();
-		await Promise.all(
-			keys
-				.filter((key) => key.startsWith(`${projectId}:`))
-				.map((key) => this.getAdapter().remove(key)),
-		);
+		const finish = this.beginRetentionChange(projectId);
+		try {
+			const keys = await this.getAdapter().list();
+			await Promise.all(
+				keys
+					.filter((key) => key.startsWith(`${projectId}:`))
+					.map((key) => this.getAdapter().remove(key)),
+			);
+		} finally { finish(); }
 	}
 
 	private async prune({ projectId }: { projectId: string }): Promise<void> {

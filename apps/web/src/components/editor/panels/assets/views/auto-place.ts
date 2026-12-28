@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import type { EditorCore } from "@/core";
 import type { MediaAsset } from "@/media/types";
+import { isMediaPoolAsset } from "@/media/visibility";
 import { placeAssetsInRow } from "@/timeline/placement/row-place";
 import { ZERO_MEDIA_TIME } from "@/wasm";
 
@@ -31,3 +32,16 @@ export const useImportedSelection = create<{ pick: { ids: string[]; at: number }
 	pick: null,
 	set: (ids) => set({ pick: { ids, at: Date.now() } }),
 }));
+
+/** An asynchronous import can still save into its original project, but its previous
+ * editor session must never auto-place clips in a reopened timeline. */
+export function finishMediaImport(editor: EditorCore, context: { projectId: string; sceneId?: string; sessionToken: number }, added: Array<MediaAsset | null | undefined>): void {
+	if (editor.media.getSessionToken() !== context.sessionToken ||
+		editor.project.getActiveOrNull()?.metadata.id !== context.projectId ||
+		editor.scenes.getActiveSceneOrNull()?.id !== context.sceneId) return;
+	// The user can remove or relink the first file of a multi-file batch before the last finishes.
+	const live = new Map(editor.media.getAssets().filter(isMediaPoolAsset).map(asset => [asset.id, asset]));
+	const assets = added.flatMap(asset => asset && live.has(asset.id) ? [live.get(asset.id)!] : []);
+	placeFirstVideoIfEmpty(editor, assets);
+	useImportedSelection.getState().set(assets.map(asset => asset.id));
+}

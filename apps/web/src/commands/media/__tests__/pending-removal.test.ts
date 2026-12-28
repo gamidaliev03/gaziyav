@@ -7,6 +7,7 @@ let core: typeof import("@/core");
 let storage: typeof import("@/services/storage/service");
 let scenes: typeof import("@/timeline/scenes");
 let removal: typeof import("../remove-media-asset");
+let recovery: typeof import("@/services/storage/recovery");
 
 beforeAll(async () => {
 	await installOpenCutWasm();
@@ -14,6 +15,7 @@ beforeAll(async () => {
 	storage = await import("@/services/storage/service");
 	scenes = await import("@/timeline/scenes");
 	removal = await import("../remove-media-asset");
+	recovery = await import("@/services/storage/recovery");
 });
 afterEach(() => {
 	mock.restore();
@@ -43,6 +45,7 @@ function asset(id: string, name: string, extra?: Partial<MediaAsset>): MediaAsse
 }
 
 function storageHarness(project: TProject, entries: MediaAsset[]) {
+	spyOn(recovery.projectBackups, "list").mockResolvedValue([]);
 	const service = storage.storageService;
 	const disk = new Map(entries.map(a => [a.id, a]));
 	spyOn(service, "loadProject").mockResolvedValue({ project });

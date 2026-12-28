@@ -43,6 +43,7 @@ import {
 	type RunnerTable,
 	type RunReport,
 	runnerFor,
+	StudioWaitStopped,
 } from "./types";
 
 /** What a runner gets beyond RunCtl: the dollars still agreed for this press (a step priced by estimate stays under it). */
@@ -186,6 +187,8 @@ interface Flight {
 	nodeId: string;
 	projectId: string;
 	sig: string;
+	/** Last actual progress even while its project is closed; restored without starting another job. */
+	runState: NodeRun;
 }
 
 /** Cancel a shared job only when its last requesting chain stops. A background recovery owns its own lifetime. */
@@ -216,6 +219,11 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 	};
 	const setJob = (projectId: string, boardId: string, nodeId: string, job: NodeJob | undefined) => {
 		if (isActive(projectId)) hooks.setJob(boardId, nodeId, job);
+		else hooks.deferNodeChange?.(projectId, boardId, nodeId, { kind: "job", job });
+	};
+	const setOutput = (projectId: string, boardId: string, nodeId: string, output: NodeOutput) => {
+		if (isActive(projectId)) hooks.setOutput(boardId, nodeId, output);
+		else hooks.deferNodeChange?.(projectId, boardId, nodeId, { kind: "output", output });
 	};
 	const stillCurrent = (projectId: string, boardId: string, nodeId: string, sig: string) => {
 		const board = isActive(projectId) ? hooks.board(boardId) : undefined;
@@ -230,7 +238,9 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 		const sig = nodeSig(board, node.id);
 		const sourceClip = videoSourceOfNode(board, node.id);
 		let savedCloudJob = false;
-		setRun(projectId, node.id, { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined });
+		let savedStudioJob: NodeJob | undefined;
+		const runState: NodeRun = { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined };
+		setRun(projectId, node.id, runState);
 		const done = (async () => {
 			try {
 				const out = await runner.run(node, inputs, {
@@ -239,24 +249,31 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					sig,
 					stillCurrent: () => stillCurrent(projectId, boardId, node.id, sig),
 					onStage: (stage, progress, extra) => {
-						if (!ac.signal.aborted) setRun(projectId, node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
+						if (ac.signal.aborted) return;
+						const update = { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart };
+						Object.assign(runState, update);
+						setRun(projectId, node.id, update);
 					},
 					onJob: (job: NodeJob) => {
 						savedCloudJob = job.api === "cloud" && !!job.id;
-						setJob(projectId, boardId, node.id, { ...job, sig, ...(sourceClip && { sourceClip }) });
+						const receipt = { ...job, sig, ...(sourceClip && { sourceClip }) };
+						savedStudioJob = job.api !== "cloud" && !!job.id && runner.reattach ? receipt : undefined;
+						setJob(projectId, boardId, node.id, receipt);
 					},
 				} as StepCtl);
 				const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig, madeAt: out.madeAt || Date.now(), ...(sourceClip && { sourceClip }) };
 				// The result belongs to the project the press started in. Another project may hold a board with the
 				// same id (a duplicated project keeps the ids): the result is never written into that one.
-				if (isActive(projectId)) hooks.setOutput(boardId, node.id, output);
+				setOutput(projectId, boardId, node.id, output);
 				setJob(projectId, boardId, node.id, undefined);
 				setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1, error: undefined });
 				return output;
 			} catch (e) {
 				if (ac.signal.aborted || isAbort(e)) {
-					if (!savedCloudJob) setJob(projectId, boardId, node.id, undefined);
-					setRun(projectId, node.id, { status: "cancelled", stage: savedCloudJob ? STOP_WAITING : undefined, progress: undefined });
+					const stoppedStudio = e instanceof StudioWaitStopped ? savedStudioJob : undefined;
+					if (stoppedStudio) setJob(projectId, boardId, node.id, { ...stoppedStudio, waitStopped: true });
+					else if (!savedCloudJob) setJob(projectId, boardId, node.id, undefined);
+					setRun(projectId, node.id, { status: "cancelled", stage: savedCloudJob || stoppedStudio ? STOP_WAITING : undefined, progress: undefined });
 					throw new DOMException("Cancelled", "AbortError");
 				}
 				if (!runner.reattach) setJob(projectId, boardId, node.id, undefined);
@@ -266,7 +283,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				if (flights.get(flightKey)?.ac === ac) flights.delete(flightKey);
 			}
 		})();
-		const flight: Flight = { ac, done, nodeId: node.id, projectId, sig, consumers: new Set() };
+		const flight: Flight = { ac, done, nodeId: node.id, projectId, sig, runState, consumers: new Set() };
 		flights.set(flightKey, flight);
 		done.catch(() => {});
 		return flight;
@@ -477,33 +494,59 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				if (nodeId !== undefined && node.id !== nodeId) continue;
 				const job = node.job;
 				const flightKey = key(projectId, board.id, node.id);
-				if (!job || flights.has(flightKey)) continue;
+				const existing = flights.get(flightKey);
+				if (existing) {
+					// Opening a project clears the store's runtime state. Restore the same live
+					// job's Stop/progress, even before it has a receipt; do not attach or start again.
+					if (!existing.ac.signal.aborted) setRun(projectId, node.id, existing.runState);
+					continue;
+				}
+				if (!job) continue;
+				// Opening the canvas is not consent to restart monitoring (or advance
+				// a multi-stage dub) after an explicit Stop.
+				if (job.waitStopped && job.id && nodeId === undefined) {
+					setRun(projectId, node.id, { status: "cancelled", stage: STOP_WAITING, progress: undefined });
+					continue;
+				}
 				const runner = recoveryRunner(table, node);
 				if (!runner?.reattach) {
 					// An accepted generation must never be forgotten just because its current mode
 					// does not implement recovery (or the provider is unavailable in this build).
-					if (cloudGenerationReceipt(node)) {
+					if (cloudGenerationReceipt(node) || (job.waitStopped && job.id)) {
 						setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: CANNOT_VERIFY });
 					} else {
 						setJob(projectId, board.id, node.id, undefined);
 					}
 					continue;
 				}
+				let activeReceipt = job;
+				if (job.waitStopped && job.id) {
+					const { waitStopped: _, ...resumed } = job;
+					activeReceipt = resumed;
+					setJob(projectId, board.id, node.id, resumed);
+				}
 				const ac = new AbortController();
-				setRun(projectId, node.id, { status: "running", stage: "Picking up", progress: undefined, error: undefined });
+				const runState: NodeRun = { status: "running", stage: "Picking up", progress: undefined, error: undefined, ownStart: undefined };
+				setRun(projectId, node.id, runState);
 				const done = (async (): Promise<NodeOutput | null> => {
 					try {
 						const out = await (runner.reattach as NonNullable<NodeRunner["reattach"]>)(node, job, {
 							signal: ac.signal,
 							onStage: (stage, progress, extra) => {
-								if (!ac.signal.aborted) setRun(projectId, node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
+								if (ac.signal.aborted) return;
+								const update = { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart };
+								Object.assign(runState, update);
+								setRun(projectId, node.id, update);
 							},
 							projectId,
 							sig: job.sig,
 							stillCurrent: () => stillCurrent(projectId, board.id, node.id, job.sig) && (!job.sourceClip || stableJson(videoSourceOfNode(hooks.board(board.id) ?? board, node.id)) === stableJson(job.sourceClip)),
 							inputs: wiredInputs(board, node.id),
 							// a job of several calls (a dub: the voice, then the lips) saves the one it goes on to
-							onJob: (next: NodeJob) => setJob(projectId, board.id, node.id, { ...next, sig: job.sig, ...(job.sourceClip && { sourceClip: job.sourceClip }) }),
+							onJob: (next: NodeJob) => {
+								activeReceipt = { ...next, sig: job.sig, ...(job.sourceClip && { sourceClip: job.sourceClip }) };
+								setJob(projectId, board.id, node.id, activeReceipt);
+							},
 						} as StepCtl);
 						if (!out) {
 							if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
@@ -512,14 +555,16 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 							return null;
 						}
 						const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig: job.sig, madeAt: out.madeAt || Date.now(), ...(job.sourceClip && { sourceClip: job.sourceClip }) };
-						if (isActive(projectId)) hooks.setOutput(board.id, node.id, output);
+						setOutput(projectId, board.id, node.id, output);
 						setJob(projectId, board.id, node.id, undefined);
 						setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1 });
 						return output;
 					} catch (e) {
 						if (ac.signal.aborted || isAbort(e)) {
-							if (job.api !== "cloud") setJob(projectId, board.id, node.id, undefined);
-							setRun(projectId, node.id, { status: "cancelled", stage: job.api === "cloud" ? STOP_WAITING : undefined, progress: undefined });
+							const stoppedStudio = e instanceof StudioWaitStopped && activeReceipt.api !== "cloud" && !!activeReceipt.id;
+							if (stoppedStudio) setJob(projectId, board.id, node.id, { ...activeReceipt, waitStopped: true });
+							else if (activeReceipt.api !== "cloud") setJob(projectId, board.id, node.id, undefined);
+							setRun(projectId, node.id, { status: "cancelled", stage: activeReceipt.api === "cloud" || stoppedStudio ? STOP_WAITING : undefined, progress: undefined });
 						} else {
 							// A pickup error can be transient. Keep the service id so the next resume can retry instead of paying again.
 							setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
@@ -529,7 +574,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						if (flights.get(flightKey)?.ac === ac) flights.delete(flightKey);
 					}
 				})();
-				flights.set(flightKey, { ac, done, nodeId: node.id, projectId, sig: job.sig });
+				flights.set(flightKey, { ac, done, nodeId: node.id, projectId, sig: job.sig, runState });
 				picks.push(done);
 			}
 			await Promise.all(picks);

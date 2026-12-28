@@ -158,6 +158,32 @@ describe("what a stretch of the film is", () => {
 		expect(changed.some(([from, to]) => from <= 299 && to >= 299)).toBe(true);
 		expect(changed.some(([from, to]) => from <= 301 && to >= 301)).toBe(true);
 	});
+	test("a purely visual opacity edit does not require encoding the unchanged audio mix again", async () => {
+		const keyOf = (p: ReturnType<typeof project>) => audioKey({
+			elements: [...p.tracks.main.elements, ...p.tracks.audio[0].elements],
+			tracks: p.tracks, assets: p.assets, global: { lufs: -14 },
+		});
+		const base = await keyOf(project());
+		const opacity = project();
+		(opacity.tracks.main.elements[0].params as Record<string, unknown>).opacity = 0.25;
+		expect(await keyOf(opacity)).toBe(base);
+		const keyed = project();
+		(keyed.tracks.main.elements[0] as Record<string, unknown>).animations = {
+			opacity: { keys: [{ time: 0, value: 0.1 }, { time: 120000, value: 0.8 }] },
+		};
+		expect(await keyOf(keyed)).toBe(base);
+		const volume = project();
+		(volume.tracks.main.elements[0].params as Record<string, unknown>).volume = -12;
+		expect(await keyOf(volume)).not.toBe(base);
+		const audioKeyed = project();
+		(audioKeyed.tracks.main.elements[0] as Record<string, unknown>).animations = {
+			volume: { keys: [{ time: 0, value: 0 }, { time: 120000, value: -12 }] },
+		};
+		expect(await keyOf(audioKeyed)).not.toBe(base);
+		const unknown = project();
+		(unknown.tracks.main.elements[0].params as Record<string, unknown>).futureAudioParam = 1;
+		expect(await keyOf(unknown)).not.toBe(base);
+	});
 	test("the mix has one key: a title does not change it, a volume does, a muted track does", async () => {
 		const audible = (p: ReturnType<typeof project>) => [...p.tracks.main.elements, ...p.tracks.audio[0].elements];
 		const keyOf = (p: ReturnType<typeof project>) => audioKey({ elements: audible(p), tracks: p.tracks, assets: p.assets, global: { lufs: -14 } });
@@ -310,6 +336,37 @@ describe("FX-21: strengthen incremental export cache identities before rollout",
 		expect((await keysOf(pA))[0]).not.toBe((await keysOf(pB))[0]);
 	});
 
+	test("unused media pool blobs are not read by either export key", async () => {
+		const p = project();
+		const baselineVideo = await keysOf(p);
+		const keyAudio = () => audioKey({ elements: [...p.tracks.main.elements, ...p.tracks.audio.flatMap(t => t.elements)], tracks: p.tracks, assets: p.assets, global: {} });
+		const baselineAudio = await keyAudio();
+		let reads = 0;
+		const unused = new Blob([new Uint8Array(16 * 1024 * 1024)]);
+		const slice = unused.slice.bind(unused);
+		Object.defineProperty(unused, "slice", { value: (...args: Parameters<Blob["slice"]>) => { reads++; return slice(...args); } });
+		p.assets.push({ ...p.assets[0], id: "unused-media", name: "Unused.mp4", file: unused });
+		expect(await keysOf(p)).toEqual(baselineVideo);
+		expect(await keyAudio()).toEqual(baselineAudio);
+		expect(reads).toBe(0);
+		const broken = new Blob(["broken"]);
+		Object.defineProperty(broken, "slice", { value: () => ({ arrayBuffer: () => Promise.reject(new Error("EIO")) }) });
+		p.assets[0].file = broken;
+		await expect(keysOf(p)).rejects.toThrow("EIO");
+		await expect(keyAudio()).rejects.toThrow("EIO");
+	});
+
+	test("derived picture media remains a verified cache dependency", async () => {
+		const p = project();
+		const derived = { ...p.assets[0], id: "derived-media", sourceId: p.assets[0].id, file: file("derived A") };
+		p.assets.push(derived);
+		const before = await keysOf(p);
+		derived.file = file("derived B");
+		const after = await keysOf(p);
+		expect(after[0]).not.toBe(before[0]);
+		expect(after.at(-1)).toBe(before.at(-1));
+	});
+
 	test("unreadable asset file rejects instead of inventing a random cache key", async () => {
 		const unreadable = new Blob([new Uint8Array(128)]);
 		Object.defineProperty(unreadable, "slice", {
@@ -318,6 +375,47 @@ describe("FX-21: strengthen incremental export cache identities before rollout",
 			}),
 		});
 		await expect(assetIdentities([{ id: "bad-asset", file: unreadable }])).rejects.toThrow("EIO");
+	});
+
+	test("live Blob identities are reused across aliases and later lookups", async () => {
+		let reads = 0;
+		const tracked = () => {
+			const blob = new Blob(["same content"]);
+			const slice = blob.slice.bind(blob);
+			Object.defineProperty(blob, "slice", { value: (...args: Parameters<Blob["slice"]>) => { reads++; return slice(...args); } });
+			return blob;
+		};
+		const live = tracked();
+		const initial = await assetIdentities([{ id: "a", file: live }, { id: "b", file: live }]);
+		expect(reads).toBe(1);
+		expect((await assetIdentities([{ id: "a", file: live }])).get("a")).toBe(initial.get("a"));
+		expect(reads).toBe(1);
+		const replacement = tracked();
+		expect((await assetIdentities([{ id: "a", file: replacement }])).get("a")).toBe(initial.get("a"));
+		expect(reads).toBe(2);
+	});
+
+	test("one failed asset digest stops further reads by sibling workers", async () => {
+		let releaseSlow!: () => void;
+		const gate = new Promise<void>(resolve => { releaseSlow = resolve; });
+		const slow = new Blob([new Uint8Array(4 * 1024 * 1024)]);
+		const orig = slow.slice.bind(slow);
+		let reads = 0;
+		Object.defineProperty(slow, "slice", { value: (start?: number, end?: number) => {
+			reads++;
+			return { arrayBuffer: async () => { await gate; return orig(start,end).arrayBuffer(); } };
+		} });
+		const bad = new Blob(["bad"]);
+		Object.defineProperty(bad, "slice", { value: () => ({ arrayBuffer: async () => { throw new Error("EIO"); } }) });
+		const result = assetIdentities([{ id: "slow", file: slow }, { id: "bad", file: bad }], { concurrency: 2 });
+		await expect(result).rejects.toThrow("EIO");
+		expect(reads).toBe(1);
+		releaseSlow();
+		await new Promise(resolve => setTimeout(resolve, 80));
+		expect(reads).toBe(1);
+		// A later valid retry must read all four chunks, not reuse a partial digest.
+		expect((await assetIdentities([{ id: "slow", file: slow }])).size).toBe(1);
+		expect(reads).toBe(5);
 	});
 
 	test("cancelled digest rejects with AbortError, admits no partial key, and enforces bounded concurrency", async () => {

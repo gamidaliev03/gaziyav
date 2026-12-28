@@ -3,6 +3,7 @@
 // editing, the last 24 — services/storage/server/project-files.ts), so a version survives the store it protects.
 // A version opens as a copy: the project itself is never touched. IDEAL reliable §4, audit #7–9, #11.
 import { EditorCore } from "@/core";
+import { boardsForProjectCopy } from "@/nodes/model";
 import { generateUUID } from "@/utils/id";
 import { upgradeProjectSnapshot } from "@/services/storage/migrations";
 import { isOpenableProject } from "@/services/storage/recovery";
@@ -70,7 +71,7 @@ export async function openVersionAsCopy(projectId: string, v: ProjectVersion, na
 			return null;
 		}
 		await storageService.saveSerializedProject({
-			serialized: { ...content, metadata: { ...upgraded.metadata, id: newId, name, createdAt: now, updatedAt: now, renamed: true } },
+			serialized: { ...content, ...(content.boards && { boards: boardsForProjectCopy(content.boards) }), metadata: { ...upgraded.metadata, id: newId, name, createdAt: now, updatedAt: now, renamed: true } },
 		});
 	} catch (error) {
 		await Promise.allSettled([storageService.deleteProject({ id: newId }), storageService.deleteProjectMedia({ projectId: newId })]);

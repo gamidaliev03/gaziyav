@@ -242,3 +242,12 @@ test("WaveSpeed submits only the quoted lip payload and resumes it without media
 	expect(calls).toEqual([`GET ${modelEndpoint("predictions/job-1/result")}`, "GET /assets.test/speech-output.mp4"]);
 	expect(fs.readFileSync(clip.out, "utf8")).toBe("first result");
 });
+
+test("zero remaining dub ceiling refuses a positive lipsync quote without submitting an inference", async () => {
+	price = 0.2;
+	const clip = { video, audio, model: PAID_SYNC_2, out: path.join(home, "zero.mp4") };
+	await expect(falLipsync({ ...clip, approvedMaxUsd: 0 })).rejects.toThrow("Lipsync needs a budget of $");
+	expect(calls).toContain(`POST ${quoteEndpoint}`);
+	expect(calls.filter((event) => event === `POST ${modelEndpoint(PAID_SYNC_2)}`)).toHaveLength(0);
+	expect(fs.existsSync(clip.out)).toBe(false);
+});

@@ -43,10 +43,21 @@ export function exportMayRenderOriginal(original: Pick<MediaAsset, "name" | "pro
 /** Loaded media split into what the project shows and the originals behind editing copies (by the copy's id). */
 export function splitEditingOriginals(loaded: MediaAsset[]): { assets: MediaAsset[]; originals: Map<string, MediaAsset> } {
 	const originals = new Map<string, MediaAsset>();
+	const byId = new Map<string, MediaAsset>();
 	const assets: MediaAsset[] = [];
 	for (const asset of loaded) {
-		if (asset.editingOriginalOf) originals.set(asset.editingOriginalOf, asset);
-		else assets.push(asset);
+		if (asset.editingOriginalOf) {
+			originals.set(asset.editingOriginalOf, asset);
+			byId.set(asset.id, asset);
+		} else assets.push(asset);
+	}
+	// A confirmed replacement owns its original explicitly. Older reverse
+	// records stay on disk for recovery but cannot select an unrelated export.
+	for (const asset of assets) {
+		if (asset.editingOriginalId === undefined) continue; // existing projects
+		const chosen = asset.editingOriginalId ? byId.get(asset.editingOriginalId) : undefined;
+		if (chosen?.editingOriginalOf === asset.id) originals.set(asset.id, chosen);
+		else originals.delete(asset.id);
 	}
 	return { assets, originals };
 }
@@ -67,7 +78,8 @@ export async function withExportOriginals({
 	return Promise.all(
 		assets.map(async (asset) => {
 			const original = originals.get(asset.id);
-			if (!original || !exportMayRenderOriginal(original) || !(await canDecode(original.file).catch(() => false))) return asset;
+			if (!original || (asset.editingOriginalId !== undefined && asset.editingOriginalId !== original.id) ||
+				!exportMayRenderOriginal(original) || !(await canDecode(original.file).catch(() => false))) return asset;
 			return { ...asset, file: original.file, url: original.url };
 		}),
 	);

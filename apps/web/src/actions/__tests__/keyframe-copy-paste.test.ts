@@ -121,3 +121,70 @@ describe("copy / paste keyframes", () => {
 		expect(keys("opacity")).toEqual([[0.5, 1], [1.5, 0.2]]);
 	});
 });
+
+describe("keyframe Cut preserves the previous clipboard until its removal commits",()=>{
+	function beforeCut({locked=false}={}) {
+		const f=setup(), {editor,selectAllKeys}=f;
+		const main=editor.scenes.getActiveScene().tracks.main;
+		editor.selection.setSelectedElements({elements:[{trackId:main.id,elementId:main.elements[0].id}]});
+		expect(editor.clipboard.copy()).toBe(true);
+		const old={entry:editor.clipboard.getEntry(),revision:editor.clipboard.getRevision(),marker:editor.clipboard.getMarker(),time:editor.clipboard.getCopiedAt()};
+		if(locked) {
+			const {toggleTrackLock}=require("@/timeline/track-lock") as typeof import("@/timeline/track-lock");
+			toggleTrackLock(editor,main.id);
+		}
+		selectAllKeys();
+		const state=()=>JSON.parse(JSON.stringify({tracks:editor.scenes.getActiveScene().tracks,selection:editor.selection.getSnapshot()}));
+		return {...f, old,state,before:state(),depth:editor.command.depth(),revision:editor.command.getRevision()};
+	}
+	function expectClipboard(f:ReturnType<typeof beforeCut>){
+		expect(f.editor.clipboard.getEntry()).toBe(f.old.entry);
+		expect(f.editor.clipboard.getRevision()).toBe(f.old.revision);
+		expect(f.editor.clipboard.getMarker()).toBe(f.old.marker);
+		expect(f.editor.clipboard.getCopiedAt()).toBe(f.old.time);
+	}
+	test("locked stale keyframe selection: refused Cut leaves actual keys, selection, history and clipboard unchanged",()=>{
+		const f=beforeCut({locked:true});
+		try {
+			expect(scope.cutSelectedKeyframes(f.editor)).toBe(true); // owns the keyframe gesture, not a clip cut
+			expect(f.editor.command.getLastCommitStatus()).toBe("rejected");
+			expectClipboard(f);
+			expect(f.state()).toEqual(f.before);
+			expect(f.editor.command.depth()).toBe(f.depth);
+			expect(f.editor.command.getRevision()).toBe(f.revision);
+		} finally {core.EditorCore.reset()}
+	});
+	test("real RemoveKeyframes post-edit reactor failure rolls back keys and keeps existing clipboard/selection",()=>{
+		const f=beforeCut();
+		try {
+			let fail=true;
+			f.editor.command.registerReactor(()=>{if(fail){fail=false;throw new Error("Injected keyframe Cut post-edit failure")}});
+			expect(()=>scope.cutSelectedKeyframes(f.editor)).toThrow("Injected keyframe Cut post-edit failure");
+			expect(f.editor.command.getLastCommitStatus()).toBe("rejected");
+			expectClipboard(f);
+			expect(f.state()).toEqual(f.before);
+			expect(f.editor.command.depth()).toBe(f.depth);
+			expect(f.editor.command.getRevision()).toBe(f.revision);
+		} finally {core.EditorCore.reset()}
+	});
+	test("successful Cut publishes once, keeps clip, and Paste/Undo restores exact selected keys",()=>{
+		const f=beforeCut();
+		try {
+			expect(scope.cutSelectedKeyframes(f.editor)).toBe(true);
+			expect(f.editor.command.getLastCommitStatus()).toBe("committed");
+			expect(f.editor.clipboard.getRevision()).toBe(f.old.revision+1);
+			const copied=f.editor.clipboard.getEntry();expect(copied?.type).toBe("keyframes");
+			expect(copied?.type==="keyframes"&&copied.items.length).toBe(3);
+			expect(f.keys("opacity")).toEqual([]); expect(f.keys("transform.rotate")).toEqual([]);
+			expect(f.editor.command.depth()).toBe(f.depth+1);
+			const cut=f.state();
+			f.editor.playback.seek({time:sec(2.5)});
+			expect(f.editor.clipboard.paste()).toBe(true);
+			expect(f.keys("opacity")).toEqual([[0.5,1],[1.5,0.2]]);
+			expect(f.keys("transform.rotate")).toEqual([[1,45]]);
+			f.editor.command.undo();expect(f.state()).toEqual(cut);
+			f.editor.command.undo();expect(f.state()).toEqual(f.before);
+			expect(f.editor.clipboard.getEntry()).toBe(copied);
+		} finally {core.EditorCore.reset()}
+	});
+});

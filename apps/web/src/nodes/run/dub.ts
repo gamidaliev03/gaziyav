@@ -7,7 +7,7 @@
 import { assistPost } from "@/assist/scenes";
 import { dubLanguage } from "@/assist/languages";
 import { falChoice } from "@/fal/client";
-import { falModel, modelsFor } from "@/fal/models";
+import { apiOf, falModel, modelsFor } from "@/fal/models";
 import { useStudioStore } from "@/studio/client/studio-store";
 import { estimateSpeechSeconds, getModel, type LipsyncModel } from "@/studio/shared/models";
 import { transcribeWords } from "@/transcribe/client";
@@ -100,7 +100,7 @@ export const dubRunner: NodeRunner = {
 	 * run would have) or the lips (followed to the end). A job the server no longer knows: the node goes back to «Make».
 	 */
 	async reattach(node: BoardNode, job: NodeJob, ctl) {
-		const s = await studioJobOrNull(job.id);
+		const s = await studioJobOrNull(job.id, ctl.signal);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const language = languageOf(str(node.params.language))?.code ?? "en";
 		if (job.api === "voice") {
@@ -108,15 +108,34 @@ export const dubRunner: NodeRunner = {
 			if (!video) return null;
 			const said = s.status === "running" ? await followStudio(s, ctl, { title: "Voice-over", kind: "voice", typical: 12 }) : s;
 			aborted(ctl.signal);
+			// A recovered voice receipt authorizes the original lipsync choice, not the first
+			// available paid model of another service. The voice receipt keeps its own model
+			// even in old results that do not carry `made.modelId`.
+			const saved = job.nextLipsyncModelId ?? str(node.params.model);
+			const lip = falModel(saved);
+			const made = (said.result as { made?: { modelId?: string; model?: string } } | undefined)?.made;
+			const originalVoice = falModel(job.modelId);
+			const reportedVoice = falModel(made?.modelId ?? made?.model);
+			const backend = apiOf(lip);
+			const unavailable = "The original lipsync model is unavailable or belongs to another service. No new lipsync was started.";
+			if (!lip || lip.task !== "lipsync" || (backend !== "wavespeed" && backend !== "modal") ||
+				(originalVoice && apiOf(originalVoice) !== backend) || (reportedVoice && apiOf(reportedVoice) !== backend) ||
+				!modelsFor("lipsync", { backend, kie: false }).some((candidate) => candidate.id === saved)) {
+				throw new Error(unavailable);
+			}
+			const model = getModel(saved);
+			if (model.id !== saved) throw new Error(unavailable);
+			// A voice receipt is not approval for a new, uncapped lipsync. The
+			// original total and actual first-step charge are both needed to
+			// reconstruct the remaining approved amount after a reload.
+			const ceiling = job.dubBudgetUsd;
+			if (ceiling === undefined || !Number.isFinite(ceiling) || ceiling < 0 || !Number.isFinite(said.cost) || said.cost < 0) {
+				throw new Error("The approved dub budget cannot be restored. No new lipsync was started. The earlier receipt is kept.");
+			}
 			const sound = await voiceResult(said.result, said.cost, ctl.projectId);
 			if (ctl.stillCurrent && !ctl.stillCurrent()) return null;
-			const voice = (said.result as { made?: { modelId?: string } } | undefined)?.made?.modelId;
-			const backend = falModel(voice)?.api === "wavespeed" ? "wavespeed" : "modal";
-			const catalog = modelsFor("lipsync", { backend, kie: false });
-			const saved = job.nextLipsyncModelId ?? str(node.params.model);
-			const model = catalog.find((candidate) => candidate.id === saved) ?? catalog[0];
-			if (!model) throw new Error("The original lipsync service has no available model.");
-			return dubLips(node, video, sound, language, ctl, getModel(model.id));
+			const resumed: StepCtl = { ...ctl, budgetUsd: ceiling };
+			return dubLips(node, video, sound, language, resumed, model);
 		}
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
 		return lipsyncResult(done.result, done.cost, ctl.projectId, `Dub ${language}`, job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);

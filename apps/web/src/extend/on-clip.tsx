@@ -2,6 +2,7 @@
 
 // Extend clip on the timeline clip itself (one line in timeline/components/timeline-element.tsx): the small window at
 // the clip while it is open, and the job's card on the clip while the piece is being made.
+import { installClipPopoverDismiss } from "@/extend/clip-popover-dismiss";
 import { DEFAULT_GENERATION_BACKEND } from "@/ai/generation-backend";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -243,31 +244,7 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 	}, [model, length, tail, prompt, quoteKey]);
 
 	// Esc closes; a press outside closes (a list of this window, drawn elsewhere, is inside it)
-	useEffect(() => {
-		const down = (e: PointerEvent) => {
-			const el = e.target as HTMLElement | null;
-			if (
-				!el ||
-				box.current?.contains(el) ||
-				el.closest("[data-radix-popper-content-wrapper], [role=listbox]")
-			)
-				return;
-			close();
-		};
-		const key = (e: KeyboardEvent) => {
-			// an open list of the window closes first (its own Esc)
-			if (e.key === "Escape" && !document.querySelector("[role=listbox]")) {
-				e.stopPropagation();
-				close();
-			}
-		};
-		window.addEventListener("pointerdown", down, true);
-		window.addEventListener("keydown", key, true);
-		return () => {
-			window.removeEventListener("pointerdown", down, true);
-			window.removeEventListener("keydown", key, true);
-		};
-	}, []);
+	useEffect(() => installClipPopoverDismiss({ root: () => box.current, close }), []);
 
 	const go = async () => {
 		if (!model || length === undefined || submission.current || !price) return;

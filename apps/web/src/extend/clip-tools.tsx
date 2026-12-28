@@ -7,6 +7,7 @@
 // to the MAIN tool — the Lipsync tool's own pipeline (studio/client/actions.ts voiceover → lipsync, the Translator's
 // assist/dub.ts): the run shows in that tool, lands as its «Where» says, its result in Media like every generation.
 // The voice is cloned from the clip's own sound with the person's consent, as «＋ Add voice» → «From the timeline».
+import { installClipPopoverDismiss } from "@/extend/clip-popover-dismiss";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
@@ -94,25 +95,8 @@ function usePrices(chars: number, seconds: number, cloning: boolean, withLips: b
 function Shell({ elementId, label, data, children, onSubmit }: { elementId: string; label: string; data: string; children: React.ReactNode; onSubmit: () => void }) {
 	const pos = useAnchor(elementId);
 	const box = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const down = (e: PointerEvent) => {
-			const el = e.target as HTMLElement | null;
-			if (!el || box.current?.contains(el) || el.closest("[data-radix-popper-content-wrapper], [role=listbox]")) return;
-			close();
-		};
-		const key = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && !document.querySelector("[role=listbox]")) {
-				e.stopPropagation();
-				close();
-			}
-		};
-		window.addEventListener("pointerdown", down, true);
-		window.addEventListener("keydown", key, true);
-		return () => {
-			window.removeEventListener("pointerdown", down, true);
-			window.removeEventListener("keydown", key, true);
-		};
-	}, []);
+	useEffect(() => installClipPopoverDismiss({ root: () => box.current, close }), []);
+
 	// the caret in the words: the menu that opened this gives the focus back to its trigger as it closes, after the
 	// field's own autoFocus — so the first field is focused once that is over (the checker, 28.11: no caret)
 	const shown = !!pos;

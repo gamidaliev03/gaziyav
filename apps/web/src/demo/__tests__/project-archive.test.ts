@@ -150,3 +150,33 @@ test.each([
 	expect(Buffer.from(await result.files[0].arrayBuffer())).toEqual(Buffer.from(await file.arrayBuffer()));
 	await expect(projectFileBlob("original-project")).rejects.toThrow("Voice");
 });
+
+test("archive roundtrip retains explicit original ownership and both the old and chosen camera files", async () => {
+	// Tiny silent synthetic fixtures also used by the Relink regression.
+	const red = new File([await Bun.file(new URL("../../relink/__tests__/fixtures/camera-red.mp4", import.meta.url)).arrayBuffer()], "old-camera.mp4", { type: "video/mp4" });
+	const green = new File([await Bun.file(new URL("../../relink/__tests__/fixtures/relinked-green.mp4", import.meta.url)).arrayBuffer()], "chosen-camera.mp4", { type: "video/mp4" });
+	const project = timeline();
+	const media: MediaAsset[] = [
+		{ id: "proxy", name: "Editing copy.mp4", type: "video", file: red, editingOriginalId: "chosen" },
+		{ id: "old", name: red.name, type: "video", file: red, editingOriginalOf: "proxy" },
+		{ id: "chosen", name: green.name, type: "video", file: green, editingOriginalOf: "proxy" },
+		{ id: "direct", name: "Direct replacement.mp4", type: "video", file: green, editingOriginalId: null },
+	];
+	persisted(project, media);
+	const decoded = await decode(await projectFileBlob(project.metadata.id));
+	expect(decoded.header.media.map(({ meta }) => [meta.id, meta.editingOriginalId])).toEqual([
+		["proxy", "chosen"], ["old", undefined], ["chosen", undefined], ["direct", null],
+	]);
+	const { m } = storageStubs();
+	await importProjectFile(encode(decoded.header, decoded.files));
+	const imported = m.mock.calls.map(([request]) => request.mediaAsset);
+	expect(imported.map(asset => [asset.id, asset.editingOriginalId])).toEqual([
+		["proxy", "chosen"], ["old", undefined], ["chosen", undefined], ["direct", null],
+	]);
+	const { splitEditingOriginals, withExportOriginals } = await import("@/media/editing-originals");
+	const { assets, originals } = splitEditingOriginals([...imported].reverse());
+	expect(originals.get("proxy")?.id).toBe("chosen");
+	const rendered = await withExportOriginals({ assets, originals, canDecode: async () => true });
+	expect(Buffer.from(await rendered.find(asset => asset.id === "proxy")!.file.arrayBuffer())).toEqual(Buffer.from(await green.arrayBuffer()));
+	expect(Buffer.from(await imported.find(asset => asset.id === "old")!.file.arrayBuffer())).toEqual(Buffer.from(await red.arrayBuffer()));
+});

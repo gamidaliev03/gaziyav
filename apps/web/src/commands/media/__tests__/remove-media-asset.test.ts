@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import type { TProject } from "@/project/types";
 import { storageService } from "@/services/storage/service";
+import { projectBackups } from "@/services/storage/recovery";
 import type { MediaAssetData } from "@/services/storage/types";
 import { holdOutOfUseMedia, purgeRemovedMedia } from "../remove-media-asset";
 
@@ -15,6 +16,7 @@ test("deferred removal waits for a readable project before deleting any media", 
 		.mockRejectedValueOnce(new Error("IndexedDB temporarily unavailable"))
 		.mockResolvedValueOnce(null)
 		.mockResolvedValue({ project });
+	const versions = spyOn(projectBackups, "list").mockResolvedValue([]);
 	const remove = spyOn(storageService, "deleteMediaAsset").mockResolvedValue();
 	try {
 		await purgeRemovedMedia(projectId);
@@ -30,6 +32,7 @@ test("deferred removal waits for a readable project before deleting any media", 
 		holdOutOfUseMedia(projectId, "unused", false);
 		read.mockRestore();
 		remove.mockRestore();
+		versions.mockRestore();
 	}
 });
 
@@ -49,6 +52,7 @@ test("deferred deletion keeps disabled results, their baked parents, and the edi
 		};
 		return rows[id] ? { ...rows[id], id, name: id, type: "video", size: 1, lastModified: 1 } : null;
 	});
+	const versions = spyOn(projectBackups, "list").mockResolvedValue([]);
 	const remove = spyOn(storageService, "deleteMediaAsset").mockResolvedValue();
 	try {
 		await purgeRemovedMedia(projectId);
@@ -59,5 +63,6 @@ test("deferred deletion keeps disabled results, their baked parents, and the edi
 		read.mockRestore();
 		meta.mockRestore();
 		remove.mockRestore();
+		versions.mockRestore();
 	}
 });

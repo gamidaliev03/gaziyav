@@ -96,7 +96,7 @@ export async function speak(ask: VoiceAsk, ctl: RunCtl, nextLipsyncModelId?: str
 		...(expectedAccount && { expectedAccount }),
 		...(ctl.again && { takeId: generateUUID() }),
 	});
-	ctl.onJob?.({ api: "voice", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId, ...(nextLipsyncModelId && { nextLipsyncModelId }) });
+	ctl.onJob?.({ api: "voice", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId, ...(nextLipsyncModelId && { nextLipsyncModelId, ...(maxUsd !== undefined && Number.isFinite(maxUsd) && maxUsd >= 0 && { dubBudgetUsd: maxUsd }) }) });
 	const done = await followStudio(job, ctl, { title: "Voice-over", kind: "voice", typical: 12 });
 	return voiceResult(done.result, done.cost, ctl.projectId);
 }
@@ -134,7 +134,7 @@ export const voiceRunner: NodeRunner = {
 		return speak({ text: wordsOf(node, inputs) ?? "", model: nodeModelId(node), voice: str(node.params.voice), style: str(node.params.style), lang: str(node.params.lang, "auto") }, ctl);
 	},
 	async reattach(_node: BoardNode, job: NodeJob, ctl) {
-		const s = await studioJobOrNull(job.id);
+		const s = await studioJobOrNull(job.id, ctl.signal);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Voice-over", kind: "voice", typical: 12 }) : s;
 		return voiceResult(done.result, done.cost, ctl.projectId);

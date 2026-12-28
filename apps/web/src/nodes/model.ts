@@ -101,6 +101,10 @@ export interface NodeJob {
 	startedAt: number;
 	modelId?: string;
 	nextLipsyncModelId?: string;
+	/** Original total approved ceiling for an accepted voice→lipsync dub (USD, including zero). */
+	dubBudgetUsd?: number;
+	/** Stop requested while the known Studio job was still unverified. Only explicit Retry resumes monitoring. */
+	waitStopped?: true;
 	/** The sig the result will carry. */
 	sig: string;
 	sourceClip?: Extract<SourceRef, { from: "clip" }>;
@@ -155,6 +159,22 @@ export interface BoardsDoc {
 	v: 1;
 	shown: string;
 	list: Board[];
+}
+
+/** Independent project copies retain the board, Media picks, completed output and takes, but cannot
+ *  follow or cancel the original project's accepted service orders. The source doc is untouched. */
+export function boardsForProjectCopy(doc: BoardsDoc): BoardsDoc {
+	// Old snapshots are not validated until the canvas opens. Do not make an otherwise
+	// copyable project fail on malformed or missing optional board data.
+	if (!Array.isArray(doc.list)) return doc;
+	return { ...doc, list: doc.list.map((board) => !board || !Array.isArray(board.nodes) ? board : ({
+		...board,
+		nodes: board.nodes.map((node) => {
+			if (!node || typeof node !== "object") return node;
+			const { job: _job, ...copy } = node;
+			return copy;
+		}),
+	})) };
 }
 
 export const MAX_TAKES = 12;
@@ -756,7 +776,8 @@ export function readOutput(v: unknown): NodeOutput | undefined {
 function readJob(v: unknown): NodeJob | undefined {
 	if (!isObj(v) || (v.api !== "studio" && v.api !== "cloud" && v.api !== "voice")) return undefined;
 	const sourceClip = readSource(v.sourceClip);
-	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "", ...(isStr(v.modelId) && { modelId: v.modelId }), ...(isStr(v.nextLipsyncModelId) && { nextLipsyncModelId: v.nextLipsyncModelId }), ...(sourceClip?.from === "clip" && sourceClip.type === "video" && { sourceClip }) };
+	const dubBudgetUsd = v.api === "voice" ? optNum(v.dubBudgetUsd) : undefined;
+	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "", ...(isStr(v.modelId) && { modelId: v.modelId }), ...(isStr(v.nextLipsyncModelId) && { nextLipsyncModelId: v.nextLipsyncModelId }), ...(dubBudgetUsd !== undefined && dubBudgetUsd >= 0 && { dubBudgetUsd }), ...(v.api !== "cloud" && isStr(v.id) && v.waitStopped === true && { waitStopped: true as const }), ...(sourceClip?.from === "clip" && sourceClip.type === "video" && { sourceClip }) };
 }
 
 /** Plain JSON only (drops functions, Files, Blobs, cycles), at most 64 KB a node. */

@@ -65,8 +65,8 @@ function setup({ follower = false, linkage = true, locked = false } = {}) {
 	const selections: unknown[] = [];
 	const previewed: Array<{ updates: Array<{ elementId: string; updates: Partial<TimelineElement> }> }> = [];
 	const editor = {
-		project: { getActiveOrNull: () => ({ settings: { fps: FPS } }) },
-		scenes: { getActiveSceneOrNull: () => ({ tracks }), getActiveScene: () => ({ tracks }) },
+		project: { getActiveOrNull: () => ({ metadata: { id: "fixture-project" }, settings: { fps: FPS } }), getSessionRevision: () => 1, subscribe: () => () => {} },
+		scenes: { getActiveSceneOrNull: () => ({ id: "fixture-scene", tracks }), getActiveScene: () => ({ id: "fixture-scene", tracks }), subscribe: () => () => {} },
 		command: { isRippleEnabled: follower, linkage: { enabled: linkage, kinds: ["overlay"] } },
 		timeline: {
 			discardPreview: () => {},

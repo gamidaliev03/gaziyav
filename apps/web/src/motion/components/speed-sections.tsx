@@ -15,7 +15,8 @@ import { buildCurve, getCurveTable } from "@/retime/curve";
 import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import type { AudioElement, RetimeConfig, VideoElement } from "@/timeline";
 import { cn } from "@/utils/ui";
-import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
+import { TICKS_PER_SECOND } from "@/wasm";
+import { previewRetimeUpdate } from "@/timeline/retime/preview";
 import { missingSmooth, renderSmooth, reverseOf, smoothNeedKey, toggleReverse } from "../client";
 import { smoothFactorFor } from "../smooth";
 import { jobFor, useMotionStore, type MotionJob } from "../store";
@@ -85,23 +86,28 @@ function useRetimeCommit(element: Retimable, trackId: string) {
 		}
 		return { mode: "curve", curve, rate: getCurveTable(curve).rate, maintainPitch: base?.maintainPitch ?? true, smooth: base?.smooth };
 	};
+	const shownClips = useRef(new Set<string>());
+	const cancel = () => {
+		shownClips.current.clear();
+		editor.timeline.discardPreview();
+	};
 	const preview = (curve: SpeedCurve) => {
-		const retime = build(curve);
-		const rate = retime?.rate ?? 1;
-		editor.timeline.previewElements({
-			updates: [{ trackId, elementId: element.id, updates: { retime, duration: roundMediaTime({ time: span / rate }) } }],
+		// The same plan as Normal Speed and the release: preserve frame rounding,
+		// collision bounds, ripple and linked tracks while the point is held.
+		shownClips.current = previewRetimeUpdate({
+			editor, trackId, elementId: element.id, retime: build(curve), previous: shownClips.current,
 		});
 	};
 	const commit = (retime: RetimeConfig | undefined) => {
-		editor.timeline.discardPreview();
+		cancel();
 		editor.timeline.updateElementRetime({ trackId, elementId: element.id, retime });
 	};
-	return { build, preview, commit, span };
+	return { build, preview, commit, cancel, span };
 }
 
 /** Speed ramp: None (constant) or a curve preset / custom curve with live preview and a duration readout. */
 export function SpeedRampSection({ element, trackId, inline = false }: { element: Retimable; trackId: string; inline?: boolean }) {
-	const { build, preview, commit, span } = useRetimeCommit(element, trackId);
+	const { build, preview, commit, cancel, span } = useRetimeCommit(element, trackId);
 	const retime = element.retime;
 	const curve = retime?.mode === "curve" && retime.curve ? retime.curve : null;
 	const playhead = useEditor((e) => e.playback.getCurrentTime(), ["playback"]);
@@ -132,7 +138,7 @@ export function SpeedRampSection({ element, trackId, inline = false }: { element
 				<SpeedCurvePresets value={curve?.preset ?? null} onPick={pick} />
 				{curve && table && (
 					<>
-						<SpeedCurveEditor curve={curve} playhead={playheadFraction} onPreview={preview} onCommit={(c) => commit(build(c))} />
+						<SpeedCurveEditor key={`${trackId}:${element.id}`} curve={curve} playhead={playheadFraction} onPreview={preview} onCommit={(c) => commit(build(c))} onCancel={cancel} />
 						<div className="text-muted-foreground flex justify-between text-[11px]" data-speed-duration>
 							<span>
 								{fmt(sourceSeconds)} → <span className="text-foreground">{fmt(sourceSeconds * table.k)}</span>

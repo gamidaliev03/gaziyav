@@ -17,6 +17,7 @@ import type { ParamValues } from "@/params";
 import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
 import { findElementOnTrack } from "@/timeline/element-index";
 import { isTrackLocked } from "@/timeline/track-lock";
+import { applyElementUpdate } from "@/timeline/update-pipeline";
 import { generateUUID } from "@/utils/id";
 import { create } from "zustand";
 import { findElement, replaceNodes, withEffects } from "./edit";
@@ -146,7 +147,11 @@ function withNodeKeys(tracks: SceneTracks, target: Target, oldIds: Set<string>, 
 	const pasted = Object.fromEntries(added.flatMap(({ id, keys }) =>
 		Object.entries(keys ?? {}).map(([paramKey, data]) => [buildEffectParamPath({ effectId: id, paramKey }), data]),
 	)) as ElementAnimations;
-	Object.assign(animations, cloneAnimations({ animations: pasted, shouldRegenerateKeyframeIds: true }));
+	// Copy Grade commits a tracks snapshot, bypassing the normal UpdateElementsCommand.
+	// Bound only the incoming channels to this clip first, using the same interpolation-preserving
+	// rule as Paste Attributes. An out-of-range key would otherwise navigate into a different clip.
+	const bounded = applyElementUpdate({ element, patch: { animations: pasted }, context: { tracks, trackId: target.trackId } }).animations;
+	Object.assign(animations, cloneAnimations({ animations: bounded, shouldRegenerateKeyframeIds: true }));
 	const patched = { ...element, animations: (Object.keys(animations).length > 0 ? animations : undefined) as ElementAnimations | undefined } as TimelineElement;
 	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
 		track.id === target.trackId ? ({ ...track, elements: track.elements.map((e) => (e.id === element.id ? patched : e)) } as T) : track;

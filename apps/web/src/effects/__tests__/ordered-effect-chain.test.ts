@@ -765,3 +765,220 @@ test.each(["clip", "layer"] as const)("saved sparse %s effect keeps newly author
 	await checkAt(now(), S, 1);
 	expect(actualParams()).toEqual({ look: "none" });
 });
+
+test("splitting a keyed standalone effect remaps only the new primary owner and preserves rendered animation", async () => {
+	const { editor } = setup();
+	const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+	const { resolveRenderTree } = await import("@/services/renderer/resolve");
+	const { buildEffectParamPath } = await import("@/animation");
+	const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+	editor.timeline.insertElement({ element: { ...layer, duration: (4*S) as never, params: { look: "none", exposure: .25 } }, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+	const track = () => editor.scenes.getActiveScene().tracks.overlay.find(t=>t.type==="effect")!;
+	const ref = { trackId: track().id, elementId: track().elements[0].id };
+	const sibling = editor.timeline.addClipEffect({ ...ref, effectType: "studio.sharpen", params: { amount: .3 } });
+	const muted = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain", params: { amount: .5 } });
+	editor.timeline.toggleClipEffect({ ...ref, effectId: muted });
+	for (const [effectId, paramKey, first, last] of [[ref.elementId,"exposure",.5,1.5],[sibling,"amount",.2,.8]] as const) {
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: 0 as never, value: first });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: (4*S) as never, value: last });
+	}
+	const oldPath = buildEffectParamPath({ effectId: ref.elementId, paramKey:"exposure" });
+	const siblingPath = buildEffectParamPath({ effectId: sibling, paramKey:"amount" });
+	const before = editor.scenes.getActiveScene().tracks;
+	const original = track().elements[0];
+	const canvas = { width:320,height:180 } as unknown as OffscreenCanvas;
+	const renderer = {
+		width:320,height:180,fps:{numerator:30,denominator:1},
+		videoCache:{getFrameAt:async()=>({canvas,timestamp:0,duration:1/30}),shownFrame:()=>({canvas,timestamp:0,duration:1/30})},
+	} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+	const media: MediaAsset = {...aiAsset("source","fixture"),width:320,height:180,fps:30};
+	const render = async (tracks: typeof before,tick:number,isPreview:boolean) => {
+		const scene = sceneBuilder.buildScene({tracks,mediaAssets:[media],duration:4*S,canvasSize:{width:320,height:180},background:{type:"color",color:"#000000"},isPreview});
+		const result = await resolveRenderTree({node:scene,renderer,time:tick,strict:!isPreview});
+		expect(result.issues).toEqual([]);
+		return scene.children.filter((node):node is InstanceType<typeof EffectLayerNode>=>node instanceof EffectLayerNode).flatMap(node=>(node.resolved?.passes??[]).map(pass=>({shader:pass.shader,value:(pass.uniforms.u_params as number[]|undefined)?.[0]})));
+	};
+	const expectMoment = async(tracks:typeof before,t:number,exposure:number,amount:number) => {
+		const visual = await render(tracks,t,true);
+		expect(visual.map(p=>p.shader)).toEqual(["studio.color","studio.sharpen"]);
+		expect(visual[0].value).toBeCloseTo(exposure,5);
+		expect(visual[1].value).toBeCloseTo(amount,5);
+		expect(await render(tracks,t,false)).toEqual(visual);
+	};
+	await expectMoment(before,S,.75,.35);
+	await expectMoment(before,2*S,1,.5);
+	await expectMoment(before,3*S,1.25,.65);
+	const rightRef = editor.timeline.splitElements({ elements:[ref],splitTime:(2*S) as never })[0];
+	expect(rightRef.elementId).not.toBe(ref.elementId);
+	const after = editor.scenes.getActiveScene().tracks;
+	const left = track().elements.find(e=>e.id===ref.elementId)!;
+	const right = track().elements.find(e=>e.id===rightRef.elementId)!;
+	await expectMoment(after,S,.75,.35);
+	await expectMoment(after,2*S,1,.5); // exact half-open split boundary, only right effect layer is active
+	await expectMoment(after,3*S,1.25,.65);
+	const newPath = buildEffectParamPath({ effectId:right.id,paramKey:"exposure" });
+	const pairs = (element:typeof right,path:import("@/animation/types").EffectParamPath) => (element.animations?.[path] as {keys:Array<{time:number;value:number}>}|undefined)?.keys.map(k=>[k.time,k.value]);
+	expect(pairs(left,oldPath)).toEqual([[0,.5],[2*S,1]]);
+	expect(pairs(right,newPath)).toEqual([[0,1],[2*S,1.5]]);
+	expect(right.animations?.[oldPath]).toBeUndefined();
+	expect(pairs(right,siblingPath)).toEqual([[0,.5],[2*S,.8]]);
+	expect(left.effects).toEqual(original.effects);
+	expect(right.effects).toEqual(original.effects);
+	expect(left.params).toEqual(original.params);
+	expect(right.params).toEqual(original.params);
+	// Toggling just the split right primary must not hide the sibling, and undo restores both passes.
+	editor.timeline.toggleClipEffect({ ...rightRef,effectId:right.id });
+	const bypass = await render(editor.scenes.getActiveScene().tracks,3*S,true);
+	expect(bypass.map(p=>p.shader)).toEqual(["studio.sharpen"]);
+	expect(bypass[0].value).toBeCloseTo(.65,5);
+	expect(await render(editor.scenes.getActiveScene().tracks,3*S,false)).toEqual(bypass);
+	editor.command.undo();
+	await expectMoment(editor.scenes.getActiveScene().tracks,3*S,1.25,.65);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	editor.command.redo();
+	const reexecuted = editor.scenes.getActiveScene().tracks;
+	await expectMoment(reexecuted,3*S,1.25,.65);
+	const newRight = track().elements.find(e=>e.startTime===2*S)!;
+	expect(pairs(newRight,buildEffectParamPath({effectId:newRight.id,paramKey:"exposure"}))).toEqual([[0,1],[2*S,1.5]]);
+});
+
+test.each(["duplicate", "paste", "paste over"] as const)("copying a primary standalone effect with %s preserves independent animation", async (method) => {
+	const { editor } = setup();
+	const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+	const { resolveRenderTree } = await import("@/services/renderer/resolve");
+	const { buildEffectParamPath, getElementKeyframes } = await import("@/animation");
+	const layer = elements.buildEffectElement({ effectType:"studio.color", startTime:0 as never,duration:(2*S) as never });
+	editor.timeline.insertElement({ element:{...layer,params:{look:"none",exposure:.25}},placement:{mode:"auto",trackType:"effect",newTrack:true} });
+	const tracks = () => editor.scenes.getActiveScene().tracks;
+	const layers = () => tracks().overlay.filter(t=>t.type==="effect").flatMap(t=>t.elements.map(element=>({trackId:t.id,element})));
+	const ref = {trackId:layers()[0].trackId,elementId:layers()[0].element.id};
+	const sibling = editor.timeline.addClipEffect({...ref,effectType:"studio.sharpen",params:{amount:.3}});
+	for (const [effectId,paramKey,first,last] of [[ref.elementId,"exposure",.5,1.5],[sibling,"amount",.2,.8]] as const) {
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:0 as never,value:first});
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:(2*S) as never,value:last});
+	}
+	const before = tracks(),source=layers()[0].element;
+	const path=(id:string,key:string)=>buildEffectParamPath({effectId:id,paramKey:key});
+	const originalKeyframes=getElementKeyframes({animations:source.animations});
+	editor.selection.setSelectedElements({elements:[ref]});
+	if(method==="duplicate") {
+		expect(editor.timeline.duplicateElements({elements:[ref]})).toHaveLength(1);
+	} else {
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(editor.clipboard.paste({time:(2*S) as never,...(method==="paste over"?{mode:"over" as const}:{})})).toBe(true);
+	}
+	const dest=layers().find(({element})=>element.id!==source.id)!.element;
+	expect(dest.startTime).toBe((2*S) as never);
+	const canvas={width:320,height:180} as unknown as OffscreenCanvas;
+	const renderer={
+		width:320,height:180,fps:{numerator:30,denominator:1},
+		videoCache:{getFrameAt:async()=>({canvas,timestamp:0,duration:1/30}),shownFrame:()=>({canvas,timestamp:0,duration:1/30})},
+	} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+	const media:MediaAsset={...aiAsset("source","fixture"),width:320,height:180,fps:30};
+	const resolve=async(state:typeof before,tick:number,isPreview:boolean)=>{
+		const scene=sceneBuilder.buildScene({tracks:state,mediaAssets:[media],duration:4*S,canvasSize:{width:320,height:180},background:{type:"color",color:"#000000"},isPreview});
+		const outcome=await resolveRenderTree({node:scene,renderer,time:tick,strict:!isPreview});
+		expect(outcome.issues).toEqual([]);
+		return scene.children.filter((n):n is InstanceType<typeof EffectLayerNode>=>n instanceof EffectLayerNode).flatMap(n=>(n.resolved?.passes??[]).map(p=>({shader:p.shader,value:(p.uniforms.u_params as number[]|undefined)?.[0]})));
+	};
+	const expected=await resolve(before,S,true);
+	expect(expected.map(p=>p.shader)).toEqual(["studio.color","studio.sharpen"]);
+	expect(expected[0].value).toBeCloseTo(1,5);
+	expect(expected[1].value).toBeCloseTo(.5,5);
+	const pasted=tracks();
+	expect(await resolve(pasted,3*S,true)).toEqual(expected);
+	expect(await resolve(pasted,3*S,false)).toEqual(expected);
+	const keys=getElementKeyframes({animations:dest.animations});
+	expect(keys.filter(k=>k.propertyPath===path(dest.id,"exposure")).map(k=>[k.time,k.value])).toEqual([[0,.5],[2*S,1.5]]);
+	expect(keys.filter(k=>k.propertyPath===path(sibling,"amount")).map(k=>[k.time,k.value])).toEqual([[0,.2],[2*S,.8]]);
+	expect(keys.every(k=>!originalKeyframes.some(old=>old.id===k.id))).toBe(true);
+	expect(dest.animations?.[path(source.id,"exposure")]).toBeUndefined();
+	expect(dest.params).toEqual(source.params);
+	expect(dest.effects).toEqual(source.effects);
+	expect(layers().find(x=>x.element.id===source.id)?.element).toEqual(source);
+	editor.command.undo();
+	expect(tracks()).toEqual(before);
+	editor.command.redo();
+	expect(await resolve(tracks(),3*S,true)).toEqual(expected);
+});
+
+test.each(["Paste Over residual", "range export slice"] as const)("%s keeps keyed primary effect ownership at both cut boundaries", async (method) => {
+	const { editor } = setup();
+	const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+	const { resolveRenderTree } = await import("@/services/renderer/resolve");
+	const { buildEffectParamPath } = await import("@/animation");
+	const { planSliceTracksToRange } = await import("@/in-out/slice");
+	const layer=elements.buildEffectElement({effectType:"studio.color",startTime:0 as never,duration:(4*S) as never});
+	editor.timeline.insertElement({element:{...layer,params:{look:"none",exposure:.25}},placement:{mode:"auto",trackType:"effect",newTrack:true}});
+	const track=()=>editor.scenes.getActiveScene().tracks.overlay.find(t=>t.type==="effect"&&t.elements.some(e=>e.effectType==="studio.color"))!;
+	const ref={trackId:track().id,elementId:track().elements[0].id};
+	const sibling=editor.timeline.addClipEffect({...ref,effectType:"studio.sharpen",params:{amount:.3}});
+	for(const [effectId,paramKey,first,last] of [[ref.elementId,"exposure",.5,1.5],[sibling,"amount",.2,.8]] as const){
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:0 as never,value:first});
+		editor.timeline.upsertEffectParamKeyframe({...ref,effectId,paramKey,time:(4*S) as never,value:last});
+	}
+	if(method==="Paste Over residual"){
+		const cover=elements.buildEffectElement({effectType:"studio.sharpen",startTime:(4*S) as never,duration:S as never});
+		editor.timeline.insertElement({element:{...cover,params:{amount:.7}},placement:{mode:"auto",trackType:"effect",newTrack:true}});
+		const coverTrack=editor.scenes.getActiveScene().tracks.overlay.find(t=>t.type==="effect"&&t.id!==ref.trackId)!;
+		editor.selection.setSelectedElements({elements:[{trackId:coverTrack.id,elementId:coverTrack.elements[0].id}]});
+		expect(editor.clipboard.copy()).toBe(true);
+	}
+	const before=editor.scenes.getActiveScene().tracks;
+	const canvas={width:320,height:180} as unknown as OffscreenCanvas;
+	const renderer={
+		width:320,height:180,fps:{numerator:30,denominator:1},
+		videoCache:{getFrameAt:async()=>({canvas,timestamp:0,duration:1/30}),shownFrame:()=>({canvas,timestamp:0,duration:1/30})},
+	} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+	const media:MediaAsset={...aiAsset("source","fixture"),width:320,height:180,fps:30};
+	const resolve=async(state:typeof before,tick:number,isPreview:boolean)=>{
+		const scene=sceneBuilder.buildScene({tracks:state,mediaAssets:[media],duration:5*S,canvasSize:{width:320,height:180},background:{type:"color",color:"#000000"},isPreview});
+		const outcome=await resolveRenderTree({node:scene,renderer,time:tick,strict:!isPreview});
+		expect(outcome.issues).toEqual([]);
+		return scene.children.filter((n):n is InstanceType<typeof EffectLayerNode>=>n instanceof EffectLayerNode).flatMap(n=>(n.resolved?.passes??[]).map(p=>({shader:p.shader,value:(p.uniforms.u_params as number[]|undefined)?.[0]})));
+	};
+	const expected=await resolve(before,3*S,true);
+	expect(expected.map(p=>p.shader)).toEqual(["studio.color","studio.sharpen"]);
+	expect(expected[0].value).toBeCloseTo(1.25,5);
+	expect(expected[1].value).toBeCloseTo(.65,5);
+	expect(await resolve(before,3*S,false)).toEqual(expected);
+	let after:typeof before;
+	let rightAt:number;
+	if(method==="Paste Over residual"){
+		const ranges=editor.clipboard.previewOverwrite({ targetTrackId:ref.trackId,time:S as never });
+		expect(ranges.length).toBeGreaterThan(0);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		after=editor.scenes.getActiveScene().tracks;
+		rightAt=3*S;
+	}else{
+		after=planSliceTracksToRange({tracks:before,range:{start:(2*S) as never,end:(4*S) as never},fps:{numerator:30,denominator:1}});
+		rightAt=S;
+	}
+	const assertPasses = (actual: Awaited<ReturnType<typeof resolve>>, wanted: Awaited<ReturnType<typeof resolve>>) => {
+		expect(actual.map(p=>p.shader)).toEqual(wanted.map(p=>p.shader));
+		for(let i=0;i<wanted.length;i++) expect(actual[i].value).toBeCloseTo(wanted[i].value!, 8);
+	};
+	assertPasses(await resolve(after,rightAt,true),expected);
+	assertPasses(await resolve(after,rightAt,false),expected);
+	const right=after.overlay.filter(t=>t.type==="effect").flatMap(t=>t.elements).find(e=>e.effectType==="studio.color"&&e.id!==ref.elementId)!;
+	const path=buildEffectParamPath({effectId:right.id,paramKey:"exposure"});
+	const pairs=(p:typeof path)=>(right.animations?.[p] as {keys:Array<{time:number;value:number}>}|undefined)?.keys.map(k=>[k.time,k.value]);
+	expect(pairs(path)).toEqual([[0,1],[2*S,1.5]]);
+	expect(right.animations?.[buildEffectParamPath({effectId:ref.elementId,paramKey:"exposure"})]).toBeUndefined();
+	expect(pairs(buildEffectParamPath({effectId:sibling,paramKey:"amount"}))).toEqual([[0,.5],[2*S,.8]]);
+	if(method==="Paste Over residual"){
+		const left=await resolve(after,S/2,true);
+		assertPasses(left,[{shader:"studio.color",value:.625},{shader:"studio.sharpen",value:.275}]);
+		const cover=await resolve(after,1.5*S,true);
+		expect(cover.map(p=>p.shader)).toEqual(["studio.sharpen"]);
+		expect(cover[0].value).toBeCloseTo(.7,5);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		editor.command.redo();
+		assertPasses(await resolve(editor.scenes.getActiveScene().tracks,rightAt,true),expected);
+	}else{
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		assertPasses(await resolve(after,0,false),await resolve(before,2*S,true));
+	}
+});

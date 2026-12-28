@@ -1,4 +1,3 @@
-import { useTimelineStore } from "@/timeline/timeline-store";
 import { getTracksTopOffset } from "@/timeline/tracks-offset";
 import { toast } from "sonner";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -422,9 +421,10 @@ export class ElementInteractionController {
 				.map((element) => ({ elementId: element.id, trackId, startTime: element.startTime, duration: element.duration }));
 		}
 		const result = drag.groupMoveResult;
-		if (!result) return [];
+		const tracks = this.deps.scene.getTracks();
+		if (!result || this.wouldEmptyMagneticMain(tracks, result, drag.planIsCopy)) return [];
 		return groupMoveLanding({
-			tracks: this.deps.scene.getTracks(),
+			tracks,
 			result,
 			durations: new Map(drag.moveGroup.members.map((member) => [member.elementId, member.duration])),
 			// The magnet closes the main track after a move (a ⌥ copy's step is final as placed).
@@ -463,6 +463,8 @@ export class ElementInteractionController {
 		element: TimelineElement;
 		track: TimelineTrack;
 	}): void => {
+		// A second mouse button held during a primary gesture must not replace its origin/selection.
+		if (this.isActive && event.button !== 0) return;
 		// Right-click must not stopPropagation — ContextMenu needs the bubble.
 		if (event.button === MOUSE_BUTTON_RIGHT) {
 			const ref = { trackId: track.id, elementId: element.id };
@@ -718,9 +720,18 @@ export class ElementInteractionController {
 		drag.groupMoveResult = nextGroupMoveResult;
 		// The line shows a new track only where the plan opens one (it showed for a plan that couldn't be made, and the
 		// drop then did nothing).
-		drag.dropTarget = anchorDropTarget
+		drag.dropTarget = anchorDropTarget && nextGroupMoveResult && !this.wouldEmptyMagneticMain(tracks, nextGroupMoveResult, keepOriginals)
 			? newTrackDropLine({ result: nextGroupMoveResult, anchorElementId: mousedown.elementId, dropTarget: anchorDropTarget })
 			: null;
+	}
+
+	/** The magnetic main row cannot be emptied by moving all of its clips away. Copies leave the originals.
+	 * Use the same active command-side magnet mode and exact move plan for ghost, drop line and final release. */
+	private wouldEmptyMagneticMain(tracks: SceneTracks, result: GroupMoveResult, copy: boolean): boolean {
+		const main = tracks.main;
+		if (copy || this.deps.magnet?.getTrackId() !== main.id || main.elements.length === 0 || result.moves.length < main.elements.length) return false;
+		const leavingMain = new Set(result.moves.filter(move => move.sourceTrackId === main.id && move.targetTrackId !== main.id).map(move => move.elementId));
+		return main.elements.every(element => leavingMain.has(element.id));
 	}
 
 	/** The main-track reorder for this pointer position, or null when the normal drop applies. */
@@ -747,7 +758,9 @@ export class ElementInteractionController {
 		if (!row || clientY < row.top - 6 || clientY > row.bottom + 6) return null;
 		const scrollContainer = this.deps.viewport.getTracksScrollEl();
 		const track = this.deps.scene.getTracks().main;
-		if (!scrollContainer || track.id !== trackId) return null;
+		// A locked main track is not a magnetic reorder target. Let the ordinary drop planner open
+		// a new track beside it, just as it does with the magnet disabled.
+		if (!scrollContainer || track.id !== trackId || track.locked === true) return null;
 		const pointerTime = getMouseTimeFromClientX({
 			clientX,
 			containerRect: scrollContainer.getBoundingClientRect(),
@@ -992,7 +1005,10 @@ export class ElementInteractionController {
 		this.updateActiveDrag({ mousedown, drag, clientX: drag.currentMouseX, clientY: drag.currentMouseY, scrollContainer });
 	};
 
-	private handleMouseUp = ({ clientX, clientY }: MouseEvent): void => {
+	private handleMouseUp = ({ clientX, clientY, buttons }: MouseEvent): void => {
+		// Releasing another mouse button must not end a primary-button drag. The lost-mouseup recovery in
+		// handleMouseMove passes buttons=0, so it still commits at the real release position.
+		if (typeof buttons === "number" && (buttons & 1) !== 0) return;
 		// A move in progress lands where it is let go, whatever the last move said (tlc C1b): the release plans from its
 		// own position. (A press that never became a drag stays a click: a pending press shares its mousedown with the
 		// edge trim and other gestures — starting a move from the release scrolled the view after every edge trim.)
@@ -1065,16 +1081,7 @@ export class ElementInteractionController {
 
 		// CapCut's magnet: the main track cannot be emptied by dragging its clips away. A ⌥-drag copies: the originals
 		// stay, so it can't empty anything (the only main clip's copy was refused with this toast).
-		const main = this.deps.scene.getTracks().main;
-		const leavingMain = new Set(
-			groupMoveResult.moves.filter((move) => move.targetTrackId !== main.id).map((move) => move.elementId),
-		);
-		if (
-			!this.deps.magnet?.isCopy() &&
-			useTimelineStore.getState().rippleEditingEnabled &&
-			main.elements.length > 0 &&
-			main.elements.every((element) => leavingMain.has(element.id))
-		) {
+		if (this.wouldEmptyMagneticMain(this.deps.scene.getTracks(), groupMoveResult, drag.planIsCopy)) {
 			toast.info("Main track cannot be empty");
 			this.finishSession();
 			return;

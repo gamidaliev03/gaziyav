@@ -12,10 +12,11 @@ beforeAll(async () => {
 });
 afterEach(() => mock.restore());
 
-function fixture(editingOriginal?: File) {
+function fixture(editingOriginal?: File, initiallyInactive = false) {
 	const projectId = crypto.randomUUID(), id = "pending-clip";
+	let active = initiallyInactive ? "other" : projectId;
 	const manager = new MediaManager({
-		project: { getActiveOrNull: () => ({ metadata: { id: projectId } }), ratchetFpsForImportedMedia: () => {} },
+		project: { getActiveOrNull: () => ({ metadata: { id: active } }), ratchetFpsForImportedMedia: () => {} },
 		scenes: { getScenes: () => [] },
 	} as unknown as EditorCore);
 	const sourceFile = new File(["temporary source bytes"], "frame.png", { type: "image/png", lastModified: 12 });
@@ -44,7 +45,7 @@ function fixture(editingOriginal?: File) {
 		source: { path: "/synthetic-test-only/frame.png", size: sourceFile.size, lastModified: sourceFile.lastModified },
 		...(editingOriginal ? { editingOriginal } : {}),
 	} });
-	return { manager, projectId, id, savedFile, sourceFile, files, metadata, started: started.promise, write, importing };
+	return { manager, projectId, id, savedFile, sourceFile, files, metadata, started: started.promise, write, importing, switchTo: (next: string) => { manager.clearAllAssets(); active = next; } };
 }
 
 test("a Relink refresh during a failed import must not leave a ghost tile with no stored file", async () => {
@@ -146,4 +147,107 @@ test("an ordinary refresh after all writes finish still loads the current stored
 		expect(f.manager.getAssets()[0].name).toBe(replacement.name);
 		if (previous?.url) URL.revokeObjectURL(previous.url);
 	} finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test("a failed source-backed import must not survive as a ghost tile after switching away and reopening its project", async () => {
+	const f = fixture();
+	await f.started;
+	try {
+		f.switchTo("other");
+		f.switchTo(f.projectId);
+		// Must return before the old copy finishes; do not block project navigation.
+		await f.manager.loadProjectMedia({ projectId: f.projectId, opening: true });
+		f.write.reject(new Error("synthetic disconnected source"));
+		expect(await f.importing).toBeNull();
+		await settle();
+		expect(f.files.size).toBe(0);
+		expect(f.metadata.size).toBe(0);
+		expect(f.manager.getAssets()).toEqual([]);
+	} finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+
+test("reopened project must receive the durable file and its original after the old import completes", async () => {
+	const original = new File(["camera original"], "camera.png", { type: "image/png" });
+	const f = fixture(original);
+	await f.started;
+	try {
+		f.switchTo("other");
+		f.switchTo(f.projectId);
+		await f.manager.loadProjectMedia({ projectId: f.projectId, opening: true });
+		f.write.resolve();
+		expect(await f.importing).not.toBeNull();
+		await settle();
+		expect(f.manager.getAssets()).toHaveLength(1);
+		expect(f.manager.getAssets()[0].file).toBe(f.savedFile);
+		expect(f.manager.getEditingOriginal(f.id)?.file).toBe(original);
+	} finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+
+test("a conversion finishing into an inactive project remains tracked and reappears once when that project is opened before its copy finishes", async () => {
+	const f = fixture(undefined, true);
+	await f.started;
+	try {
+		expect(f.manager.getAssets()).toEqual([]);
+		f.switchTo(f.projectId);
+		await f.manager.loadProjectMedia({ projectId: f.projectId, opening: true });
+		f.write.resolve();
+		expect(await f.importing).not.toBeNull();
+		await settle();
+		expect(f.manager.getAssets()).toHaveLength(1);
+		expect(f.manager.getAssets()[0].file).toBe(f.savedFile);
+	} finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+
+test("switching away again before an inherited write finishes never inserts its clip in another project's Media", async () => {
+	const f = fixture();
+	await f.started;
+	try {
+		f.switchTo("other");
+		f.switchTo(f.projectId);
+		await f.manager.loadProjectMedia({ projectId: f.projectId, opening: true });
+		f.switchTo("other");
+		const other = { id: f.id, name: "other project", type: "image" as const,
+		 file: new File(["different project"], "other.png") };
+		f.manager.setAssets({ assets: [other] });
+		f.write.resolve();
+		expect(await f.importing).not.toBeNull();
+		await settle();
+		expect(f.manager.getAssets()).toEqual([other]);
+		expect(f.manager.getAssets()[0].file).toBe(other.file);
+		expect(f.files.get(f.id)).toBe(f.savedFile);
+	} finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+
+test("next file of a batch finishing during reopened project's snapshot is not overwritten by that stale list", async () => {
+	const f = fixture();
+	await f.started;
+	const snapshotCaptured = Promise.withResolvers<void>(), finishLoad = Promise.withResolvers<void>();
+	const realLoad = storage.loadAllMediaAssets.bind(storage);
+	spyOn(storage, "loadAllMediaAssets").mockImplementation(async args => {
+		const assets = await realLoad(args);
+		snapshotCaptured.resolve();
+		await finishLoad.promise;
+		return assets;
+	});
+	f.switchTo("other");
+	f.switchTo(f.projectId);
+	const opening = f.manager.loadProjectMedia({ projectId: f.projectId, opening: true });
+	try {
+		await snapshotCaptured.promise;
+		f.write.resolve();
+		expect(await f.importing).not.toBeNull();
+		const secondOriginal = new File(["second camera"], "raw-second.png", { type: "image/png" });
+		const second = await f.manager.addMediaAsset({ projectId: f.projectId, asset: {
+			id: "second-file", name: "second.png", type: "image", file: new File(["second source"], "second.png"), editingOriginal: secondOriginal,
+		}});
+		expect(second).not.toBeNull();
+		finishLoad.resolve(); await opening;
+		await settle();
+		expect(f.manager.getAssets().map(asset => asset.id).sort()).toEqual([f.id, second!.id].sort());
+		expect(f.manager.getAssets().find(asset => asset.id === second!.id)).toBe(second!);
+		expect(f.manager.getEditingOriginal(second!.id)?.file).toBe(secondOriginal);
+	} finally { f.write.resolve(); finishLoad.resolve(); f.manager.clearAllAssets(); }
 });

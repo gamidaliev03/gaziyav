@@ -25,6 +25,8 @@ import { CanvasRenderer, requestCompositorRedraw } from "./canvas-renderer";
 import { VideoCache } from "@/services/video-cache/service";
 
 type ExportParams = {
+	/** Draw in original timeline ticks; encoded timestamps and audio stay zero-origin. */
+	sourceTimeOffset?: number;
 	width: number;
 	height: number;
 	/** Export → Resolution: every frame is scaled to this size (even numbers) when it is not the canvas. */
@@ -57,6 +59,7 @@ export type SceneExporterEvents = {
 
 export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private renderer: CanvasRenderer;
+	private sourceTimeOffset: number;
 	private format: ExportFormat;
 	private quality: ExportQuality;
 	private shouldIncludeAudio: boolean;
@@ -76,6 +79,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private abortController = new AbortController();
 
 	constructor({
+		sourceTimeOffset = 0,
 		width,
 		height,
 		outputSize,
@@ -92,6 +96,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		audioBuffer,
 	}: ExportParams) {
 		super();
+		this.sourceTimeOffset = sourceTimeOffset;
 		// Own decoder cache: preview seeks/scrubs must never move the export's
 		// decoders (that corrupted exported frames).
 		this.renderer = new CanvasRenderer({
@@ -185,7 +190,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		for (let i = 0; i < timelineFrames; i++) {
 			if (this.isCancelled) return null;
 			const time = Math.round(i * TICKS_PER_SECOND * rate.denominator / rate.numerator);
-			const rgba = await this.renderer.renderWithAlpha(rootNode, time, width, height, this.abortController.signal);
+			const rgba = await this.renderer.renderWithAlpha(rootNode, time + this.sourceTimeOffset, width, height, this.abortController.signal);
 			if (this.isCancelled) return null;
 			await sink.write(rgba);
 			this.emit("progress", ((cover?.frames ?? 0) + i + 1) / frames);
@@ -341,7 +346,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 				// The sound first, then the frame is drawn and taken at once: an await between the drawing and the take let
 				// the first flash slip a frame (check-export [flow], 07.11).
 				if (audioFeed) await audioFeed.feedUntil(timeSeconds + lead + AUDIO_AHEAD_SECONDS);
-				await this.renderer.render({ node: rootNode, time: timeTicks, signal: this.abortController.signal });
+				await this.renderer.render({ node: rootNode, time: timeTicks + this.sourceTimeOffset, signal: this.abortController.signal });
 				if (this.isCancelled) {
 					await output.cancel();
 					this.emit("cancelled");

@@ -1,4 +1,5 @@
 import { Command, type CommandResult } from "@/commands/base-command";
+import { BatchCommand } from "@/commands/batch-command";
 import { DeleteElementsCommand } from "@/commands/timeline/element/delete-elements";
 import { EditorCore } from "@/core";
 import { t } from "@/i18n";
@@ -6,6 +7,7 @@ import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media
 import type { MediaAsset } from "@/media/types";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
 import { storageService } from "@/services/storage/service";
+import { getRecoveryJournalState, isOpenableProject, projectBackups, readRecoveryJournalsForMediaRetention } from "@/services/storage/recovery";
 import { videoCache } from "@/services/video-cache/service";
 import { waveformCache } from "@/services/waveform-cache/service";
 import { hasMediaId } from "@/timeline/element-utils";
@@ -47,6 +49,61 @@ async function deleteRemoved(projectId: string, pending: Set<string>, ids: strin
 	}));
 	if (removedMedia.get(projectId) === pending && !pending.size) removedMedia.delete(projectId);
 	persistRemoved();
+}
+
+/** Delete only entries not needed by any retained backup. Restoration uses the
+ * same media store as the latest edit; a hidden item is not necessarily disposable. */
+async function deleteAfterVersionCheck(projectId: string, pending: Set<string>, ids: string[]): Promise<void> {
+	if (!ids.length) return;
+	const revision = projectBackups.mediaRetentionRevision(projectId);
+	if (revision === null) return; // an in-flight version may still reference these bytes
+	try {
+		const recovery = EditorCore.getInstance().project.getRecoveryCandidate();
+		if (recovery?.projectId === projectId) return; // unresolved recovery may own older media
+		const journalRevision = getRecoveryJournalState(projectId);
+		const backups = await projectBackups.list({ projectId, requireComplete: true });
+		const journals = await readRecoveryJournalsForMediaRetention(projectId);
+		if (!journals) return;
+		const snapshots = [...backups.map(backup => backup.project), ...journals.map(journal => journal.project)];
+		if (snapshots.some(snapshot => !isOpenableProject(snapshot) || snapshot.metadata.id !== projectId)) return;
+		const retained = mediaIdsIn(snapshots.map(snapshot => [snapshot.scenes, snapshot.boards]));
+		const queue = [...retained];
+		for (let start = 0; start < queue.length;) {
+			const batch = queue.slice(start, start + 8);
+			start += batch.length;
+			const entries = await Promise.all(batch.map(id => storageService.loadMediaMetadata({ projectId, id })));
+			for (const meta of entries) {
+				if (!meta) return; // missing metadata cannot prove the dependency graph is complete
+				for (const dependency of [...mediaDependencies(meta), ...(meta.editingOriginalId ? [meta.editingOriginalId] : [])]) {
+					if (retained.has(dependency)) continue;
+					retained.add(dependency);
+					queue.push(dependency);
+				}
+			}
+		}
+		const deleting: string[] = [];
+		for (const id of ids) {
+			if (retained.has(id)) continue;
+			const meta = await storageService.loadMediaMetadata({ projectId, id });
+			// Preserve reverse-only camera originals too. A failed metadata read
+			// is only safe to reclaim if there are no retained media references.
+			if (!meta && retained.size > 0) continue;
+			if (meta?.editingOriginalOf && retained.has(meta.editingOriginalOf)) continue;
+			deleting.push(id);
+		}
+		const currentJournal = getRecoveryJournalState(projectId);
+		if (currentJournal.localSavedAt !== journalRevision.localSavedAt ||
+			currentJournal.queuedMirrorAt !== journalRevision.queuedMirrorAt ||
+			currentJournal.acknowledgedMirrorAt !== journalRevision.acknowledgedMirrorAt ||
+			removedMedia.get(projectId) !== pending || !deleting.length) return;
+		const finish = projectBackups.beginMediaReclamation(projectId, revision);
+		if (!finish) return;
+		try { await deleteRemoved(projectId, pending, deleting); }
+		finally { finish(); }
+	} catch (error) {
+		// Cannot certify retention, so leave the removal journal hidden and retry.
+		console.warn("Couldn't verify retained media versions:", error);
+	}
 }
 
 /** Hidden from Media while its bytes are retained for Undo (or a deferred disk cleanup). */
@@ -92,7 +149,7 @@ export async function purgeRemovedMedia(projectId: string): Promise<void> {
 		else deleting.push(id);
 	}
 	persistRemoved();
-	await deleteRemoved(projectId, ids, deleting);
+	await deleteAfterVersionCheck(projectId, ids, deleting);
 }
 
 /** Deletes from disk what was removed from the project's Media and not brought back (called when leaving it). */
@@ -110,10 +167,51 @@ export async function flushRemovedMedia(projectId: string): Promise<void> {
 	}
 	for (const id of kept) ids.delete(id);
 	persistRemoved();
-	await deleteRemoved(projectId, ids, [...ids]);
+	await deleteAfterVersionCheck(projectId, ids, [...ids]);
 }
 
 let visibilityWrites: Promise<unknown> = Promise.resolve();
+
+/**
+ * Media has its own selection, including files whose clips cannot be edited.
+ * Validate every requested file before a multi-file Delete makes any edit or writes
+ * a removal journal. A stale target is not a successful empty command either.
+ */
+function checkRemoval(editor: EditorCore, projectId: string, assetIds: readonly string[]): CommandResult | undefined {
+	const scene = editor.scenes.getActiveSceneOrNull();
+	if (!scene || editor.project.getActiveOrNull()?.metadata.id !== projectId) return { status: "rejected" };
+	const ids = new Set(assetIds);
+	const present = new Set(editor.media.getAssets().map(asset => asset.id));
+	if (!ids.size || [...ids].some(id => !present.has(id))) return { status: "unchanged" };
+	for (const track of [scene.tracks.main, ...scene.tracks.overlay, ...scene.tracks.audio]) {
+		if (track.locked && track.elements.some(element => hasMediaId(element) && ids.has(element.mediaId))) {
+			toast.info(t("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
+			return { status: "rejected" };
+		}
+	}
+	return undefined;
+}
+
+/** One multi-file removal is one edit: a locked or stale member cannot remove its neighbours. */
+export class RemoveMediaAssetsCommand extends BatchCommand {
+	private readonly params: { projectId: string; assetIds: string[] };
+
+	constructor({ projectId, assetIds }: { projectId: string; assetIds: string[] }) {
+		const ids = [...new Set(assetIds)];
+		super(ids.map(assetId => new RemoveMediaAssetCommand({ projectId, assetId })));
+		this.params = { projectId, assetIds: ids };
+	}
+
+	execute(): CommandResult | undefined {
+		const blocked = checkRemoval(EditorCore.getInstance(), this.params.projectId, this.params.assetIds);
+		return blocked ?? super.execute();
+	}
+
+	redo(): CommandResult | undefined {
+		const blocked = checkRemoval(EditorCore.getInstance(), this.params.projectId, this.params.assetIds);
+		return blocked ?? super.redo();
+	}
+}
 
 export class RemoveMediaAssetCommand extends Command {
 	private savedTracks: SceneTracks | null = null;
@@ -143,19 +241,16 @@ export class RemoveMediaAssetCommand extends Command {
 		this.savedTracks = null;
 		this.removedAsset = null;
 		this.hiddenSource = false;
-		const asset = assets.find((media) => media.id === this.assetId);
-		const scene = editor.scenes.getActiveSceneOrNull();
-		if (!asset || !scene || editor.project.getActiveOrNull()?.metadata.id !== this.projectId) return;
+		const blocked = checkRemoval(editor, this.projectId, [this.assetId]);
+		if (blocked) return blocked;
+		const asset = assets.find((media) => media.id === this.assetId)!;
+		const scene = editor.scenes.getActiveScene();
 		const tracks = scene.tracks;
 		const elementsToRemove: Array<{ trackId: string; elementId: string }> = [];
 		const referenced = mediaIdsIn([editor.scenes.getScenes().filter((item) => item.id !== scene.id), editor.project.getActiveOrNull()?.boards]);
 		for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) {
 			for (const element of track.elements) {
 				if (hasMediaId(element) && element.mediaId === this.assetId) {
-					if (track.locked) {
-						toast.info(t("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
-						return;
-					}
 					elementsToRemove.push({ trackId: track.id, elementId: element.id });
 				} else {
 					for (const id of mediaIdsIn(element)) referenced.add(id);

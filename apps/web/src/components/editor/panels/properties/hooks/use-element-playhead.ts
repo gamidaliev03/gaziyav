@@ -73,7 +73,10 @@ export function useElementPlayhead({
 	const editor = useEditor();
 	const placeOf = (e: typeof editor): { startTime: MediaTime; duration: MediaTime } => {
 		if (!elementId) return { startTime, duration };
-		const tracks = e.timeline.getPreviewTracks() ? null : e.scenes.getActiveSceneOrNull()?.tracks;
+		// getPreviewTracks() also returns the committed scene when there is no preview.
+		// Use committed placement directly: after a drop the cached props may still be old,
+		// but while a drag is held the tentative preview must not move the keyframe editor.
+		const tracks = e.scenes.getActiveSceneOrNull()?.tracks;
 		if (!tracks) return { startTime, duration };
 		return findElementById({ tracks, elementId })?.element ?? { startTime, duration };
 	};

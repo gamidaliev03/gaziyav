@@ -14,6 +14,11 @@ export class LruBytes<K, V> {
 		return this.map.has(key);
 	}
 
+	/** Identity check without changing recency (e.g. asynchronous completion of an entry). */
+	peek(key: K): V | undefined {
+		return this.map.get(key)?.value;
+	}
+
 	/** The entry, now the most recently used. */
 	get(key: K): V | undefined {
 		const entry = this.map.get(key);

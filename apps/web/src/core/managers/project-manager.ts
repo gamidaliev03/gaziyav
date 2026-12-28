@@ -13,10 +13,11 @@ import { storageService } from "@/services/storage/service";
 import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { isProjectSnapshot } from "@/services/storage/project-copy";
 import { useNodesStore } from "@/nodes/store";
+import { boardsForProjectCopy } from "@/nodes/model";
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
-import { flushRemovedMedia } from "@/commands/media/remove-media-asset";
+import { flushRemovedMedia, isHeldForRemoval } from "@/commands/media/remove-media-asset";
 import { flushPendingMediaWrites } from "@/commands/media/add-media-asset";
 import { UpdateProjectSettingsCommand } from "@/commands/project";
 import { DEFAULT_BACKGROUND_COLOR } from "@/background/color";
@@ -41,10 +42,12 @@ import { getElementFontFamilies } from "@/timeline/element-utils";
 import { isGapClip } from "@/timeline/gaps";
 import { getRaisedProjectFpsForImportedMedia } from "@/fps/utils";
 import type { MediaAsset } from "@/media/types";
+import { mediaDependencies, mediaIdsIn } from "@/media/references";
 import type { SerializedProject } from "@/services/storage/types";
 import type { SceneTracks, TimelineElement, TScene } from "@/timeline/types";
 import {
 	BACKUP_INTERVAL_MS,
+	MediaReclamationBusyError,
 	clearRecoveryJournal,
 	projectBackups,
 	isOpenableProject,
@@ -962,9 +965,17 @@ export class ProjectManager {
 	}
 
 	/** ⌘S: a copy of the project as it is now goes into its backups (Restore previous version). */
-	backupNow(): void {
+	async backupNow(): Promise<boolean> {
 		const project = this.buildProjectForSave()?.project;
-		if (project) this.backupInBackground({ project, reason: "save" });
+		if (!project) return false;
+		try {
+			await projectBackups.addVerified({ serialized: storageService.serializeProject({ project }), reason: "save" });
+			this.lastBackupAt = Date.now();
+			return true;
+		} catch (error) {
+			console.warn("[recovery] manual version backup failed", error);
+			return false;
+		}
 	}
 
 	/** The project's saved versions, newest first (the home page's «Restore previous version»). */
@@ -1372,7 +1383,9 @@ export class ProjectManager {
 		project: TProject;
 		reason: "open" | "periodic" | "save";
 	}): void {
-		this.lastBackupAt = Date.now();
+		const previous = this.lastBackupAt;
+		const attempt = Date.now();
+		this.lastBackupAt = attempt;
 		let serialized: SerializedProject;
 		try {
 			serialized = storageService.serializeProject({ project });
@@ -1380,6 +1393,9 @@ export class ProjectManager {
 			return;
 		}
 		void projectBackups.add({ serialized, reason }).catch((error) => {
+			// An incidental version blocked by a short media cleanup can retry
+			// from a fresh snapshot on the next autosave, never the stale one.
+			if (error instanceof MediaReclamationBusyError && this.lastBackupAt === attempt) this.lastBackupAt = previous;
 			console.warn("[recovery] backup failed", error);
 		});
 	}
@@ -1430,6 +1446,12 @@ export class ProjectManager {
 		const stopped: ExportResult = { success: false, cancelled: true };
 
 		try {
+			// Keep an authored picture snapshot for a normal marked export. Cutting clips
+			// before drawing destroys transition handles and restarts temporal effects/fades.
+			// The original range's audio is still the established independent range mix.
+			const picture = options.range && !options.mainTrackOnly && !options.elements
+				? { tracks: scene.tracks, range: { ...options.range } }
+				: undefined;
 			const base = options.range
 				? planSliceTracksToRange({
 						tracks: scene.tracks,
@@ -1450,7 +1472,8 @@ export class ProjectManager {
 			if (cancelled()) return finish(stopped);
 			const layerShare = 0.3;
 			const layers = await prepareLayerClips({
-				base,
+				base: picture?.tracks ?? base,
+				pictureRange: picture?.range,
 				options,
 				snapshot,
 				isCancelled: cancelled,
@@ -1466,6 +1489,7 @@ export class ProjectManager {
 				const result = await this.editor.renderer.exportProject({
 					options,
 					base,
+					picture,
 					snapshot,
 					onProgress: ({ progress, etaSeconds }) => {
 						this.exportState = { ...this.exportState, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
@@ -1747,6 +1771,7 @@ export class ProjectManager {
 				const newProjectId = generateUUID();
 				const newProject: TProject = {
 					...project,
+					...(project.boards && { boards: boardsForProjectCopy(project.boards) }),
 					metadata: {
 						...project.metadata,
 						id: newProjectId,
@@ -1772,15 +1797,16 @@ export class ProjectManager {
 			if (typeof window !== "undefined") for (const plan of duplicationPlans) window.dispatchEvent(new CustomEvent("gz:project-duplicated", { detail: { from: plan.sourceProjectId, to: plan.newProjectId } }));
 
 			await Promise.all(
-				duplicationPlans.map(async ({ sourceProjectId, newProjectId }) => {
-					// What was removed from the open project's Media (kept on disk only for ⌘Z) isn't copied.
-					if (sourceProjectId === this.active?.metadata.id) await flushRemovedMedia(sourceProjectId).catch(() => {});
+				duplicationPlans.map(async ({ sourceProjectId, newProjectId, newProject }) => {
+					// Copy the saved edit, not the source's live Undo journal or old
+					// checkpoints. Do not flush/remove data from the original project.
 					const sourceMediaAssets = await storageService.loadAllMediaAssets({
 						projectId: sourceProjectId,
 					});
+					const copying = mediaForProjectDuplicate(sourceProjectId, newProject, sourceMediaAssets);
 
 					await Promise.all(
-						sourceMediaAssets.map((mediaAsset) =>
+						copying.map((mediaAsset) =>
 							storageService.saveMediaAsset({
 								projectId: newProjectId,
 								mediaAsset,
@@ -2220,6 +2246,34 @@ function collectReferencedMediaIds(snapshot: SerializedProject): Set<string> {
 		}
 	}
 	return ids;
+}
+
+/** A duplicate gets the latest saved cut and its media pool, not files
+ * held only by the source's Undo or version history. A held file still
+ * referenced by the saved snapshot (e.g. an edit not saved yet) and its
+ * original/derived dependencies must travel with the duplicate. */
+function mediaForProjectDuplicate(projectId: string, project: TProject, assets: readonly MediaAsset[]): MediaAsset[] {
+	const copying = mediaIdsIn([project.scenes, project.boards]);
+	const byId = new Map(assets.map(asset => [asset.id, asset]));
+	const reverse = new Map<string, string[]>();
+	for (const asset of assets) {
+		if (!isHeldForRemoval(projectId, asset.id)) copying.add(asset.id);
+		if (asset.editingOriginalOf) {
+			let ids = reverse.get(asset.editingOriginalOf);
+			if (!ids) reverse.set(asset.editingOriginalOf, ids = []);
+			ids.push(asset.id);
+		}
+	}
+	// A Set iterator visits IDs added by transitive traversal.
+	for (const id of copying) {
+		const asset = byId.get(id);
+		if (!asset) continue;
+		for (const dependency of mediaDependencies(asset)) copying.add(dependency);
+		if (asset.editingOriginalId === undefined) {
+			for (const originalId of reverse.get(id) ?? []) copying.add(originalId);
+		} else if (asset.editingOriginalId) copying.add(asset.editingOriginalId);
+	}
+	return assets.filter(asset => copying.has(asset.id));
 }
 
 function revokeTempMediaUrls(assets: readonly MediaAsset[]): void {

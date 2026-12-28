@@ -70,6 +70,8 @@ function CropSection({ element, trackId }: { element: TimelineElement; trackId: 
 		});
 	};
 	const commit = () => editor.timeline.commitPreview();
+	// Cancelling a numeric handle must not write the rounded displayed side back into all four crop channels.
+	const cancel = () => editor.timeline.discardPreview();
 	const now = values(sides);
 	const paths = params.map((p) => p.key);
 	const state = keyframeState({ element, paths, localTime, isPlayheadWithinElementRange });
@@ -102,7 +104,7 @@ function CropSection({ element, trackId }: { element: TimelineElement; trackId: 
 					>
 						<Split slider>
 							<InspectorSlider label={label} min={0} max={98} step={0.1} value={percent} resetValue={0} onChange={(p) => write(side, p)} onCommit={commit} />
-							<NumberParamField param={{ ...PERCENT, label }} value={percent} unit="%" onPreview={(p) => write(side, p)} onCommit={commit} />
+							<NumberParamField param={{ ...PERCENT, label }} value={percent} unit="%" onPreview={(p) => write(side, p)} onCommit={commit} onScrubCancel={cancel} />
 						</Split>
 					</InspectorRow>
 				);

@@ -24,7 +24,7 @@ export function buildMoveGroup({
 		tracks,
 		trackId: anchorRef.trackId,
 	});
-	if (!anchorTrack || !anchorElement || !anchorPlacement) {
+	if (!anchorTrack || anchorTrack.locked === true || !anchorElement || !anchorPlacement) {
 		return null;
 	}
 
@@ -50,7 +50,9 @@ export function buildMoveGroup({
 			tracks,
 			trackId: elementRef.trackId,
 		});
-		if (!track || !element || !placement) {
+		// A direct press expands the clip group before the selection guard has run. Match the
+		// already-selected drag: locked tracks contribute neither drag members nor copies.
+		if (!track || track.locked === true || !element || !placement) {
 			return [];
 		}
 

@@ -1,5 +1,5 @@
 import type { EditorCore } from "@/core";
-import { isHeldForRemoval, purgeRemovedMedia } from "@/commands/media/remove-media-asset";
+import { isHeldForRemoval, purgeRemovedMedia, RemoveMediaAssetCommand, RemoveMediaAssetsCommand } from "@/commands/media/remove-media-asset";
 import { includeMediaDependencies, mediaIdsIn } from "@/media/references";
 import { toast } from "sonner";
 import type { MediaAsset } from "@/media/types";
@@ -7,7 +7,6 @@ import { storageService } from "@/services/storage/service";
 import { generateUUID } from "@/utils/id";
 import { videoCache } from "@/services/video-cache/service";
 import { waveformCache } from "@/services/waveform-cache/service";
-import { BatchCommand, RemoveMediaAssetCommand } from "@/commands";
 import { canDecodeVideoFile } from "@/media/mediabunny";
 import { splitEditingOriginals, wantsCopyBehind, withEditingCopy, withExportOriginals } from "@/media/editing-originals";
 import { isStoring, trackStore, whenStored } from "@/media/store-tracker";
@@ -18,6 +17,26 @@ import { type ExportWatch, runOutsideExports, whenNoExport } from "@/media/copy-
 import { jobCenter } from "@/jobs/store";
 import { DEMO } from "@/demo/flag";
 import { t } from "@/i18n";
+
+type CommittedEditingCopy = {
+	originalId: string;
+	source: File;
+	copy: File;
+};
+
+type PendingEditingSwap = {
+	assetId: string;
+	sessionToken: number;
+	original: MediaAsset;
+	copy: File;
+	write: Promise<boolean>;
+};
+
+type PendingImport = {
+	asset: MediaAsset;
+	sessionToken: number;
+	stored: Promise<string | undefined>;
+};
 
 export class MediaManager {
 	private assets: MediaAsset[] = [];
@@ -31,9 +50,14 @@ export class MediaManager {
 	/** Monotonic session token bumped on project open/switch/close so stale async loads cannot overwrite a newer session (DATA-09). */
 	private sessionToken = 0;
 	private loadSequence = 0;
+	/** Direct imports may finish into their original project after the editor has left it. */
+	private pendingImports = new Map<string, Map<string, PendingImport>>();
+	private pendingEditingSwaps = new Map<string, Map<string, PendingEditingSwap>>();
 	/** Editing copies made behind imports shown from the user's file (engine plan E6), one after another: one encoder. */
 	private copyQueue: Promise<void> = Promise.resolve();
 	private copying = new Map<string, AbortController>();
+	/** Undo/Redo can restore a snapshot cloned before an atomic proxy replacement committed. */
+	private committedEditingCopies = new Map<string, CommittedEditingCopy>();
 	private probing = new Map<string, Promise<MediaProbe | null>>();
 
 	constructor(private editor: EditorCore) {}
@@ -48,6 +72,7 @@ export class MediaManager {
 		this.sessionToken++;
 		this.loadSequence++;
 		this.isLoading = false;
+		this.committedEditingCopies.clear();
 		return this.sessionToken;
 	}
 
@@ -109,12 +134,19 @@ export class MediaManager {
 			// A reopen can reuse the project AND clip IDs. Never overwrite the
 			// mapping (including on disk) owned by that newer session.
 			const supersededOriginal = !current() && this.editor.project.getActiveOrNull()?.metadata.id === projectId && this.originals.has(newAsset.id);
-			if (editingOriginal && !supersededOriginal) await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal, sessionToken });
+			if (editingOriginal && !supersededOriginal) {
+				return (await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal, sessionToken })).id;
+			}
+			return undefined;
 		})();
-		if (visible) {
-			trackStore(newAsset.id, stored, newAsset.file, projectId);
-			this.notify();
-		}
+		const pending = { asset: newAsset, sessionToken, stored };
+		let imports = this.pendingImports.get(projectId);
+		if (!imports) this.pendingImports.set(projectId, imports = new Map());
+		imports.set(newAsset.id, pending);
+		// Invisible late conversions also own their staging files in the original
+		// project. An open must not mistake those active swaps for crash leftovers.
+		trackStore(newAsset.id, stored, newAsset.file, projectId);
+		if (visible) this.notify();
 
 		try {
 			await stored;
@@ -134,6 +166,9 @@ export class MediaManager {
 			}
 
 			return null;
+		} finally {
+			if (imports.get(newAsset.id) === pending) imports.delete(newAsset.id);
+			if (!imports.size && this.pendingImports.get(projectId) === imports) this.pendingImports.delete(projectId);
 		}
 	}
 
@@ -143,20 +178,24 @@ export class MediaManager {
 		of,
 		file,
 		sessionToken,
+		originalId,
 	}: {
 		projectId: string;
 		of: MediaAsset;
 		file: File;
 		sessionToken?: number;
-	}): Promise<void> {
+		/** Only an explicitly reserved new id from a confirmed replacement. */
+		originalId?: string;
+	}): Promise<MediaAsset> {
 		const token = sessionToken ?? this.sessionToken;
 		const visible = this.isSessionActive(projectId, token);
-		const original = this.makeEditingOriginal(of, file, visible);
+		const original = this.makeEditingOriginal(of, file, visible, originalId);
 		if (visible) this.originals.set(of.id, original);
 		await this.storeEditingOriginal({ projectId, original });
 		if (visible && !this.isSessionActive(projectId, token)) {
 			if (original.url?.startsWith("blob:")) URL.revokeObjectURL(original.url);
 		}
+		return original;
 	}
 
 	/**
@@ -169,9 +208,9 @@ export class MediaManager {
 		return original;
 	}
 
-	private makeEditingOriginal(of: MediaAsset, file: File, visible = true): MediaAsset {
+	private makeEditingOriginal(of: MediaAsset, file: File, visible = true, originalId = generateUUID()): MediaAsset {
 		return {
-			id: generateUUID(),
+			id: originalId,
 			name: file.name,
 			type: of.type,
 			file,
@@ -396,18 +435,38 @@ export class MediaManager {
 	 */
 	private async swapInEditingCopy({ projectId, asset, copy, signal }: { projectId: string; asset: MediaAsset; copy: File; signal?: AbortSignal }): Promise<boolean> {
 		const sessionToken = this.sessionToken;
-		if (signal?.aborted || !this.isSessionActive(projectId, sessionToken)) return false;
+		if (signal?.aborted || !this.isSessionActive(projectId, sessionToken) ||
+			this.liveAsset(projectId, asset.id, sessionToken) !== asset || isHeldForRemoval(projectId, asset.id)) return false;
 		const userFile = asset.file;
 		const url = URL.createObjectURL(copy);
 		const swapped = withEditingCopy(asset, copy, url);
 		const original = this.rememberEditingOriginal({ of: swapped, file: userFile });
+		swapped.editingOriginalId = original.id;
 		if (asset.probe) original.probe = asset.probe;
+		const stillOwnsSource = () => !signal?.aborted && this.isSessionActive(projectId, sessionToken) &&
+			this.liveAsset(projectId, asset.id, sessionToken) === asset && asset.file === userFile &&
+			this.originals.get(asset.id) === original && !isHeldForRemoval(projectId, asset.id);
 		const write = (async () => {
 			await this.saveEditingOriginal(projectId, original);
 			// Leaving/reopening while the original is being stored cancels the pending
 			// proxy replacement. Retain the safely written original rather than risk
 			// deleting a row the reopened project may have just loaded.
-			if (signal?.aborted || !this.isSessionActive(projectId, sessionToken)) return false;
+			// A same-session Delete/Replace/Relink can also take ownership while
+			// the original is being saved. Never overwrite its visibility or bytes
+			// with the stale asset snapshot captured for this optional proxy.
+			if (!stillOwnsSource()) return false;
+			// A browser File read from the source OPFS key may become unreadable
+			// as soon as that key is atomically replaced. Export must read the
+			// independently persisted camera original, not a stale File snapshot.
+			if (!original.inPlace) {
+				const durable = await storageService.loadStoredMediaFile({ projectId, id: original.id, name: original.name });
+				if (!stillOwnsSource()) return false;
+				if (!durable || durable.size !== userFile.size) throw new Error("The editing original copy is incomplete");
+				const oldUrl = original.url;
+				original.file = durable;
+				original.url = URL.createObjectURL(durable);
+				if (oldUrl?.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
+			}
 			try {
 				await storageService.saveMediaAsset({ projectId, mediaAsset: swapped });
 			} catch (error) {
@@ -420,6 +479,16 @@ export class MediaManager {
 			}
 			return true;
 		})();
+		// Accepted writes can outlive this editor session. A new open must
+		// reconcile just the pending proxy, never keep an old OPFS File forever.
+		const entry = { assetId: asset.id, sessionToken, original, copy, write };
+		let swaps = this.pendingEditingSwaps.get(projectId);
+		if (!swaps) this.pendingEditingSwaps.set(projectId, swaps = new Map());
+		swaps.set(asset.id, entry);
+		void write.then(() => {}, () => {}).then(() => {
+			if (swaps.get(asset.id) === entry) swaps.delete(asset.id);
+			if (!swaps.size && this.pendingEditingSwaps.get(projectId) === swaps) this.pendingEditingSwaps.delete(projectId);
+		});
 		// what reads the whole file meanwhile reads the user's file (it is what plays until the swap)
 		trackStore(asset.id, write, userFile, projectId);
 		try {
@@ -434,20 +503,40 @@ export class MediaManager {
 			URL.revokeObjectURL(url);
 			throw error;
 		}
-		// the same object everywhere (undo snapshots hold it too): it plays the copy from now on
-		const mutable = asset as MediaAsset & { copyBehind?: boolean };
-		delete mutable.copyBehind;
-		mutable.source = undefined;
-		mutable.inPlace = undefined;
-		mutable.file = copy;
-		// the url of the user's file goes with it: nobody reads it any more (the original has its own)
-		const oldUrl = mutable.url;
-		mutable.url = url;
-		if (oldUrl && oldUrl !== url && oldUrl.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
+		// The write has committed, so the same-source Undo/Redo snapshots now
+		// need the durable copy too. A name/visibility edit or Delete->Undo may
+		// have cloned the live object while the file was being replaced.
+		const live = this.liveAsset(projectId, asset.id, sessionToken);
+		if (this.originals.get(asset.id) !== original || (live && live.file !== userFile) ||
+			(!live && !isHeldForRemoval(projectId, asset.id))) {
+			URL.revokeObjectURL(url);
+			return false; // a different source owns this id, never repaint its cache
+		}
+		const committedCopy = { originalId: original.id, source: userFile, copy };
+		this.committedEditingCopies.set(asset.id, committedCopy);
+		if (!live) {
+			URL.revokeObjectURL(url);
+			return false; // a later Undo will reconnect its snapshot in setAssets
+		}
+		this.applyCommittedEditingCopy(asset, committedCopy, url);
+		if (live !== asset) this.applyCommittedEditingCopy(live, committedCopy, url);
 		videoCache.clearVideo({ mediaId: asset.id });
 		this.assets = [...this.assets];
 		this.notify();
 		return true;
+	}
+
+	private applyCommittedEditingCopy(asset: MediaAsset, committed: CommittedEditingCopy, url: string): void {
+		if (asset.file !== committed.source) return;
+		const mutable = asset as MediaAsset & { copyBehind?: boolean };
+		delete mutable.copyBehind;
+		mutable.source = undefined;
+		mutable.inPlace = undefined;
+		mutable.file = committed.copy;
+		mutable.editingOriginalId = committed.originalId;
+		const oldUrl = mutable.url;
+		mutable.url = url;
+		if (oldUrl && oldUrl !== url && oldUrl.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
 	}
 
 	/**
@@ -497,14 +586,7 @@ export class MediaManager {
 						projectId,
 						assetId: uniqueIds[0],
 					})
-				: new BatchCommand(
-						uniqueIds.map((id) =>
-							new RemoveMediaAssetCommand({
-								projectId,
-								assetId: id,
-							}),
-						),
-					);
+				: new RemoveMediaAssetsCommand({ projectId, assetIds: uniqueIds });
 
 		this.editor.command.execute({ command });
 	}
@@ -530,8 +612,26 @@ export class MediaManager {
 		// A normal Relink refresh can read a row while its import is still
 		// copying the bytes. Remember these IDs even if the write finishes or
 		// fails before the asynchronous storage snapshot comes back.
+		const visibleAtStart = new Set(this.assets.map(asset => asset.id));
 		const pendingAtStart = new Set(opening ? [] : this.assets
 			.filter(asset => isStoring(asset.id, projectId)).map(asset => asset.id));
+		// An earlier session cannot own a fresh tile in this one. Do not clone
+		// its uncommitted File from storage; reconcile just this asset after its
+		// write settles, without blocking opening or navigating to another project.
+		const inherited = new Map<string, PendingImport>();
+		const collectInherited = () => {
+			for (const [id, entry] of this.pendingImports.get(projectId) ?? []) {
+				if (entry.sessionToken !== expectedSession || !this.assets.includes(entry.asset)) inherited.set(id, entry);
+			}
+		};
+		collectInherited();
+		const inheritedSwaps = new Map<string, PendingEditingSwap>();
+		const collectInheritedSwaps = () => {
+			for (const [id, entry] of this.pendingEditingSwaps.get(projectId) ?? []) {
+				if (entry.sessionToken !== expectedSession) inheritedSwaps.set(id, entry);
+			}
+		};
+		collectInheritedSwaps();
 		const seq = ++this.loadSequence;
 		const isCurrentLoad = () => {
 			const currentProject = this.editor.project.getActiveOrNull();
@@ -564,7 +664,10 @@ export class MediaManager {
 			// NOT proof that an older copy is unreachable. Retain the bytes; the media
 			// pool's existing visibility filter keeps applied-tool results hidden.
 			const mediaAssets = stored;
+			collectInherited();
+			collectInheritedSwaps();
 			const { assets, originals } = splitEditingOriginals(mediaAssets);
+			const reconnectSwaps: Array<{ entry: PendingEditingSwap; source: File }> = [];
 			const hasHeldAssets = [...assets, ...this.assets].some((asset) => isHeldForRemoval(projectId, asset.id));
 			const needed = hasHeldAssets
 				? includeMediaDependencies(
@@ -573,7 +676,10 @@ export class MediaManager {
 				)
 				: new Set<string>();
 			const visible = (asset: MediaAsset) => !isHeldForRemoval(projectId, asset.id) || needed.has(asset.id);
-			const writing = this.assets.filter(asset => (pendingAtStart.has(asset.id) || isStoring(asset.id, projectId)) && visible(asset));
+			// The next file of a batch may finish while this snapshot is in flight.
+			// It belongs to the current live list even if its write is no longer pending.
+			const writing = this.assets.filter(asset => (!visibleAtStart.has(asset.id) ||
+				pendingAtStart.has(asset.id) || isStoring(asset.id, projectId)) && visible(asset));
 			const owned = new Map(writing.map(asset => [asset.id, asset]));
 			const revokeDuplicate = (snapshot: MediaAsset, live: MediaAsset) => {
 				const keep = new Set([live.url, live.thumbnailUrl]);
@@ -581,6 +687,16 @@ export class MediaManager {
 					if (url?.startsWith("blob:") && !keep.has(url)) URL.revokeObjectURL(url);
 				}
 			};
+			// Older originals excluded by an explicit owner remain stored; only their
+			// unused snapshot URLs belong to this load and can be released.
+			const explicitOwners = new Set(assets.filter(asset => asset.editingOriginalId !== undefined).map(asset => asset.id));
+			for (const storedOriginal of mediaAssets) {
+				if (!storedOriginal.editingOriginalOf || !explicitOwners.has(storedOriginal.editingOriginalOf)) continue;
+				const selected = originals.get(storedOriginal.editingOriginalOf);
+				if (selected === storedOriginal) continue;
+				if (selected) revokeDuplicate(storedOriginal, selected);
+				else this.revokeAssetUrls([storedOriginal]);
+			}
 			const shown = assets.flatMap(asset => {
 				if (!visible(asset)) {
 					this.revokeAssetUrls([asset]);
@@ -596,27 +712,50 @@ export class MediaManager {
 				}
 				// The import failed or was removed while this snapshot was reading:
 				// never resurrect its stale file/metadata in the refreshed list.
-				if (pendingAtStart.has(asset.id)) {
+				if (pendingAtStart.has(asset.id) || inherited.has(asset.id)) {
 					this.revokeAssetUrls([asset]);
 					return [];
+				}
+				const inheritedSwap = inheritedSwaps.get(asset.id);
+				if (inheritedSwap && asset.editingOriginalId === inheritedSwap.original.id) {
+					// The old OPFS source key is being replaced. A separately
+					// persisted camera file is safe to preview even during that swap.
+					const selected = originals.get(asset.id);
+					const safeSource = selected?.id === inheritedSwap.original.id ? selected.file : inheritedSwap.original.file;
+					if (asset.file !== safeSource) {
+						if (asset.url?.startsWith("blob:")) URL.revokeObjectURL(asset.url);
+						asset.file = safeSource;
+						asset.url = URL.createObjectURL(safeSource);
+					}
+					reconnectSwaps.push({ entry: inheritedSwap, source: safeSource });
 				}
 				return [asset];
 			});
 			// Preserve the original registered by a retained pending copy. The
 			// snapshot may predate its registration; Undo-held originals stay too.
-			if (!opening) {
-				for (const [id, original] of this.originals) {
-					if (owned.has(id)) {
-						const snapshot = originals.get(id);
-						if (snapshot) revokeDuplicate(snapshot, original);
-						originals.set(id, original);
-					} else if (!originals.has(id) && isHeldForRemoval(projectId, original.id)) originals.set(id, original);
-				}
+			for (const [id, original] of this.originals) {
+				if (owned.has(id)) {
+					const snapshot = originals.get(id);
+					if (snapshot) revokeDuplicate(snapshot, original);
+					originals.set(id, original);
+				} else if (!opening && !originals.has(id) && isHeldForRemoval(projectId, original.id)) originals.set(id, original);
+			}
+			for (const id of inherited.keys()) {
+				if (owned.has(id)) continue;
+				const original = originals.get(id);
+				if (original) this.revokeAssetUrls([original]);
+				originals.delete(id);
 			}
 			this.originals = originals;
 			const loaded = new Set(shown.map(asset => asset.id));
 			this.assets = [...shown, ...writing.filter(asset => !loaded.has(asset.id))];
 			this.notify();
+			for (const [id, entry] of inherited) {
+				if (!this.assets.some(asset => asset.id === id)) void this.settleInheritedImport(projectId, expectedSession, entry);
+			}
+			for (const { entry, source } of reconnectSwaps) {
+				void this.settleInheritedEditingSwap(projectId, expectedSession, entry, source);
+			}
 			if (opening) this.resumeEditingCopies(projectId, expectedSession);
 		} catch (error) {
 			if (!isCurrentLoad()) return;
@@ -627,6 +766,76 @@ export class MediaManager {
 				this.isLoading = false;
 				this.notify();
 			}
+		}
+	}
+
+	/** Reconcile a committed proxy only with the reopened session that displayed its safe camera source. */
+	private async settleInheritedEditingSwap(projectId: string, sessionToken: number, entry: PendingEditingSwap, source: File): Promise<void> {
+		const id = entry.assetId, originalId = entry.original.id;
+		const owner = () => {
+			if (!this.isSessionActive(projectId, sessionToken)) return false;
+			const live = this.liveAsset(projectId, id, sessionToken);
+			return live ? live.file === source && live.editingOriginalId === originalId
+				: isHeldForRemoval(projectId, id);
+		};
+		try {
+			if (!await entry.write) return;
+			await whenStored(id, projectId);
+			if (!owner()) return;
+			const stored = await storageService.loadMediaAsset({ projectId, id });
+			if (!stored) return;
+			if (!owner() || stored.editingOriginalId !== originalId || stored.file.size !== entry.copy.size) {
+				this.revokeAssetUrls([stored]);
+				return;
+			}
+			// Preserve Undo ownership even if the user deleted the pending clip during
+			// the reopen. Do not reinsert a deleted tile.
+			if (!this.originals.has(id)) {
+				this.originals.set(id, { ...entry.original, url: URL.createObjectURL(entry.original.file) });
+			}
+			if (this.originals.get(id)?.id !== originalId) {
+				this.revokeAssetUrls([stored]);
+				return;
+			}
+			const committed = { originalId, source, copy: stored.file };
+			this.committedEditingCopies.set(id, committed);
+			const live = this.liveAsset(projectId, id, sessionToken);
+			if (!live) {
+				this.revokeAssetUrls([stored]);
+				return;
+			}
+			this.applyCommittedEditingCopy(live, committed, stored.url ?? URL.createObjectURL(stored.file));
+			videoCache.clearVideo({ mediaId: id });
+			this.assets = [...this.assets];
+			this.notify();
+		} catch {
+			// Failed optional swap leaves the independent, readable camera source.
+		}
+	}
+
+	/** Reopen only this committed entry; never replace another clip or the new session's entire media list. */
+	private async settleInheritedImport(projectId: string, sessionToken: number, entry: PendingImport): Promise<void> {
+		const id = entry.asset.id;
+		const mayShow = () => this.isSessionActive(projectId, sessionToken) &&
+			!this.assets.some(asset => asset.id === id) && !isHeldForRemoval(projectId, id);
+		try {
+			const originalId = await entry.stored;
+			await whenStored(id, projectId);
+			if (!mayShow()) return;
+			const asset = await storageService.loadMediaAsset({ projectId, id });
+			if (!asset) return;
+			const original = originalId ? await storageService.loadMediaAsset({ projectId, id: originalId }).catch(() => null) : null;
+			if (!mayShow()) {
+				this.revokeAssetUrls(original ? [asset, original] : [asset]);
+				return;
+			}
+			if (original && original.editingOriginalOf === id && !this.originals.has(id)) this.originals.set(id, original);
+			else if (original) this.revokeAssetUrls([original]);
+			this.assets = [...this.assets, asset];
+			this.notify();
+			this.resumeEditingCopies(projectId, sessionToken);
+		} catch {
+			// Failed import has already been reported by its owning job. No stale tile.
 		}
 	}
 
@@ -649,6 +858,7 @@ export class MediaManager {
 
 	async clearProjectMedia({ projectId }: { projectId: string }): Promise<void> {
 		this.stopEditingCopies();
+		this.committedEditingCopies.clear();
 		waveformCache.clearAll();
 
 		this.assets.forEach((asset) => {
@@ -736,6 +946,15 @@ export class MediaManager {
 
 	setAssets({ assets }: { assets: MediaAsset[] }): void {
 		const before = new Set(this.assets.map((asset) => asset.id));
+		// A later Undo may carry the pre-swap browser File whose backing bytes
+		// were replaced. Reconnect only an exact source and matching original;
+		// a relinked/different file with the same id never inherits this proxy.
+		for (const asset of assets) {
+			const committed = this.committedEditingCopies.get(asset.id);
+			if (!committed || asset.file !== committed.source || this.originals.get(asset.id)?.id !== committed.originalId) continue;
+			const active = this.assets.find(item => item.id === asset.id && item.file === committed.copy);
+			this.applyCommittedEditingCopy(asset, committed, active?.url ?? URL.createObjectURL(committed.copy));
+		}
 		this.assets = assets;
 		this.notify();
 		// an import added by a command (paste, drop on the timeline) whose editing copy is still to be made

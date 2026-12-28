@@ -8,7 +8,7 @@ From `apps/web`, in an approved runtime window:
 
 ```sh
 GAZIYAV_TIMELINE_BURST_OUTPUT=/tmp/gaziyav-timeline-preview-after-120.json \
-  /usr/bin/nice -n 15 /Users/comp/Development/gaziyav-agy-lab/bin/bun \
+  /usr/bin/nice -n 15 bun \
   test scripts/regressions/timeline-preview-burst/preview-burst.test.ts
 ```
 
@@ -17,7 +17,7 @@ GAZIYAV_TIMELINE_BURST_OUTPUT=/tmp/gaziyav-timeline-preview-after-120.json \
 Run the existing controller regression in a **separate Bun process**, so the new probe's controlled globals cannot supply APIs missing from its fixture:
 
 ```sh
-/usr/bin/nice -n 15 /Users/comp/Development/gaziyav-agy-lab/bin/bun \
+/usr/bin/nice -n 15 bun \
   test src/timeline/group-move/__tests__/group-drag.test.ts
 ```
 

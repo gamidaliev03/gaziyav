@@ -16,6 +16,7 @@ import {
 	enforceMainTrackStart,
 } from "@/timeline/placement";
 import { cloneAnimations } from "@/animation";
+import { remapEffectParamAnimationOwner } from "@/animation/param-paths";
 import { canElementGoOnTrack } from "@/timeline/placement/compatibility";
 import { mainTrackCutAt } from "@/timeline/placement/main-track";
 import { planSplitTracksAt } from "@/in-out/slice";
@@ -426,8 +427,8 @@ export function planPasteOverwrite({
 		destEntry.sourceTrackIds.add(sourceTrackId);
 
 		for (const { index, item } of indexedGroup) {
-			const built = buildSinglePastedElement({ item, minStart, time, newId });
 			const oldId = copiedExtras?.sourceElementIds[index];
+			const built = buildSinglePastedElement({ item, minStart, time, newId, sourceElementId: oldId });
 			if (oldId) {
 				oldToNewElementIds.set(oldId, built.id);
 				destEntry.localOldToNewIds.set(oldId, built.id);
@@ -437,23 +438,10 @@ export function planPasteOverwrite({
 		builtByDestTrack.set(resolved.trackId, destEntry);
 	}
 
-	// Remap detachedFrom references between simultaneously pasted video + detached audio pairs
+	// Both detached audio and transcripts belong to a copied source clip when it is pasted too.
 	if (oldToNewElementIds.size > 0) {
 		for (const destEntry of builtByDestTrack.values()) {
-			destEntry.elements = destEntry.elements.map((el) => {
-				if (
-					el.type === "audio" &&
-					el.sourceType === "upload" &&
-					el.detachedFrom &&
-					oldToNewElementIds.has(el.detachedFrom)
-				) {
-					return {
-						...el,
-						detachedFrom: oldToNewElementIds.get(el.detachedFrom),
-					};
-				}
-				return el;
-			});
+			destEntry.elements = destEntry.elements.map(element => remapPastedOwner(element, oldToNewElementIds));
 		}
 	}
 
@@ -934,7 +922,7 @@ export class PasteCommand extends Command {
 			return { status: "unchanged" };
 		}
 
-		editor.timeline.updateTracks(relinkInsertedSounds(updatedTracks, this.pastedElements, globalOldToNew));
+		editor.timeline.updateTracks(relinkInsertedOwners(updatedTracks, this.pastedElements, globalOldToNew));
 		return createElementSelectionResult(this.pastedElements);
 	}
 
@@ -1076,26 +1064,38 @@ export class PasteCommand extends Command {
 	}
 }
 
+/** Remap the ownership of a pasted companion, not of originals that share its source. */
+function remapPastedOwner(element: TimelineElement, oldToNew: ReadonlyMap<string, string>): TimelineElement {
+	if (element.type === "audio" && element.sourceType === "upload" && element.detachedFrom) {
+		const source = oldToNew.get(element.detachedFrom);
+		if (source) return {...element, detachedFrom: source};
+	}
+	const oldSource = element.type === "text" ? element.params?.["caption.source"] : undefined;
+	if (typeof oldSource === "string") {
+		const source = oldToNew.get(oldSource);
+		if (source) return {...element, params: {...element.params, "caption.source": source}};
+	}
+	return element;
+}
+
 /** The targeted insert and remaining lanes can be placed in either order. Resolve ownership only
- * after their IDs are known, and only for new elements actually placed (never an original sound). */
-function relinkInsertedSounds(tracks: SceneTracks, refs: readonly ElementRef[], oldToNew: ReadonlyMap<string, string>): SceneTracks {
-	if (!tracks.audio.length || !oldToNew.size) return tracks;
-	const pastedIds = new Set(refs.map((ref) => ref.elementId));
-	const pastedTracks = new Set(refs.map((ref) => ref.trackId));
+ * after their IDs are known, and only for new elements actually placed (never an original). */
+function relinkInsertedOwners(tracks: SceneTracks, refs: readonly ElementRef[], oldToNew: ReadonlyMap<string, string>): SceneTracks {
+	if (!oldToNew.size) return tracks;
+	const pastedIds = new Set(refs.map(ref => ref.elementId));
+	const pastedTracks = new Set(refs.map(ref => ref.trackId));
+	const validOwners = new Map([...oldToNew].filter(([,id]) => pastedIds.has(id)));
 	let changed = false;
-	const audio = tracks.audio.map((track) => {
+	const remapTrack = <T extends TimelineTrack>(track: T): T => {
 		if (!pastedTracks.has(track.id)) return track;
-		let changedTrack = false;
-		const elements = track.elements.map((sound) => {
-			if (sound.sourceType !== "upload" || !sound.detachedFrom || !pastedIds.has(sound.id)) return sound;
-			const source = oldToNew.get(sound.detachedFrom);
-			if (!source || !pastedIds.has(source)) return sound;
-			changed = changedTrack = true;
-			return { ...sound, detachedFrom: source };
-		});
-		return changedTrack ? { ...track, elements } : track;
-	});
-	return changed ? { ...tracks, audio } : tracks;
+		const elements = (track.elements as TimelineElement[]).map(element => pastedIds.has(element.id) ? remapPastedOwner(element, validOwners) : element);
+		if (elements.every((element, i) => element === track.elements[i])) return track;
+		changed = true;
+		return {...track, elements} as T;
+	};
+	const overlay = tracks.overlay.map(remapTrack);
+	const audio = tracks.audio.map(remapTrack);
+	return changed ? {...tracks, overlay, audio} : tracks;
 }
 
 function groupClipboardItemsByTrackId({
@@ -1117,11 +1117,13 @@ function buildSinglePastedElement({
 	item,
 	minStart,
 	time,
+	sourceElementId,
 	newId = generateUUID,
 }: {
 	item: ElementClipboardItem;
 	minStart: MediaTime;
 	time: MediaTime;
+	sourceElementId?: string;
 	newId?: () => string;
 }): TimelineElement {
 	const relativeOffset = subMediaTime({
@@ -1140,7 +1142,9 @@ function buildSinglePastedElement({
 		startTime,
 		params: structuredClone(item.element.params ?? {}),
 		animations: cloneAnimations({
-			animations: item.element.animations,
+			animations: item.element.type === "effect" && item.element.effectType && sourceElementId
+				? remapEffectParamAnimationOwner({ animations: item.element.animations, fromEffectId: sourceElementId, toEffectId: newElementId })
+				: item.element.animations,
 			shouldRegenerateKeyframeIds: true,
 		}),
 	} as TimelineElement;
@@ -1163,14 +1167,10 @@ function buildPastedElements({
 	const oldToNew = new Map<string, string>();
 
 	for (const item of items) {
-		const built = buildSinglePastedElement({ item, minStart, time });
-		if (allItems && copiedExtras?.sourceElementIds) {
-			const idx = allItems.indexOf(item);
-			const oldId = idx >= 0 ? copiedExtras.sourceElementIds[idx] : undefined;
-			if (oldId) {
-				oldToNew.set(oldId, built.id);
-			}
-		}
+		const index = allItems?.indexOf(item) ?? -1;
+		const oldId = index >= 0 ? copiedExtras?.sourceElementIds[index] : undefined;
+		const built = buildSinglePastedElement({ item, minStart, time, sourceElementId: oldId });
+		if (oldId) oldToNew.set(oldId, built.id);
 		elementsToAdd.push(built);
 	}
 

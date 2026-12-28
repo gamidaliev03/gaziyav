@@ -1,10 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-	deleteLiveSelection,
-	liveSelectedElements,
-} from "./delete-selection";
+import { cutSelectedClips } from "./cut-selection";
 import { toast } from "sonner";
 import { t as translate } from "@/i18n";
 import { deleteSelectionWithNotice } from "./delete-notice";
@@ -364,12 +361,7 @@ export function useHotkeyActions() {
 		"cut-selected",
 		() => {
 			if (cutSelectedKeyframes(editor)) return;
-			const live = liveSelectedElements(editor);
-			if (live.length === 0) return;
-			if (!editor.clipboard.copy()) return;
-			const [first] = editor.timeline.getElementsWithTracks({ elements: live });
-			if (first) rememberAttributes(first.element);
-			deleteLiveSelection({ editor });
+			cutSelectedClips(editor);
 		},
 		undefined,
 	);

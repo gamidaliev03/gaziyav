@@ -607,6 +607,7 @@ function MaskNumberField({
 	icon?: React.ReactNode;
 	className?: string;
 }) {
+	const editor = useEditor();
 	const isPercent = param.unit === "percent";
 	const percentMax = param.max ?? 100;
 	const displayMultiplier = isPercent
@@ -660,6 +661,9 @@ function MaskNumberField({
 			onKeyDown={draft.onKeyDown}
 			onScrub={previewFromDisplay}
 			onScrubEnd={onCommit}
+			// Esc/pointercancel must drop the live mask, not preview the rounded field's old value.
+			// A shape dragged on the canvas can contain fractional geometry the field does not display.
+			onScrubCancel={() => editor.timeline.discardPreview()}
 		/>
 	);
 }

@@ -8,6 +8,7 @@ import type { ExportOptions } from "@/export";
 import { jobCenter } from "@/jobs/store";
 import { EditorCore } from "@/core";
 import type { SceneTracks, TimelineElement } from "@/timeline";
+import type { PictureRange } from "@/services/renderer/picture-range";
 import { type CompositionSnapshot, playbackTracks } from "./compositions";
 import { ensureProxies, exportGroups, setExportAll, useLayerProxies } from "./layer-proxies";
 
@@ -22,12 +23,14 @@ export type LayerClips =
  */
 export async function prepareLayerClips({
 	base,
+	pictureRange,
 	options,
 	snapshot,
 	isCancelled,
 	onProgress,
 }: {
 	base: SceneTracks;
+	pictureRange?: PictureRange;
 	options: ExportOptions;
 	snapshot: CompositionSnapshot;
 	isCancelled: () => boolean;
@@ -36,7 +39,7 @@ export async function prepareLayerClips({
 	const noop = { ok: true as const, rendered: 0, release: () => {} };
 	// the main track alone, or chosen elements: no AI layer is in that file
 	if (options.mainTrackOnly || options.elements) return noop;
-	const groups = exportGroups(base, snapshot);
+	const groups = exportGroups(base, snapshot, pictureRange);
 	if (!groups.length) return noop;
 	const assets = new Set(EditorCore.getInstance().media.getAssets().map((a) => a.id));
 	const ready = useLayerProxies.getState().ready;

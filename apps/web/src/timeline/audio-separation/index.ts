@@ -109,8 +109,16 @@ export function detachedSoundOf({ video, tracks }: { video: VideoElement; tracks
 	for (const { trackId, element } of pieces) {
 		if (!element.detachedFrom) continue;
 		const named = byId.get(element.detachedFrom);
-		const ours = element.detachedFrom === video.id || (overlaps(span(element), mine) && (!named || named.mediaId !== video.mediaId || !overlaps(span(named), span(element))));
+		const namedMatchesSource = named?.mediaId === element.mediaId && overlaps(span(named), span(element));
+		const ours = element.detachedFrom === video.id || (overlaps(span(element), mine) && !namedMatchesSource);
 		if (!ours) continue;
+		// A valid explicit owner wins over an incidental aligned copy of the same media.
+		// Recovering it removes its own extracted sound, even if another detached video
+		// overlaps in source and timeline time. Only a stale split tag needs retagging.
+		if (named?.id === video.id && namedMatchesSource) {
+			remove.push({ trackId, elementId: element.id });
+			continue;
+		}
 		const other = playedBy(element);
 		if (other) retag.push({ trackId, elementId: element.id, to: other.id });
 		else remove.push({ trackId, elementId: element.id });

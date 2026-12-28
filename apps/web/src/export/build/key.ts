@@ -15,7 +15,7 @@
 // kept stretches is drawn again and compared (build/fingerprint.ts) before they are trusted.
 //
 // The sound is one key for the whole mix (it is encoded once, whole: nothing to join, nothing to click): every element
-// that makes sound, whole and at its own time, its files, the mix settings — and the mixer: the strip each element
+// that makes sound, at its own time (with conservative visual-only exclusions), its files, the mix settings — and the mixer: the strip each element
 // plays through, the buses, the master's inserts, its fader and its limiter (sound/console/model.ts, sound/master.ts).
 // A timeline that never met the mixer and has no master keeps the key it had.
 
@@ -94,7 +94,8 @@ async function digestChunk(chunk: ArrayBuffer): Promise<string> {
  * Changes anywhere in the interior of a file invalidate the identity. Respects `signal` and
  * never caches partial, failed, or cancelled digests.
  */
-const completedContentMarks = new Map<Blob, string>();
+// A cached mark must not keep a closed project's potentially large File/Blob alive.
+const completedContentMarks = new WeakMap<Blob, string>();
 async function contentMark(file: Blob, signal?: AbortSignal): Promise<string> {
 	throwIfAborted(signal);
 	const cached = completedContentMarks.get(file);
@@ -112,9 +113,6 @@ async function contentMark(file: Blob, signal?: AbortSignal): Promise<string> {
 	const root = sha256(`v${KEY_VERSION}:${file.size}:${chunkHashes.join(",")}`);
 	const mark = `v${KEY_VERSION}:${file.size}:${root}`;
 	completedContentMarks.set(file, mark);
-	if (completedContentMarks.size > 2000) {
-		completedContentMarks.delete(completedContentMarks.keys().next().value as Blob);
-	}
 	return mark;
 }
 
@@ -134,8 +132,13 @@ export async function assetIdentities(
 	assets: readonly AssetLike[],
 	options: AssetIdentityOptions = {},
 ): Promise<Map<string, string>> {
-	const { signal, concurrency = DEFAULT_HASH_CONCURRENCY } = options;
-	throwIfAborted(signal);
+	const { signal: externalSignal, concurrency = DEFAULT_HASH_CONCURRENCY } = options;
+	throwIfAborted(externalSignal);
+	// A failed worker makes this whole identity set unusable. Stop siblings before their next chunk.
+	const controller = new AbortController();
+	const signal = controller.signal;
+	const stop = () => controller.abort();
+	externalSignal?.addEventListener("abort", stop, { once: true });
 
 	const out = new Map<string, string>();
 	const inFlightByBlob = new Map<Blob, Promise<string>>();
@@ -160,9 +163,16 @@ export async function assetIdentities(
 		}
 	};
 
-	await Promise.all(Array.from({ length: Math.min(limit, assets.length) }, () => worker()));
-	throwIfAborted(signal);
-	return out;
+	try {
+		await Promise.all(Array.from({ length: Math.min(limit, assets.length) }, () => worker()));
+		throwIfAborted(signal);
+		return out;
+	} catch (error) {
+		stop();
+		throw error;
+	} finally {
+		externalSignal?.removeEventListener("abort", stop);
+	}
 }
 
 interface ElementLike {
@@ -188,7 +198,7 @@ const ELEMENT_DROP = new Set(["startTime", "name", "groupId", "beats", "buffer"]
 /**
  * What of a clip is heard and never seen (Inspector → Audio: level, pan, mute, fades, the voice's role, the audio
  * effects «fx.…», and the keys of level and pan). A change in them leaves the picture's keys alone — turning a clip
- * down does not render its frames again; the mix has its own key, made of the whole element.
+ * down does not render its frames again; the mix has its own independent key.
  */
 const AUDIO_PARAM = /^(volume|pan|muted|fadeIn|fadeOut|duckUnderVoice|voiceRole)$|^fx\./;
 const AUDIO_ANIMATION = /^(volume|pan)$/;
@@ -202,6 +212,26 @@ export function pictureOf(element: ElementLike): Plain {
 	if (element.type !== "video" && element.type !== "audio") return element;
 	const { isSourceAudioEnabled: _heard, ...seen } = element as Plain;
 	return { ...seen, params: without(element.params, AUDIO_PARAM), animations: without(element.animations, AUDIO_ANIMATION) };
+}
+
+/**
+ * Opacity is a picture-only property of video clips. The audio mixer reads volume, pan, mute,
+ * fades, retiming, source audio and audio effects, not the compositing opacity or its animation.
+ * Canonicalize the existing opacity field to its default (so existing default-clip keys remain
+ * usable), and omit its animation channel. All other known and unknown fields remain in the key.
+ */
+function soundOf(element: ElementLike): Plain {
+	if (element.type !== "video") return element;
+	const params = element.params;
+	const animations = element.animations;
+	const hasOpacity = !!params && typeof params === "object" && Object.hasOwn(params, "opacity");
+	const hasOpacityKeys = !!animations && typeof animations === "object" && Object.hasOwn(animations, "opacity");
+	if (!hasOpacity && !hasOpacityKeys) return element;
+	return {
+		...element,
+		...(hasOpacity ? { params: { ...(params as Plain), opacity: 1 } } : {}),
+		...(hasOpacityKeys ? { animations: without(animations, /^opacity$/) } : {}),
+	};
 }
 
 /**
@@ -239,9 +269,7 @@ export function transitionReach(tracks: TracksLike, ticksPerSecond: number): num
 /** One key per stretch (hex). */
 export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPerSecond, global, signal }: VideoKeyInput): Promise<string[]> {
 	throwIfAborted(signal);
-	const identities = new Map([...(await assetIdentities(assets, { signal }))].map(([id, text]) => [id, sha256(text)]));
-	throwIfAborted(signal);
-	const assetIds = [...identities.keys()];
+	const assetIds = [...new Set(assets.map(asset => asset.id))];
 	// media made from other media (smooth-motion pictures, an editing copy's original, AI results) go with what they are made from
 	const assetText = new Map(assets.map((asset) => [asset.id, canonical(asset, ASSET_DROP)]));
 	const madeFrom = new Map<string, string[]>();
@@ -269,6 +297,10 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 		const transitions = (track.transitions ?? []).map((transition) => ({ text: canonical(transition), hash: sha256(canonical(transition)) }));
 		return { index, head: sha256(canonical(track, TRACK_DROP)), elements, longest, transitions };
 	});
+	// Only files named by picture elements (including derived media) can contribute to a stretch.
+	const needed = new Set(prepared.flatMap(track => track.elements.flatMap(element => element.assets)));
+	const identities = new Map([...(await assetIdentities(assets.filter(asset => needed.has(asset.id)), { signal }))].map(([id, text]) => [id, sha256(text)]));
+	throwIfAborted(signal);
 	const reach = transitionReach(tracks, ticksPerSecond);
 	const globalText = sha256(canonical({ v: KEY_VERSION, global, ticksPerFrame, ticksPerSecond }));
 	const keys: string[] = [];
@@ -308,14 +340,12 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 }
 
 /**
- * The whole mix's key: every element that makes sound (whole, at its own time), its files, the mix settings, and the
+ * The whole mix's key: every element that makes sound (at its own time), its files, the mix settings, and the
  * mixer — each sounding track's strip, the buses, the master (inserts, fader, limiter).
  */
 export async function audioKey({ elements, tracks, assets, global, signal }: { elements: readonly ElementLike[]; tracks: TracksLike; assets: readonly AssetLike[]; global: unknown; signal?: AbortSignal }): Promise<string> {
 	throwIfAborted(signal);
-	const identities = await assetIdentities(assets, { signal });
-	throwIfAborted(signal);
-	const ids = [...identities.keys()];
+	const ids = [...new Set(assets.map(asset => asset.id))];
 	const lines: string[] = [canonical({ v: KEY_VERSION, global })];
 	const named = new Set<string>();
 	const all = [...tracks.overlay, tracks.main, ...tracks.audio];
@@ -330,7 +360,7 @@ export async function audioKey({ elements, tracks, assets, global, signal }: { e
 		for (const element of track.elements) trackOf.set(element.id, text);
 	}
 	for (const element of [...elements].sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))) {
-		const body = canonical(element, new Set(["name", "groupId", "beats", "buffer"]));
+		const body = canonical(soundOf(element), new Set(["name", "groupId", "beats", "buffer"]));
 		lines.push(`E:${trackOf.get(element.id) ?? ""}:${body}`);
 		for (const id of ids) if (body.includes(id)) named.add(id);
 	}
@@ -344,6 +374,8 @@ export async function audioKey({ elements, tracks, assets, global, signal }: { e
 	if (master && typeof master === "object" && ((typeof master.gainDb === "number" && master.gainDb !== 0) || typeof master.ceilingDb === "number")) {
 		lines.push(`M:${canonical({ gainDb: master.gainDb, ceilingDb: master.ceilingDb })}`);
 	}
+	const identities = await assetIdentities(assets.filter(asset => named.has(asset.id)), { signal });
+	throwIfAborted(signal);
 	for (const id of [...named].sort()) lines.push(`A:${identities.get(id) ?? id}`);
 	return sha256(lines.join("\n"));
 }

@@ -473,6 +473,93 @@ describe("a grade node's reset", () => {
 		expect(editor.command.depth()).toBe(depth);
 	});
 
+
+	test("paste grade on a shorter clip samples its boundary and cannot navigate to an off-clip key", async () => {
+		const { editor, clip, trackId, main } = setup();
+		const { gradeOf, pasteGrade } = await import("../clipboard");
+		const { keyStepper } = await import("@/components/editor/panels/properties/hooks/apply-params");
+		const { getElementKeyframes, buildEffectParamPath } = await import("@/animation");
+		const { buildScene } = await import("@/services/renderer/scene-builder");
+		const { resolveRenderTree } = await import("@/services/renderer/resolve");
+		const { VideoNode } = await import("@/services/renderer/nodes/video-node");
+		const ref = { trackId, elementId: clip.id };
+		const sourceColor = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { look: "none" } });
+		editor.timeline.toggleClipEffect({ ...ref, effectId: "node-b" });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: "node-b", paramKey: "gainM", time: S as never, value: 1.5 });
+		for (const [effectId, paramKey, first, last] of [[sourceColor, "exposure", .5, 1.5], ["node-a", "gainM", 1, 3]] as const) {
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: 0 as never, value: first });
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: (4 * S) as never, value: last });
+		}
+		const insert = (name: string, start: number, duration: number) => {
+			const built = elements.buildElementFromMedia({ mediaId: "m", mediaType: "video", name, duration: duration as never, startTime: start as never });
+			editor.timeline.insertElement({ element: { ...built, sourceDuration: duration } as never, placement: { mode: "explicit", trackId } as never });
+			return main().elements.find(element => element.name === name)!;
+		};
+		const short = insert("Short", 8 * S, 2 * S);
+		insert("Neighbor", 10 * S, 4 * S);
+		const shortRef = { trackId, elementId: short.id };
+		const grainId = editor.timeline.addClipEffect({ ...shortRef, effectType: "studio.grain", params: { amount: .3 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...shortRef, effectId: grainId, paramKey: "amount", time: S as never, value: .5 });
+		const oldColor = editor.timeline.addClipEffect({ ...shortRef, effectType: "studio.color", params: { look: "none", exposure: .2 } });
+		editor.timeline.upsertEffectParamKeyframe({ ...shortRef, effectId: oldColor, paramKey: "exposure", time: S as never, value: .2 });
+		const read = () => main().elements.find(element=>element.id===short.id)!;
+		const source = () => main().elements.find(element=>element.id===clip.id)!;
+		const target = () => ({ kind: "clip" as const, trackId, element: read(), effect: read().effects?.find(e=>e.type==="studio.color")??null });
+		const original = editor.scenes.getActiveScene().tracks;
+		const oldGrainKeys = getElementKeyframes({ animations: read().animations }).filter(k=>k.propertyPath.includes(grainId));
+		const copied = gradeOf({ kind: "clip", trackId, element: source(), effect: source().effects?.find(e=>e.id===sourceColor)??null });
+		const sourceKeys = getElementKeyframes({ animations: source().animations });
+		editor.selection.setSelectedElements({ elements: [shortRef] });
+		expect(pasteGrade([target()], copied)).toBe(1);
+		const after = editor.scenes.getActiveScene().tracks;
+		const effect = target().effect!;
+		const path = buildEffectParamPath({ effectId: effect.id, paramKey: "exposure" });
+		const node = read().effects!.filter(e=>e.type===grade.GRADE_EFFECT_TYPE);
+		const gainPath = buildEffectParamPath({ effectId: node[0].id, paramKey: "gainM" });
+		// Actual Inspector keyframe navigation should end on this clip's 2s boundary, not the neighbor.
+		editor.playback.seek({ time: (read().startTime + S) as never });
+		keyStepper({ editor, element: read(), paths: [path], localTime: S as never }).onNext?.();
+		expect(Number(editor.playback.getCurrentTime())).toBe(read().startTime + read().duration);
+		const pastedKeys = getElementKeyframes({ animations: read().animations });
+		const values = (p: string) => pastedKeys.filter(k=>k.propertyPath===p).map(k=>[k.time,k.value]);
+		expect(values(path)).toEqual([[0,.5],[2*S,1]]);
+		expect(values(gainPath)).toEqual([[0,1],[2*S,2]]);
+		expect(values(buildEffectParamPath({ effectId: node[1].id, paramKey: "gainM" }))).toEqual([[S,1.5]]);
+		expect(node.map(e=>e.enabled)).toEqual([true,false]);
+		expect(pastedKeys.filter(k=>k.propertyPath.includes(grainId))).toEqual(oldGrainKeys);
+		const copiedKeys = pastedKeys.filter(k=>k.propertyPath===path||k.propertyPath===gainPath);
+		expect(copiedKeys.every(k=>!sourceKeys.some(source=>source.id===k.id))).toBe(true);
+		expect(source()).toEqual(original.main.elements.find(e=>e.id===clip.id)!);
+		const canvas = { width: 320, height: 180 } as unknown as OffscreenCanvas;
+		const renderer = {
+			width: 320, height: 180, fps: { numerator: 30, denominator: 1 },
+			videoCache: { getFrameAt: async () => ({ canvas, timestamp: 0, duration: 1 / 30 }), shownFrame: () => ({ canvas, timestamp: 0, duration: 1 / 30 }) },
+		} as unknown as import("@/services/renderer/canvas-renderer").CanvasRenderer;
+		const file = new File(["fixture"],"fixture.mov",{type:"video/quicktime"});
+		const media: import("@/media/types").MediaAsset = { id:"m", name:file.name, url:"blob:m", type:"video", duration:8, width:320, height:180, fps:30, file };
+		const rendered = async (tracks: typeof after, tick: number, isPreview: boolean) => {
+			const scene = buildScene({ tracks, mediaAssets:[media], duration:14*S, canvasSize:{width:320,height:180},background:{type:"color",color:"#000000"},isPreview });
+			const result = await resolveRenderTree({ node:scene,renderer,time:tick,strict:!isPreview });
+			expect(result.issues).toEqual([]);
+			const item = scene.children.find(n=>n instanceof VideoNode&&n.params.elementId===short.id) as InstanceType<typeof VideoNode>;
+			const passes = item.resolved?.effectPasses.flat()??[];
+			return { passes: passes.map(p=>p.shader), exposure:(passes.find(p=>p.shader==="studio.color")?.uniforms.u_params as number[]|undefined)?.[0] };
+		};
+		const time = read().startTime+S;
+		const visible = await rendered(after,time,true);
+		expect(visible.exposure).toBeCloseTo(.75,5);
+		expect(visible.passes).toEqual(["studio.grain", "studio.color", "studio.grade"]);
+		expect(await rendered(after,time,false)).toEqual(visible);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(original);
+		const undone = await rendered(original,time,true);
+		expect(undone.exposure).toBeCloseTo(.2,5);
+		expect(await rendered(original,time,false)).toEqual(undone);
+		editor.command.redo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(after);
+		expect(await rendered(after,time,true)).toEqual(visible);
+	});
+
 	test("one ⌘Z brings the node's keys back", () => {
 		const { editor, trackId, main, clip } = setup();
 		editor.timeline.upsertKeyframes({

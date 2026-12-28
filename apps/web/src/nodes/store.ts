@@ -36,7 +36,7 @@ import {
 	stableJson,
 	validateBoards,
 } from "./model";
-import type { NodeRun } from "./types";
+import type { DeferredNodeChange, NodeRun } from "./types";
 import { afterSpot, boxesOf, freeSpot, GAP, guessSize, reflowBelow, type Sizes, tidyLayout } from "./components/flow";
 
 export const HISTORY_LIMIT = 100;
@@ -129,6 +129,8 @@ export interface NodesState {
 	clearOutput(id: string): void;
 	/** The service job of a running node (saved, for reattach); undefined clears it. Not an undo step. */
 	setJob(id: string, job: NodeJob | undefined, boardId?: string): void;
+	/** A result/receipt received for a closed project, applied when that exact project opens again. */
+	deferNodeChange(projectId: string, boardId: string, nodeId: string, change: DeferredNodeChange): void;
 	/** A media replacement is one timeline undo step. Board history follows the new media identity. */
 	replaceMedia(projectId: string, from: { id: string; name: string }, to: { id: string; name: string }): BoardsDoc | null;
 	/** Results whose Media asset is gone are emptied. */
@@ -181,6 +183,9 @@ let pending = false;
  * they are put back when that project is opened again, never lost.
  */
 const keptDocs = new Map<string, BoardsDoc>();
+// The active project's board saver cannot write a closed project. Hold late callbacks for the
+// original owner in this session, then apply and save them in arrival order when it is opened.
+const deferredChanges = new Map<string, Array<{ boardId: string; nodeId: string; change: DeferredNodeChange }>>();
 
 export const useNodesStore = create<NodesState>()((set, get) => {
 	const scheduleSave = () => {
@@ -278,6 +283,11 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			set({ open: true, projectId, doc, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
 			if (kept) scheduleSave();
 			else if (!loaded && hint) scheduleSave();
+			const deferred = deferredChanges.get(projectId);
+			if (deferred) {
+				deferredChanges.delete(projectId);
+				for (const { boardId, nodeId, change } of deferred) get().deferNodeChange(projectId, boardId, nodeId, change);
+			}
 		},
 		close() {
 			set({ open: false });
@@ -600,6 +610,17 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 				else delete next.job;
 				return next;
 			});
+		},
+		deferNodeChange(projectId, boardId, nodeId, change) {
+			if (!projectId) return;
+			if (get().projectId === projectId) {
+				if (change.kind === "job") get().setJob(nodeId, change.job, boardId);
+				else get().setOutput(nodeId, change.output, boardId);
+				return;
+			}
+			const changes = deferredChanges.get(projectId) ?? [];
+			changes.push({ boardId, nodeId, change });
+			deferredChanges.set(projectId, changes);
 		},
 		replaceMedia(projectId, from, to) {
 			const state = get();

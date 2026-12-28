@@ -139,7 +139,7 @@ export const lipsyncRunner: NodeRunner = {
 		return lipsyncFiles({ face, sound, model: lipModelOf(node), fit: str(node.params.fit), ctl });
 	},
 	async reattach(node: BoardNode, job: NodeJob, ctl) {
-		const s = await studioJobOrNull(job.id);
+		const s = await studioJobOrNull(job.id, ctl.signal);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
 		return lipsyncResult(done.result, done.cost, ctl.projectId, "Lipsync", job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);

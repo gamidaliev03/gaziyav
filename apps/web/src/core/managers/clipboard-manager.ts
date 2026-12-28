@@ -12,7 +12,8 @@ import {
 	type CopyContext,
 	type PasteContext,
 } from "@/clipboard";
-import { propagateCopiedElementsExtras } from "@/clipboard/handlers/elements";
+import { prepareElementsCut, propagateCopiedElementsExtras } from "@/clipboard/handlers/elements";
+import type { ElementRef, SceneTracks } from "@/timeline/types";
 import type { CommandCommitStatus } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
 import {
@@ -93,13 +94,26 @@ export class ClipboardManager {
 	}
 
 	copy(): boolean {
-		const entry = copyClipboardEntry({
-			context: this.getCopyContext(),
-		});
-		if (!entry) {
-			return false;
-		}
+		return this.prepareCopy()?.() ?? false;
+	}
 
+	/** Read the current selection into a staged entry without replacing the clipboard yet.
+	 * A destructive Cut publishes the snapshot only after its edit commits. */
+	prepareCopy(): (() => boolean) | null {
+		const entry = copyClipboardEntry({ context: this.getCopyContext() });
+		return entry ? () => this.recordCopiedEntry(entry) : null;
+	}
+
+	/** Staging is read-only: the existing clipboard survives a rejected cut. */
+	prepareCut(tracks: SceneTracks, selectedElements: readonly ElementRef[]): ((after: SceneTracks) => boolean) | null {
+		const finish = prepareElementsCut(tracks, selectedElements);
+		return finish ? (after) => {
+			const entry = finish(after);
+			return entry ? this.recordCopiedEntry(entry) : false;
+		} : null;
+	}
+
+	private recordCopiedEntry(entry: ClipboardEntry): boolean {
 		this.entry = entry;
 		this.bumpRevision();
 		setActivePasteOverwritePreview(null);

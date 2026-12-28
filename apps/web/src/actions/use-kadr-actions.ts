@@ -328,8 +328,12 @@ export function useKadrActions() {
 					return;
 				}
 				// ⌘S also keeps a version for Restore previous version.
-				if (projectId === editor.project.getActiveOrNull()?.metadata.id) editor.project.backupNow();
+				const versionSaved = projectId === editor.project.getActiveOrNull()?.metadata.id && await editor.project.backupNow();
 				const mirrored = !projectId || await flushPendingDiskCopy(projectId);
+				if (!versionSaved) {
+					toast.warning(translate("Project saved, but the version was not saved."), { description: translate("Please try again") });
+					return;
+				}
 				if (mirrored) toast.success(translate("Saved"), { duration: 1200 });
 				else toast.info(translate("Saved. The disk backup is still updating."));
 			});

@@ -13,7 +13,8 @@ import { buildElementFromMedia } from "@/timeline/element-utils";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { addFollowPaths } from "@/motion/follow";
 import { type Flattened, flattenCompositions } from "./flatten";
-import { planGroups, TOP_TRACK } from "./layer-groups";
+import { coveredFrames, planGroups, TOP_TRACK } from "./layer-groups";
+import { pictureRangeDependencies, type PictureRange } from "@/services/renderer/picture-range";
 import type { MontageInput, MontageItem } from "./types";
 import type { CompositionSnapshot } from "./compositions";
 import type { TProjectSettings } from "@/project/types";
@@ -279,8 +280,37 @@ export async function ensureProxies(groups: LayerGroup[], settings: TProjectSett
 }
 
 /** Every AI-layer group of what the export will render (the same tracks, and keys, as playbackTracks during it). */
-export function exportGroups(base: SceneTracks, { settings, scenes }: CompositionSnapshot): LayerGroup[] {
+export function exportGroups(base: SceneTracks, { settings, scenes }: CompositionSnapshot, range?: PictureRange): LayerGroup[] {
 	const fps = settings.fps.denominator > 0 ? settings.fps.numerator / settings.fps.denominator : 30;
 	const flat = flattenCompositions({ tracks: base, scenes, canvas: settings.canvasSize, fps });
-	return layerGroups(flat, settings.canvasSize, fps, true);
+	const groups = layerGroups(flat, settings.canvasSize, fps, true);
+	return range ? proxyGroupsForPictureRange(groups, flat.tracks, fps, range) : groups;
+}
+
+/**
+ * Preserve the original grouping/key/covered frame placement, and only prepare groups whose proxy clips may
+ * actually be drawn during this marked range. Model the same one-proxy-per-track layout before fetching/rendering
+ * a single group; this also catches held extended frames under an adjustment-layer pair transition.
+ */
+export function proxyGroupsForPictureRange(groups: LayerGroup[], tracks: SceneTracks, fps: number, range: PictureRange): LayerGroup[] {
+	let planned = tracks;
+	for (const group of groups) {
+		const end = Math.max(...group.items.map(it => it.from + it.dur));
+		const [first, last] = coveredFrames({ items: group.items, fps, durationInFrames: Math.max(2, Math.ceil(end * fps) + 1) });
+		const element = {
+			...buildElementFromMedia({
+				mediaId: "",
+				mediaType: "video",
+				name: "AI layer",
+				duration: mediaTimeFromSeconds({ seconds: (last - first + 1) / fps }),
+				startTime: mediaTimeFromSeconds({ seconds: first / fps }),
+			}),
+			id: "ai-proxy~" + group.key,
+			isSourceAudioEnabled: false,
+		} as TimelineElement;
+		const track = { id: "ai-proxy-track~" + group.key, name: "AI layer", type: "video", elements: [element], hidden: false, muted: true } as OverlayTrack;
+		planned = withLayerTrack(planned, group.zTrack, track);
+	}
+	const needed = new Set(pictureRangeDependencies(planned, range).overlay.flatMap(track => track.elements.map(el => el.id)));
+	return groups.filter(group => needed.has("ai-proxy~" + group.key));
 }

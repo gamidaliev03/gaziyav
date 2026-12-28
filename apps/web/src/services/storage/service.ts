@@ -693,6 +693,7 @@ class StorageService {
 			neural: mediaAsset.neural,
 			motionProxy: mediaAsset.motionProxy,
 			editingOriginalOf: mediaAsset.editingOriginalOf,
+			editingOriginalId: mediaAsset.editingOriginalId,
 			// what the file really is (codec, colour, timecode, tracks): without it the project opens without it
 			probe: mediaAsset.probe,
 			...(where ? { source: where.source } : {}),
@@ -860,6 +861,7 @@ class StorageService {
 			neural: metadata.neural,
 			motionProxy: metadata.motionProxy,
 			editingOriginalOf: metadata.editingOriginalOf,
+			editingOriginalId: metadata.editingOriginalId,
 			...(metadata.probe ? { probe: metadata.probe } : {}),
 			...(metadata.source ? { source: metadata.source } : {}),
 			...(metadata.inPlace ? { inPlace: true } : {}),
@@ -867,7 +869,7 @@ class StorageService {
 	}
 
 	/** A stored copy: the file itself, or null when it is left out (none, or damaged — its clips say so). */
-	private async storedAsset(metadata: MediaAssetData, stored: File | null): Promise<MediaAsset | null> {
+	private async storedAsset(metadata: MediaAssetData, stored: File | null, reportDamage = true): Promise<MediaAsset | null> {
 		if (!stored) return null;
 		const file = asNamedFile(stored, metadata.name);
 		// A stored copy that is there but can't be read is left out: its clips say «damaged» by name (relink/damaged.ts).
@@ -875,10 +877,10 @@ class StorageService {
 		const originalOf = metadata.editingOriginalOf;
 		if (await storedFileDamaged({ file, size: metadata.size, type: metadata.type, name: metadata.name })) {
 			console.warn("[storage] the stored media file is damaged", { id: metadata.id, name: metadata.name, size: file.size, stored: metadata.size, originalOf });
-			markDamaged(metadata.id, metadata.name, { originalOf });
+			if (reportDamage) markDamaged(metadata.id, metadata.name, { originalOf });
 			return null;
 		}
-		forgetDamaged(metadata.id, { originalOf });
+		if (reportDamage) forgetDamaged(metadata.id, { originalOf });
 		return this.assetOf(metadata, file);
 	}
 
@@ -929,6 +931,16 @@ class StorageService {
 		};
 		await Promise.all(Array.from({ length: Math.min(8, ids.length) }, worker));
 
+		// Damage notices should describe the original this edit would actually
+		// export. Old reverse records remain recoverable but must neither set
+		// nor clear the chosen source's warning during parallel reads.
+		const originalOwners = new Map<string, string | null>();
+		for (const { metadata } of entries) {
+			if (!metadata || metadata.editingOriginalOf || metadata.editingOriginalId === undefined) continue;
+			originalOwners.set(metadata.id, metadata.editingOriginalId);
+			forgetDamaged(metadata.id, { originalOf: metadata.id });
+		}
+
 		const wanted = entries
 			.map((entry, index) => ({ ...entry, index }))
 			.filter(
@@ -943,6 +955,8 @@ class StorageService {
 		const build = async (index: number) => {
 			const { metadata, stored } = entries[index];
 			if (!metadata) return;
+			const reportDamage = !metadata.editingOriginalOf || !originalOwners.has(metadata.editingOriginalOf) ||
+				originalOwners.get(metadata.editingOriginalOf) === metadata.id;
 			try {
 				// its copy is being written in this window right now: the clip plays the file it is written from
 				const writing = fileBeingStored(metadata.id, projectId);
@@ -952,13 +966,13 @@ class StorageService {
 				}
 				const original = fromOriginal.get(index);
 				if (!original) {
-					results[index] = await this.storedAsset(metadata, stored);
+					results[index] = await this.storedAsset(metadata, stored, reportDamage);
 					return;
 				}
 				if (!original.file) {
 					if (metadata.inPlace) console.warn("[storage] the original is not where it was", { id: metadata.id, name: metadata.name, status: original.status });
 					// a cut copy whose original is gone too: what is left of the copy says «damaged», as before
-					results[index] = metadata.inPlace ? null : await this.storedAsset(metadata, stored);
+					results[index] = metadata.inPlace ? null : await this.storedAsset(metadata, stored, reportDamage);
 					return;
 				}
 				// a file used in place has no copy: what is there is left by a «Collect» a crash cut short
@@ -966,7 +980,7 @@ class StorageService {
 			// renamed, moved, or changed in place: the list follows it
 				const now: MediaAssetData = original.source ? { ...metadata, source: original.source, size: original.source.size, lastModified: original.source.lastModified } : metadata;
 				if (original.source) await mediaMetadataAdapter.set({ key: metadata.id, value: now }).catch(() => {});
-				forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf });
+				if (reportDamage) forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf });
 				const file = asNamedFile(original.file, metadata.name);
 				results[index] = await this.assetOf(now, file);
 				if (!metadata.inPlace && redo) {

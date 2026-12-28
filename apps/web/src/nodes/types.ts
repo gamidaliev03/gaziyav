@@ -118,12 +118,17 @@ export interface RunReport {
 	usd: number;
 }
 
+/** A receipt or completed take delivered after its owning project was unloaded. */
+export type DeferredNodeChange = { kind: "job"; job: NodeJob | undefined } | { kind: "output"; output: NodeOutput };
+
 export interface EngineHooks {
 	/** Current board (the store's shown board, or the one with that id). */
 	board(boardId: string): Board | undefined;
 	setOutput(boardId: string, nodeId: string, output: NodeOutput): void;
 	setJob(boardId: string, nodeId: string, job: NodeJob | undefined): void;
 	setRun(nodeId: string, run: Partial<NodeRun> | null): void;
+	/** A dormant owner can be updated on its next opening; never address the active duplicate. */
+	deferNodeChange?(projectId: string, boardId: string, nodeId: string, change: DeferredNodeChange): void;
 	projectId(): string;
 }
 
@@ -142,6 +147,11 @@ export const BLOCK_TEXT: Record<PlanBlock["reason"], string> = {
 	pick: "Pick a source first",
 	input: "Connect the inputs first",
 };
+
+/** A Studio receipt was accepted, but Stop did not observe a terminal job state. */
+export class StudioWaitStopped extends DOMException {
+	constructor() { super("Stopped waiting. Retry checks the same job.", "AbortError"); }
+}
 
 export function onCancel(signal: AbortSignal, cancel: () => void): () => void {
 	if (signal.aborted) cancel();

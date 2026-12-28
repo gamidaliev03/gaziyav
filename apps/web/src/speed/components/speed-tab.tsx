@@ -61,6 +61,20 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 		commitConstantSpeed({ editor, trackId, elementId: element.id, rate: nextRate, maintainPitch: nextMaintainPitch, fallback: element.retime, force: true });
 	};
 
+	// Keep pitch is an audio preference, not a request to replace the time mapping. On Normal,
+	// the speed field shows a ramp's average but switching pitch must leave the actual curve intact.
+	const commitPitch = (checked: boolean) => {
+		const committed = committedRetime();
+		if (committed?.mode === "curve" && committed.curve) {
+			clearPreview();
+			if (checked !== (committed.maintainPitch ?? false)) {
+				editor.timeline.updateElementRetime({ trackId, elementId: element.id, retime: { ...committed, maintainPitch: checked } });
+			}
+			return;
+		}
+		commitRetime({ rate, maintainPitch: checked });
+	};
+
 	const speedDraft = usePropertyDraft({
 		// the clip writes it («50 %», «200 %»); «2x» / «0.5×» typed still read as a multiplier
 		displayValue: String(speedPercent(rate)),
@@ -152,7 +166,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 					title={isPitchPreserveAvailable ? "Voices keep their pitch while the speed changes" : "Not at this speed"}
 					checked={maintainPitch}
 					disabled={!isPitchPreserveAvailable}
-					onCheckedChange={(checked) => commitRetime({ rate, maintainPitch: checked })}
+					onCheckedChange={commitPitch}
 				/>
 			</InspectorRow>
 		</>

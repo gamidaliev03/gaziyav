@@ -2,7 +2,8 @@
 
 // The speed-ramp editor: speed (log scale 0.1–10×) over the clip, smooth through draggable points.
 // Drag a point up/down (speed) and sideways; double-click empty space to add a point, a point to remove it.
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import { getCurveTable, MAX_CURVE_SPEED, MIN_CURVE_SPEED, normalizeCurvePoints, SPEED_CURVE_PRESETS } from "@/retime/curve";
 import type { SpeedCurve, SpeedCurvePresetId } from "@/motion/types";
 import { cn } from "@/utils/ui";
@@ -79,16 +80,26 @@ export function SpeedCurveEditor({
 	playhead,
 	onPreview,
 	onCommit,
+	onCancel,
 }: {
 	curve: SpeedCurve;
 	/** Source fraction (0..1) under the playhead, when the playhead is on the clip. */
 	playhead?: number | null;
 	onPreview: (curve: SpeedCurve) => void;
 	onCommit: (curve: SpeedCurve) => void;
+	onCancel: () => void;
 }) {
 	const svgRef = useRef<SVGSVGElement>(null);
 	const [draft, setDraft] = useState<SpeedCurve | null>(null);
 	const [drag, setDrag] = useState<number | null>(null);
+	const gesture = useRef<{
+		point: number;
+		pointerId: number;
+		draft: SpeedCurve | null;
+		preview: (curve: SpeedCurve) => void;
+		finish: (commit: boolean) => void;
+	} | null>(null);
+	useEffect(() => () => gesture.current?.finish(false), []);
 	const shown = draft ?? curve;
 	const points = useMemo(() => normalizeCurvePoints(shown.points), [shown.points]);
 	const path = useMemo(() => curvePath(points), [points]);
@@ -99,10 +110,11 @@ export function SpeedCurveEditor({
 	};
 
 	const move = (e: React.PointerEvent) => {
-		if (drag === null) return;
+		const active = gesture.current;
+		if (!active || active.pointerId !== e.pointerId) return;
 		const { x, y } = toLocal(e);
-		const next = points.map((p) => ({ ...p }));
-		const i = drag;
+		const next = (active.draft?.points ?? points).map((p) => ({ ...p }));
+		const i = active.point;
 		const v = Math.min(MAX_CURVE_SPEED, Math.max(MIN_CURVE_SPEED, vOf(y)));
 		// Snap to 1× near it — the most wanted value.
 		next[i].y = Math.abs(Math.log(v)) < 0.06 ? 1 : Math.round(v * 100) / 100;
@@ -110,15 +122,39 @@ export function SpeedCurveEditor({
 			next[i].x = Math.min(next[i + 1].x - 0.02, Math.max(next[i - 1].x + 0.02, sOf(x)));
 		}
 		const c = { preset: "custom" as const, points: next };
+		active.draft = c;
 		setDraft(c);
-		onPreview(c);
+		active.preview(c);
 	};
 
-	const end = () => {
-		if (drag === null) return;
-		setDrag(null);
-		if (draft) onCommit(draft);
-		setDraft(null);
+	const begin = (i: number, e: React.PointerEvent<SVGCircleElement>) => {
+		if (!e.isPrimary || e.button !== 0 || gesture.current) return;
+		e.stopPropagation();
+		const target = e.currentTarget;
+		const pointerId = e.pointerId;
+		const finish = (commit: boolean) => {
+			const active = gesture.current;
+			if (!active || active.finish !== finish) return;
+			// Clear synchronously so delayed pointer events (or lost capture after release)
+			// cannot revive or commit the cancelled edit.
+			gesture.current = null;
+			unregister();
+			if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+			setDrag(null);
+			setDraft(null);
+			if (!active.draft) return;
+			if (commit) onCommit(active.draft);
+			else onCancel();
+		};
+		const unregister = registerCanceller({ fn: () => finish(false) });
+		gesture.current = { point: i, pointerId, draft: null, preview: onPreview, finish };
+		target.setPointerCapture(pointerId);
+		setDrag(i);
+	};
+
+	const end = (e: React.PointerEvent) => {
+		const active = gesture.current;
+		if (active?.pointerId === e.pointerId) active.finish(e.type === "pointerup");
 	};
 
 	return (
@@ -130,6 +166,7 @@ export function SpeedCurveEditor({
 				onPointerMove={move}
 				onPointerUp={end}
 				onPointerCancel={end}
+				onLostPointerCapture={end}
 				onDoubleClick={(e) => {
 					if ((e.target as Element).getAttribute("data-curve-point")) return;
 					const { x, y } = toLocal(e);
@@ -161,11 +198,7 @@ export function SpeedCurveEditor({
 						r={drag === i ? 6 : 5}
 						className={cn("fill-background stroke-primary cursor-grab", drag === i && "cursor-grabbing")}
 						strokeWidth="2"
-						onPointerDown={(e) => {
-							e.stopPropagation();
-							(e.target as Element).setPointerCapture?.(e.pointerId);
-							setDrag(i);
-						}}
+						onPointerDown={(e) => begin(i, e)}
 						onDoubleClick={(e) => {
 							e.stopPropagation();
 							if (i === 0 || i === points.length - 1 || points.length <= 2) return;

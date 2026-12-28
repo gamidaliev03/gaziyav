@@ -14,6 +14,10 @@ let wasm: typeof import("@/wasm");
 let layout: typeof import("@/timeline/components/track-layout");
 let altDrag: typeof import("@/actions/alt-drag-duplicate");
 let invariants: typeof import("@/timeline/invariants");
+let tracksCommands: typeof import("@/actions/tracks-edit-command");
+let selectionActions: typeof import("@/timeline/hooks/element/use-element-selection");
+let trackLock: typeof import("@/timeline/track-lock");
+let timelineStore: typeof import("@/timeline/timeline-store");
 
 beforeAll(async () => {
 	await installOpenCutWasm();
@@ -22,6 +26,10 @@ beforeAll(async () => {
 	layout = await import("@/timeline/components/track-layout");
 	altDrag = await import("@/actions/alt-drag-duplicate");
 	invariants = await import("@/timeline/invariants");
+	tracksCommands = await import("@/actions/tracks-edit-command");
+	selectionActions = await import("@/timeline/hooks/element/use-element-selection");
+	trackLock = await import("@/timeline/track-lock");
+	timelineStore = await import("@/timeline/timeline-store");
 	controllerModule = await import("@/timeline/controllers/element-interaction-controller");
 	// The controller listens on the document for the drag's mouse events; set after the imports (a library that finds a
 	// document at load time wants a real one) and taken away after these tests.
@@ -98,6 +106,11 @@ function drag({
 	suspendInitially = false,
 	suspendAfterMove,
 	lateMoveBy,
+	targetRow,
+	linkedAudio = false,
+	undoAfter = false,
+	secondaryRelease,
+	groupLockPath,
 }: {
 	tracks: SceneTracks;
 	selected: string[];
@@ -113,8 +126,31 @@ function drag({
 	suspendAfterMove?: boolean;
 	/** A second pointer move whose requestAnimationFrame has not yet run. */
 	lateMoveBy?: number;
+	/** A vertical drag to this row, rather than staying on the original row. */
+	targetRow?: string;
+	linkedAudio?: boolean;
+	undoAfter?: boolean;
+	/** Release another mouse button while the primary button is still held; then release the primary elsewhere. */
+	secondaryRelease?: { button: number; primaryReleaseBy: number; pressFirst?: boolean };
+	/** Lock an actual selected group member; compare direct press with the surviving preselection. */
+	groupLockPath?: { trackId: string; direct: boolean };
 }) {
 	const editor = setupEditor(tracks, magnet);
+	// The production provider synchronizes these two magnet flags; exercise the exact same visible mode.
+	timelineStore.useTimelineStore.setState({ rippleEditingEnabled: magnet });
+	const liveSelection = selectionActions.buildSelectionActions(editor);
+	if (groupLockPath) {
+		// Real production selection + lock command. Lock drops its members from the selected refs, not the groupId.
+		const ref = display(tracks).flatMap(t=>t.elements.filter(e=>e.id===anchor).map(e=>({trackId:t.id,elementId:e.id})))[0];
+		liveSelection.selectElement(ref);
+		expect(editor.selection.getSelectedElements().map(r=>r.elementId).sort()).toEqual(["p1","p2","tone"]);
+		trackLock.toggleTrackLock(editor, groupLockPath.trackId);
+		expect(editor.selection.getSelectedElements().map(r=>r.elementId).sort()).toEqual(["p1","p2"]);
+		tracks = editor.scenes.getActiveScene().tracks;
+		if(groupLockPath.direct) editor.selection.clearSelection();
+	}
+	if (linkedAudio) editor.command.linkage = { enabled: true, kinds: ["audio"] };
+	const depthBefore = editor.command.depth();
 	const rows = display(tracks);
 	const rowTop = (index: number) => layout.getCumulativeHeightBefore({ tracks: rows, trackIndex: index });
 	const refOf = (id: string) => {
@@ -134,7 +170,14 @@ function drag({
 		viewport: { getZoomLevel: () => 1, getTracksScrollEl: () => scroll, getTracksContainerEl: () => scroll, getHeaderEl: () => null },
 		input: { isShiftHeld: () => suspended },
 		scene: { getTracks: () => editor.scenes.getActiveScene().tracks, getActiveFps: () => ({ numerator: 30, denominator: 1 }) },
-		selection: {
+		selection: groupLockPath ? {
+			getSelected: liveSelection.getSelectedElements,
+			isSelected: liveSelection.isElementSelected,
+			groupOf: liveSelection.groupOf,
+			select: liveSelection.selectElement,
+			handleClick: liveSelection.handleElementClick,
+			clearKeyframeSelection: () => editor.selection.clearKeyframeSelection(),
+		} : {
 			getSelected: () => selected.map(refOf),
 			isSelected: (ref: { elementId: string }) => selected.includes(ref.elementId),
 			groupOf: (ref: { trackId: string; elementId: string }) => [ref],
@@ -154,15 +197,29 @@ function drag({
 			isCopy: () => isCopy,
 			preview: () => {},
 			discardPreview: () => {},
-			commit: () => {
-				throw new Error("not a main-track reorder");
+			commit: ({ trackId, elements, selection }: Parameters<NonNullable<import("@/timeline/controllers/element-interaction-controller").MagnetApi>["commit"]>[0]) => {
+				// Same commit as use-element-interaction.ts (real command; locked-track rejection is not a stub).
+				const before = editor.scenes.getActiveScene().tracks;
+				if (before.main.id !== trackId) return;
+				const onMain = new Set(elements.map(e => e.id));
+				const leave = <T extends TimelineTrack>(rows: T[]): T[] => rows.flatMap(row => {
+					if (!row.elements.some(e => onMain.has(e.id))) return [row];
+					const rest = row.elements.filter(e => !onMain.has(e.id));
+					return rest.length ? [{...row,elements:rest} as T] : [];
+				});
+				editor.command.execute({command:new tracksCommands.TracksEditCommand({
+					before, after:{...before, main:{...before.main,elements} as typeof before.main,overlay:leave(before.overlay),audio:leave(before.audio)},
+					selection,noEngineRipple:true,
+				})});
 			},
 		},
 	};
 	const controller = new controllerModule.ElementInteractionController({ depsRef: { current: deps as never } });
 	const y = rowTop(anchorTrackIndex) + layout.getTrackHeight({ type: rows[anchorTrackIndex].type }) / 2;
 	const x = (s(anchorElement.startTime) + 0.5) * PX_PER_S;
-	const mouse = (type: string, clientX: number) => document.dispatchEvent(Object.assign(new Event(type), { clientX, clientY: y }));
+	const targetIndex = targetRow ? rows.findIndex(t=>t.id===targetRow) : anchorTrackIndex;
+	const targetY = rowTop(targetIndex)+layout.getTrackHeight({type:rows[targetIndex].type})/2;
+	const mouse = (type: string, clientX: number) => document.dispatchEvent(Object.assign(new Event(type), { clientX, clientY: targetY }));
 	controller.onElementMouseDown({
 		event: { button: 0, clientX: x, clientY: y, stopPropagation: () => {}, currentTarget: scroll } as never,
 		element: anchorElement,
@@ -173,6 +230,16 @@ function drag({
 	if (initialView.kind !== "dragging") throw new Error("no drag");
 	const initialLanding = initialView.landing;
 	const initialSnap = snapChanges.at(-1);
+	if (secondaryRelease) {
+		if (secondaryRelease.pressFirst) {
+			controller.onElementMouseDown({ event: { button: secondaryRelease.button, buttons: 1 | (secondaryRelease.button === 1 ? 4 : 2), clientX: x + by * PX_PER_S, clientY: targetY, stopPropagation: () => {}, currentTarget: scroll } as never, element: anchorElement, track: rows[anchorTrackIndex] });
+			const heldAfterOtherPress = { dragging: controller.isDragging, history: editor.command.depth() - depthBefore };
+			expect(heldAfterOtherPress).toEqual({ dragging: true, history: 0 });
+		}
+		document.dispatchEvent(Object.assign(new Event("mouseup"), { clientX: x + by * PX_PER_S, clientY: targetY, button: secondaryRelease.button, buttons: 1 }));
+		const heldAfterOtherRelease = { active: controller.isActive, tracks: editor.scenes.getActiveScene().tracks, history: editor.command.depth() - depthBefore };
+		expect(heldAfterOtherRelease).toEqual({ active: true, tracks, history: 0 });
+	}
 	if (lateMoveBy !== undefined) mouse("mousemove", x + lateMoveBy * PX_PER_S);
 	if (suspendAfterMove !== undefined) {
 		suspended = suspendAfterMove;
@@ -187,8 +254,13 @@ function drag({
 	const landing = shown.landing;
 	const shownSnap = snapChanges.at(-1);
 	const line = shown.dropTarget?.isNewTrack ? shown.dropTarget.trackIndex : null;
-	mouse("mouseup", x + (lateMoveBy ?? by) * PX_PER_S);
-	return { before: tracks, after: editor.scenes.getActiveScene().tracks, landing, line, copy: isCopy, initialLanding, initialSnap, shownSnap };
+	const releaseX = x + (secondaryRelease?.primaryReleaseBy ?? lateMoveBy ?? by) * PX_PER_S;
+	if (secondaryRelease) {
+		document.dispatchEvent(Object.assign(new Event("mouseup"), { clientX: releaseX, clientY: targetY, button: 0, buttons: 0 }));
+	} else mouse("mouseup", releaseX);
+	const after=editor.scenes.getActiveScene().tracks,depthAfter=editor.command.depth();
+	if(undoAfter) editor.command.undo();
+	return { before: tracks, after, landing, line, copy: isCopy, initialLanding, initialSnap, shownSnap, depthBefore, depthAfter, undone:editor.scenes.getActiveScene().tracks };
 }
 
 /** Where a landing spot really is after the drop: [row (an existing track's id, or `new@<line>`), start s]. */
@@ -310,6 +382,100 @@ describe("a selection dragged by mouse lands where its ghost is", () => {
 			globalThis.cancelAnimationFrame = oldCancel;
 		}
 	});
+
+	for (const count of [1, 2]) {
+		test(`protected magnetic main (${count} clip${count===1?"":"s"}): dragging every clip away advertises no legal ghost/line and changes no history`, () => {
+			const base=scene();
+			const tracks={...base,main:{...base.main,elements:base.main.elements.slice(0,count)}} as SceneTracks;
+			const result=drag({tracks,selected:tracks.main.elements.map(e=>e.id),anchor:"c1",by:1,targetRow:"O0",magnet:true});
+			expect({ghosts:result.landing,line:result.line,history:result.depthAfter-result.depthBefore,tracks:result.after}).toEqual({ghosts:[],line:null,history:0,tracks});
+		});
+	}
+
+	for (const mode of ["magnet-off", "alt-copy", "leave-one"]) {
+		test(`legal alternatives remain visible and commit when ${mode}`,()=>{
+			const base=scene();
+			const tracks={...base,main:{...base.main,elements:base.main.elements.slice(0,mode==="leave-one"?2:1)}} as SceneTracks;
+			const result=drag({tracks,selected:["c1"],anchor:"c1",by:1,targetRow:"O0",magnet:mode!=="magnet-off",copy:mode==="alt-copy",undoAfter:true});
+			expect(result.landing.length).toBe(1);
+			expect(result.line).not.toBeNull();
+			expectGhostIsResult(result,{c1:shownAt(result.landing[0])});
+			expect(result.depthAfter-result.depthBefore).toBe(1);
+			if(mode==="alt-copy") expect(result.after.main.elements.some(e=>e.id==="c1"&&e.startTime===0)).toBe(true);
+			if(mode==="leave-one") expect(result.after.main.elements.some(e=>e.id==="c2")).toBe(true);
+			expect(result.undone).toEqual(tracks);
+		});
+	}
+
+	for (const button of [1, 2]) {
+		test(`group drag: releasing button ${button} while primary is held does not drop until the real primary release`, () => {
+			const result = drag({tracks: scene(), selected: ["p1", "p2"], anchor: "p1", by: 1.5, magnet: false, undoAfter: true, secondaryRelease: { button, primaryReleaseBy: 2.5 }});
+			expect(result.landing.map(spot => [spot.elementId, shownAt(spot)])).toEqual([["p1", ["O0", 2.5]], ["p2", ["O0", 8.5]]]);
+			expect([landed(result,"p1"), landed(result,"p2")]).toEqual([["O0",3.5],["O0",9.5]]);
+			expect(result.depthAfter - result.depthBefore).toBe(1);
+			expect(result.undone).toEqual(result.before);
+		});
+	}
+
+	test("middle press + release during primary group drag leaves original drag session and final destination intact", () => {
+		const result = drag({tracks: scene(), selected: ["p1", "p2"], anchor: "p1", by: 1.5, magnet: false, undoAfter: true, secondaryRelease: { button: 1, primaryReleaseBy: 2.5, pressFirst: true }});
+		expect(result.landing.map(spot => [spot.elementId, shownAt(spot)])).toEqual([["p1", ["O0", 2.5]], ["p2", ["O0", 8.5]]]);
+		expect([landed(result,"p1"), landed(result,"p2")]).toEqual([["O0",3.5],["O0",9.5]]);
+		expect(result.depthAfter - result.depthBefore).toBe(1);
+		expect(result.undone).toEqual(result.before);
+	});
+
+	for (const direct of [false,true]) {
+		test(`group spanning locked audio: ${direct ? "direct drag of unselected grouped clip" : "drag after selected group member is locked"} keeps the locked member out, matches preview, Undo`,()=>{
+			const base=scene();
+			const grouped={...base,overlay:[{...base.overlay[0],elements:base.overlay[0].elements.map(e=>({...e,groupId:"mixed"}))},base.overlay[1]],audio:[{...base.audio[0],elements:base.audio[0].elements.map(e=>({...e,groupId:"mixed"}))}]} as SceneTracks;
+			const result=drag({tracks:grouped,selected:["p1","p2"],anchor:"p1",by:1.5,magnet:false,undoAfter:true,groupLockPath:{trackId:"A0",direct}});
+			const ghost=result.landing.map(spot=>[spot.elementId,shownAt(spot)]),actual=[landed(result,"p1"),landed(result,"p2")];
+			expect({ghost,actual,unchangedAudio:result.after.audio,history:result.depthAfter-result.depthBefore}).toEqual({ghost:[["p1",["O0",2.5]],["p2",["O0",8.5]]],actual:[["O0",2.5],["O0",8.5]],unchangedAudio:result.before.audio,history:1});
+			expect(result.undone).toEqual(result.before);
+		});
+	}
+
+	test("Alt-drag direct press of a partially locked group copies only the same unlocked members, never the locked clip",()=>{
+		const base=scene();
+		const grouped={...base,overlay:[{...base.overlay[0],elements:base.overlay[0].elements.map(e=>({...e,groupId:"mixed"}))},base.overlay[1]],audio:[{...base.audio[0],elements:base.audio[0].elements.map(e=>({...e,groupId:"mixed"}))}]} as SceneTracks;
+		const result=drag({tracks:grouped,selected:["p1","p2"],anchor:"p1",by:20,magnet:false,copy:true,undoAfter:true,groupLockPath:{trackId:"A0",direct:true}});
+		expectGhostIsResult(result,{p1:["O0",21],p2:["O0",27]});
+		expect(result.after.audio).toEqual(result.before.audio);
+		const copies=result.after.overlay[0].elements.filter(e=>!result.before.overlay[0].elements.some(b=>b.id===e.id));
+		expect(copies.length).toBe(2);
+		expect(copies[0].groupId).toBeTruthy();
+		expect(copies[0].groupId).toBe(copies[1].groupId);
+		expect(copies[0].groupId).not.toBe("mixed");
+		expect(result.before.overlay[0].elements.every(e=>result.after.overlay[0].elements.some(a=>a.id===e.id&&a.startTime===e.startTime&&a.groupId===e.groupId))).toBe(true);
+		expect(result.depthAfter-result.depthBefore).toBe(1);
+		expect(result.undone).toEqual(result.before);
+	});
+
+	for(const magnet of [false,true]) {
+		test(`two linked videos over a locked main track (magnet ${magnet?"on":"off"}): new-track ghost becomes the actual drop, audio follows, one Undo`,()=>{
+			const base=scene();
+			const videos=[element("p1","video",1,5),element("p2","video",7,5)].map(e=>({...e,sourceDuration:e.duration,isSourceAudioEnabled:false} as TimelineElement));
+			const sounds=videos.map((v,i)=>({...v,id:"s"+(i+1),name:"s"+(i+1),type:"audio",sourceType:"upload",detachedFrom:v.id} as unknown as TimelineElement));
+			const tracks={
+				...base,
+				overlay:[{...base.overlay[0],elements:[...videos,element("stay","image",40,4)]},base.overlay[1]],
+				main:{...base.main,locked:true},
+				audio:[...base.audio,track("paired-audio","audio",sounds)],
+			} as SceneTracks;
+			const result=drag({tracks,selected:["p1","p2"],anchor:"p1",by:20,targetRow:"main",magnet,linkedAudio:true,undoAfter:true});
+			const planned=result.landing.map(spot=>[spot.elementId,shownAt(spot)]);
+			const actual=["p1","p2"].map(id=>[id,landed(result,id)]);
+			const actualSounds=result.after.audio.find(t=>t.id==="paired-audio")!.elements.map(e=>[e.id,s(e.startTime),s(e.duration)]);
+			const newTracks=new Set(result.landing.map(x=>x.newTrackAt));
+			expect({planned,actual,actualSounds,newTracks:[...newTracks],main:result.after.main,history:result.depthAfter-result.depthBefore}).toEqual({
+				planned:[["p1",["new@2",21]],["p2",["new@2",27]]],
+				actual:[["p1",["new@2",21]],["p2",["new@2",27]]],
+				actualSounds:[["s1",21,5],["s2",27,5]],newTracks:[2],main:tracks.main,history:1,
+			});
+			expect(result.undone).toEqual(tracks);
+		});
+	}
 
 });
 

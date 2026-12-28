@@ -4,6 +4,7 @@
 // the AI layers (`ai.<Kind>` elements). For playback and export the parent's tracks are "flattened": every
 // composition is replaced by its inner clips shifted into place; AI layers are drawn by the Remotion layer.
 import { cloneAnimations } from "@/animation";
+import { remapEffectParamAnimationOwner } from "@/animation/param-paths";
 import { coveredGroups, prefetchRenderer, scheduleProxies, useLayerProxies, withProxies } from "./layer-proxies";
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
@@ -236,7 +237,10 @@ function cloneElementWithMappedReferences({
 		...(element.animations
 			? {
 					animations: cloneAnimations({
-						animations: element.animations,
+						// Primary adjustment keys belong to the element ID; stacked effect IDs stay unchanged.
+						animations: element.type === "effect" && element.effectType
+							? remapEffectParamAnimationOwner({ animations: element.animations, fromEffectId: element.id, toEffectId: nextId })
+							: element.animations,
 						shouldRegenerateKeyframeIds: true,
 					}),
 				}

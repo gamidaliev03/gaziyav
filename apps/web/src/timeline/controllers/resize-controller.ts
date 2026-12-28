@@ -36,6 +36,7 @@ import {
 } from "@/timeline";
 import type { ElementRef } from "@/timeline/types";
 import type { FrameRate } from "opencut-wasm";
+import type { ElementInteractionContext } from "@/timeline/controllers/element-interaction-controller";
 
 // --- Session ---
 
@@ -70,6 +71,8 @@ type Session = { kind: "idle" } | ResizeSession;
 // --- Config ---
 
 export interface ResizeConfig {
+	/** The captured project/session/timeline lifetime, identical to a clip drag. */
+	context?: ElementInteractionContext;
 	/** A press on an edge that ends without a drag is a click on the clip: it selects it (⌘ / ⇧ add it). */
 	selectOnClick?: (ref: { trackId: string; elementId: string }, additive: boolean, range?: boolean) => void;
 	zoomLevel: number;
@@ -160,6 +163,7 @@ export class ResizeController {
 	private session: Session = { kind: "idle" };
 	private readonly subscribers = new Set<() => void>();
 	private readonly configRef: ResizeConfigRef;
+	private unsubscribeContext: (() => void) | null = null;
 
 	constructor(deps: { configRef: ResizeConfigRef }) {
 		this.configRef = deps.configRef;
@@ -289,6 +293,16 @@ export class ResizeController {
 	}
 
 	private activate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
+		const context = this.config.context;
+		if (context) {
+			const origin = context.getSnapshot();
+			this.unsubscribeContext = context.subscribe(() => {
+				const next = context.getSnapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) this.cancel();
+			});
+		}
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
 		if (typeof window !== "undefined") window.addEventListener("blur", this.handleWindowBlur);
@@ -303,6 +317,8 @@ export class ResizeController {
 	};
 
 	private deactivate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
 		if (typeof window !== "undefined") window.removeEventListener("blur", this.handleWindowBlur);

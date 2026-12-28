@@ -193,13 +193,13 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 		toast(`${label} is already on this photo`);
 		return null;
 	}
-	const runKey = `${projectId}|${element.id}|${key}`;
+	const runKey = JSON.stringify([projectId, context.sceneId, element.id, key]);
 	if (runningOnClip.has(runKey)) return null;
 	runningOnClip.add(runKey);
 	const controller = new AbortController();
 	const { signal } = controller;
 	const jobId = jobCenter.start({ cancel: () => controller.abort(), kind: "other", title: label, stage: "Finding what to keep", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
-	noteJob(element.id, jobId);
+	noteJob(projectId, context.sceneId, element.id, jobId);
 	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
@@ -305,13 +305,13 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 		toast(`${label} is already on this photo`);
 		return null;
 	}
-	const runKey = `${projectId}|${element.id}|${key}`;
+	const runKey = JSON.stringify([projectId, context.sceneId, element.id, key]);
 	if (runningOnClip.has(runKey)) return null;
 	runningOnClip.add(runKey);
 	const controller = new AbortController();
 	const { signal } = controller;
 	const jobId = jobCenter.start({ cancel: () => controller.abort(), kind: "other", title: label, stage: "Improving the picture", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
-	noteJob(element.id, jobId);
+	noteJob(projectId, context.sceneId, element.id, jobId);
 	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
@@ -385,12 +385,18 @@ export function separationNames(sourceName: string): { voice: string; music: str
 }
 
 // The jobs of each clip (its preview pass and export-quality pass), for the inspector's status rows.
+// Duplicated projects/scenes can preserve element IDs: only the original clip owns its Stop and Retry.
+const clipJobKey = (projectId: string, sceneId: string, elementId: string) => JSON.stringify([projectId, sceneId, elementId]);
 const clipJobs = new Map<string, string[]>();
-function noteJob(elementId: string, jobId: string) {
-	clipJobs.set(elementId, [jobId, ...(clipJobs.get(elementId) ?? [])].slice(0, 4));
+function noteJob(projectId: string, sceneId: string, elementId: string, jobId: string) {
+	const key = clipJobKey(projectId, sceneId, elementId);
+	clipJobs.set(key, [jobId, ...(clipJobs.get(key) ?? [])].slice(0, 4));
 }
 export function jobIdsOfClip(elementId: string): string[] {
-	return clipJobs.get(elementId) ?? [];
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	return projectId && sceneId ? clipJobs.get(clipJobKey(projectId, sceneId, elementId)) ?? [] : [];
 }
 
 async function sha(text: string): Promise<string> {
@@ -690,7 +696,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		return null;
 	}
 	// The same effect with the same settings already running on this clip: nothing to start.
-	const runKey = `${projectId}|${element.id}|${key}`;
+	const runKey = JSON.stringify([projectId, context.sceneId, element.id, key]);
 	if (runningOnClip.has(runKey)) {
 		toast(`${label} is already running on this clip`);
 		return null;
@@ -715,7 +721,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			if (serverJob) void fetch(`${BASE}/jobs/${serverJob}`, { method: "DELETE", headers: { "X-Studio": "1" } }).catch(() => {});
 		},
 	});
-	noteJob(element.id, jobId);
+	noteJob(projectId, context.sceneId, element.id, jobId);
 	options.onJob?.(jobId);
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
@@ -820,7 +826,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		jobCenter.update(jobId, { messageDetail: "An effect on the clip: its eye or 🗑 in the clip's Effects tab (or ⌘Z) brings the original back" });
 
 		if (!browserWaveSpeed && twoPass && (sameClip || options.detached) && result.neural && !result.neural.exportId) {
-			qualityWork = refineForExport({ onJob: options.onJob, editor, projectId, elementId: element.id, preview: result, source, effect, family, params, label, start, length, keyFor, values });
+			qualityWork = refineForExport({ onJob: options.onJob, editor, projectId, sceneId: context.sceneId, elementId: element.id, preview: result, source, effect, family, params, label, start, length, keyFor, values });
 		}
 	} catch (error) {
 		outcome = null;
@@ -879,6 +885,7 @@ function refineForExport({
 	onJob,
 	editor,
 	projectId,
+	sceneId,
 	elementId,
 	preview,
 	source,
@@ -894,6 +901,7 @@ function refineForExport({
 	onJob?: (id: string) => void;
 	editor: EditorCore;
 	projectId: string;
+	sceneId: string;
 	elementId: string;
 	preview: MediaAsset;
 	source: MediaAsset;
@@ -921,7 +929,7 @@ function refineForExport({
 				if (serverJob) void fetch(`${BASE}/jobs/${serverJob}`, { method: "DELETE", headers: { "X-Studio": "1" } }).catch(() => {});
 			},
 		});
-		noteJob(elementId, jobId);
+		noteJob(projectId, sceneId, elementId, jobId);
 		onJob?.(jobId);
 		try {
 			let twin = await cachedResult(editor, projectId, key);

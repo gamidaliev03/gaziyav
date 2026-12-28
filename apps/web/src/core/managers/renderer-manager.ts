@@ -9,6 +9,7 @@ import { KEY_VERSION } from "@/export/build/key";
 import { planBuild } from "@/export/build/plan";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { unavailableVisualMediaForExport } from "@/services/renderer/visual-media";
+import { pictureRangeDependencies, type PictureRange } from "@/services/renderer/picture-range";
 import { offlineExportError } from "@/relink/offline";
 import { waitForNeuralExportQuality } from "@/neural/pending";
 import { cloudPause } from "@/content/client/pause";
@@ -130,12 +131,15 @@ export class RendererManager {
 	async exportProject({
 		options,
 		base,
+		picture,
 		snapshot,
 		onProgress,
 		onCancel,
 	}: {
 		options: ExportOptions;
 		base: SceneTracks;
+		/** Uncut authored graph for a marked picture render; the mix still uses base. */
+		picture?: { tracks: SceneTracks; range: PictureRange };
 		snapshot: CompositionSnapshot;
 		/** `etaSeconds`: the time left by the measured speed (null: nothing measured yet); absent: not known this way. */
 		onProgress?: ({ progress, etaSeconds }: { progress: number; etaSeconds?: number | null }) => void;
@@ -158,7 +162,9 @@ export class RendererManager {
 					: sceneTracks;
 			// Text is drawn with its real fonts: a font that comes from the internet is fetched first, and the export stops
 			// with a readable error rather than draw its stand-in.
-			await requireFonts(getElementFontFamilies({ tracks }));
+			const pictureTracks = picture ? playbackTracks(this.editor, picture.tracks, snapshot) : tracks;
+			const fontTracks = picture ? pictureRangeDependencies(pictureTracks, picture.range) : tracks;
+			await requireFonts(getElementFontFamilies({ tracks: fontTracks }));
 			// Effects → AI: accurate Remove Background copies still being made are finished first.
 			if (!(await waitForNeuralExportQuality(() => !!onCancel?.()))) {
 				return stopped;
@@ -175,7 +181,9 @@ export class RendererManager {
 			const expectedAudio = !!includeAudio && (await timelineExpectsExportAudio({ tracks, mediaAssets }));
 			if (onCancel?.()) return stopped;
 
-			const duration = options.mainTrackOnly
+			const duration = picture
+				? picture.range.end - picture.range.start
+				: options.mainTrackOnly
 				? sceneTracks.main.elements.reduce(
 						(end, element) => Math.max(end, element.startTime + element.duration),
 						0,
@@ -186,7 +194,7 @@ export class RendererManager {
 			if (duration === 0) {
 				return { success: false, error: "Project is empty" };
 			}
-			const missingVisual = unavailableVisualMediaForExport({ tracks, mediaAssets, duration });
+			const missingVisual = unavailableVisualMediaForExport({ tracks: pictureTracks, mediaAssets, duration, pictureRange: picture?.range });
 			if (missingVisual.length) return { success: false, error: offlineExportError(missingVisual) };
 
 			const exportFps = fps ?? settings.fps;
@@ -197,7 +205,10 @@ export class RendererManager {
 			// Export as a build (export/build): the film's stretches, each with a key of everything that can change its
 			// pixels, and what the app's work folder already holds of them. Null: this export is made the old way.
 			let plan: Awaited<ReturnType<typeof planBuild>> = null;
-			if (!alpha) {
+			// Segment fingerprints currently use a zero-origin sliced scene. An authored
+			// picture graph has a different time origin and dependencies: don't reuse those
+			// cached packets until that cache has an explicit source-range identity.
+			if (!alpha && !picture) {
 				const planAbort = new AbortController();
 				const planWatch = onCancel
 					? setInterval(() => {
@@ -283,7 +294,7 @@ export class RendererManager {
 			}
 
 			const scene = buildScene({
-				tracks,
+				tracks: pictureTracks,
 				mediaAssets,
 				duration,
 				canvasSize,
@@ -357,6 +368,7 @@ export class RendererManager {
 			}
 
 			const exporter = new SceneExporter({
+				sourceTimeOffset: picture?.range.start,
 				width: canvasSize.width,
 				height: canvasSize.height,
 				outputSize: options.size,

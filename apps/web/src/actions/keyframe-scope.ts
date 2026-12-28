@@ -70,9 +70,13 @@ export function selectAllKeyframesStep({
 export function cutSelectedKeyframes(editor: EditorCore): boolean {
 	const keyframes = editor.selection.getSelectedKeyframes();
 	if (keyframes.length === 0) return false;
-	if (!editor.clipboard.copy()) return true;
+	const publish = editor.clipboard.prepareCopy();
+	if (!publish) return true;
 	editor.timeline.removeKeyframes({ keyframes });
-	editor.selection.clearKeyframeSelection();
+	if (editor.command.getLastCommitStatus() === "committed") {
+		publish();
+		editor.selection.clearKeyframeSelection();
+	}
 	return true;
 }
 

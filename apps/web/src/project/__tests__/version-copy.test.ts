@@ -1,5 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { EditorCore } from "@/core";
+import { emptyDoc, makeNode, nodeSig, type BoardsDoc } from "@/nodes/model";
+import { boardOf, useNodesStore } from "@/nodes/store";
+import { createEngine } from "@/nodes/engine";
 import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
 import { mediaTime } from "@/wasm";
@@ -10,13 +13,14 @@ const at = 1_700_000_000_000;
 const iso = new Date(at).toISOString();
 const requested: ProjectVersion = { where: "browser", reason: "open", key: String(at), at };
 
-function editorWithVersion() {
+function editorWithVersion(boards?: BoardsDoc) {
 	const project: SerializedProject = {
 		metadata: { id, name: "Original", duration: mediaTime({ ticks: 0 }), createdAt: iso, updatedAt: iso },
 		scenes: [],
 		currentSceneId: "",
 		settings: { canvasSize: { width: 1080, height: 1920 }, fps: { numerator: 30, denominator: 1 }, background: { type: "color", color: "#000" } },
 		version: 30,
+		...(boards && { boards }),
 	};
 	const editor = EditorCore.getInstance();
 	editor.save.stop();
@@ -30,7 +34,7 @@ function editorWithVersion() {
 	const saveProject = spyOn(storageService, "saveSerializedProject").mockResolvedValue();
 	const clear = spyOn(storageService, "deleteProjectMedia").mockResolvedValue();
 	const remove = spyOn(storageService, "deleteProject").mockResolvedValue();
-	return { clear, flush, load, remove, saveFile, saveProject };
+	return { clear, flush, load, remove, saveFile, saveProject, project, editor };
 }
 
 afterEach(() => {
@@ -68,4 +72,43 @@ test("opening a version cannot leave a project whose unsaved edits failed to flu
 	expect(await openVersionAsCopy(id, requested, "Restored copy")).toBeNull();
 	expect(load).not.toHaveBeenCalled();
 	expect(saveProject).not.toHaveBeenCalled();
+});
+
+
+test("opening a saved version as an independent project never recovers the original's node receipt", async () => {
+	const boards = emptyDoc();
+	const b = boards.list[0];
+	const node = makeNode("picture", { x: 0, y: 0 }, { mode: "generate", params: { prompt: "Synthetic image" }, output: { type: "picture", mediaId: "clip", madeAt: 1, sig: "old" } });
+	b.nodes.push(node);
+	node.job = { api: "cloud", id: "version-source-receipt", startedAt: 1, sig: nodeSig(b, node.id) };
+	const before = structuredClone(boards);
+	const { saveFile, saveProject, project, editor } = editorWithVersion(boards);
+	const copyId = await openVersionAsCopy(id, requested, "Independent synthetic version");
+	expect(copyId).toBeTruthy();
+	expect(copyId).not.toBe(id);
+	expect(saveFile.mock.calls[0][0].projectId).toBe(copyId!);
+	const copied = saveProject.mock.calls[0][0].serialized;
+	expect(copied.metadata.id).toBe(copyId!);
+	const S = () => useNodesStore.getState();
+	const off = S().setSaver(() => true);
+	try {
+		S().openFor(copyId!, copied.boards);
+		const follows: string[] = [];
+		const engine = createEngine({ "picture:generate": {
+			price: () => ({ usd: 0, steps: 1 }),
+			run: async () => { throw new Error("No new generation in fixture"); },
+			reattach: async (_n, receipt, ctl) => { follows.push(`${ctl.projectId}:${receipt.id}`); return null; },
+		} }, {
+			board: bid => boardOf(S(), bid), projectId: () => S().projectId ?? "",
+			setOutput: (bid, nid, output) => S().setOutput(nid, output, bid), setJob: (bid, nid, receipt) => S().setJob(nid, receipt, bid), setRun: (nid, run) => S().setRun(nid, run),
+		});
+		for (const board of S().doc!.list) await engine.reattach(board);
+		expect(follows).toEqual([]);
+		expect(copied.boards?.list[0].nodes[0].job).toBeUndefined();
+		expect(copied.boards?.list[0].nodes[0].output).toEqual(node.output);
+		expect(project.boards).toEqual(before);
+		expect(editor.project.getActive().boards).toEqual(before);
+	} finally {
+		S().unload(); off();
+	}
 });
