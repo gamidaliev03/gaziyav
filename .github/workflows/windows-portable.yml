@@ -1,0 +1,92 @@
+name: Windows portable browser edition
+
+on:
+  workflow_dispatch:
+    inputs:
+      pages_commit:
+        description: "Exact tested Pages commit (40 lowercase hex characters)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PAGES_COMMIT: ${{ inputs.pages_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validate exact input and run static wrapper unit tests
+        shell: pwsh
+        run: |
+          if ($env:PAGES_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Supply the immutable tested Pages commit' }
+          node --test desktop/windows/server.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pages_commit }}
+          path: pages-checkout
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Export raw Pages blobs (no Windows newline conversion) and prepare official runtime
+        shell: pwsh
+        run: |
+          if ((git -C pages-checkout rev-parse HEAD).Trim() -cne $env:PAGES_COMMIT) { throw 'Pages SHA mismatch' }
+          $site = Join-Path $env:RUNNER_TEMP 'gaziyav-pages'
+          $archive = Join-Path $env:RUNNER_TEMP 'gaziyav-pages.tar'
+          New-Item -ItemType Directory $site | Out-Null
+          git -C pages-checkout archive --format=tar --output="$archive" HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar.exe -xf $archive -C $site
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runtime = Join-Path $env:RUNNER_TEMP 'gaziyav-electron'
+          New-Item -ItemType Directory $runtime | Out-Null
+          npm install --prefix $runtime --no-save --no-audit --no-fund electron@44.9.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $source = (git rev-parse HEAD).Trim()
+          $output = Join-Path $env:RUNNER_TEMP "Gaziyav-$version-Windows-x64"
+          node desktop/windows/package.cjs "$runtime/node_modules/electron/dist" "$site" "$output" $version $source $env:PAGES_COMMIT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "GAZIYAV_PORTABLE=$output" >> $env:GITHUB_ENV
+          "GAZIYAV_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Windows x64 executable smoke — edit, undo/redo and real cold reopen
+        shell: pwsh
+        run: |
+          node desktop/windows/smoke.mjs "$env:GAZIYAV_PORTABLE/Gaziyav.exe" "$env:RUNNER_TEMP/gaziyav-windows-evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Keep Windows test evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-smoke-evidence
+          path: |
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/checks.json
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/error.txt
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/01-before-edit.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/02-after-redo.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/03-cold-reopened.png
+          if-no-files-found: ignore
+      - name: Make portable archive and its SHA-256 after passing the executable smoke
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "Gaziyav-$env:GAZIYAV_VERSION-Windows-x64-portable.zip"
+          tar.exe -a -cf $zip -C (Split-Path $env:GAZIYAV_PORTABLE -Parent) (Split-Path $env:GAZIYAV_PORTABLE -Leaf)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gaziyav-Windows-x64-portable
+          path: |
+            ${{ runner.temp }}/Gaziyav-*-Windows-x64-portable.zip
+            ${{ runner.temp }}/Gaziyav-*-Windows-x64-portable.zip.sha256
+          if-no-files-found: error

@@ -1,0 +1,110 @@
+// Runs ONLY on a disposable Windows GitHub-hosted runner, through the actual packaged .exe.
+// No user profile, provider or credentials; a real built-in sample and native window close/reopen.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import net from "node:net";
+import http from "node:http";
+import {spawn,spawnSync} from "node:child_process";
+assert(process.platform==="win32"&&process.arch==="x64"&&process.env.GITHUB_ACTIONS==="true","Windows x64 CI only");
+const [exe,out]=process.argv.slice(2).map(p=>path.resolve(p));
+assert(fs.existsSync(exe)&&path.basename(exe)==="Gaziyav.exe");
+fs.mkdirSync(out,{recursive:true});
+const run=fs.mkdtempSync(path.join(out,"portable-")),profile=path.join(run,"profile");
+fs.mkdirSync(profile);
+const nap=ms=>new Promise(r=>setTimeout(r,ms));
+const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer();s.once("error",reject);s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+const denied=http.createServer((req,res)=>res.writeHead(403).end("CI has no external network forwarding"));
+denied.on("connect",(_req,socket)=>socket.destroy());denied.on("upgrade",(_req,socket)=>socket.destroy());
+await new Promise(r=>denied.listen(0,"127.0.0.1",r));
+const proxy=denied.address().port,origin="http://127.0.0.1:47931",checks=[];
+let child,ws;
+function record(name,ok,detail){
+  checks.push({name,ok:!!ok,detail});fs.writeFileSync(path.join(run,"checks.json"),JSON.stringify(checks,null,2));
+  console.log(ok?"PASS":"FAIL",name,JSON.stringify(detail));assert(ok,name);
+}
+async function retry(fn,ms=120000,label="condition"){
+  const end=Date.now()+ms;let last;
+  while(Date.now()<end){try{const value=await fn();if(value)return value;}catch(e){last=e;}await nap(150);}
+  throw Error("Timed out: "+label+" "+(last?.message??""));
+}
+async function launch(){
+  const port=await freePort();
+  child=spawn(exe,["--gaziyav-ci","--remote-debugging-port="+port,"--disable-background-networking","--disable-component-update","--disable-quic","--force-webrtc-ip-handling-policy=disable_non_proxied_udp","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--proxy-server=http://127.0.0.1:"+proxy,"--proxy-bypass-list=<-loopback>;127.0.0.1:47931"],{env:{...process.env,GAZIYAV_CI_PROFILE:profile},stdio:"ignore"});
+  const target=await retry(async()=>{
+    if(child.exitCode!==null) throw Error("Windows executable exited "+child.exitCode);
+    const pages=await(await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+    return pages.find(t=>t.type==="page"&&t.url===origin+"/editor/");
+  },120000,"actual Electron editor window");
+  const debug=new URL(target.webSocketDebuggerUrl);
+  assert.equal(debug.host,"127.0.0.1:"+port);assert.equal(debug.protocol,"ws:");
+  ws=new WebSocket(debug);
+  await new Promise((r,j)=>{ws.addEventListener("open",r,{once:true});ws.addEventListener("error",j,{once:true});});
+  const pending=new Map(),errors=[];let seq=0;
+  ws.addEventListener("message",event=>{
+    const m=JSON.parse(event.data);
+    if(m.method==="Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}
+  });
+  const send=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("DevTools timeout "+method));},15000);
+    pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+  });
+  const read=async expression=>{const r=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
+  await send("Runtime.enable");await send("Page.enable");
+  await retry(()=>read('document.documentElement.dataset.demoReady === "1" && !!document.querySelector("[data-timeline-element-id]")'),180000,"built-in sample");
+  const snapshot=()=>read(`(()=>{const e=window.__studioBridge.editor(),t=e.scenes.getActiveScene().tracks;return {project:e.project.getActive().metadata.id,tick:window.__studioBridge.ticksPerSecond(),time:e.playback.getCurrentTime(),main:t.main.elements.map(c=>({id:c.id,from:c.startTime,duration:c.duration,media:c.mediaId,trimStart:c.trimStart,trimEnd:c.trimEnd})),audio:t.audio.flatMap(x=>x.elements).length,overlay:t.overlay.flatMap(x=>x.elements).length};})()`);
+  const click=async p=>{
+    await send("Input.dispatchMouseEvent",{type:"mouseMoved",x:p.x,y:p.y});
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",buttons:1,clickCount:1,x:p.x,y:p.y});
+    await send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",buttons:0,clickCount:1,x:p.x,y:p.y});
+    await nap(220);
+  };
+  const key=async (k,code,modifiers)=>{const base={key:k,code,modifiers,windowsVirtualKeyCode:k.toUpperCase().charCodeAt(0)};await send("Input.dispatchKeyEvent",{...base,type:"keyDown"});await send("Input.dispatchKeyEvent",{...base,type:"keyUp"});await nap(300);};
+  const shot=async file=>fs.writeFileSync(path.join(run,file),(Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64")));
+  return {read,send,snapshot,click,key,shot,errors};
+}
+async function nativeClose(){
+  const pid=child.pid;
+  const exit=new Promise(r=>child.once("exit",(code,signal)=>r({code,signal})));
+  const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","$p=Get-Process -Id "+pid+"; if(-not $p.CloseMainWindow()){exit 2}"],{windowsHide:true});
+  assert.equal(result.status,0,"the OS sent close to the exact test window");
+  let timer;const closed=await Promise.race([exit,new Promise(r=>{timer=setTimeout(()=>r(null),30000);})]);clearTimeout(timer);
+  record("native close completed",closed?.code===0&&closed.signal===null,closed);
+  ws.close();ws=undefined;child=undefined;
+}
+try{
+  let p=await launch();
+  record("local editor in secure, sandboxed web context",await p.read(`location.origin===${JSON.stringify(origin)}&&isSecureContext&&typeof require==="undefined"&&typeof process==="undefined" && !!navigator.storage?.getDirectory`));
+  const before=await p.snapshot();
+  record("packaged sample opens with actual video/audio/title tracks",before.main.length===3&&before.audio===2&&before.overlay>0,before);
+  await p.shot("01-before-edit.png");
+  const clip=JSON.stringify(before.main[0].id);
+  const points=await p.read(`(()=>{const c=document.querySelector('[data-timeline-element-id="'+${clip}+'"]'),r=document.querySelector('[role=slider][aria-label="Timeline ruler"]');if(!c||!r)return null;const a=c.getBoundingClientRect(),b=r.getBoundingClientRect(),x=a.left+a.width*.5;return {clip:{x,y:a.top+a.height*.55},ruler:{x,y:b.top+b.height*.5}};})()`);
+  assert(points,"visible timeline and playhead ruler");
+  await p.click(points.clip);await p.click(points.ruler);
+  const seek=(await p.snapshot()).time;
+  record("mouse places playhead inside first clip",seek>before.main[0].from && seek<before.main[0].from+before.main[0].duration,seek);
+  await p.key("b","KeyB",2);
+  const after=await p.snapshot();
+  record("Ctrl+B actually split the clip without dropping source media",after.main.length===before.main.length+1&&after.main.filter(c=>c.media===before.main[0].media).length===before.main.filter(c=>c.media===before.main[0].media).length+1,after);
+  await p.key("z","KeyZ",2);
+  record("Ctrl+Z really reverted the split",(await p.snapshot()).main.length===before.main.length);
+  await p.key("z","KeyZ",2|8);
+  const committed=await p.snapshot();
+  record("Ctrl+Shift+Z redo maintains the edited film",committed.main.length===after.main.length,committed);
+  await p.shot("02-after-redo.png");
+  record("no unexpected renderer exceptions",p.errors.length===0,p.errors);
+  await nativeClose();
+  p=await launch();
+  const reopened=await p.snapshot();
+  record("cold Windows restart kept same project and exact edited timeline",reopened.project===committed.project&&JSON.stringify(reopened.main)===JSON.stringify(committed.main),reopened);
+  await p.shot("03-cold-reopened.png");
+  record("cold launch no renderer exceptions",p.errors.length===0,p.errors);
+  await nativeClose();
+}catch(error){
+  fs.writeFileSync(path.join(run,"error.txt"),String(error.stack??error));throw error;
+}finally{
+  ws?.close();if(child && child.exitCode===null) child.kill();
+  denied.closeAllConnections();await new Promise(r=>denied.close(r));
+}
