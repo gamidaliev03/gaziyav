@@ -21,8 +21,10 @@ do {
     foreach ($window in ([System.Windows.Automation.AutomationElement]::RootElement).FindAll([System.Windows.Automation.TreeScope]::Children, $pidCondition)) {
         try {
             # Classic IFileDialog window, in the exact process. Ignore warning/message windows.
+            # Keep UTF-8 without BOM ASCII-only: Windows PowerShell 5.1 interprets it with the ANSI code page.
+            # .NET regex Unicode escapes preserve the two exact Russian title alternatives.
             if ($window.Current.ClassName -ne '#32770') { continue }
-            if ($window.Current.Name -notmatch '^(Save As|Save|Сохранение|Сохранить как)$') { continue }
+            if ($window.Current.Name -notmatch '^(Save As|Save|\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435|\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043a\u0430\u043a)$') { continue }
             $edit = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editId)
             $save = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $saveId)
             if (-not $edit -or -not $save -or $edit.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or $save.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }

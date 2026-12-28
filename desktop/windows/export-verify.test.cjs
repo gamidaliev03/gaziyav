@@ -19,6 +19,20 @@ test("SHA-256 sidecar has canonical LF bytes and refuses to silently overwrite",
   assert.deepEqual(fs.readFileSync(file+".sha256"),Buffer.from(hash+"  "+path.basename(file)+"\n","ascii"));
   await assert.rejects(writeShaSidecar(file),{code:"EEXIST"});
 });
+test("Windows PowerShell 5.1 Save As watcher stays ASCII and its localized title allowlist remains exact",()=>{
+  const source=fs.readFileSync(path.join(__dirname,"save-dialog.ps1"));
+  assert(source.every(byte=>byte<128),"BOM-less PowerShell 5.1 reads source as ANSI: all script bytes must be ASCII");
+  const match=source.toString("ascii").match(/\.Name -notmatch '([^']+)'/);
+  assert(match,"native chooser title allowlist present");
+  const allowed=new RegExp(match[1],"i");
+  for(const title of ["Save As","Save","\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435","\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043a\u0430\u043a"])assert(allowed.test(title),title);
+  for(const title of ["Save changes?","Save As warning","Open","Confirm Save As","\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c?",""])assert(!allowed.test(title),title);
+});
+test("classic Windows PowerShell parses the native chooser script without running it",{skip:process.platform!=="win32"},()=>{
+  execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","$tokens=$null; $errors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:GAZIYAV_SAVE_DIALOG_SCRIPT,[ref]$tokens,[ref]$errors); if($errors.Count -gt 0){$errors|Out-String|Write-Error;exit 1}"],{
+    env:{...process.env,GAZIYAV_SAVE_DIALOG_SCRIPT:path.join(__dirname,"save-dialog.ps1")},windowsHide:true,timeout:15000,
+  });
+});
 const ffmpeg=process.env.GAZIYAV_CI_FFMPEG,ffprobe=process.env.GAZIYAV_CI_FFPROBE;
 test("real independent MP4 verification accepts a generated test card and rejects an incorrect count or truncated file",{skip:!ffmpeg||!ffprobe},t=>{
   const root=scratch(t),file=path.join(root,"card.mp4");
