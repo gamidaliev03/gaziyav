@@ -33,6 +33,14 @@ test("classic Windows PowerShell parses the native chooser script without runnin
     env:{...process.env,GAZIYAV_SAVE_DIALOG_SCRIPT:path.join(__dirname,"save-dialog.ps1")},windowsHide:true,timeout:15000,
   });
 });
+test("Windows portable uses only the local chooser feature switch, never OPFS or a test-only export path",()=>{
+  const source=fs.readFileSync(path.join(__dirname,"main.cjs"),"utf8");
+  const features=[...source.matchAll(/disableBlinkFeatures:\s*"([^"]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(features,["FileSystemAccessLocal"]);
+  const smoke=fs.readFileSync(path.join(__dirname,"smoke.mjs"),"utf8");
+  assert(!smoke.includes("--disable-blink-features"),"exercise the normal packaged runtime, not a special CI feature switch");
+  assert(smoke.includes("settings.picker===false")&&smoke.includes("result.toDisk===false"),"actual ordinary download path is required");
+});
 const ffmpeg=process.env.GAZIYAV_CI_FFMPEG,ffprobe=process.env.GAZIYAV_CI_FFPROBE;
 test("real independent MP4 verification accepts a generated test card and rejects an incorrect count or truncated file",{skip:!ffmpeg||!ffprobe},t=>{
   const root=scratch(t),file=path.join(root,"card.mp4");

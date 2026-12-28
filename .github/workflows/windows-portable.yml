@@ -104,6 +104,9 @@ jobs:
             ${{ runner.temp }}/gaziyav-windows-evidence/*/03-cold-reopened.png
             ${{ runner.temp }}/gaziyav-windows-evidence/*/04-export-dialog.png
             ${{ runner.temp }}/gaziyav-windows-evidence/*/05-export-finished.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/05-after-export-click.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/06-export-failure.png
+            ${{ runner.temp }}/gaziyav-windows-evidence/*/export-state.json
             ${{ runner.temp }}/gaziyav-windows-evidence/*/save-dialog.log
             ${{ runner.temp }}/gaziyav-windows-evidence/*/downloads/gaziyav-windows-smoke.mp4
           if-no-files-found: ignore

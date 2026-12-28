@@ -43,7 +43,9 @@ else {
     windowRef=new BrowserWindow({
       show:false,width:1440,height:900,minWidth:900,minHeight:640,title:"Gaziyav — Windows browser edition",
       autoHideMenuBar:true,backgroundColor:"#0f1013",
-      webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInWorker:false,webSecurity:true,webviewTag:false},
+      // Use the browser editor's ordinary Download fallback on Windows. The external file chooser is not reliably
+      // available in this wrapper. Keep FileSystemAccessOriginPrivate (OPFS) and the sandboxed project store intact.
+      webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInWorker:false,webSecurity:true,webviewTag:false,disableBlinkFeatures:"FileSystemAccessLocal"},
     });
     windowRef.webContents.setWindowOpenHandler(()=>({action:"deny"}));
     const guard=(event,target)=>{if(!isLocal(typeof target==="string"?target:target?.url??event.url)) event.preventDefault();};

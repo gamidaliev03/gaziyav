@@ -6,7 +6,6 @@ import path from "node:path";
 import net from "node:net";
 import http from "node:http";
 import {spawn,spawnSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
 import verifier from "./export-verify.cjs";
 assert(process.platform==="win32"&&process.arch==="x64"&&process.env.GITHUB_ACTIONS==="true","Windows x64 CI only");
 const [exe,out]=process.argv.slice(2).map(p=>path.resolve(p));
@@ -84,36 +83,44 @@ async function ordinaryExport(p,prior) {
   await p.send("Input.insertText",{text:name});
   await nap(150);
   const settings=await p.read(`(()=>({name:document.querySelector("[data-export-filename]")?.value,format:document.querySelector("[data-export-format]")?.textContent,video:document.querySelector('[data-export-tab="video"]')?.getAttribute("aria-selected"),picker:typeof window.showSaveFilePicker==="function"}))()`);
-  record("ordinary UI prepared an MP4 video export",settings.name===name&&/MP4/.test(settings.format||"")&&settings.video==="true",{settings,expected});
+  record("ordinary UI prepared a browser-download MP4 video export",settings.name===name&&/MP4/.test(settings.format||"")&&settings.video==="true"&&settings.picker===false,{settings,expected,mode:"browser-download"});
+  assert(await p.read('isSecureContext&&typeof navigator.storage.getDirectory==="function"'),"OPFS capability remains present");
   await p.shot("04-export-dialog.png");
 
-  // The application chooses its native picker or normal browser download. We never stub either.
-  // If a real Windows picker appears, choose the destination in its own dialog via OS accessibility.
-  // The normal download uses only the CI-specific Electron will-download destination.
-  let watcher,watchLog="";
-  if(settings.picker){
-    watcher=spawn("powershell.exe",["-NoProfile","-NonInteractive","-File",fileURLToPath(new URL("./save-dialog.ps1",import.meta.url)),"-TargetPid",String(child.pid),"-OutputFile",file],{windowsHide:true,stdio:["ignore","pipe","pipe"]});
-    watcher.stdout.on("data",b=>watchLog+=b.toString());watcher.stderr.on("data",b=>watchLog+=b.toString());
-    watcher.on("error",e=>watchLog+=String(e));
-  }
+  // Test the real, default portable runtime: the ordinary browser download uses Electron's will-download flow.
+  // Never stub the save picker or renderer, and never extract media bytes out of DevTools.
+  const readExport=()=>p.read(`(()=>{const e=window.__demoExport,s=window.__studioBridge.editor().project.getExportState();return {meta:e?{bytes:e.bytes,length:e.length,size:e.size,format:e.format,toDisk:e.toDisk,seconds:e.seconds}:null,render:{isExporting:s.isExporting,progress:s.progress,etaSeconds:s.etaSeconds,result:s.result?{success:s.result.success,cancelled:s.result.cancelled,error:s.result.error}:null},dialog:!!document.querySelector("[data-browser-export-dialog]"),toasts:[...document.querySelectorAll("[data-sonner-toast]")].map(e=>e.textContent?.slice(0,500)),picker:typeof window.showSaveFilePicker==="function"};})()`);
+  let lastState=null,lastReport=0;
+  const diagnostic=()=>({mode:"browser-download",settings,expected,lastState,rendererErrors:p.errors.slice(-15),downloadFiles:fs.readdirSync(downloads,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>({name:e.name,size:fs.statSync(path.join(downloads,e.name)).size}))});
   try {
     await p.click(await visiblePoint("[data-export-confirm]"));
-    // Read metadata only to know export completed. The bytes must have arrived through a genuine file save/download.
+    await p.shot("05-after-export-click.png").catch(()=>{});
+    // Read metadata only to know export completed. The bytes must arrive through a genuine file save/download.
     const result=await retry(async()=>{
-      const m=await p.read(`(()=>{const e=window.__demoExport;return e?{bytes:e.bytes,length:e.length,size:e.size,format:e.format,toDisk:e.toDisk,seconds:e.seconds}:null;})()`);
+      lastState=await readExport();
+      if(Date.now()-lastReport>=15000){
+        lastReport=Date.now();
+        console.log("EXPORT STATE",JSON.stringify(diagnostic()));
+        fs.writeFileSync(path.join(run,"export-state.json"),JSON.stringify(diagnostic(),null,2));
+      }
+      const m=lastState.meta;
       if(!m||m.format!=="mp4"||!fs.existsSync(file))return null;
       const size=fs.statSync(file).size;
       if(size<=1000||(Number.isFinite(m.bytes)&&m.bytes>0&&m.bytes!==size))return null;
       return {...m,fileBytes:size};
     },300000,"real completed Windows MP4 export in scratch Downloads");
-    record("real MP4 written by the app",result.fileBytes>1000,{...result,name});
+    record("genuine browser MP4 download written by the app",result.fileBytes>1000&&result.toDisk===false,{...result,name,mode:"browser-download"});
     await p.shot("05-export-finished.png");
     const proof=verifier.decodeExport({file,ffprobe:process.env.GAZIYAV_CI_FFPROBE,ffmpeg:process.env.GAZIYAV_CI_FFMPEG,expected});
     record("independent full picture and sound decode; exact dimensions and frame count",proof.fullDecode&&proof.video.decodedFrames===proof.video.expectedFrames,proof);
     record("export completed without new renderer exceptions",p.errors.length===0,p.errors);
-  } finally {
-    if(watcher&&watcher.exitCode===null)watcher.kill();
-    if(watchLog) fs.writeFileSync(path.join(run,"save-dialog.log"),watchLog);
+  } catch(error) {
+    try{lastState=await readExport();}catch{}
+    try{await p.shot("06-export-failure.png");}catch{}
+    const failure=diagnostic();
+    fs.writeFileSync(path.join(run,"export-state.json"),JSON.stringify(failure,null,2));
+    console.error("EXPORT FAILURE STATE",JSON.stringify(failure));
+    throw error;
   }
 }
 async function nativeClose(){
@@ -154,7 +161,8 @@ try{
   await p.shot("03-cold-reopened.png");
   record("cold launch no renderer exceptions",p.errors.length===0,p.errors);
   await nativeClose();
-  // Keep the original eleven edit/save/close checks unchanged; run export in a third, freshly opened process.
+  // Keep the original eleven edit/save/close checks unchanged. A third process tests the packaged wrapper's
+  // actual default browser-download path, not the unverified direct-to-disk File System Access picker.
   p=await launch();
   await ordinaryExport(p,reopened);
   await nativeClose();
