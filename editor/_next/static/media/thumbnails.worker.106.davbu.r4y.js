@@ -46,8 +46,10 @@ scope.onmessage = (event: MessageEvent<ThumbnailWorkerRequest>) => {
 		queue.push({ ...message, left: [...message.times], started: false });
 		void pump();
 	} else if (message.type === "cancel") {
-		cancelled.add(message.id);
 		const index = queue.findIndex((job) => job.id === message.id);
+		// The last frame/done can already be in transit to the main thread. Do not retain IDs of finished jobs.
+		if (index < 0) return;
+		cancelled.add(message.id);
 		if (index > 0) {
 			queue.splice(index, 1);
 			cancelled.delete(message.id);
@@ -83,6 +85,7 @@ async function pump() {
 				await runBatch(job, job.left.splice(0, size));
 			} catch (error) {
 				queue.shift();
+				cancelled.delete(job.id);
 				post({ type: "error", id: job.id, message: error instanceof Error ? error.message : String(error) });
 			}
 		}
@@ -93,6 +96,7 @@ async function pump() {
 
 async function runBatch(job: Job, times: number[]) {
 	const source = await openSource(job.mediaId, job.file);
+	if (cancelled.has(job.id)) return;
 	source.lastUsed = performance.now();
 	const { track } = source;
 	const height = Math.max(2, Math.round(job.height));
