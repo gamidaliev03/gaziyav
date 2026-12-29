@@ -9,8 +9,8 @@ import { create } from "zustand";
  *   - `getInOutRange({ duration })` — the effective range, or null when nothing is marked;
  *   - `useInOutStore.getState().setRange({ start, end })` / `.clear()`.
  *
- * Times are MediaTime ticks (plain numbers). Marks belong to the open project and are
- * cleared when another project is opened (`projectId`).
+ * Times are MediaTime ticks (plain numbers). Marks belong to the open timeline within
+ * the current project; ScenesManager clears them synchronously on context changes.
  */
 export interface InOutRange {
 	start: number;
@@ -19,11 +19,14 @@ export interface InOutRange {
 
 interface InOutState {
 	projectId: string | null;
+	/** Changes whenever a different timeline/session opens; old drag and playback callbacks become invalid. */
+	contextRevision: number;
 	inPoint: number | null;
 	outPoint: number | null;
 	setIn: (params: { time: number; projectId?: string | null }) => void;
 	setOut: (params: { time: number; projectId?: string | null }) => void;
-	setRange: (params: InOutRange & { projectId?: string | null }) => void;
+	setRange: (params: InOutRange & { projectId?: string | null; contextRevision?: number }) => void;
+	resetForTimeline: (projectId: string | null) => void;
 	clearIn: () => void;
 	clearOut: () => void;
 	clear: () => void;
@@ -34,13 +37,14 @@ export const useInOutStore = create<InOutState>()((set, get) => {
 	const base = (projectId: string | null | undefined) => {
 		const state = get();
 		if (projectId !== undefined && projectId !== state.projectId) {
-			return { projectId, inPoint: null, outPoint: null };
+			return { projectId, contextRevision: state.contextRevision + 1, inPoint: null, outPoint: null };
 		}
-		return { projectId: state.projectId, inPoint: state.inPoint, outPoint: state.outPoint };
+		return { projectId: state.projectId, contextRevision: state.contextRevision, inPoint: state.inPoint, outPoint: state.outPoint };
 	};
 
 	return {
 		projectId: null,
+		contextRevision: 0,
 		inPoint: null,
 		outPoint: null,
 		setIn: ({ time, projectId }) => {
@@ -55,11 +59,15 @@ export const useInOutStore = create<InOutState>()((set, get) => {
 				current.inPoint !== null && current.inPoint >= time ? null : current.inPoint;
 			set({ ...current, inPoint, outPoint: Math.max(0, time) });
 		},
-		setRange: ({ start, end, projectId }) => {
+		setRange: ({ start, end, projectId, contextRevision }) => {
+			if (contextRevision !== undefined && contextRevision !== get().contextRevision) return;
 			const current = base(projectId);
 			if (end <= start) return;
 			set({ ...current, inPoint: Math.max(0, start), outPoint: end });
 		},
+		resetForTimeline: (projectId) => set((state) => ({
+			projectId, contextRevision: state.contextRevision + 1, inPoint: null, outPoint: null,
+		})),
 		clearIn: () => set({ inPoint: null }),
 		clearOut: () => set({ outPoint: null }),
 		clear: () => set({ inPoint: null, outPoint: null }),

@@ -220,6 +220,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"The previous job could not be verified. Retry follows the same job.": "Не удалось проверить предыдущую задачу. «Повторить» продолжит отслеживать её.",
 	"This generation belongs to another project. Open its original project to recover it.": "Эта генерация принадлежит другому проекту. Чтобы восстановить её, откройте исходный проект.",
 	"The original lipsync model is unavailable or belongs to another service. No new lipsync was started.": "Исходная модель синхронизации губ недоступна или относится к другому сервису. Новая задача не запущена.",
+	"The original project or timeline is no longer open. Reopen it and check the lipsync price before starting.": "Исходный проект или таймлайн уже не открыт. Откройте его и проверьте цену синхронизации губ перед запуском.",
 	"The selected lipsync model is unavailable. Choose a supported model and check the price again.": "Выбранная модель синхронизации губ недоступна. Выберите поддерживаемую модель и уточните стоимость.",
 	"The previous voice request cannot be matched to its approved text, voice, model and price. Check the price before starting a new voiceover.": "Не удалось подтвердить исходный текст, голос, модель и согласованную стоимость озвучки. Перед новой озвучкой уточните цену.",
 	"Waiting stopped. The accepted job may still finish; Retry checks the same job without creating a new generation.": "Ожидание остановлено. Принятая задача ещё может завершиться; «Повторить» проверит ту же задачу без запуска новой генерации.",

@@ -104,3 +104,29 @@ describe("both shipped keymaps respect focused Media for their actual Delete key
 		expect(calls).toBe(1);
 	});
 });
+
+describe("Cut cannot delete a retained Timeline selection while the Media list owns focus", () => {
+	test.each(["capcut", "finalcut"] as const)("%s native Cut is consumed by Media without removing files", (preset) => {
+		const bindings = getPresetBindings({ preset });
+		const shortcut = getEventShortcut({ ev: { code: "KeyX", key: "x", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }, isMac: true })!;
+		const action = bindings.get(shortcut)!;
+		expect(action).toBe("cut-selected");
+		focus(mediaAncestors);
+		for (const hasSelection of [false, true]) {
+			let calls = 0;
+			store.mediaDelete.current = () => { calls++; return hasSelection; };
+			expect(store.routeMediaDeleteAction(action)).toBe(true);
+			expect(calls).toBe(0); // Cutting files is not supported: do not turn this into a Media Delete.
+		}
+	});
+	test("Timeline, standalone Source Monitor, and unrelated asset tabs retain their existing action scope", () => {
+		for (const ancestors of [
+			["section[data-timeline-panel]"],
+			["[data-source-scope]"],
+			["[data-assets-panel]"],
+		]) {
+			focus(ancestors);
+			expect(store.routeMediaDeleteAction("cut-selected")).toBe(false);
+		}
+	});
+});

@@ -220,6 +220,9 @@ export function useKeybindingsListener() {
 				ev.preventDefault();
 				return;
 			}
+			// Native selected text owns its Cut even inside Media. Otherwise an unsupported Media Cut
+			// is consumed too: never remove a different Timeline selection or replace its clipboard.
+			if (boundAction === "cut-selected" && isNativeCopyOrCutKeyEvent(ev, "cut") && hasActiveNonEmptyTextSelection()) return;
 			// ⌫ / Delete in Media: both the ordinary and ripple-delete keymap bindings belong to Media.
 			if (routeMediaDeleteAction(boundAction)) {
 				ev.preventDefault();
@@ -234,7 +237,6 @@ export function useKeybindingsListener() {
 				return;
 			}
 			if (boundAction === "cut-selected" && isNativeCopyOrCutKeyEvent(ev, "cut")) {
-				if (hasActiveNonEmptyTextSelection()) return;
 				invokeAction("cut-selected", undefined, "keypress");
 				return;
 			}

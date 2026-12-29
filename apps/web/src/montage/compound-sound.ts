@@ -6,7 +6,7 @@
 //           the clip envelope multiplies in (sounds/mix/envelope.ts), over the compound's own place in time.
 //   picture — the compound's effects (its Color and Effects tabs) after the clip's own.
 // Pure: no editor core, no wasm.
-import type { ElementAnimations } from "@/animation/types";
+import type { ElementAnimations, ScalarChannel } from "@/animation/types";
 import type { TimelineElement, TimelineTrack } from "@/timeline/types";
 
 /** Params key of the outer layers on a flattened clip (never saved: flattened tracks are made for playback only). */
@@ -51,6 +51,14 @@ export function hasCompoundSound(compound: TimelineElement, trackMuted: boolean)
 const clampDb = (v: number) => Math.max(-60, Math.min(20, v));
 const clampPan = (v: number) => Math.max(-100, Math.min(100, v));
 
+/** A copied scalar curve with the same static offset as its base parameter.
+ * Relative Bezier handles, key IDs and timing are preserved for Dismiss too. */
+function offsetScalarKeys(animations: ElementAnimations | undefined, path: "volume" | "pan", offset: number, clamp: (v: number) => number): ElementAnimations | undefined {
+	const channel = animations?.[path] as ScalarChannel | undefined;
+	if (!Array.isArray(channel?.keys) || channel.keys.length === 0 || !channel.keys.every(k => typeof k.value === "number" && Number.isFinite(k.value))) return animations;
+	return { ...animations, [path]: { ...channel, keys: channel.keys.map(k => ({ ...k, value: clamp(k.value + offset) })) } };
+}
+
 /** A clip inside the compound with the compound's sound on top of its own. */
 export function withCompoundSound<T extends TimelineElement>(el: T, compound: TimelineElement, trackMuted: boolean): T {
 	if (el.type !== "audio" && el.type !== "video") return el;
@@ -58,9 +66,30 @@ export function withCompoundSound<T extends TimelineElement>(el: T, compound: Ti
 	const params: Record<string, unknown> = { ...(el.params as Record<string, unknown>) };
 	if (trackMuted || c.muted === true) params.muted = true;
 	const animatedVolume = hasKeys(compound.animations, "volume");
-	if (!animatedVolume && num(c.volume) !== 0) params.volume = clampDb(num(params.volume) + num(c.volume));
+	let animations = el.animations;
+	const volumeOffset = num(c.volume);
+	if (!animatedVolume && volumeOffset !== 0) {
+		params.volume = clampDb(num(params.volume) + volumeOffset);
+		// Animated volume is resolved from its keys, not the base parameter.
+		// Apply the same bounded dB offset to copied scalar keys, preserving the
+		// original IDs, timings and relative Bezier handles. Dismiss can then
+		// materialize the audible curve without persisting a render-only marker.
+		animations = offsetScalarKeys(animations, "volume", volumeOffset, clampDb);
+	}
 	if (c.duckUnderVoice === true && params.voiceRole !== "yes") params.duckUnderVoice = true;
-	if (num(c.pan) !== 0 && !hasKeys(el.animations, "pan")) params.pan = clampPan(num(params.pan) + num(c.pan));
+	const panOffset = num(c.pan);
+	if (panOffset !== 0) {
+		if (!hasKeys(compound.animations, "pan")) {
+			// A static compound Balance belongs to the child's entire pan curve,
+			// not just clips with a constant pan.
+			params.pan = clampPan(num(params.pan) + panOffset);
+			animations = offsetScalarKeys(animations, "pan", panOffset, clampPan);
+		} else if (!hasKeys(el.animations, "pan")) {
+			// Keep the existing rule for an animated parent; composing two moving
+			// pan envelopes is separate from this static offset.
+			params.pan = clampPan(num(params.pan) + panOffset);
+		}
+	}
 	// the compound's audio effects on every clip that doesn't have that effect itself (its settings with it)
 	for (const [k, v] of Object.entries(c)) {
 		if (!AUDIO_FX_PARAM.test(k) || v !== true || params[k] === true) continue;
@@ -83,7 +112,7 @@ export function withCompoundSound<T extends TimelineElement>(el: T, compound: Ti
 	// alongside its own and any nested gain layers.
 	const inherited = readOuterMix(c);
 	if (inherited.length) params[OUTER_MIX] = [...readOuterMix(params), ...inherited];
-	return { ...el, params: params as T["params"] };
+	return { ...el, params: params as T["params"], ...(animations !== el.animations ? { animations } : {}) };
 }
 
 /** The outer layers on a flattened clip (none on a clip of the timeline itself). */

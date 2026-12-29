@@ -47,6 +47,8 @@ type Fixture = {
 	fire: (name: string, x: number, buttons?: number, modifiers?: { shiftKey?: boolean; metaKey?: boolean; button?: number }) => void;
 	key: (name: "keydown" | "keyup", key: "Shift" | "Meta", held: boolean) => void;
 	scroll: (left: number, mode?: "sync" | "queued" | "silent") => void;
+	interrupt: (type: "blur" | "pointercancel") => void;
+	press: () => void;
 };
 async function withRoll(run: (fixture: Fixture) => Promise<void>, { snap = false, initialMove = true }: { snap?: boolean; initialMove?: boolean } = {}) {
 	core.EditorCore.reset();
@@ -101,6 +103,16 @@ async function withRoll(run: (fixture: Fixture) => Promise<void>, { snap = false
 		if (mode !== "silent") scroller.dispatchEvent(new Event("scroll"));
 		if (mode === "sync") flushFrames();
 	};
+	const interrupt = (type: "blur" | "pointercancel") => {
+		(type === "blur" ? win : doc).dispatchEvent(new Event(type));
+		flushFrames();
+	};
+	const press = () => {
+		(controller as unknown as { onDown(event: MouseEvent): void }).onDown({
+			target: handle, clientX: 400, clientY: 20, button: 0, buttons: 1, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+			stopPropagation() {}, preventDefault() {},
+		} as unknown as MouseEvent);
+	};
 	let detach: (() => void) | undefined;
 	try {
 		for (const [key, value] of Object.entries(globals)) {
@@ -112,10 +124,7 @@ async function withRoll(run: (fixture: Fixture) => Promise<void>, { snap = false
 		detach = controller.attach(scroller as unknown as HTMLElement);
 		store.useTrimUi.getState().select(null);
 		// Minimal DOM hit targets, real pointer, zone classification, TrimSession, linkage, and scene managers.
-		(controller as unknown as { onDown(event: MouseEvent): void }).onDown({
-			target: handle, clientX: 400, clientY: 20, button: 0, buttons: 1, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
-			stopPropagation() {}, preventDefault() {},
-		} as unknown as MouseEvent);
+		press();
 		if (initialMove) {
 			fire("mousemove", snap ? 454 : 450);
 			expect(store.useTrimUi.getState().readout?.kind).toBe("roll");
@@ -128,7 +137,7 @@ async function withRoll(run: (fixture: Fixture) => Promise<void>, { snap = false
 		expect(doc.documentElement.dataset.trimDrag).toBe("roll");
 		expect(editor.scenes.getActiveScene().tracks).toBe(initialA);
 		expect(editor.command.depth()).toBe(0);
-		await run({ editor, controller, aId: a.id, bId: b.id, initialA, initialB, doc, fire, key, scroll });
+		await run({ editor, controller, aId: a.id, bId: b.id, initialA, initialB, doc, fire, key, scroll, interrupt, press });
 	} finally {
 		detach?.();
 		controller.cancel();
@@ -312,3 +321,25 @@ test("stationary click with no substantive scroll remains a picked edit, without
 		expect({ active: controller.isDragging, before: editor.scenes.getActiveScene().tracks === initialA, picked: store.useTrimUi.getState().selection?.kind, depth: editor.command.depth() }).toEqual({ active: false, before: true, picked: "roll", depth: 0 });
 	}, { initialMove: false });
 });
+
+for (const B of ["blur", "pointercancel"] as const) {
+	test(`held Roll is cancelled by ${B} like other editing gestures; late release cannot write history and next press is normal`, async () => {
+		await withRoll(async ({ editor, controller, doc, interrupt, press, fire, initialA }) => {
+			interrupt(B);
+			const cancelled = { active: controller.isDragging, preview: editor.timeline.isPreviewActive(), marker: Object.hasOwn(doc.documentElement.dataset, "trimDrag") ? doc.documentElement.dataset.trimDrag : null, twoUp: store.useTrimUi.getState().twoUp, readout: store.useTrimUi.getState().readout, depth: editor.command.depth() };
+			fire("mousemove", 480, 1);
+			fire("mouseup", 490, 0);
+			const late = { depth: editor.command.depth(), before: editor.scenes.getActiveScene().tracks === initialA, picked: store.useTrimUi.getState().selection };
+			expect({ cancelled, late }).toEqual({
+				cancelled: { active: false, preview: false, marker: null, twoUp: null, readout: null, depth: 0 },
+				late: { depth: 0, before: true, picked: null },
+			});
+			// A later genuine press succeeds and creates exactly one new transaction.
+			press();fire("mousemove", 480, 1);fire("mouseup", 480, 0);
+			const tracks = editor.scenes.getActiveScene().tracks;
+			expect({ depth: editor.command.depth(), video: Number(tracks.main.elements[0].duration), sound: Number(tracks.audio[0].elements[0].duration) }).toEqual({ depth: 1, video: 4.8 * S, sound: 4.8 * S });
+			editor.command.undo();
+			expect(editor.scenes.getActiveScene().tracks).toEqual(initialA);
+		});
+	});
+}

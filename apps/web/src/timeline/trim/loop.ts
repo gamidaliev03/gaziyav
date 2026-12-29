@@ -38,25 +38,45 @@ class TrimLoop {
 		const first = this.range(editor);
 		if (!first || first.to <= first.from) return false;
 		const frame = ticksPerFrame(editor.project.getActive().settings.fps);
+		// Like a held trim, looping belongs to the actual open timeline, not to
+		// another scene/project that happens to contain the same edit IDs.
+		const context = () => ({
+			projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+			sessionRevision: editor.project.getSessionRevision(),
+			sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+		});
+		const origin = context();
+		const stopIfChanged = () => {
+			const next = context();
+			if (next.projectId === origin.projectId && next.sessionRevision === origin.sessionRevision && next.sceneId === origin.sceneId) return false;
+			this.end(editor, { rest: false, pause: true });
+			useTrimUi.getState().select(null);
+			return true;
+		};
 		editor.playback.seek({ time: mediaTime({ ticks: first.from }) });
 		editor.playback.play();
 		const offUpdate = editor.playback.onUpdate((time) => {
+			if (stopIfChanged()) return;
 			const range = this.range(editor);
 			if (!range) this.end(editor, { rest: false });
 			else if (time >= range.to || time < range.from - frame) editor.playback.seek({ time: mediaTime({ ticks: range.from }) });
 		});
 		// the user paused (K, Space, a click on the ruler's stop): the loop is over
 		const offState = editor.playback.subscribe(() => {
-			if (this.on && !editor.playback.getIsPlaying()) this.end(editor, { rest: true });
+			if (this.on && !stopIfChanged() && !editor.playback.getIsPlaying()) this.end(editor, { rest: true });
 		});
 		// the edge let go of (Esc, a click elsewhere, a clip selected): nothing to loop
 		const offPick = useTrimUi.subscribe((state) => {
 			if (this.on && !state.selection) this.end(editor, { rest: false, pause: true });
 		});
+		const offProject = editor.project.subscribe(stopIfChanged);
+		const offScenes = editor.scenes.subscribe(stopIfChanged);
 		this.off = () => {
 			offUpdate();
 			offState();
 			offPick();
+			offProject();
+			offScenes();
 		};
 		useTrimUi.getState().setLooping(true);
 		return true;

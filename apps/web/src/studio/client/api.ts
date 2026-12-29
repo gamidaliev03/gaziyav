@@ -66,7 +66,7 @@ export const studioApi = {
 	installLocalLipsync: () => post<JobState>("local-lipsync/install", {}),
 	/** The voice box got focus: the Mac may load its voice model now, before the job (the server decides). */
 	prewarmVoice: (use: "voiceover" | "ready") => post<{ started: boolean }>("prewarm/voice", { use }).catch(() => ({ started: false })),
-	job: (id: string) => request<JobState>(`jobs/${id}`),
+	job: (id: string, signal?: AbortSignal) => request<JobState>(`jobs/${id}`, { signal }),
 	cancel: (id: string) => request<{ cancelled: boolean }>(`jobs/${id}`, { method: "DELETE" }),
 	fileUrl: (id: string) => `${BASE}/file/${id}`,
 
@@ -80,16 +80,24 @@ export const studioApi = {
 	},
 };
 
-/** Polls a job until it ends; `onUpdate` gets every state. Resolves with the final state. */
-export async function followJob(id: string, onUpdate: (s: JobState) => void): Promise<JobState> {
+/** Polls a job until it ends; `onUpdate` gets every state. Stop may abort local waiting, not prove server cancellation. */
+export async function followJob(id: string, onUpdate: (s: JobState) => void, signal?: AbortSignal): Promise<JobState> {
 	let misses = 0;
 	for (;;) {
-		await new Promise((r) => setTimeout(r, 700));
+		signal?.throwIfAborted();
+		await new Promise<void>((resolve, reject) => {
+			const stop = () => { clearTimeout(timer); signal?.removeEventListener("abort", stop); reject(signal?.reason ?? new DOMException("cancelled", "AbortError")); };
+			const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, 700);
+			signal?.addEventListener("abort", stop, { once: true });
+		});
+		signal?.throwIfAborted();
 		let s: JobState;
 		try {
-			s = await studioApi.job(id);
+			s = signal ? await studioApi.job(id, signal) : await studioApi.job(id);
+			signal?.throwIfAborted(); // a buffered response can still arrive after Stop
 			misses = 0;
 		} catch (error) {
+			signal?.throwIfAborted();
 			if (++misses >= 5) throw error;
 			continue;
 		}
