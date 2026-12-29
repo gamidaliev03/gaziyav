@@ -111,6 +111,8 @@ interface NumberFieldProps
 	onScrubEnd?: () => void;
 	/** Roll back all previewed values, not just the displayed one. */
 	onScrubCancel?: () => void;
+	/** Discard the preview when a reversible homogeneous drag returns to its start. */
+	cancelOnReturnToStart?: boolean;
 	allowExpressions?: boolean;
 	onReset?: () => void;
 	isDefault?: boolean;
@@ -131,6 +133,7 @@ export function beginNumberScrub({
 	onScrub,
 	onScrubEnd,
 	onScrubCancel,
+	cancelOnReturnToStart = false,
 }: {
 	event: { clientX: number };
 	/** The value shown when the drag starts (0 on a «Mixed» field: its onScrub then reads pixels). */
@@ -143,9 +146,12 @@ export function beginNumberScrub({
 	onScrubEnd?: () => void;
 	/** Roll back all previewed values, not just the displayed one. */
 	onScrubCancel?: () => void;
+	/** Discard the preview when a reversible homogeneous drag returns to its start. */
+	cancelOnReturnToStart?: boolean;
 }): void {
 	let cumulativeDelta = 0;
 	let hasReceivedFirstMove = false;
+	let previewed = false;
 	let lastX = event.clientX;
 	let lastValue = startValue;
 	let released = false;
@@ -193,6 +199,7 @@ export function beginNumberScrub({
 		// Crossing 0 or reaching an end of the range taps the trackpad once (haptics).
 		if (crossesDetent(lastValue, newValue, [0, ...(scrubClamp?.min != null ? [scrubClamp.min] : []), ...(scrubClamp?.max != null ? [scrubClamp.max] : [])])) haptic("limit");
 		lastValue = newValue;
+		previewed = true;
 		onScrub(newValue);
 	};
 
@@ -200,7 +207,8 @@ export function beginNumberScrub({
 		if (released || cancelled) return;
 		released = true;
 		stop();
-		onScrubEnd?.();
+		if (cancelOnReturnToStart && onScrubCancel && previewed && cumulativeDelta === 0) onScrubCancel();
+		else onScrubEnd?.();
 	};
 
 	const cancel = () => {
@@ -231,6 +239,7 @@ function NumberField({
 	onScrub,
 	onScrubEnd,
 	onScrubCancel,
+	cancelOnReturnToStart,
 	value,
 	allowExpressions = true,
 	onKeyDown,
@@ -270,6 +279,7 @@ function NumberField({
 			onScrub,
 			onScrubEnd,
 			onScrubCancel,
+			cancelOnReturnToStart,
 		});
 	};
 

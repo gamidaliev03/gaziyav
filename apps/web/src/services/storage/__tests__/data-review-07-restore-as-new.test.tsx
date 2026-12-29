@@ -105,6 +105,7 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 	let deleteProjectMediaSpy: ReturnType<typeof spyOn>;
 	let saveSerializedSpy: ReturnType<typeof spyOn>;
 	let deleteProjectSpy: ReturnType<typeof spyOn>;
+	let readStoredProjectSpy: ReturnType<typeof spyOn>;
 	let backupListSpy: ReturnType<typeof spyOn>;
 
 	beforeEach(() => {
@@ -148,6 +149,7 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 			opsLog.push(`deleteProject:${id}`);
 			storedProjects.delete(id);
 		});
+		readStoredProjectSpy = spyOn(storageService, "readStoredProject").mockImplementation(async ({ id }) => storedProjects.get(id) ?? null);
 		backupListSpy = spyOn(projectBackups, "list").mockImplementation(async ({ projectId }) => {
 			return [...(backups.get(projectId) ?? [])];
 		});
@@ -162,6 +164,7 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 		deleteProjectMediaSpy.mockRestore();
 		saveSerializedSpy.mockRestore();
 		deleteProjectSpy.mockRestore();
+		readStoredProjectSpy.mockRestore();
 		backupListSpy.mockRestore();
 		EditorCore.getInstance().project.closeProject();
 	});

@@ -219,9 +219,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 							</InspectorRow>
 						);
 					})()}
-					<InspectorRow rowId="scale" label="Scale" onReset={() => resetScale()} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit, onCancel: cancel })}>
+					<InspectorRow rowId="scale" label="Scale" onReset={() => resetScale()} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit, onCancel: cancel, cancelOnReturnToStart: !isMixed(scaleValues) })}>
 						<Split slider>
-							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} resetValue={100} onChange={setScale} onCommit={commit} onReset={() => resetScale(true)} />
+							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} resetValue={100} onChange={setScale} onCommit={commit} onCancel={cancel} cancelOnReturnToStart={!isMixed(scaleValues)} onReset={() => resetScale(true)} />
 							<NumberParamField
 								param={{ ...scaleX, min: MIN_TRANSFORM_SCALE * 100, max: undefined, step: 1, displayMultiplier: 1 }}
 								value={scaleValues[0] ?? 100}

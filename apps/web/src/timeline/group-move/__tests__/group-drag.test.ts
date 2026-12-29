@@ -14,7 +14,6 @@ let wasm: typeof import("@/wasm");
 let layout: typeof import("@/timeline/components/track-layout");
 let altDrag: typeof import("@/actions/alt-drag-duplicate");
 let invariants: typeof import("@/timeline/invariants");
-let tracksCommands: typeof import("@/actions/tracks-edit-command");
 let selectionActions: typeof import("@/timeline/hooks/element/use-element-selection");
 let trackLock: typeof import("@/timeline/track-lock");
 let timelineStore: typeof import("@/timeline/timeline-store");
@@ -26,7 +25,6 @@ beforeAll(async () => {
 	layout = await import("@/timeline/components/track-layout");
 	altDrag = await import("@/actions/alt-drag-duplicate");
 	invariants = await import("@/timeline/invariants");
-	tracksCommands = await import("@/actions/tracks-edit-command");
 	selectionActions = await import("@/timeline/hooks/element/use-element-selection");
 	trackLock = await import("@/timeline/track-lock");
 	timelineStore = await import("@/timeline/timeline-store");
@@ -197,21 +195,8 @@ function drag({
 			isCopy: () => isCopy,
 			preview: () => {},
 			discardPreview: () => {},
-			commit: ({ trackId, elements, selection }: Parameters<NonNullable<import("@/timeline/controllers/element-interaction-controller").MagnetApi>["commit"]>[0]) => {
-				// Same commit as use-element-interaction.ts (real command; locked-track rejection is not a stub).
-				const before = editor.scenes.getActiveScene().tracks;
-				if (before.main.id !== trackId) return;
-				const onMain = new Set(elements.map(e => e.id));
-				const leave = <T extends TimelineTrack>(rows: T[]): T[] => rows.flatMap(row => {
-					if (!row.elements.some(e => onMain.has(e.id))) return [row];
-					const rest = row.elements.filter(e => !onMain.has(e.id));
-					return rest.length ? [{...row,elements:rest} as T] : [];
-				});
-				editor.command.execute({command:new tracksCommands.TracksEditCommand({
-					before, after:{...before, main:{...before.main,elements} as typeof before.main,overlay:leave(before.overlay),audio:leave(before.audio)},
-					selection,noEngineRipple:true,
-				})});
-			},
+			// Both the test's pointer controller and the real hook use the actual production commit.
+			commit: (args: Parameters<NonNullable<import("@/timeline/controllers/element-interaction-controller").MagnetApi>["commit"]>[0]) => altDrag.commitMagneticMainDrop({editor,...args}),
 		},
 	};
 	const controller = new controllerModule.ElementInteractionController({ depsRef: { current: deps as never } });
@@ -477,6 +462,60 @@ describe("a selection dragged by mouse lands where its ghost is", () => {
 		});
 	}
 
+});
+
+describe("magnetic Alt-copy of a detached picture carries only its matching sound", () => {
+	function detachedScene({locked=false,second=true,companion=true}: {locked?:boolean;second?:boolean;companion?:boolean} = {}): SceneTracks {
+		const pictures = [element("A","video",0,4), ...(second?[element("B","video",4,4)]:[])].map(e=>({...e,isSourceAudioEnabled:false} as TimelineElement));
+		const sounds = companion ? pictures.map(v=>({...v,id:"sound-"+v.id,name:"sound-"+v.id,type:"audio",sourceType:"upload",detachedFrom:v.id,params:{volume:-8,pan:0.3,fadeIn:0.2}} as TimelineElement)) : [];
+		return {main:track("main","video",pictures),overlay:[],audio:sounds.length?[{...track("detached","audio",sounds),locked}]:[]} as SceneTracks;
+	}
+	const audio = (tracks:SceneTracks)=>tracks.audio.flatMap(t=>t.elements);
+	const copiedAudio = (result:ReturnType<typeof drag>)=>{
+		const present=new Set(audio(result.before).map(e=>e.id));
+		return audio(result.after).filter(e=>!present.has(e.id));
+	};
+	for (const linkedAudio of [true,false]) {
+		test(`Alt-copy one picture at cut with Linkage ${linkedAudio?"on":"off"}: fresh owner, same source, existing B follows toggle, Undo`,()=>{
+			const tracks=detachedScene();
+			const result=drag({tracks,selected:["A"],anchor:"A",by:3,copy:true,magnet:true,linkedAudio,undoAfter:true});
+			const copy=result.after.main.elements.find(e=>e.id!=="A"&&e.id!=="B")!;
+			const [sound]=copiedAudio(result);
+			expect(result.after.main.elements.map(e=>[s(e.startTime),s(e.duration)])).toEqual([[0,4],[4,4],[8,4]]);
+			expect(copiedAudio(result)).toHaveLength(1);
+			expect(sound).toMatchObject({type:"audio",sourceType:"upload",detachedFrom:copy.id,startTime:copy.startTime,duration:copy.duration,params:{volume:-8,pan:0.3,fadeIn:0.2}});
+			expect(audio(result.after).find(e=>e.id==="sound-A")).toEqual(audio(tracks).find(e=>e.id==="sound-A"));
+			expect(audio(result.after).find(e=>e.id==="sound-B")?.startTime).toBe(sec(linkedAudio?8:4));
+			expect(result.depthAfter-result.depthBefore).toBe(1);expect(result.undone).toEqual(tracks);
+		});
+	}
+	test("locked source audio row stays exact, copy moves to free row",()=>{
+		const tracks=detachedScene({locked:true,second:false});
+		const result=drag({tracks,selected:["A"],anchor:"A",by:3,copy:true,magnet:true,linkedAudio:true,undoAfter:true});
+		const [sound]=copiedAudio(result);const copy=result.after.main.elements.find(e=>e.id!=="A")!;
+		expect(result.after.audio.find(t=>t.id==="detached")).toEqual(tracks.audio[0]);
+		expect(sound).toMatchObject({detachedFrom:copy.id,startTime:copy.startTime,duration:copy.duration});
+		expect(result.after.audio.find(t=>t.elements.some(e=>e.id===sound.id))?.locked).not.toBe(true);
+		expect(result.undone).toEqual(tracks);
+	});
+	test("two selected pictures receive distinct matching detached audio IDs, not copies of the same owner",()=>{
+		const tracks=detachedScene();
+		const result=drag({tracks,selected:["A","B"],anchor:"A",by:8,copy:true,magnet:true,linkedAudio:true,undoAfter:true});
+		const copies=result.after.main.elements.filter(e=>e.id!=="A"&&e.id!=="B"),sounds=copiedAudio(result);
+		expect(copies).toHaveLength(2);expect(sounds).toHaveLength(2);
+		for(const copy of copies){
+			const sound=sounds.find(e=>e.sourceType==="upload"&&e.detachedFrom===copy.id)!;
+			expect(sound).toMatchObject({startTime:copy.startTime,duration:copy.duration,mediaId:copy.type==="video"?copy.mediaId:undefined});
+		}
+		expect(result.undone).toEqual(tracks);
+	});
+	test("intentionally disabled picture with no matching detached sound remains silent",()=>{
+		const tracks=detachedScene({companion:false,second:false});
+		const result=drag({tracks,selected:["A"],anchor:"A",by:3,copy:true,magnet:true,linkedAudio:true,undoAfter:true});
+		expect(copiedAudio(result)).toHaveLength(0);
+		expect(result.after.main.elements[1]).toMatchObject({isSourceAudioEnabled:false});
+		expect(result.undone).toEqual(tracks);
+	});
 });
 
 describe("resolveGroupMove: one track per track the clips came from", () => {

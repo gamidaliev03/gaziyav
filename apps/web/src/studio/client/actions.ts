@@ -41,13 +41,14 @@ import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-pa
 import { t } from "@/i18n";
 import { falChoice, useFal } from "@/fal/client";
 import { compatibleSpeechLanguage } from "@/fal/model-voices";
-import { falModel } from "@/fal/models";
+import { falModel, modelsFor } from "@/fal/models";
 import { voiceForModel } from "@/wavespeed/voice-rules";
 import { jobCenter, type PendingMedia, useJobsStore } from "@/jobs/store";
 import { registerResumer } from "@/jobs/durable";
 import { generateUUID } from "@/utils/id";
 
 const store = () => useStudioStore.getState();
+const WAIT_STOPPED = "Waiting stopped. The accepted job may still finish; Retry checks the same job without creating a new generation.";
 
 /** The Modal lipsync model picked for this clip, else the project's model-only default. */
 export function chosenModel(projectId?: string, _seconds?: number): LipsyncModel {
@@ -55,6 +56,19 @@ export function chosenModel(projectId?: string, _seconds?: number): LipsyncModel
 	const mine = picked ? falModel(picked) : undefined;
 	const fallback = falChoice("lipsync");
 	return getModel(mine?.task === "lipsync" && mine.api === fallback.api ? mine.id : fallback.id);
+}
+
+/** Display defaults may fall back. A model already selected for a paid request may not. */
+function exactLipsyncModel(id: string): LipsyncModel {
+	const row = falModel(id);
+	const backend = row?.api;
+	if (!row || row.task !== "lipsync" || (backend !== "wavespeed" && backend !== "modal") ||
+		!modelsFor("lipsync", { backend, kie: false }).some(candidate => candidate.id === id)) {
+		throw new Error("The selected lipsync model is unavailable. Choose a supported model and check the price again.");
+	}
+	const model = getModel(id);
+	if (model.id !== id) throw new Error("The selected lipsync model is unavailable. Choose a supported model and check the price again.");
+	return model;
 }
 
 export async function refreshServer() {
@@ -126,10 +140,16 @@ async function operate<T>(
 	startedAt = Date.now(),
 	key?: string,
 	extra: Partial<Run> = {},
+	recover?: (receipt: PendingJob) => Promise<unknown>,
+	existingReceipt?: PendingJob,
 ): Promise<T | undefined> {
 	const s = store();
 	const abort = new AbortController();
 	let jobId: string | undefined;
+	let acceptedReceipt = existingReceipt?.projectId === projectId && existingReceipt.kind === kind ? existingReceipt : undefined;
+	let terminalFailure = false;
+	let lateAcceptedAfterStop = false;
+	let retainReceipt = false;
 	const update = (patch: Partial<Run>) => store().updateRun(kind, patch, key);
 	s.setRun(
 		kind,
@@ -141,7 +161,7 @@ async function operate<T>(
 			...(key ? { key } : {}),
 			cancel: () => {
 				abort.abort();
-				if (jobId) void studioApi.cancel(jobId);
+				if (jobId) void studioApi.cancel(jobId).catch(() => {});
 			},
 		},
 		key,
@@ -153,15 +173,28 @@ async function operate<T>(
 			if (abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
 			const first = await start();
 			jobId = first.id;
-			// Stop pressed while the job was being started: it is cancelled on the server (and on fal) at once.
+			// Store the accepted receipt even if Stop was pressed while the request was in flight.
+			// A cancellation request only asks the server to stop; it does not prove that a paid result is gone.
+			if (meta) {
+				acceptedReceipt = { kind, projectId, jobId: first.id, startedAt, meta: { ...meta, ...(key ? { key, draft: { ...store().draft(key), placed: undefined } } : {}) } };
+			} else {
+				const saved = store().pending[first.id];
+				if (saved?.projectId === projectId && saved.kind === kind) acceptedReceipt = saved;
+			}
+			terminalFailure = first.status === "failed" || first.status === "cancelled";
 			if (abort.signal.aborted) {
-				void studioApi.cancel(first.id);
+				lateAcceptedAfterStop = !terminalFailure && !!acceptedReceipt;
+				if (lateAcceptedAfterStop && acceptedReceipt) {
+					acceptedReceipt = { ...acceptedReceipt, receiptOnly: true, waitStopped: true };
+					store().addPending(acceptedReceipt);
+				}
+				if (first.status === "running") void studioApi.cancel(first.id).catch(() => {});
 				throw new DOMException("cancelled", "AbortError");
 			}
-			// Remembered across a window reload: the paid result is picked up again, not orphaned.
-			if (meta) store().addPending({ kind, projectId, jobId: first.id, startedAt, meta: { ...meta, ...(key ? { key, draft: { ...store().draft(key), placed: undefined } } : {}) } });
+			if (meta && acceptedReceipt) store().addPending(acceptedReceipt);
 			update({ job: first, local: undefined });
 			const end = await followJob(first.id, (j) => update({ job: j }));
+			terminalFailure = end.status === "failed" || end.status === "cancelled";
 			if (end.status === "cancelled") throw new DOMException("cancelled", "AbortError");
 			if (end.status === "failed") throw new Error(end.error || "The step failed");
 			return end.result as any;
@@ -188,7 +221,17 @@ async function operate<T>(
 		return result;
 	} catch (error) {
 		const cancelled = abort.signal.aborted || (error as Error)?.name === "AbortError";
-		update({ queued: undefined, error: cancelled ? "Cancelled" : (error as Error)?.message || "The step failed without details. Try again." });
+		// A transport/read or import failure is not proof that an accepted
+		// generation ended without a result. Keep its receipt and Retry pickup
+		// rather than submit another paid take. If Stop preceded acceptance,
+		// retain the newly revealed receipt without silently resuming it.
+		const receipt: PendingJob | undefined = (!cancelled || lateAcceptedAfterStop) && !terminalFailure && acceptedReceipt ? { ...acceptedReceipt, receiptOnly: true } : undefined;
+		retainReceipt = !!receipt;
+		if (receipt) store().addPending(receipt);
+		update({
+			queued: undefined, error: lateAcceptedAfterStop ? WAIT_STOPPED : cancelled ? "Cancelled" : (error as Error)?.message || "The step failed without details. Try again.",
+			...(receipt && recover && { retry: () => { void recover(receipt).catch(e => update({ error: (e as Error)?.message || "The step failed without details. Try again." })); } }),
+		});
 		return undefined;
 	} finally {
 		// the voice of a «voice → lipsync» run hands its slot to the lipsync that follows
@@ -198,7 +241,7 @@ async function operate<T>(
 			chainSlots.get(key)?.();
 			chainSlots.delete(key);
 		}
-		if (jobId) store().removePending(jobId);
+		if (jobId && !retainReceipt) store().removePending(jobId);
 	}
 }
 
@@ -396,10 +439,10 @@ export async function voiceover(
 					expectedAccount: opts.expectedAccount,
 					expectedConnection: opts.expectedConnection,
 				}),
-			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: request.model, voiceId: request.voiceId, voiceMaxUsd: opts.maxUsd, voiceAccount: opts.expectedAccount, connection: opts.expectedConnection },
+			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: request.model, voiceId: request.voiceId, voiceMaxUsd: opts.maxUsd, voiceText: text, voiceLanguage: request.language ?? null, voiceAccount: opts.expectedAccount, connection: opts.expectedConnection },
 		);
 		await completeVoice(editor, key, r, name, ctl, request.model);
-	}, resume?.startedAt, key, { chain });
+	}, resume?.startedAt, key, { chain }, receipt => resumePaid(editor, receipt), resume ? store().pending[resume.jobId] : undefined);
 	return store().clipRuns[`voiceover|${key}`];
 }
 
@@ -479,15 +522,16 @@ export async function preflight(
 	const draft = store().draft(key);
 	const text = (o.voice?.text ?? draft.text).trim();
 	const voice = o.voice ? { chars: o.voice.chars, clone: o.voice.clone, text, ...voiceRequest(draft, text, o.voice, o.voice.language) } : undefined;
+	const explicit = o.modelId !== undefined ? exactLipsyncModel(o.modelId) : undefined;
 	if (o.estimateSeconds != null || o.voiceOnly) {
 		if (!clip) return null;
 		// nothing is sent for an estimate: the server needs only the piece's length and the picture's smaller side
-		const model0 = o.modelId ? getModel(o.modelId) : chosenModel(key, o.estimateSeconds);
+		const model = explicit ?? chosenModel(key, o.estimateSeconds);
 		const piece = clipPiece(editor, clip);
 		const a = clip.asset;
 		const side = a.width && a.height ? Math.min(a.width, a.height) : 0;
 		return studioApi.preflight(
-			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice, voiceOnly: o.voiceOnly, model: model0.id, fit: serverFit(o.fit ?? "trim") },
+			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice, voiceOnly: o.voiceOnly, model: model.id, fit: serverFit(o.fit ?? "trim") },
 			signal,
 		);
 	}
@@ -510,7 +554,7 @@ export async function preflight(
 	const span =
 		draft.source === "timeline" ? (inOutSeconds(editor) ?? wholeEdit(editor)) : clip ? (lipsyncPlan(editor, projectId, clip.elementId).sent ?? { start: clip.at, end: clip.at + clip.length }) : null;
 	const audioFileId = await voiceFileFor(editor, key, ctl, span);
-	const model = o.modelId ? getModel(o.modelId) : chosenModel(key, draft.speech.seconds);
+	const model = explicit ?? chosenModel(key, draft.speech.seconds);
 	const { fit } = lipsyncPlan(editor, projectId, clip?.elementId);
 	return studioApi.preflight({ video, audioFileId, voice, model: model.id, fit: serverFit(fit) }, signal);
 }
@@ -611,7 +655,6 @@ export async function lipsync(
 	} : undefined;
 	// A clip that shows a version is lipsynced again from its original footage (the new version joins the same list).
 	const clip = shown ? originalOf(editor, projectId, shown) : null;
-	const model = opts.modelId ? getModel(opts.modelId) : chosenModel(key, draft.speech?.seconds);
 	// Only the piece that goes is sent, paid and replaced (In/Out, or as long as the speech). "Use more video" takes the
 	// footage right after it (past the clip's end when the whole clip goes: the source has more).
 	const extra = fit === "extend" ? speech - videoSeconds + 0.04 : 0;
@@ -627,6 +670,7 @@ export async function lipsync(
 		async (ctl) => {
 			type R = { fileId: string; duration: number };
 			if (resume) return completeLipsync(editor, projectId, await ctl.job<R>(() => studioApi.job(resume.jobId)), { key, ...resume.meta }, ctl);
+			const model = opts.modelId !== undefined ? exactLipsyncModel(opts.modelId) : chosenModel(key, draft.speech?.seconds);
 			if (opts.resumed) ctl.local("Paid before the restart: resuming that job");
 			if (!speechIsCurrent(key)) throw new Error("The text or voice changed — press Voice again first");
 			let video: Segment;
@@ -688,6 +732,8 @@ export async function lipsync(
 		resume?.startedAt,
 		key,
 		{ retry },
+		receipt => resumePaid(editor, receipt),
+		resume ? store().pending[resume.jobId] : undefined,
 	);
 	return store().clipRuns[`lipsync|${key}`];
 }
@@ -699,7 +745,7 @@ async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: Lip
 	await operate("lipsync", projectId, async (ctl) => {
 		const result = await ctl.job<{ fileId: string; duration: number }>(() => studioApi.startLipsync(recoverOnly ? { ...request, recoverOnly: true } : request), { ...meta });
 		await completeLipsync(editor, projectId, result, meta, ctl);
-	}, undefined, key, { retry: () => void retryLipsyncTake(editor, projectId, meta, recoverOnly) });
+	}, undefined, key, { retry: () => void retryLipsyncTake(editor, projectId, meta, recoverOnly) }, receipt => resumePaid(editor, receipt));
 }
 
 /**
@@ -708,9 +754,18 @@ async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: Lip
  */
 export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; voiceBudget?: number; voiceAccount?: string; lipsyncAccount?: string; connection?: GenerationConnection; seed?: number; guidance?: number; voice?: VoiceSelection; lipsyncModelId?: string } = {}): Promise<Run | undefined> {
 	const key = draftKey(projectId, clipId);
+	let explicit: LipsyncModel | undefined;
+	if (opts.lipsyncModelId !== undefined) {
+		try { explicit = exactLipsyncModel(opts.lipsyncModelId); }
+		catch (error) {
+			// Surface the normal run error without starting even the voice stage.
+			await operate("lipsync", projectId, async () => { throw error; }, undefined, key);
+			return store().clipRuns[`lipsync|${key}`];
+		}
+	}
 	if (!useFal.getState().status) await useFal.getState().refresh();
 	const voiceModelId = opts.voice?.modelId ?? falChoice("tts").id;
-	const lipModel = opts.lipsyncModelId ? getModel(opts.lipsyncModelId) : chosenModel(key);
+	const lipModel = explicit ?? chosenModel(key);
 	let maxUsd = opts.agreedUsd;
 	if (!speechIsCurrent(key, opts.voice)) {
 		const voiceMax = opts.voiceBudget ?? opts.agreedUsd;
@@ -768,6 +823,9 @@ export async function lipsyncSample(editor: EditorCore, projectId: string, clipI
 		},
 		resume?.startedAt,
 		skey,
+		{},
+		receipt => resumePaid(editor, receipt),
+		resume ? store().pending[resume.jobId] : undefined,
 	);
 	return store().clipRuns[`lipsync|${skey}`];
 }
@@ -925,6 +983,17 @@ export function resumePendingJobs(editor: EditorCore) {
 
 function resumeAll(editor: EditorCore) {
 	for (const job of Object.values(store().pending)) {
+		if (job.waitStopped && job.receiptOnly && (job.kind === "voiceover" || job.kind === "lipsync")) {
+			// Restoring the UI is not permission to resume monitoring or a paid chain.
+			const meta = job.meta as { key?: string; clipId?: string; clip?: { elementId?: string } };
+			const key = meta.key ?? draftKey(job.projectId, meta.clip?.elementId ?? meta.clipId);
+			store().setRun(job.kind, {
+				kind: job.kind, projectId: job.projectId, key, startedAt: job.startedAt,
+				error: WAIT_STOPPED,
+				retry: () => { void resumePaid(editor, job).catch(e => store().updateRun(job.kind, { error: (e as Error)?.message || "The step failed without details. Try again." }, key)); },
+			}, key);
+			continue;
+		}
 		if (Date.now() - job.startedAt > 6 * 3600_000) {
 			store().removePending(job.jobId);
 			continue;
@@ -952,11 +1021,22 @@ export async function resumePaid(editor: EditorCore, job: PendingJob) {
 async function recoverPaid(editor: EditorCore, job: PendingJob) {
 	const meta = job.meta as {
 		clip?: { elementId?: string } | null; clipId?: string; key?: string;
-		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceId?: string; voiceMaxUsd?: number; voiceAccount?: string; connection?: GenerationConnection;
+		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceId?: string; voiceMaxUsd?: number; voiceText?: string; voiceLanguage?: string | null; voiceAccount?: string; connection?: GenerationConnection;
 	};
 	// The clip the job was for (the selection is empty after a relaunch): by its id, whatever is selected.
 	const clipId = meta.clip?.elementId ?? meta.clipId ?? (meta.key?.split("|")[1] || undefined);
 	const known = await studioApi.job(job.jobId).then(() => true).catch((e: Error) => !/not found|no longer known|restarted/i.test(e.message));
+	if (!known && job.receiptOnly) {
+		// This was an accepted result pickup that failed, not authorization
+		// to replay its inputs after the local receipt expires.
+		const key = meta.key ?? draftKey(job.projectId, clipId);
+		store().setRun(job.kind, {
+			kind: job.kind, projectId: job.projectId, key, startedAt: job.startedAt,
+			error: "The accepted job cannot be read. Its receipt is kept; Retry checks the same job without creating a new generation.",
+			retry: () => { void resumePaid(editor, job).catch(e => store().updateRun(job.kind, { error: (e as Error)?.message || "The step failed without details. Try again." }, key)); },
+		}, key);
+		return;
+	}
 	// lip5: a sample comes back to its panel (never to the timeline); a server that forgot it runs it again — the paid
 	// request is held on disk, nothing is charged twice
 	if ((job.meta as { sample?: boolean }).sample) {
@@ -970,19 +1050,46 @@ async function recoverPaid(editor: EditorCore, job: PendingJob) {
 		return lipsyncSample(editor, job.projectId, m.clipId as string | undefined, undefined, { sampleModel: m.sampleModel as string | undefined, recoverOnly: true });
 	}
 	const then = async (v: Run | undefined) => {
-		if (job.kind !== "voiceover" || !meta.chain || !v?.done || !clipId) return;
+		if (job.kind !== "voiceover" || job.waitStopped || !meta.chain || !v?.done || !clipId) return;
 		const agreement = meta.chainApproval;
 		// Older saved runs can recover the paid voice. A new lipsync needs an active approval.
 		if (!agreement || agreement.total == null) return;
 		const spent = v.job?.cost ?? agreement.voiceMax ?? agreement.total;
 		await lipsync(editor, job.projectId, undefined, {
-			clipId, modelId: agreement.lipsyncModel, fresh: agreement.fresh,
+			clipId, modelId: agreement.lipsyncModel ?? "", fresh: agreement.fresh,
 			maxUsd: Math.max(0, agreement.total - spent), expectedAccount: agreement.lipsyncAccount, expectedConnection: agreement.connection, seed: agreement.seed, guidance: agreement.guidance,
 		});
 	};
 	if (known) {
-		if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, job as never));
+		if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, job as never, job.waitStopped ? { chain: false } : {}));
 		return lipsync(editor, job.projectId, job as never);
+	}
+	if (job.kind === "voiceover") {
+		// Unlike a known-ID pickup, replaying a forgotten local voice job is a
+		// submission. Never rebuild its words/model from a mutable newer draft
+		// under the old approval, nor guess an approval for a legacy receipt.
+		if (editor.project.getActiveOrNull()?.metadata.id !== job.projectId) return;
+		const key = meta.key ?? draftKey(job.projectId, clipId);
+		const draft = store().draft(key);
+		const text = draft.text.trim();
+		let exact = false;
+		if (typeof meta.voiceText === "string" && meta.voiceText.length > 0 && meta.voiceText === text &&
+			typeof meta.modelId === "string" && meta.modelId.length > 0 && typeof meta.voiceId === "string" &&
+			meta.voiceId.length > 0 && draft.voice === meta.voiceId &&
+			(typeof meta.voiceLanguage === "string" || meta.voiceLanguage === null) &&
+			typeof meta.voiceMaxUsd === "number" && Number.isFinite(meta.voiceMaxUsd) && meta.voiceMaxUsd >= 0) {
+			try {
+				const request = voiceRequest(draft, text, { modelId: meta.modelId, voiceId: meta.voiceId });
+				exact = request.model === meta.modelId && request.voiceId === meta.voiceId && (request.language ?? null) === meta.voiceLanguage;
+			} catch { /* the original selected model/voice cannot be reconstructed */ }
+		}
+		if (!exact) {
+			store().setRun("voiceover", {
+				kind: "voiceover", projectId: job.projectId, key, startedAt: job.startedAt,
+				error: "The previous voice request cannot be matched to its approved text, voice, model and price. Check the price before starting a new voiceover.",
+			}, key);
+			return store().clipRuns[`voiceover|${key}`];
+		}
 	}
 	store().removePending(job.jobId);
 	if (editor.project.getActiveOrNull()?.metadata.id !== job.projectId) return;

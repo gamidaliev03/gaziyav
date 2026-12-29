@@ -40,6 +40,7 @@ export function hasCompoundSound(compound: TimelineElement, trackMuted: boolean)
 		num(p.volume) !== 0 ||
 		num(p.fadeIn) > 0 ||
 		num(p.fadeOut) > 0 ||
+		readOuterMix(p).length > 0 ||
 		p.duckUnderVoice === true ||
 		num(p.pan) !== 0 ||
 		hasKeys(compound.animations, "volume") ||
@@ -76,6 +77,12 @@ export function withCompoundSound<T extends TimelineElement>(el: T, compound: Ti
 		};
 		params[OUTER_MIX] = [...readOuterMix(params), layer];
 	}
+	// A marked export's temporary compound may already carry the authored fade in
+	// parent-time coordinates rather than new direct fades on the shortened window.
+	// The child was placed in that same time above; preserve the envelope once,
+	// alongside its own and any nested gain layers.
+	const inherited = readOuterMix(c);
+	if (inherited.length) params[OUTER_MIX] = [...readOuterMix(params), ...inherited];
 	return { ...el, params: params as T["params"] };
 }
 

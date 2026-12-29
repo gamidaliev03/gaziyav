@@ -952,8 +952,19 @@ export function placeDragCopies({
 		const rest: TimelineElement[] = [];
 		for (const element of track.elements) {
 			const copyId = copyIds.get(element.id);
-			if (copyId) copies.push(copyElement(element, copyId));
-			else rest.push(element);
+			if (copyId) {
+				let copy = copyElement(element, copyId);
+				// The pasted/duplicated caption and detached sound must belong to their new
+				// source clip, never to the original. A standalone companion keeps its source.
+				if (copy.type === "audio" && copy.sourceType === "upload" && copy.detachedFrom) {
+					const owner = copyIds.get(copy.detachedFrom);
+					if (owner) copy = { ...copy, detachedFrom: owner };
+				} else if (copy.type === "text" && typeof copy.params?.["caption.source"] === "string") {
+					const owner = copyIds.get(copy.params["caption.source"]);
+					if (owner) copy = { ...copy, params: { ...copy.params, "caption.source": owner } };
+				}
+				copies.push(copy);
+			} else rest.push(element);
 		}
 		if (copies.length > 0) copiesByTrack.set(track.id, copies);
 		baseByTrack.set(track.id, [...rest, ...(originalsByTrack.get(track.id) ?? [])].sort(byStart));

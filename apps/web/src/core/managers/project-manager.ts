@@ -13,11 +13,11 @@ import { storageService } from "@/services/storage/service";
 import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { isProjectSnapshot } from "@/services/storage/project-copy";
 import { useNodesStore } from "@/nodes/store";
-import { boardsForProjectCopy } from "@/nodes/model";
+import { boardsForProjectCopy, immediateOutput, validateBoards } from "@/nodes/model";
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
-import { flushRemovedMedia, isHeldForRemoval } from "@/commands/media/remove-media-asset";
+import { isHeldForRemoval, purgeRemovedMedia, unholdMediaInUse } from "@/commands/media/remove-media-asset";
 import { flushPendingMediaWrites } from "@/commands/media/add-media-asset";
 import { UpdateProjectSettingsCommand } from "@/commands/project";
 import { DEFAULT_BACKGROUND_COLOR } from "@/background/color";
@@ -42,7 +42,7 @@ import { getElementFontFamilies } from "@/timeline/element-utils";
 import { isGapClip } from "@/timeline/gaps";
 import { getRaisedProjectFpsForImportedMedia } from "@/fps/utils";
 import type { MediaAsset } from "@/media/types";
-import { mediaDependencies, mediaIdsIn } from "@/media/references";
+import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media/references";
 import type { SerializedProject } from "@/services/storage/types";
 import type { SceneTracks, TimelineElement, TScene } from "@/timeline/types";
 import {
@@ -102,6 +102,10 @@ export class ProjectManager {
 	private storageMigrationPromise: Promise<void> | null = null;
 	private projectLoads = Promise.resolve();
 	private loadRevision = 0;
+	/** A close may reclaim removed media only after its saved session and
+	 * command history have actually ended. Same-project reopen waits for it. */
+	private preparedExit: { projectId: string; session: number; edit: number; command: number } | null = null;
+	private closedMediaCleanups = new Map<string, Promise<void>>();
 	/** Monotonic editor session counter bumped on create, open, close, and switching projects (DATA-REVIEW-03/04). */
 	private sessionRevision = 0;
 	/** Monotonic active-project mutation counter bumped whenever active state or session changes. */
@@ -382,6 +386,9 @@ export class ProjectManager {
 	}
 
 	private async openProject(id: string, current: () => boolean): Promise<void> {
+		if (!current()) return;
+		const cleanup = this.closedMediaCleanups.get(id);
+		if (cleanup) await cleanup;
 		if (!current()) return;
 		if (!this.isInitialized) {
 			this.isLoading = true;
@@ -863,6 +870,7 @@ export class ProjectManager {
 
 			// 6. Storage commit succeeded and session is still owned; switch active editor state, clear undo history & recovery offer.
 			const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
+			const mediaSession = this.editor.media.getSessionToken();
 			this.active = committed;
 			this.activeStateRevision++;
 			this.bumpProjectActivity(projectId);
@@ -883,7 +891,10 @@ export class ProjectManager {
 			this.updateMetadata(committed);
 			this.notify();
 			clearRecoveryJournal({ projectId, through: entry.savedAt });
-			toast.success("Unsaved changes restored");
+			await this.refreshRestoredMedia(committed, initialSessionRevision, initialLoadRevision, mediaSession);
+			if (this.sessionRevision === initialSessionRevision && this.loadRevision === initialLoadRevision) {
+				toast.success("Unsaved changes restored");
+			}
 
 			void loadFonts({
 				families: [
@@ -1158,6 +1169,7 @@ export class ProjectManager {
 
 			if (ownership.wasActive && this.active?.metadata.id === id) {
 				const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
+				const mediaSession = this.editor.media.getSessionToken();
 				this.active = committed;
 				this.activeStateRevision++;
 				this.bumpProjectActivity(id);
@@ -1176,12 +1188,44 @@ export class ProjectManager {
 				this.savedBoards = committed.boards;
 				this.updateMetadata(committed);
 				this.notify();
+				await this.refreshRestoredMedia(committed, initialSessionRevision, initialLoadRevision, mediaSession);
 			}
 			await this.loadAllProjects();
 			return true;
 		} finally {
 			if (pauseToken) this.editor.save.resume(pauseToken);
 		}
+	}
+
+	/** Committing an older edit can make a previously removed Media file
+	 * relevant again. The bytes still belong to the retained version, but
+	 * the current MediaManager may not have them. Refresh only when needed,
+	 * using the existing non-destructive, session-owned Relink refresh path. */
+	private async refreshRestoredMedia(project: TProject, session: number, load: number, mediaSession: number): Promise<void> {
+		const projectId = project.metadata.id;
+		const stillOwned = () => this.active?.metadata.id === projectId && this.sessionRevision === session &&
+			this.loadRevision === load && this.editor.media.getSessionToken() === mediaSession;
+		if (!stillOwned()) return;
+		const visible = new Set(this.editor.media.getAssets().map(asset => asset.id));
+		const referenced = mediaIdsIn([project.scenes, project.boards]);
+		if ([...referenced].some(id => !visible.has(id))) {
+			await this.editor.media.loadProjectMedia({ projectId, opening: false, sessionToken: mediaSession });
+		}
+		if (!stillOwned()) return;
+		// Unlike an ordinary Relink refresh, the committed restored edit has
+		// replaced its Undo history. References loaded into this live edit
+		// are no longer removed assets. Re-evaluate *current* references
+		// after the read so an edit during refresh cannot resurrect a tile.
+		const assets = this.editor.media.getAssets();
+		const used = includeMediaDependencies(mediaIdsIn([this.editor.scenes.getScenes(), this.active?.boards]), assets);
+		const liveIds = new Set<string>();
+		for (const asset of assets) {
+			if (!used.has(asset.id)) continue;
+			liveIds.add(asset.id);
+			const original = this.editor.media.getEditingOriginal(asset.id);
+			if (original) liveIds.add(original.id);
+		}
+		unholdMediaInUse(projectId, liveIds);
 	}
 
 	/** Restores a saved backup version as a brand-new project without touching the existing project (DATA-02, DATA-REVIEW-07). */
@@ -1300,9 +1344,22 @@ export class ProjectManager {
 
 		// 2. Stage and verify ALL media into the new project storage BEFORE publishing project metadata.
 		let stagedMediaWritten = false;
-		let publishedProject = false;
 		let stagePhase: "copy-media" | "save-project" = "copy-media";
 		const copiedMediaIds = new Set<string>();
+		/** A publication can commit before its receipt fails. Never clear a
+		 * destination's media while that project's raw row may still exist. */
+		const discardStagedCopy = async (cancelPublished = false): Promise<boolean> => {
+			if (stagePhase === "save-project") {
+				if (cancelPublished) await storageService.deleteProject({ id: newProjectId }).catch(() => {});
+				try {
+					if (await storageService.readStoredProject({ id: newProjectId }) !== null) return false;
+				} catch {
+					return false; // unreadable is not proof the copy was removed
+				}
+			}
+			if (stagedMediaWritten) await storageService.deleteProjectMedia({ projectId: newProjectId }).catch(() => {});
+			return true;
+		};
 		try {
 			for (const mediaAsset of sourceMedia) {
 				if (isCancelled()) {
@@ -1337,24 +1394,17 @@ export class ProjectManager {
 			// 3. Publish project metadata ONLY after all required media are confirmed stored.
 			stagePhase = "save-project";
 			await storageService.saveSerializedProject({ serialized: nextSerialized });
-			publishedProject = true;
 
 			if (isCancelled()) {
-				await Promise.allSettled([
-					storageService.deleteProject({ id: newProjectId }),
-					stagedMediaWritten
-						? storageService.deleteProjectMedia({ projectId: newProjectId })
-						: Promise.resolve(),
-				]);
+				// The copy may have become visible. Remove its document first;
+				// if storage refuses or cannot verify that removal, keep bytes.
+				if (!(await discardStagedCopy(true))) {
+					toast.warning(t("Restored copy may remain; its media was kept."));
+				}
 				return null;
 			}
 		} catch (error) {
-			await Promise.allSettled([
-				publishedProject ? storageService.deleteProject({ id: newProjectId }) : Promise.resolve(),
-				stagedMediaWritten
-					? storageService.deleteProjectMedia({ projectId: newProjectId })
-					: Promise.resolve(),
-			]);
+			await discardStagedCopy();
 			if (error instanceof Error && error.message.startsWith("Couldn't verify all copied media")) {
 				throw error;
 			}
@@ -1639,6 +1689,8 @@ export class ProjectManager {
 	}
 
 	closeProject(): void {
+		const preparedId = this.preparedExitIsCurrent() ? this.preparedExit!.projectId : null;
+		this.preparedExit = null;
 		this.bumpProjectActivity(this.active?.metadata.id);
 		this.loadRevision++;
 		this.sessionRevision++;
@@ -1657,6 +1709,16 @@ export class ProjectManager {
 		this.editor.media.clearAllAssets();
 		this.editor.scenes.clearScenes();
 		releaseUnpinnedCustomLuts();
+
+		if (preparedId) {
+			// No live Undo can now restore these IDs. Re-read the actual
+			// saved project and retained versions, not the cleared stores.
+			const cleaning = purgeRemovedMedia(preparedId).catch(() => {});
+			this.closedMediaCleanups.set(preparedId, cleaning);
+			void cleaning.finally(() => {
+				if (this.closedMediaCleanups.get(preparedId) === cleaning) this.closedMediaCleanups.delete(preparedId);
+			});
+		}
 	}
 
 	async renameProject({
@@ -1788,36 +1850,57 @@ export class ProjectManager {
 				};
 			});
 
-			await Promise.all(
-				duplicationPlans.map(({ newProject }) =>
-					storageService.saveProject({ project: newProject }),
-				),
-			);
-			// the per-project stores of the tools (their drafts) are copied under the copy's own id
-			if (typeof window !== "undefined") for (const plan of duplicationPlans) window.dispatchEvent(new CustomEvent("gz:project-duplicated", { detail: { from: plan.sourceProjectId, to: plan.newProjectId } }));
-
-			await Promise.all(
+			// Stage media first, before exposing a new project card. Settle
+			// every accepted write (including late successes) before rolling
+			// back any of these freshly allocated destinations.
+			const staged = new Set<string>();
+			const copied = await Promise.allSettled(
 				duplicationPlans.map(async ({ sourceProjectId, newProjectId, newProject }) => {
 					// Copy the saved edit, not the source's live Undo journal or old
 					// checkpoints. Do not flush/remove data from the original project.
-					const sourceMediaAssets = await storageService.loadAllMediaAssets({
-						projectId: sourceProjectId,
-					});
-					const copying = mediaForProjectDuplicate(sourceProjectId, newProject, sourceMediaAssets);
-
-					await Promise.all(
-						copying.map((mediaAsset) =>
-							storageService.saveMediaAsset({
-								projectId: newProjectId,
-								mediaAsset,
-							}),
-						),
-					);
+					const sourceMediaAssets = await storageService.loadAllMediaAssets({ projectId: sourceProjectId });
+					try {
+						const copying = mediaForProjectDuplicate(sourceProjectId, newProject, sourceMediaAssets);
+						if (copying.length) staged.add(newProjectId);
+						const writes = await Promise.allSettled(copying.map((mediaAsset) =>
+							storageService.saveMediaAsset({ projectId: newProjectId, mediaAsset }),
+						));
+						const failure = writes.find(result => result.status === "rejected");
+						if (failure?.status === "rejected") throw failure.reason;
+					} finally {
+						revokeTempMediaUrls(sourceMediaAssets);
+					}
 				}),
 			);
+			const copyFailure = copied.find(result => result.status === "rejected");
+			if (copyFailure?.status === "rejected") {
+				// No destination metadata has been published yet; only these
+				// new UUIDs can be reclaimed, never any source project.
+				await Promise.allSettled([...staged].map(projectId => storageService.deleteProjectMedia({ projectId })));
+				throw copyFailure.reason;
+			}
 
-			for (const { newProject } of duplicationPlans) {
-				this.updateMetadata(newProject);
+			const published = new Set<string>();
+			const publications = await Promise.allSettled(duplicationPlans.map(async plan => {
+				await storageService.saveProject({ project: plan.newProject });
+				published.add(plan.newProjectId);
+				// Copy dependent tool drafts only after the project is complete.
+				if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("gz:project-duplicated", {
+					detail: { from: plan.sourceProjectId, to: plan.newProjectId },
+				}));
+				this.updateMetadata(plan.newProject);
+			}));
+			const publicationFailure = publications.find(result => result.status === "rejected");
+			if (publicationFailure?.status === "rejected") {
+				// A backend may fail after actually writing a project record.
+				// Keep completed copies, and fail closed when the raw row cannot
+				// be checked. Only reclaim media of an absent new destination.
+				await Promise.allSettled([...staged].filter(id => !published.has(id)).map(async id => {
+					if (await storageService.readStoredProject({ id }) === null) {
+						await storageService.deleteProjectMedia({ projectId: id });
+					}
+				}));
+				throw publicationFailure.reason;
 			}
 
 			return duplicationPlans.map((plan) => plan.newProjectId);
@@ -1915,24 +1998,54 @@ export class ProjectManager {
 		return true;
 	}
 
+	private preparedExitIsCurrent(): boolean {
+		const ready = this.preparedExit;
+		return !!ready && this.active?.metadata.id === ready.projectId &&
+			this.sessionRevision === ready.session && this.activeStateRevision === ready.edit &&
+			this.editor.command.getRevision() === ready.command &&
+			!this.editor.save.getIsDirty() && !this.editor.save.hasViewPending();
+	}
+
+	/** Manual Home/Back entrypoint: a new edit or switched session between
+	 * preparation and close must keep the editor open, not discard the edit. */
+	async exitProject(): Promise<boolean> {
+		if (!(await this.prepareExit())) return false;
+		if (this.active && !this.preparedExitIsCurrent()) return false;
+		this.closeProject();
+		return true;
+	}
+
 	async prepareExit(): Promise<boolean> {
+		this.preparedExit = null;
 		const id = this.active?.metadata.id;
+		const session = this.sessionRevision;
 		if (!id || await this.discardIfEmpty()) return true;
-		if (this.active?.metadata.id !== id) return false;
+		const stillHere = () => this.active?.metadata.id === id && this.sessionRevision === session;
+		if (!stillHere()) return false;
 
 		const save = this.editor.save;
 		await flushPendingMediaWrites(id).catch(() => {});
-		if (!(await save.flush())) return false;
+		if (!stillHere() || !(await save.flush())) return false;
 		await flushPendingDiskCopy(id);
 
-		if (this.active?.metadata.id !== id) return false;
+		if (!stillHere()) return false;
 		await this.refreshCard({ within: 600 });
-		if (this.active?.metadata.id !== id) return false;
+		if (!stillHere()) return false;
 		if ((save.getIsDirty() || save.hasViewPending()) && !(await save.flush())) return false;
 		await flushPendingMediaWrites(id).catch(() => {});
-		await flushRemovedMedia(id).catch(() => {});
 		await flushPendingDiskCopy(id);
-		return this.active?.metadata.id === id;
+		if (!stillHere()) return false;
+		// An ordinary command, including Undo, may arrive during the final
+		// media or mirror wait. Save that accepted edit too; if it keeps
+		// changing, let the editor remain open rather than discard it.
+		if (save.getIsDirty() || save.hasViewPending()) {
+			if (!(await save.flush()) || !stillHere()) return false;
+			await flushPendingMediaWrites(id).catch(() => {});
+			await flushPendingDiskCopy(id);
+		}
+		if (!stillHere() || save.getIsDirty() || save.hasViewPending()) return false;
+		this.preparedExit = { projectId: id, session, edit: this.activeStateRevision, command: this.editor.command.getRevision() };
+		return true;
 	}
 
 	getFilteredAndSortedProjects({
@@ -2243,6 +2356,18 @@ function collectReferencedMediaIds(snapshot: SerializedProject): Set<string> {
 					ids.add(element.mediaId);
 				}
 			}
+		}
+	}
+	// An active picked input on the saved Canvas is a real media
+	// reference even if the file is not used by any timeline clip.
+	// Use the Canvas's own validation/effective-output rules. Dormant
+	// picks on Generate, text/span outputs, malformed legacy nodes and
+	// optional historical takes do not become new mandatory dependencies.
+	const boards = validateBoards(snapshot.boards);
+	for (const board of boards?.list ?? []) {
+		for (const node of board.nodes) {
+			const input = immediateOutput(board, node.id)?.mediaId;
+			if (typeof input === "string" && input.trim().length) ids.add(input);
 		}
 	}
 	return ids;

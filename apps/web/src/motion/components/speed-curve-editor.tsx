@@ -105,14 +105,24 @@ export function SpeedCurveEditor({
 	const path = useMemo(() => curvePath(points), [points]);
 
 	const toLocal = (e: React.PointerEvent | React.MouseEvent) => {
-		const r = svgRef.current!.getBoundingClientRect();
-		return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+		const svg = svgRef.current;
+		const transform = svg?.getScreenCTM();
+		if (!svg || !transform) return null;
+		// SVG keeps its viewBox aspect ratio inside the responsive panel. The empty margins
+		// are not part of the graph's coordinates; map through the actual rendered transform.
+		const pointer = svg.createSVGPoint();
+		pointer.x = e.clientX;
+		pointer.y = e.clientY;
+		const local = pointer.matrixTransform(transform.inverse());
+		return Number.isFinite(local.x) && Number.isFinite(local.y) ? local : null;
 	};
 
 	const move = (e: React.PointerEvent) => {
 		const active = gesture.current;
 		if (!active || active.pointerId !== e.pointerId) return;
-		const { x, y } = toLocal(e);
+		const local = toLocal(e);
+		if (!local) return;
+		const { x, y } = local;
 		const next = (active.draft?.points ?? points).map((p) => ({ ...p }));
 		const i = active.point;
 		const v = Math.min(MAX_CURVE_SPEED, Math.max(MIN_CURVE_SPEED, vOf(y)));
@@ -169,7 +179,9 @@ export function SpeedCurveEditor({
 				onLostPointerCapture={end}
 				onDoubleClick={(e) => {
 					if ((e.target as Element).getAttribute("data-curve-point")) return;
-					const { x, y } = toLocal(e);
+					const local = toLocal(e);
+					if (!local) return;
+					const { x, y } = local;
 					const s = sOf(x);
 					if (s <= 0.01 || s >= 0.99) return;
 					const next = normalizeCurvePoints([...points, { x: s, y: vOf(y) }]);

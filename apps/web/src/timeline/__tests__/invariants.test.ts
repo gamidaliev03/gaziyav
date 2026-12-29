@@ -112,3 +112,50 @@ describe("linked-audio and a sound that runs on past its deleted clip (pro-core)
 		expect(checkLinkedAudio({ before: inside, afterCommand: left, after: left, kinds }).map((v) => v.rule)).toEqual(["linked-audio"]);
 	});
 });
+
+describe("linked-audio oracle resolves an exact named owner before coincident main geometry", () => {
+	const kinds = new Set(["audio"] as const);
+	const main = clip("main-picture", 0, 5 * S, { isSourceAudioEnabled: false });
+	const upper = { ...main, id: "overlay-picture", name: "overlay" };
+	const detached = { ...sound("overlay-sound", 0, 5 * S), detachedFrom: upper.id };
+	const expectRules = (before: SceneTracks, afterCommand: SceneTracks, after: SceneTracks, expected: string[]) =>
+		expect(checkLinkedAudio({ before, afterCommand, after, kinds }).map((v) => v.rule)).toEqual(expected);
+
+	test("valid overlay-owned sound stays aligned with overlay when an identical main clip is trimmed; wrong association is a fault", () => {
+		const before = scene({ main: [main], overlay: [upper], audio: [detached] });
+		const shortenedMain = { ...main, startTime: S, duration: 4 * S, trimStart: S };
+		const command = scene({ main: [shortenedMain], overlay: [upper], audio: [detached] });
+		const wronglyTrimmed = { ...detached, startTime: S, duration: 4 * S, trimStart: S };
+		expectRules(before, command, command, []);
+		expectRules(before, command, scene({ main: [shortenedMain], overlay: [upper], audio: [wronglyTrimmed] }), ["linked-audio"]);
+	});
+
+	test("if the overlay owner itself is trimmed, only its matching detached sound can satisfy the oracle", () => {
+		const before = scene({ main: [main], overlay: [upper], audio: [detached] });
+		const shortenedOverlay = { ...upper, startTime: S, duration: 4 * S, trimStart: S };
+		const command = scene({ main: [main], overlay: [shortenedOverlay], audio: [detached] });
+		const correct = { ...detached, startTime: S, duration: 4 * S, trimStart: S };
+		expectRules(before, command, scene({ main: [main], overlay: [shortenedOverlay], audio: [correct] }), []);
+		expectRules(before, command, command, ["linked-audio"]);
+	});
+
+	test.each([undefined, "missing-owner", "overlay-picture"])("legacy/stale named owner %s still checks the matching main clip", (detachedFrom) => {
+		const legacy = { ...detached, detachedFrom };
+		// Existing named overlay does not match the sound's interval; the current exact main owner is the legacy fallback.
+		const staleUpper = { ...upper, startTime: 8 * S };
+		const before = scene({ main: [main], overlay: [staleUpper], audio: [legacy] });
+		const shortenedMain = { ...main, startTime: S, duration: 4 * S, trimStart: S };
+		const command = scene({ main: [shortenedMain], overlay: [staleUpper], audio: [legacy] });
+		const correct = { ...legacy, startTime: S, duration: 4 * S, trimStart: S };
+		expectRules(before, command, scene({ main: [shortenedMain], overlay: [staleUpper], audio: [correct] }), []);
+		expectRules(before, command, command, ["linked-audio"]);
+	});
+
+	test("deleting the actual named overlay owner removes its sound even if an identical main clip is replaced", () => {
+		const before = scene({ main: [main], overlay: [upper], audio: [detached] });
+		const replacement = { ...main, id: "replacement" };
+		const command = scene({ main: [replacement], audio: [detached] });
+		expectRules(before, command, scene({ main: [replacement] }), []);
+		expectRules(before, command, command, ["linked-audio"]);
+	});
+});

@@ -121,6 +121,8 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 								dragging.current = next;
 								previewRate(next);
 							}}
+							onCancel={() => { dragging.current = null; clearPreview(); }}
+							cancelOnReturnToStart
 							onCommit={() => {
 								const next = dragging.current;
 								dragging.current = null;

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type RefObject } from "react
 import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useAltKey, useSnapSuspendKey } from "@/hooks/use-snap-suspend-key";
-import { moveOrDuplicateOnAltDrag } from "@/actions/alt-drag-duplicate";
+import { commitMagneticMainDrop, moveOrDuplicateOnAltDrag } from "@/actions/alt-drag-duplicate";
 import { useElementSelectionActions } from "@/timeline/hooks/element/use-element-selection";
 import {
 	ElementInteractionController,
@@ -10,7 +10,6 @@ import {
 	type ElementInteractionDepsRef,
 } from "@/timeline/controllers/element-interaction-controller";
 import type { SnapPoint } from "@/timeline/snapping";
-import { TracksEditCommand } from "@/actions/tracks-edit-command";
 
 interface UseElementInteractionProps {
 	zoomLevel: number;
@@ -101,27 +100,7 @@ export function useElementInteraction({
 					})),
 				}),
 			discardPreview: () => editor.timeline.discardPreview(),
-			commit: ({ trackId, elements, selection }) => {
-				const before = editor.scenes.getActiveScene().tracks;
-				if (before.main.id !== trackId) return;
-				// A clip brought down from a layer track leaves it (and the layer track goes when that left it empty).
-				const onMain = new Set(elements.map((element) => element.id));
-				const leave = <T extends { elements: readonly { id: string }[] }>(tracks: T[]): T[] =>
-					tracks.flatMap((track) => {
-						if (!track.elements.some((element) => onMain.has(element.id))) return [track];
-						const rest = track.elements.filter((element) => !onMain.has(element.id));
-						return rest.length ? [{ ...track, elements: rest } as T] : [];
-					});
-				editor.command.execute({
-					// The final layout (closed up and pushed along): the magnet must not ripple it again.
-					command: new TracksEditCommand({
-						before,
-						after: { ...before, main: { ...before.main, elements } as typeof before.main, overlay: leave(before.overlay), audio: leave(before.audio) },
-						selection,
-						noEngineRipple: true,
-					}),
-				});
-			},
+			commit: (args) => commitMagneticMainDrop({editor,...args}),
 		},
 	};
 	const depsRef = useCommittedRef(deps) as ElementInteractionDepsRef;

@@ -3,7 +3,7 @@ import {
 	createElementSelectionResult,
 	type CommandResult,
 } from "@/commands/base-command";
-import type { SceneTracks, TimelineElement, TimelineTrack, UploadAudioElement } from "@/timeline";
+import type { SceneTracks, TimelineElement, TimelineTrack, UploadAudioElement, TextElement } from "@/timeline";
 import { generateUUID } from "@/utils/id";
 import { EditorCore } from "@/core";
 import { applyPlacement, resolveTrackPlacement } from "@/timeline/placement";
@@ -37,12 +37,27 @@ export class DuplicateElementsCommand extends Command {
 		// Like Copy, a detached picture carries its own lockstep sound. If that sound
 		// was explicitly selected too, place it exactly once with the copied picture.
 		const attached = new Map<string, { trackId: string; sound: UploadAudioElement; ownerId: string }>();
-		for (const { element } of editor.timeline.getElementsWithTracks({ elements: this.elements })) {
+		const pickedElements = editor.timeline.getElementsWithTracks({ elements: this.elements });
+		for (const { element } of pickedElements) {
 			for (const { trackId, element: sound } of lockstepSounds(this.savedState, element)) {
 				if (sound.type === "audio" && sound.sourceType === "upload" && !attached.has(sound.id)) {
 					attached.set(sound.id, { trackId, sound, ownerId: element.id });
 				}
 			}
+		}
+
+		// A selected transcript belongs to its copied speech, not to the old clip or the
+		// next free spot after the short caption itself. Only explicitly selected captions
+		// are copied here; the source may also be the detached sound carried by Copy.
+		const copiedSources = new Map(pickedElements.map(({element}) => [element.id, element]));
+		for (const {sound} of attached.values()) copiedSources.set(sound.id, sound);
+		const captions = new Map<string, {trackId: string; caption: TextElement; ownerId: string; offset: number}>();
+		for (const {track, element} of pickedElements) {
+			if (element.type !== "text") continue;
+			const ownerId = element.params?.["caption.source"];
+			const owner = typeof ownerId === "string" ? copiedSources.get(ownerId) : undefined;
+			if (!owner || (owner.type !== "video" && owner.type !== "audio")) continue;
+			captions.set(element.id, {trackId:track.id, caption:element, ownerId:owner.id, offset:element.startTime-owner.startTime});
 		}
 
 		for (const track of [
@@ -51,7 +66,7 @@ export class DuplicateElementsCommand extends Command {
 			...this.savedState.audio,
 		]) {
 			const elementsToDuplicate = this.elements.filter(
-				(elementEntry) => elementEntry.trackId === track.id && !attached.has(elementEntry.elementId),
+				(elementEntry) => elementEntry.trackId === track.id && !attached.has(elementEntry.elementId) && !captions.has(elementEntry.elementId),
 			);
 
 			if (elementsToDuplicate.length === 0) {
@@ -139,7 +154,38 @@ export class DuplicateElementsCommand extends Command {
 					? { ...track, elements: [...track.elements].sort((a, b) => a.startTime - b.startTime) }
 					: track),
 			};
-			records.push({ sourceId: sound.id, trackId: applied.targetTrackId, elementId: audio.id });
+			const record = { sourceId: sound.id, trackId: applied.targetTrackId, elementId: audio.id };
+			records.push(record);
+			copiedBySource.set(sound.id, record);
+		}
+		const captionLanes = new Map<string, Set<string>>();
+		for (const {trackId, caption, ownerId, offset} of captions.values()) {
+			const record = copiedBySource.get(ownerId);
+			const owner = record && findTrack(updatedTracks, record.trackId)?.elements.find(element => element.id === record.elementId);
+			if (!owner || (owner.type !== "video" && owner.type !== "audio")) return { status: "rejected" };
+			const cloned = buildDuplicateElement({element:caption, id:generateUUID(), startTime:(owner.startTime + offset) as MediaTime}) as TextElement;
+			const text = {...cloned, params:{...cloned.params, "caption.source":owner.id}};
+			const timeSpans = [{startTime:text.startTime, duration:text.duration}];
+			let lanes = captionLanes.get(trackId);
+			if (!lanes) captionLanes.set(trackId, lanes = new Set([trackId]));
+			const free = updatedTracks.overlay.find(track => lanes.has(track.id) && track.type === "text" && !track.locked && canPlaceTimeSpansOnTrack({track,timeSpans}));
+			const placementResult = resolveTrackPlacement({
+				tracks:updatedTracks,
+				trackType:"text",
+				timeSpans,
+				strategy:free ? {type:"explicit",trackId:free.id} : {type:"alwaysNew",position:"highest"},
+			});
+			if (!placementResult) return { status: "rejected" };
+			const applied = applyPlacement({tracks:updatedTracks, placementResult, elements:[text]});
+			if (!applied) return { status: "rejected" };
+			updatedTracks = {
+				...applied.updatedTracks,
+				overlay:applied.updatedTracks.overlay.map(track => track.id === applied.targetTrackId
+					? {...track,elements:[...track.elements].sort((a,b)=>a.startTime-b.startTime)} as typeof track
+					: track),
+			};
+			lanes.add(applied.targetTrackId);
+			records.push({sourceId:caption.id,trackId:applied.targetTrackId,elementId:text.id});
 		}
 		this.duplicatedElements = records.map(({ trackId, elementId }) => ({ trackId, elementId }));
 

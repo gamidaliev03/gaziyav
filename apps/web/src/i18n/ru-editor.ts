@@ -800,6 +800,7 @@ export const RU_EDITOR: Record<string, string> = {
 	// clips whose media file is lost (relink/offline.ts)
 	"⚠ Offline · {name}": "⚠ Нет файла · {name}",
 	"Relink…": "Найти файлы…",
+	"Media is missing in this project. Open the source project.": "Медиа нет в этом проекте. Откройте исходный проект.",
 	"The media file of this clip is missing from the project": "Файла этого клипа нет в проекте",
 	"{n} clip(s) are offline: {names}": "Клипов без файла: {n} — {names}",
 	"Their media files are missing from the project. Relink: choose the folder they are in now.": "Их файлов нет в проекте. «Найти файлы…»: выберите папку, где они лежат сейчас.",

@@ -6,7 +6,7 @@ import { isTypableDOMElement } from "@/utils/browser";
 import { toolSpace } from "@/generate/space";
 import type { TActionWithOptionalArgs } from "@/actions";
 import { FIELD_SAFE_ACTIONS, nativeSelectOwnsKey, NAV_KEYS, OWN_ARROW_ROLES } from "@/actions/keybinding-scope";
-import { deleteSelectedMedia, isSourceActive, routeSourceAction, skimActive } from "@/components/editor/panels/assets/source/source-store";
+import { routeMediaDeleteAction, isSourceActive, routeSourceAction, skimActive } from "@/components/editor/panels/assets/source/source-store";
 import { shuttleStopKey } from "@/actions/shuttle";
 import {
 
@@ -220,8 +220,8 @@ export function useKeybindingsListener() {
 				ev.preventDefault();
 				return;
 			}
-			// ⌫ / Delete with files selected in Media and the focus there: Media's files, not the timeline's clips
-			if (boundAction === "delete-selected" && deleteSelectedMedia()) {
+			// ⌫ / Delete in Media: both the ordinary and ripple-delete keymap bindings belong to Media.
+			if (routeMediaDeleteAction(boundAction)) {
 				ev.preventDefault();
 				handledCodes.add(ev.code);
 				return;

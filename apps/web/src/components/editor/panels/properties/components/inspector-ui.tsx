@@ -585,6 +585,8 @@ export function InspectorSlider({
 	label,
 	onChange,
 	onCommit,
+	onCancel,
+	cancelOnReturnToStart,
 	disabled,
 	detents,
 	valueText,
@@ -598,6 +600,9 @@ export function InspectorSlider({
 	label: string;
 	onChange: (value: number) => void;
 	onCommit: () => void;
+	/** Roll back the caller's pending Inspector transaction. */
+	onCancel?: () => void;
+	cancelOnReturnToStart?: boolean;
 	disabled?: boolean;
 	/** Values a drag taps the trackpad at (haptics), e.g. the slider value of 1×. */
 	detents?: number[];
@@ -624,6 +629,8 @@ export function InspectorSlider({
 			// a keyboard step reports its value and its commit together: commit after the value is in (a microtask), for
 			// keys and for the end of a drag alike, so ⌘Z takes back the edit itself
 			onValueCommit={() => queueMicrotask(onCommit)}
+			onValueCancel={onCancel}
+			cancelOnReturnToStart={cancelOnReturnToStart}
 			thumbSize={12}
 			thumbTabIndex={-1}
 			className="h-7 min-w-0 data-[disabled]:opacity-50 @max-[17.5rem]/insp:hidden"

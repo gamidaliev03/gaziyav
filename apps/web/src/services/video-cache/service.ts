@@ -604,13 +604,18 @@ export class VideoCache {
 		return null;
 	}
 
-	private dropIterator({ sinkData }: { sinkData: VideoSinkData }): Promise<unknown> {
-		sinkData.nextSample?.close();
+	private releaseNextSample(sinkData: VideoSinkData): void {
+		const sample = sinkData.nextSample;
 		sinkData.nextSample = null;
+		try { sample?.close(); } catch {}
+	}
+
+	private dropIterator({ sinkData }: { sinkData: VideoSinkData }): Promise<unknown> {
+		this.releaseNextSample(sinkData);
 		const iterator = sinkData.iterator;
 		sinkData.iterator = null;
 		if (!iterator) return Promise.resolve();
-		return iterator.return().catch(() => {});
+		try { return iterator.return().catch(() => {}); } catch { return Promise.resolve(); }
 	}
 
 	/** Draws a sample into the next pool canvas (contain fit, track rotation) and closes the sample. */
@@ -776,14 +781,14 @@ export class VideoCache {
 		if (this.isRevisionStale(mediaId, effectiveRevision)) {
 			return;
 		}
+		let input: Input | null = null;
 		try {
-			const { input, track: videoTrack, alpha } = await openVideoForDecoding(file);
+			const opened = await openVideoForDecoding(file);
+			input = opened.input;
+			const { track: videoTrack, alpha } = opened;
 			// The decoder was closed or relinked while it opened (the file was replaced or the media is gone):
 			// dispose immediately and never publish it into `sinks`.
-			if (this.isRevisionStale(mediaId, effectiveRevision)) {
-				input.dispose();
-				return;
-			}
+			if (this.isRevisionStale(mediaId, effectiveRevision)) return;
 			const size = this.getFrameSize(videoTrack.displayWidth, videoTrack.displayHeight);
 
 			this.sinks.set(mediaId, {
@@ -809,6 +814,8 @@ export class VideoCache {
 				lastUsed: performance.now(),
 				back: null,
 			});
+			// Once the sink is published the cache owns this input.
+			input = null;
 			this.evictIdleSinks({ keep: mediaId, force: true });
 			noteUse(this.decodersMember);
 		} catch (error) {
@@ -817,6 +824,10 @@ export class VideoCache {
 			}
 			reportDecodeFailure({ mediaId, stage: "open", error });
 			throw error;
+		} finally {
+			// Opening can succeed but allocating/configuring the sink can fail.
+			// Dispose only the input that was never handed to the cache.
+			try { input?.dispose(); } catch {}
 		}
 	}
 
@@ -964,15 +975,15 @@ export class VideoCache {
 			const pendingPrefetch = sinkData.prefetchPromise;
 			const returnPromise = this.dropIterator({ sinkData });
 			const dispose = () => {
-				sinkData.nextSample?.close();
-				sinkData.nextSample = null;
-				sinkData.input.dispose();
+				// A late sample can arrive from prefetch while the iterator is closing.
+				// Release the input even if that sample's close itself fails.
+				this.releaseNextSample(sinkData);
+				try { sinkData.input.dispose(); } catch {}
 			};
-			if (pendingPrefetch) {
-				void pendingPrefetch.catch(() => {}).then(() => returnPromise).finally(dispose);
-			} else {
-				void returnPromise.finally(dispose);
-			}
+			const settled = pendingPrefetch
+				? pendingPrefetch.catch(() => {}).then(() => returnPromise)
+				: returnPromise;
+			void settled.then(dispose, dispose);
 		}
 
 		this.initPromises.delete(key);
@@ -997,6 +1008,11 @@ export class VideoCache {
 		for (const key of keys) {
 			this.closeSink({ key });
 		}
+		// The global epoch already invalidates every previous revision snapshot,
+		// even when the next project reuses an ID. Do not retain a per-media
+		// tombstone for every decoder ever visited in an editing session.
+		this.generations.clear();
+		this.mediaRevisions.clear();
 	}
 
 	getStats() {

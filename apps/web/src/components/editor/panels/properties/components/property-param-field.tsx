@@ -138,6 +138,7 @@ export function PropertyParamField({
 		},
 		onCommit,
 		onCancel: onScrubCancel,
+		cancelOnReturnToStart: !mixed,
 	});
 
 	// Right-click «Copy value» / «Paste value»: this param's value, typed (effect params and text style too).
@@ -235,6 +236,8 @@ function ParamInput({
 				resetValue={param.default * multiplier}
 				onChange={(next) => onPreview(next / multiplier)}
 				onCommit={onCommit}
+				onCancel={onScrubCancel}
+				cancelOnReturnToStart={!mixed}
 			/>
 		);
 		return (
@@ -529,6 +532,13 @@ export function NumberParamField({
 		onPreview: previewFromDisplay,
 		onCommit,
 		numeric: true,
+		// A pasted displayed value such as "41 %" or "-3 dB" is still valid.
+		// Strip only this row's actual unit; unrelated trailing text is an invalid draft.
+		normalizeNumericText: unit ? (input) => {
+			const text = input.trim();
+			const suffix = unit.trim();
+			return suffix && text.toLowerCase().endsWith(suffix.toLowerCase()) ? text.slice(0, -suffix.length).trim() : text;
+		} : undefined,
 		nudge: { step, format },
 	});
 
@@ -553,6 +563,7 @@ export function NumberParamField({
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
 			onScrubCancel={onScrubCancel}
+			cancelOnReturnToStart={!mixed}
 			onDoubleClick={onReset ? (event) => {
 				// Finish the focused draft so the field displays the reset value immediately.
 				event.currentTarget.blur();

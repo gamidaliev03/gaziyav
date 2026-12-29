@@ -233,6 +233,7 @@ export const RU: Record<string, string> = {
 	Saved: "Сохранено",
 	"Couldn't rename the project": "Не удалось переименовать проект",
 	"Couldn't delete the project": "Не удалось удалить проект",
+	"Restored copy may remain; its media was kept.": "Восстановленная копия могла остаться; её медиа сохранены.",
 	"Please try again": "Попробуйте ещё раз",
 
 	// Settings

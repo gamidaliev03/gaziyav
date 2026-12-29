@@ -237,7 +237,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 		const board = hooks.board(boardId) as Board;
 		const sig = nodeSig(board, node.id);
 		const sourceClip = videoSourceOfNode(board, node.id);
-		let savedCloudJob = false;
+		let savedCloudJob: NodeJob | undefined;
 		let savedStudioJob: NodeJob | undefined;
 		const runState: NodeRun = { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined };
 		setRun(projectId, node.id, runState);
@@ -255,8 +255,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						setRun(projectId, node.id, update);
 					},
 					onJob: (job: NodeJob) => {
-						savedCloudJob = job.api === "cloud" && !!job.id;
 						const receipt = { ...job, sig, ...(sourceClip && { sourceClip }) };
+						savedCloudJob = job.api === "cloud" && !!job.id ? receipt : undefined;
 						savedStudioJob = job.api !== "cloud" && !!job.id && runner.reattach ? receipt : undefined;
 						setJob(projectId, boardId, node.id, receipt);
 					},
@@ -271,7 +271,11 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			} catch (e) {
 				if (ac.signal.aborted || isAbort(e)) {
 					const stoppedStudio = e instanceof StudioWaitStopped ? savedStudioJob : undefined;
-					if (stoppedStudio) setJob(projectId, boardId, node.id, { ...stoppedStudio, waitStopped: true });
+					// Only an actual local Stop/abort pauses the saved cloud receipt.
+					// A foreign-owner error (even while stopping) is not a stop receipt.
+					const stoppedCloud = ac.signal.aborted && isAbort(e) ? savedCloudJob : undefined;
+					const stopped = stoppedStudio ?? stoppedCloud;
+					if (stopped) setJob(projectId, boardId, node.id, { ...stopped, waitStopped: true });
 					else if (!savedCloudJob) setJob(projectId, boardId, node.id, undefined);
 					setRun(projectId, node.id, { status: "cancelled", stage: savedCloudJob || stoppedStudio ? STOP_WAITING : undefined, progress: undefined });
 					throw new DOMException("Cancelled", "AbortError");
@@ -562,7 +566,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					} catch (e) {
 						if (ac.signal.aborted || isAbort(e)) {
 							const stoppedStudio = e instanceof StudioWaitStopped && activeReceipt.api !== "cloud" && !!activeReceipt.id;
-							if (stoppedStudio) setJob(projectId, board.id, node.id, { ...activeReceipt, waitStopped: true });
+							const stoppedCloud = activeReceipt.api === "cloud" && !!activeReceipt.id && ac.signal.aborted && isAbort(e);
+							if (stoppedStudio || stoppedCloud) setJob(projectId, board.id, node.id, { ...activeReceipt, waitStopped: true });
 							else if (activeReceipt.api !== "cloud") setJob(projectId, board.id, node.id, undefined);
 							setRun(projectId, node.id, { status: "cancelled", stage: activeReceipt.api === "cloud" || stoppedStudio ? STOP_WAITING : undefined, progress: undefined });
 						} else {

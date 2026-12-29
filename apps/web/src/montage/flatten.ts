@@ -10,7 +10,8 @@ import { getSourceSpanAtClipTime, splitRetimeAtClipTime } from "@/retime/split";
 import { AI_PREFIX, propsFromParams } from "./catalog";
 import { applyMotion, motionAt, readMotion, withoutMotion } from "./motion";
 import type { MontageItem } from "./types";
-import { hasCompoundPicture, hasCompoundSound, isTrackMuted, withCompoundPicture, withCompoundSound } from "./compound-sound";
+import { hasCompoundPicture, hasCompoundSound, isTrackMuted, OUTER_MIX, readOuterMix, withCompoundPicture, withCompoundSound } from "./compound-sound";
+import { readMixSettings } from "@/sounds/mix/fades";
 import { compoundRate, compoundWindow, trackToParentTime } from "./compound-speed";
 import { needsCompoundGroup, tagCompoundGroup } from "./compound-group";
 
@@ -43,13 +44,34 @@ interface Window {
  * the window's edges exactly like a split would cut it — the source cut follows the clip's speed (and speed ramp),
  * and its keyframes stay locked to the composition's inner time.
  */
-function placeInWindow<T extends TimelineElement>(el: T, w: Window): T | null {
+function placeInWindow<T extends TimelineElement>(el: T, w: Window, keepAuthoredFades: boolean): T | null {
 	const start = el.startTime + w.offset;
 	if (start + el.duration <= w.start || start >= w.end) return null;
 	let out = { ...el, startTime: start as MediaTime } as T;
 	if (start < w.start) out = cutHead(out, w.start - start);
 	const over = out.startTime + out.duration - w.end;
 	if (over > 0) out = cutTail(out, over);
+	// Opening a compound's visible window (including a marked export) does not edit
+	// the clips inside it. A clipped inner fade must not restart or resize to that
+	// window. Carry its envelope in the authored parent's time; the same gain
+	// machinery already applies an outer compound's fade after speed mapping.
+	if (keepAuthoredFades && (el.type === "audio" || el.type === "video" || isComposition(el))) {
+		const outer = readOuterMix(el.params);
+		const { fadeIn, fadeOut } = readMixSettings(el);
+		const carryFade = (start < w.start || over > 0) && (fadeIn > 0 || fadeOut > 0);
+		if (carryFade || (outer.length > 0 && w.offset !== 0)) {
+			const moved = outer.map(layer => ({ ...layer, start: layer.start + w.offset }));
+			const layers = carryFade ? [...moved, { start, duration: el.duration, fadeIn, fadeOut }] : moved;
+			out = {
+				...out,
+				params: {
+					...out.params,
+					...(carryFade ? { fadeIn: 0, fadeOut: 0 } : {}),
+					[OUTER_MIX]: layers,
+				} as unknown as T["params"],
+			};
+		}
+	}
 	return out;
 }
 
@@ -390,7 +412,9 @@ export function flattenCompositions({
 }): Flattened {
 	const items: MontageItem[] = [];
 	const rate = sampleRate(fps);
-	const place = <T extends TimelineElement>(el: T) => (window ? placeInWindow(el, window) : el);
+	// keepAiLayers is the editable Dismiss/Flatten path. Its materialized clips
+	// deliberately keep direct fade parameters, not temporary playback envelopes.
+	const place = <T extends TimelineElement>(el: T) => (window ? placeInWindow(el, window, !keepAiLayers) : el);
 	const extraAudio: AudioTrack[] = [];
 
 	const expandTrack = (track: OverlayTrack | VideoTrack): OverlayTrack[] => {
@@ -466,8 +490,13 @@ export function flattenCompositions({
 					};
 					opened.push({ ...buildEmptyTrack({ id: `${el.id}~bgtrack`, type: "graphic" }), elements: [throughParent(bg, tf, rate)] });
 				}
-				// a compound with a mask is drawn as one picture: its tracks are marked with it (compound-group.ts)
-				out.push(...(needsCompoundGroup(el) ? opened.map((t) => tagCompoundGroup(t, el)) : opened));
+				// A compound with a mask is drawn as one picture. Its mask box must follow
+				// the same parent transform (including keyframes) as the contents below;
+				// otherwise an inner mask is left behind when an outer compound moves.
+				if (needsCompoundGroup(el)) {
+					const maskGroup = throughParent(el, parent, rate);
+					out.push(...opened.map((t) => tagCompoundGroup(t, maskGroup)));
+				} else out.push(...opened);
 				extraAudio.push(...inner.tracks.audio);
 				continue;
 			}

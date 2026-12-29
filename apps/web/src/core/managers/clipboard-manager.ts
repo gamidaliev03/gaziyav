@@ -33,6 +33,7 @@ import {
 	rememberCompositionScenes,
 } from "@/montage/compositions";
 import type { MediaTime } from "@/wasm";
+import { mediaIdsIn } from "@/media/references";
 
 export const INTERNAL_CLIPBOARD_MIME = "application/x-gaziyav-clipboard";
 export const INTERNAL_CLIPBOARD_MARKER_PREFIX = "gaziyav:clipboard:v1:";
@@ -43,6 +44,7 @@ export class ClipboardManager {
 	private revision = 0;
 	private marker: string | null = null;
 	private copiedAt = 0;
+	private copiedMedia: { projectId: string; ids: Set<string> } | null = null;
 	private listeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
@@ -114,19 +116,49 @@ export class ClipboardManager {
 	}
 
 	private recordCopiedEntry(entry: ClipboardEntry): boolean {
+		// Media IDs are project-local. Remember only the actual assets backing this copy,
+		// not the entire source pool or references that were already offline.
+		this.copiedMedia = this.readCopiedMedia(entry);
 		this.entry = entry;
 		this.bumpRevision();
 		setActivePasteOverwritePreview(null);
 		// AI compositions travel with their inner timelines, so a paste (here or in another project) is independent.
-		rememberCompositionScenes(entry);
+		rememberCompositionScenes(entry, this.editor);
 		this.notify();
 		return true;
+	}
+
+	private readCopiedMedia(entry: ClipboardEntry): typeof this.copiedMedia {
+		if (entry.type !== "elements") return null;
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id;
+		if (!projectId) return null;
+		const nestedSceneIds = entry.items.flatMap(({ element }) =>
+			isComposition(element as TimelineElement) ? [String(element.params?.sceneId ?? "")] : []);
+		const nested = filterReachableCompositionScenes(this.editor.scenes.getScenes(), nestedSceneIds);
+		const referenced = mediaIdsIn([entry.items, nested]);
+		const ids = new Set(this.editor.media.getAssets().filter(asset => referenced.has(asset.id)).map(asset => asset.id));
+		return ids.size > 0 ? { projectId, ids } : null;
+	}
+
+	private hasMissingCopiedMedia(): boolean {
+		const copied = this.copiedMedia;
+		if (this.entry?.type !== "elements" || !copied
+			|| this.editor.project.getActiveOrNull()?.metadata.id === copied.projectId) return false;
+		const available = new Set(this.editor.media.getAssets().map(asset => asset.id));
+		return [...copied.ids].some(id => !available.has(id));
+	}
+
+	private notifyMissingCopiedMedia(): void {
+		toast.info(translate("Media is missing in this project. Open the source project."), {
+			id: "clipboard-media-missing",
+		});
 	}
 
 	/** The ⧉ button of an effect in the Adjust tab: ⌘V then adds it (with its keys) to the selected clips. */
 	copyEffect({ element, effectId }: { element: TimelineElement; effectId: string }): boolean {
 		const entry = buildEffectEntry({ element, effectId });
 		if (!entry) return false;
+		this.copiedMedia = null;
 		this.entry = entry;
 		this.bumpRevision();
 		setActivePasteOverwritePreview(null);
@@ -183,7 +215,7 @@ export class ClipboardManager {
 	/** A gap has no clip to receive copied effects/keys. Only an element paste may target it. */
 	canPasteIntoTrackGap(targetTrackId: string, time: MediaTime): boolean {
 		const entry = this.entry, scene = this.editor.scenes.getActiveSceneOrNull();
-		if (!scene || entry?.type !== "elements") return false;
+		if (!scene || entry?.type !== "elements" || this.hasMissingCopiedMedia()) return false;
 		return preflightElementsPaste({ tracks: scene.tracks, clipboardItems: entry.items, targetTrackId,
 			mode: "insert", magnet: this.editor.command.isRippleEnabled, explicitInsert: true, time }).allowed;
 	}
@@ -205,6 +237,12 @@ export class ClipboardManager {
 	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
 		if (!this.entry || this.entry.type !== "elements" || this.entry.items.length === 0) {
 			setActivePasteOverwritePreview(null);
+			return [];
+		}
+		// Do not advertise a destructive range if the copied source cannot be resolved in this project.
+		if (this.hasMissingCopiedMedia()) {
+			setActivePasteOverwritePreview(null);
+			if (notifyLocked) this.notifyMissingCopiedMedia();
 			return [];
 		}
 		const activeScene = this.editor.scenes.getActiveSceneOrNull();
@@ -311,6 +349,10 @@ export class ClipboardManager {
 			return "unchanged";
 		}
 
+		if (this.hasMissingCopiedMedia()) {
+			this.notifyMissingCopiedMedia();
+			return "rejected";
+		}
 		const baseContext = this.getPasteContext({ time });
 		const effectiveReplaceRange = replaceRange || mode === "replace-range";
 		const contextMode = effectiveReplaceRange ? "replace-range" : mode;

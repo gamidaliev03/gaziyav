@@ -103,7 +103,7 @@ export interface NodeJob {
 	nextLipsyncModelId?: string;
 	/** Original total approved ceiling for an accepted voice→lipsync dub (USD, including zero). */
 	dubBudgetUsd?: number;
-	/** Stop requested while the known Studio job was still unverified. Only explicit Retry resumes monitoring. */
+	/** Stop requested while the accepted generation was still unverified. Only explicit Retry resumes monitoring. */
 	waitStopped?: true;
 	/** The sig the result will carry. */
 	sig: string;
@@ -777,7 +777,7 @@ function readJob(v: unknown): NodeJob | undefined {
 	if (!isObj(v) || (v.api !== "studio" && v.api !== "cloud" && v.api !== "voice")) return undefined;
 	const sourceClip = readSource(v.sourceClip);
 	const dubBudgetUsd = v.api === "voice" ? optNum(v.dubBudgetUsd) : undefined;
-	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "", ...(isStr(v.modelId) && { modelId: v.modelId }), ...(isStr(v.nextLipsyncModelId) && { nextLipsyncModelId: v.nextLipsyncModelId }), ...(dubBudgetUsd !== undefined && dubBudgetUsd >= 0 && { dubBudgetUsd }), ...(v.api !== "cloud" && isStr(v.id) && v.waitStopped === true && { waitStopped: true as const }), ...(sourceClip?.from === "clip" && sourceClip.type === "video" && { sourceClip }) };
+	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "", ...(isStr(v.modelId) && { modelId: v.modelId }), ...(isStr(v.nextLipsyncModelId) && { nextLipsyncModelId: v.nextLipsyncModelId }), ...(dubBudgetUsd !== undefined && dubBudgetUsd >= 0 && { dubBudgetUsd }), ...(isStr(v.id) && v.waitStopped === true && { waitStopped: true as const }), ...(sourceClip?.from === "clip" && sourceClip.type === "video" && { sourceClip }) };
 }
 
 /** Plain JSON only (drops functions, Files, Blobs, cycles), at most 64 KB a node. */

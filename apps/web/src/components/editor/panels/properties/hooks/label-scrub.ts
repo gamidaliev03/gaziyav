@@ -20,6 +20,7 @@ export function labelScrub({
 	onPreview,
 	onCommit,
 	onCancel,
+	cancelOnReturnToStart = false,
 	enabled = true,
 }: {
 	/** The value shown now, in the units of `perPixel` and `onPreview`. */
@@ -29,6 +30,8 @@ export function labelScrub({
 	onCommit: () => void;
 	/** Discard an entire preview transaction (mixed clips or newly inserted keys). */
 	onCancel?: () => void;
+	/** A homogeneous reversible edit dragged away and back must not create a redundant key. */
+	cancelOnReturnToStart?: boolean;
 	enabled?: boolean;
 }): ((event: React.PointerEvent<HTMLElement>) => void) | undefined {
 	if (!enabled) return undefined;
@@ -38,6 +41,7 @@ export function labelScrub({
 		const start = value;
 		let pixels = 0;
 		let firstMove = true;
+		let previewed = false;
 		let released = false;
 		let cancelled = false;
 		let lastX = event.clientX;
@@ -69,13 +73,15 @@ export function labelScrub({
 			}
 			firstMove = false;
 			pixels += (moveEvent.movementX !== 0 ? moveEvent.movementX : fromCursor) * scrubModifier(moveEvent);
+			previewed = true;
 			onPreview(start + pixels * perPixel);
 		};
 		const up = () => {
 			if (released || cancelled) return;
 			released = true;
 			stop();
-			onCommit();
+			if (cancelOnReturnToStart && onCancel && previewed && pixels === 0) onCancel();
+			else onCommit();
 		};
 		const cancel = () => {
 			if (released || cancelled) return;

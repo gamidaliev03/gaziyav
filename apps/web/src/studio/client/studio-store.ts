@@ -74,7 +74,7 @@ export interface Run {
 	/** Local steps before the server job starts (sending the clip, exporting the timeline). */
 	local?: { title: string; progress?: number };
 	error?: string;
-	/** Repeat an explicitly approved take with its original inputs and provider identity. */
+	/** Recover an accepted receipt or repeat an explicitly approved take with its original identity. */
 	retry?: () => void;
 	done?: string;
 	/** Lipsync: where the result landed on the timeline (for "▶ Watch"). */
@@ -117,6 +117,10 @@ export interface PendingJob {
 	projectId: string;
 	jobId: string;
 	startedAt: number;
+	/** An accepted result/read failure: only this ID may be recovered, never a replacement. */
+	receiptOnly?: true;
+	/** The user stopped before acceptance; restore only the Retry card, never resume automatically. */
+	waitStopped?: true;
 	meta: Record<string, unknown>;
 }
 

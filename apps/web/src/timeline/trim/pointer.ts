@@ -264,7 +264,12 @@ export class TrimPointer {
 	private onModifier(event: KeyboardEvent, scroller: HTMLElement): void {
 		if (event.key !== "Alt" && event.key !== "Meta" && event.key !== "Shift") return;
 		if (this.gesture) {
-			this.gesture.noSnap = event.shiftKey || event.metaKey;
+			const noSnap = event.shiftKey || event.metaKey;
+			if (this.gesture.noSnap !== noSnap) {
+				this.gesture.noSnap = noSnap;
+				// The pointer need not move to disengage or restore snapping.
+				this.schedule();
+			}
 			return;
 		}
 		if (!this.hover || !scroller.matches(":hover")) return;
@@ -295,9 +300,26 @@ export class TrimPointer {
 		const session = TrimSession.start(editor, hit.target);
 		const onMove = (e: MouseEvent) => this.onMove(e);
 		const onUp = (e: MouseEvent) => this.onUp(e);
-		const onScroll = () => this.schedule();
+		const onScroll = () => {
+			if (this.gesture) this.noteMovement(this.gesture, scroller.scrollLeft);
+			this.schedule();
+		};
 		let frameRequest = 0;
 		const unregister = registerCanceller({ fn: () => this.cancel() });
+		// A held trim belongs to the timeline where the press began. Even A→B→A brings
+		// the same target IDs back, so checking that a target exists is not a context check.
+		const snapshot = () => ({
+			projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+			sessionRevision: editor.project.getSessionRevision(),
+			sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+		});
+		const origin = snapshot();
+		const changedContext = () => {
+			const next = snapshot();
+			if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) this.cancel();
+		};
+		const stopProject = editor.project.subscribe(changedContext);
+		const stopScenes = editor.scenes.subscribe(changedContext);
 		const gesture: Gesture = {
 			hit,
 			tool,
@@ -321,6 +343,8 @@ export class TrimPointer {
 				scroller.removeEventListener("scroll", onScroll);
 				if (frameRequest) cancelAnimationFrame(frameRequest);
 				if (gesture.rest) clearTimeout(gesture.rest);
+				stopProject();
+				stopScenes();
 				unregister();
 			},
 		};
@@ -349,19 +373,26 @@ export class TrimPointer {
 
 	private schedule: () => void = () => {};
 
+	/** A scrolling timeline moves a held edit under a stationary hand, just as a moving pointer does. */
+	private noteMovement(gesture: Gesture, scrollLeft = this.deps.getScroller()?.scrollLeft ?? gesture.startScroll): void {
+		const pointer = gesture.x - gesture.startX;
+		const timeline = pointer + scrollLeft - gesture.startScroll;
+		gesture.moved = Math.max(gesture.moved, Math.abs(pointer), Math.abs(timeline));
+	}
+
 	private onMove(event: MouseEvent): void {
 		const gesture = this.gesture;
 		if (!gesture) return;
 		// The button was let go where no mouseup reached us (outside the window): the trim ends where it was last dragged
 		// with the button down — never where the pointer comes back (nobody let go there; tlc C1c).
-		if (event.buttons === 0) {
+		if ((event.buttons & 1) === 0) {
 			this.onUp(event, true);
 			return;
 		}
 		gesture.x = event.clientX;
 		gesture.y = event.clientY;
 		gesture.noSnap = event.shiftKey || event.metaKey;
-		gesture.moved = Math.max(gesture.moved, Math.abs(event.clientX - gesture.startX));
+		this.noteMovement(gesture);
 		this.schedule();
 	}
 
@@ -416,7 +447,9 @@ export class TrimPointer {
 	private update(): void {
 		const gesture = this.gesture;
 		const scroller = this.deps.getScroller();
-		if (!gesture || !scroller || gesture.moved < DRAG_THRESHOLD_PX) return;
+		if (!gesture || !scroller) return;
+		this.noteMovement(gesture, scroller.scrollLeft);
+		if (gesture.moved < DRAG_THRESHOLD_PX) return;
 		const { editor } = this.deps;
 		const fps = editor.project.getActiveOrNull()?.settings.fps;
 		const ui = useTrimUi.getState();
@@ -473,19 +506,26 @@ export class TrimPointer {
 	private onUp(event: MouseEvent, lost = false): void {
 		const gesture = this.gesture;
 		if (!gesture) return;
+		// Only the primary button owns a trim. A different button may be released
+		// while the primary stays down; a secondary release with no primary left
+		// is evidence of a lost release, never a new coordinate of the trim.
+		if ((event.buttons & 1) !== 0) return;
+		if (event.button !== 0) lost = true;
 		// The release commits from its own position, at once: no animation frame needs to have run since the press (a
 		// busy Mac draws one every 200 ms; a short trim fits between two — tlc C1b).
-		if (!lost) gesture.moved = Math.max(gesture.moved, Math.abs(event.clientX - gesture.startX));
+		if (!lost) {
+			// A release at clientX 0 is a real position at the window's left edge.
+			gesture.x = event.clientX;
+			gesture.noSnap = event.shiftKey || event.metaKey;
+		}
+		// Observe the current scroll position even if its scroll event and animation frame have not run yet.
+		this.noteMovement(gesture);
 		const dragged = gesture.moved >= DRAG_THRESHOLD_PX;
 		if (lost && !dragged) {
 			this.cancel();
 			return;
 		}
-		if (dragged) {
-			// A release at clientX 0 is a real position at the window's left edge, not a reason to keep the previous move.
-			if (!lost) gesture.x = event.clientX;
-			this.tick();
-		}
+		if (dragged) this.tick();
 		const ui = useTrimUi.getState();
 		const { editor } = this.deps;
 		const target = gesture.hit.target;

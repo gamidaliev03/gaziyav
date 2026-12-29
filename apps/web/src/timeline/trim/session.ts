@@ -8,7 +8,7 @@
 // film when the hand rests (`settle`) and, as always, in the committed step.
 import { TracksEditCommand } from "@/actions/tracks-edit-command";
 import type { EditorCore } from "@/core";
-import { applyLinkage } from "@/timeline/linkage";
+import { applyLinkage, isLockstepPair } from "@/timeline/linkage";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { planTrim } from "./core";
 import type { TrimPlan, TrimResult, TrimTarget } from "./types";
@@ -171,12 +171,24 @@ export class TrimSession {
 			if (element.type === "video" && element.isSourceAudioEnabled === false && this.plan.ids.has(element.id)) pictures.set(pairKey(element), element.id);
 		}
 		if (pictures.size === 0) return pairs;
+		// The fast preview must use the same explicit ownership as committed Linkage.
+		// Index all pictures once, including overlays that can share a main clip's exact
+		// source/time geometry. A valid named owner takes precedence over that geometry;
+		// an absent or stale owner still uses the legacy exact-match fallback.
+		const namedPictures = new Map<string, TimelineElement>();
+		for (const track of [this.before.main, ...this.before.overlay]) {
+			for (const element of track.elements as TimelineElement[]) {
+				if (element.type === "video" && element.isSourceAudioEnabled === false) namedPictures.set(element.id, element);
+			}
+		}
 		for (const track of this.before.audio) {
 			if (track.locked) continue;
 			for (const sound of track.elements as TimelineElement[]) {
 				if (sound.type !== "audio" || sound.sourceType !== "upload") continue;
 				const picture = pictures.get(pairKey(sound));
 				if (!picture) continue;
+				const named = sound.detachedFrom ? namedPictures.get(sound.detachedFrom) : undefined;
+				if (named && named.id !== picture && isLockstepPair(sound, named)) continue;
 				const list = pairs.get(picture);
 				if (list) list.push({ trackId: track.id, sound });
 				else pairs.set(picture, [{ trackId: track.id, sound }]);

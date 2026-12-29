@@ -11,7 +11,7 @@ import {
 	ScenesSnapshotCommand,
 } from "@/montage/compositions";
 import { OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
-import { COMPOUND_RATE, compoundRate } from "@/montage/compound-speed";
+import { COMPOUND_RATE, compoundRate, scaleCompoundAnimations } from "@/montage/compound-speed";
 import { expandToGroups } from "@/timeline/groups";
 import { buildEmptyTrack } from "@/timeline/placement";
 import { buildDefaultScene } from "@/timeline/scenes";
@@ -337,6 +337,10 @@ export function setCompoundSpeed(editor: EditorCore, trackId: string, compoundId
 					duration: Math.max(1, Math.round(element.duration * k)) as MediaTime,
 					trimStart: Math.round(element.trimStart * k) as MediaTime,
 					trimEnd: Math.round(element.trimEnd * k) as MediaTime,
+					// Own keys stay on the same visible content frame. Otherwise the generic
+					// trim/duration rule crops a key on the old end of the compound (losing
+					// its value) instead of scaling the curve together with the duration.
+					...(element.animations ? { animations: scaleCompoundAnimations(element.animations, to / from) } : {}),
 					params: { ...element.params, ...fitted, [COMPOUND_RATE]: to },
 				} as Partial<TimelineElement>,
 			},

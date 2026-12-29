@@ -129,8 +129,7 @@ export function NativeBridge() {
 				exiting.current = true;
 				void (async () => {
 					try {
-						if (!(await editor.project.prepareExit())) return;
-						editor.project.closeProject();
+						if (!(await editor.project.exitProject())) return;
 						router.push("/projects");
 					} catch (error) {
 						console.error("Failed to prepare project exit:", error);

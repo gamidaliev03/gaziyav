@@ -12,6 +12,7 @@ import { addMediaTime, type MediaTime, mediaTime, roundMediaTime, subMediaTime }
 import type { FrameRate } from "opencut-wasm";
 import { keepRange } from "./keep-range";
 import { OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
+import { isComposition } from "@/montage/flatten";
 import { readMixSettings } from "@/sounds/mix/fades";
 import type { InOutRange } from "./store";
 
@@ -281,7 +282,7 @@ function withRangeAudioFades(tracks: SceneTracks, range: InOutRange): SceneTrack
 	const map = <T extends TimelineTrack>(track: T): T => ({
 		...track,
 		elements: track.elements.map(element => {
-			if (element.type !== "video" && element.type !== "audio") return element;
+			if (element.type !== "video" && element.type !== "audio" && !isComposition(element)) return element;
 			const end = element.startTime + element.duration;
 			if (end <= range.start || element.startTime >= range.end) return element;
 			const outer = readOuterMix(element.params);

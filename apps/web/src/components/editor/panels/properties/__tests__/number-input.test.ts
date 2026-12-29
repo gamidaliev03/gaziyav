@@ -78,3 +78,10 @@ describe("number field text", () => {
 		expect(evaluateNumberInput({ input: "10+5", supportsExpressions: false })).toBe(10);
 	});
 });
+
+test("an unfinished or malformed numeric string cannot silently become its leading number", () => {
+	for (const input of ["40,5,1", "40.5.1", "40abc", "40 8", "4e", "40.2."]) {
+		expect(evaluateNumberInput({ input })).toBeNull();
+		expect(nudgeNumberInput({ input, step: 1, direction: 1, shiftKey: false })).toBeNull();
+	}
+});

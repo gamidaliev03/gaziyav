@@ -158,9 +158,9 @@ export function checkTimelineInvariants({
 }
 
 /**
- * Linkage keeps sound with its picture: an audio clip that started on a main clip, and that the edit itself left as it
- * was, keeps its place against that clip's picture while the clip stays on the main track, and goes when the clip
- * went. `afterCommand`: the tracks the command made, before ripple and linkage ran; `after`: the finished step.
+ * Linkage keeps sound with its picture: a valid named detached owner (including an overlay) takes priority,
+ * otherwise the main clip under the audio is the legacy owner. An audio clip left untouched by the command
+ * follows that picture and goes when its owner went. `afterCommand`: before ripple/linkage; `after`: the finished step.
  */
 export function checkLinkedAudio({
 	before,
@@ -190,18 +190,24 @@ export function checkLinkedAudio({
 	for (const track of before.audio) {
 		for (const item of track.elements) {
 			if (linkageKindOf(item) !== "audio") continue;
-			const clip = before.main.elements.find((x) => item.startTime >= x.startTime && item.startTime < end(x));
+			// An aligned copy on another track can share every source/time field.
+			// Resolve the actual valid owner first, as Linkage does; stale IDs are
+			// not authoritative, so old projects still use the main-track fallback.
+			const explicit = item.type === "audio" && item.sourceType === "upload" && item.detachedFrom ? find(before, item.detachedFrom)?.element : undefined;
+			const named = explicit && isLockstepPair(item, explicit) ? explicit : undefined;
+			const clip = named ?? before.main.elements.find((x) => item.startTime >= x.startTime && item.startTime < end(x));
 			if (!clip) continue;
 			const made = find(afterCommand, item.id);
 			// the edit moved, trimmed or deleted the sound itself: it is as the edit made it
 			if (!made || made.track.id !== track.id || made.element.startTime !== item.startTime || made.element.duration !== item.duration) continue;
 			const now = find(after, item.id);
-			const clipNow = mainAfter.get(clip.id);
+			const clipNow = named ? find(after, clip.id)?.element : mainAfter.get(clip.id);
 			if (!clipNow) {
 				// A sound that runs on well past its clip (most of it after the clip's end: a music bed, a long voice) belongs
 				// to more than that clip and stays, as linkage keeps it (timeline/linkage.ts): no fault then.
 				const runsOn = end(item) - end(clip) > end(clip) - item.startTime;
-				if (now && !runsOn && !find(after, clip.id) && !replaced(clip)) out.push({ rule: "linked-audio", detail: `${label(item)} stayed when its clip ${label(clip)} was deleted` });
+				const mainReplacement = (!named || mainBeforeIds.has(clip.id)) && replaced(clip);
+				if (now && !runsOn && !find(after, clip.id) && !mainReplacement) out.push({ rule: "linked-audio", detail: `${label(item)} stayed when its clip ${label(clip)} was deleted` });
 				continue;
 			}
 			if (!now) {

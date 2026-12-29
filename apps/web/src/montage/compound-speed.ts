@@ -5,9 +5,10 @@
 // compound's own time and maps them to the parent's: start and length ÷ rate, every video / sound × rate (its speed
 // ramp scaled), keyframes ÷ rate — so preview, the mix and the export all read the same retimed clips.
 // Pure: no editor core, no wasm.
-import type { ElementAnimations } from "@/animation/types";
+import type { CurveHandle, ElementAnimations } from "@/animation/types";
 import type { RetimeConfig, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { OUTER_MIX, type OuterMixLayer } from "./compound-sound";
+import { mapCompoundGroups } from "./compound-group";
 
 export const COMPOUND_RATE = "compound.rate";
 /** Voices inside keep their pitch at the compound's speed. */
@@ -27,10 +28,20 @@ export function compoundWindow(compound: TimelineElement, rate = compoundRate(co
 	return { start: compound.trimStart * rate, end: (compound.trimStart + compound.duration) * rate, offset: 0 };
 }
 
-function scaleAnimations(animations: ElementAnimations, rate: number): ElementAnimations {
+/** Scale compound-relative key times and handle time offsets by the playback rate. */
+export function scaleCompoundAnimations(animations: ElementAnimations, rate: number): ElementAnimations {
+	const scaleHandle = (handle: CurveHandle) => ({ ...handle, dt: Math.round(handle.dt / rate) });
 	const scale = (c: unknown) => {
-		const ch = c as { keys?: { time: number }[] } | undefined;
-		return ch && Array.isArray(ch.keys) ? { ...ch, keys: ch.keys.map((k) => ({ ...k, time: Math.round(k.time / rate) })) } : c;
+		const ch = c as { keys?: { time: number; leftHandle?: CurveHandle; rightHandle?: CurveHandle }[] } | undefined;
+		// Bezier handles are time offsets, not normalized fractions. Scale both
+		// signed time axes with the keys, retaining value offsets and authored
+		// negative keys from a clipped compound window.
+		return ch && Array.isArray(ch.keys) ? { ...ch, keys: ch.keys.map((k) => ({
+			...k,
+			time: Math.round(k.time / rate),
+			...(k.leftHandle ? { leftHandle: scaleHandle(k.leftHandle) } : {}),
+			...(k.rightHandle ? { rightHandle: scaleHandle(k.rightHandle) } : {}),
+		})) } : c;
 	};
 	const out: ElementAnimations = {};
 	for (const [path, data] of Object.entries(animations)) {
@@ -61,7 +72,7 @@ export function toParentTime<T extends TimelineElement>(el: T, compound: Timelin
 		duration: Math.max(1, Math.round(el.duration / rate)),
 	};
 	if (el.type === "video" || el.type === "audio") out.retime = scaleRetime((el as { retime?: RetimeConfig }).retime, rate, compound.params?.[COMPOUND_KEEP_PITCH] === true);
-	if (el.animations) out.animations = scaleAnimations(el.animations, rate);
+	if (el.animations) out.animations = scaleCompoundAnimations(el.animations, rate);
 	const layers = (el.params as Record<string, unknown>)[OUTER_MIX];
 	if (Array.isArray(layers)) {
 		out.params = {
@@ -70,7 +81,7 @@ export function toParentTime<T extends TimelineElement>(el: T, compound: Timelin
 				...l,
 				start: at(l.start),
 				duration: l.duration / rate,
-				...(l.volume ? { volume: { ...l.volume, animations: scaleAnimations(l.volume.animations, rate) } } : {}),
+				...(l.volume ? { volume: { ...l.volume, animations: scaleCompoundAnimations(l.volume.animations, rate) } } : {}),
 			})),
 		};
 	}
@@ -80,9 +91,13 @@ export function toParentTime<T extends TimelineElement>(el: T, compound: Timelin
 /** A whole track of the compound's timeline mapped to the parent's (its transitions as long as the clips are short). */
 export function trackToParentTime<K extends TimelineTrack>(track: K, compound: TimelineElement, rate: number): K {
 	const transitions = (track as { transitions?: { duration: number }[] }).transitions;
-	return {
+	const mapped = {
 		...track,
 		elements: (track.elements as TimelineElement[]).map((e) => toParentTime(e, compound, rate)),
 		...(transitions ? { transitions: transitions.map((t) => ({ ...t, duration: Math.round(t.duration / rate) })) } : {}),
 	} as K;
+	// Nested masks are evaluated in the same parent clock as their contents. A
+	// group left in the inner timeline's clock is inactive while its clips play,
+	// so the compositor draws them unmasked (or its animated mask drifts).
+	return mapCompoundGroups(mapped, (group) => toParentTime(group, compound, rate));
 }

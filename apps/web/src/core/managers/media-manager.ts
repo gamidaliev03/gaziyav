@@ -18,6 +18,25 @@ import { jobCenter } from "@/jobs/store";
 import { DEMO } from "@/demo/flag";
 import { t } from "@/i18n";
 
+/** An uncertain write receipt is not proof of a proxy commit. Compare the
+ * durable bytes with the requested proxy in bounded chunks, on this rare
+ * recovery path only (never for an ordinary successful proxy write). */
+async function sameProxyBytes(stored: File, requested: File): Promise<boolean> {
+	if (stored.size !== requested.size) return false;
+	const chunkSize = 2 * 1024 * 1024;
+	for (let offset = 0; offset < stored.size; offset += chunkSize) {
+		const end = Math.min(offset + chunkSize, stored.size);
+		const [a, b] = await Promise.all([
+			stored.slice(offset, end).arrayBuffer(),
+			requested.slice(offset, end).arrayBuffer(),
+		]);
+		const left = new Uint8Array(a), right = new Uint8Array(b);
+		if (left.length !== right.length) return false;
+		for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+	}
+	return true;
+}
+
 type CommittedEditingCopy = {
 	originalId: string;
 	source: File;
@@ -470,12 +489,14 @@ export class MediaManager {
 			try {
 				await storageService.saveMediaAsset({ projectId, mediaAsset: swapped });
 			} catch (error) {
-				// A new session or a refresh may already depend on the retained
-				// original row. Never delete a backup that is no longer ours.
-				if (this.isSessionActive(projectId, sessionToken) && this.originals.get(asset.id) === original) {
-					await storageService.deleteMediaAsset({ projectId, id: original.id }).catch(() => {});
-				}
-				throw error;
+				// The proxy and its metadata may have committed before a
+				// later receipt/mirror operation failed. Never erase the only
+				// independently persisted camera original on an uncertain
+				// outcome, even if this editor still owns its live mapping.
+				// A verified committed proxy can use the same ownership
+				// reconciliation below; an unreadable or different file
+				// remains a failure, with the camera safely retained.
+				if (!(await this.verifyCommittedProxy(projectId, asset.id, original.id, copy))) throw error;
 			}
 			return true;
 		})();
@@ -524,6 +545,23 @@ export class MediaManager {
 		this.assets = [...this.assets];
 		this.notify();
 		return true;
+	}
+
+	private async verifyCommittedProxy(projectId: string, assetId: string, originalId: string, requested: File): Promise<boolean> {
+		try {
+			const selected = await storageService.loadMediaMetadata({ projectId, id: assetId });
+			if (selected?.editingOriginalId !== originalId || selected.size !== requested.size) return false;
+			const original = await storageService.loadMediaMetadata({ projectId, id: originalId });
+			if (original?.editingOriginalOf !== assetId) return false;
+			const durable = await storageService.loadStoredMediaFile({ projectId, id: assetId, name: selected.name });
+			if (!durable || !(await sameProxyBytes(durable, requested))) return false;
+			// The copy receipt arrived late; a separate Relink may have
+			// replaced this record while we were reading its bytes.
+			const current = await storageService.loadMediaMetadata({ projectId, id: assetId });
+			return current?.editingOriginalId === originalId && current.size === requested.size;
+		} catch {
+			return false;
+		}
 	}
 
 	private applyCommittedEditingCopy(asset: MediaAsset, committed: CommittedEditingCopy, url: string): void {

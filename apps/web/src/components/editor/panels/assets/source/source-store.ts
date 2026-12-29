@@ -298,6 +298,16 @@ export function deleteSelectedMedia(): boolean {
 	return handled || !!active.closest("[data-assets-panel]");
 }
 
+/** The two shipped keymaps bind Delete to different edit actions. In the focused Media list
+ * both must use Media's selection and confirmation, not the retained Timeline selection.
+ * Preserve the existing standalone Source Monitor behavior outside the actual Media panel. */
+export function routeMediaDeleteAction(action: TActionWithOptionalArgs): boolean {
+	if (action === "delete-selected") return deleteSelectedMedia();
+	if (action !== "ripple-delete") return false;
+	const active = document.activeElement;
+	return active instanceof HTMLElement && !!active.closest("[data-assets-panel]") && deleteSelectedMedia();
+}
+
 /** The keys that move the monitor's playhead by themselves. */
 const MOVES_PLAYHEAD: ReadonlySet<string> = new Set([
 	"toggle-play",

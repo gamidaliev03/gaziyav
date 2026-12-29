@@ -287,16 +287,21 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 					usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs.filter((item) => item.id !== job.id)] }));
 				}
 			}
+			aborted(ctl.signal);
 			if (known.state === "queued" || known.state === "running") {
 				await usePoint.getState().poll(known.id);
 				known = usePoint.getState().jobs.find((item) => item.id === job.id) ?? known;
 				requireReceiptOwner(known, ctl.projectId);
 			}
+			// Stop may have happened while the first status read was in flight.
+			// Do not retry or import a late result until the user presses Retry.
+			aborted(ctl.signal);
 			if (known.state === "failed" && known.canResume) {
 				if (!known.input) throw new Error("The previous job is saved, but its inputs are missing. Check the provider's history.");
 				known = await usePoint.getState().retry(known.id, true, ctl.signal);
 				if (known.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
 				requireReceiptOwner(known, ctl.projectId);
+				aborted(ctl.signal);
 			}
 			if (known.state === "failed") {
 				if (!known.backend || /no longer known|interrupted|saved generation is missing/i.test(known.error ?? "")) {

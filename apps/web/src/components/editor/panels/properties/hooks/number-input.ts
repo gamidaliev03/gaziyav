@@ -27,8 +27,15 @@ export function evaluateNumberInput({
 	supportsExpressions?: boolean;
 }): number | null {
 	const normalized = normalizeDecimalInput(input).trim();
-	if (supportsExpressions && looksLikeExpression({ input: normalized })) {
-		return evaluateMathExpression({ input: normalized });
+	if (supportsExpressions) {
+		// A numeric draft must be a complete number or a complete expression, not a
+		// prefix parse of e.g. "40.5.1", "40 8" or "4e". Otherwise leaving that
+		// invalid draft silently commits the leading number and may add new keys.
+		if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) {
+			const parsed = Number(normalized);
+			return Number.isFinite(parsed) ? parsed : null;
+		}
+		return looksLikeExpression({ input: normalized }) ? evaluateMathExpression({ input: normalized }) : null;
 	}
 	const parsed = Number.parseFloat(normalized);
 	return Number.isFinite(parsed) ? parsed : null;

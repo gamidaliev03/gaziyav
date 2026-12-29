@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { cn } from "@/utils/ui";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import { crossesDetent, haptic, nearSliderDefault, sliderDetents } from "@/haptics";
 
 // One-thumb horizontal slider without Radix. Radix's thumb measured itself (useSize: a new ResizeObserver and an
@@ -15,6 +16,10 @@ type SliderProps = Omit<React.HTMLAttributes<HTMLSpanElement>, "defaultValue" | 
 	onValueChange?: (value: number[]) => void;
 	/** After a drag or a key step that changed the value, including a drag back to its start. */
 	onValueCommit?: (value: number[]) => void;
+	/** Opt in when a caller owns a reversible preview transaction (Inspector). */
+	onValueCancel?: () => void;
+	/** Returning exactly to the initial thumb cancels a homogeneous Inspector edit. */
+	cancelOnReturnToStart?: boolean;
 	min?: number;
 	max?: number;
 	step?: number;
@@ -48,6 +53,8 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			defaultValue,
 			onValueChange,
 			onValueCommit,
+			onValueCancel,
+			cancelOnReturnToStart = false,
 			min = 0,
 			max = 100,
 			step = 1,
@@ -66,6 +73,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			onPointerDown,
 			onPointerMove,
 			onPointerUp,
+			onPointerCancel,
 			...props
 		},
 		ref,
@@ -73,17 +81,22 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		const [uncontrolled, setUncontrolled] = React.useState(defaultValue?.[0] ?? min);
 		const value = valueProp?.[0] ?? uncontrolled;
 		const thumb = React.useRef<HTMLSpanElement>(null);
-		const drag = React.useRef<{ pointerId: number; startValue: number; thumbPressX: number | null; changed: boolean } | null>(null);
+		type Drag = { pointerId: number; startValue: number; thumbPressX: number | null; changed: boolean;
+			cancel?: () => void; unregister?: () => void; cancelOnReturnToStart: boolean };
+		const drag = React.useRef<Drag | null>(null);
+		React.useEffect(() => () => drag.current?.cancel?.(), []);
 		// A press on the handle grabs it where it was pressed (the value doesn't jump to the pointer); a press on the track
 		// moves the handle there.
 		const grab = React.useRef(0);
 		const atDefault = React.useRef(false);
 		const trackPress = React.useRef<number | null>(null);
 		const pendingTrackClick = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+		const pendingTrackCanceller = React.useRef<(() => void) | null>(null);
 		const cancelTrackClick = () => {
-			if (pendingTrackClick.current === null) return;
-			clearTimeout(pendingTrackClick.current);
+			if (pendingTrackClick.current !== null) clearTimeout(pendingTrackClick.current);
 			pendingTrackClick.current = null;
+			pendingTrackCanceller.current?.();
+			pendingTrackCanceller.current = null;
 		};
 		React.useEffect(() => cancelTrackClick, [disabled]);
 		const latest = React.useRef(value);
@@ -144,8 +157,16 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		const finishDrag = (pointerId: number) => {
 			const active = drag.current;
 			if (!active || active.pointerId !== pointerId) return;
+			// A homogeneous value dragged away and back has no final edit. In particular,
+			// writing its current interpolated value would create a redundant animation key,
+			// and rounding a Speed ramp's average would replace the whole curve.
+			if (active.changed && active.cancelOnReturnToStart && active.cancel && latest.current === active.startValue) {
+				active.cancel();
+				return;
+			}
 			drag.current = null;
 			trackPress.current = null;
+			active.unregister?.();
 			if (active.changed) onValueCommit?.([latest.current]);
 		};
 
@@ -180,7 +201,25 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 					event.preventDefault();
 					thumb.current?.focus({ preventScroll: true });
 					const onHandle = Boolean(thumb.current?.contains(event.target as Node));
-					drag.current = { pointerId: event.pointerId, startValue: latest.current, thumbPressX: onHandle ? event.clientX : null, changed: false };
+					const active: Drag = { pointerId: event.pointerId, startValue: latest.current, thumbPressX: onHandle ? event.clientX : null, changed: false, cancelOnReturnToStart };
+					drag.current = active;
+					if (onValueCancel) {
+						const target = event.currentTarget;
+						active.cancel = () => {
+							if (drag.current !== active) return;
+							// Disown the drag before releasing capture: late pointerup/lostcapture
+							// cannot save the cancelled preview or revive a controlled value.
+							drag.current = null;
+							trackPress.current = null;
+							active.unregister?.();
+							cancelTrackClick();
+							latest.current = active.startValue;
+							if (valueProp === undefined) setUncontrolled(active.startValue);
+							if (target.hasPointerCapture(active.pointerId)) target.releasePointerCapture(active.pointerId);
+							if (active.changed) onValueCancel();
+						};
+						active.unregister = registerCanceller({ fn: active.cancel });
+					}
 					const pointer = fromPointer(event);
 					const canReset = resetValue !== undefined || Boolean(onDoubleClick);
 					trackPress.current = canReset && !onHandle ? event.clientX : null;
@@ -204,16 +243,27 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 						const { value, width } = fromPointer(event);
 						// A stationary rail click waits for a possible double-click. It never writes an intermediate key.
 						pendingTrackClick.current = setTimeout(() => {
-							pendingTrackClick.current = null;
+							cancelTrackClick();
 							if (disabled) return;
 							atDefault.current = false;
 							const before = latest.current;
 							slide(value, width);
 							if (latest.current !== before) onValueCommit?.([latest.current]);
 						}, DOUBLE_CLICK_WAIT_MS);
+						if (onValueCancel) pendingTrackCanceller.current = registerCanceller({ fn: cancelTrackClick });
 					}
 				}}
-				onLostPointerCapture={(event) => finishDrag(event.pointerId)}
+				onPointerCancel={(event) => {
+					onPointerCancel?.(event);
+					const active = drag.current;
+					if (active?.pointerId === event.pointerId) active.cancel?.();
+				}}
+				onLostPointerCapture={(event) => {
+					const active = drag.current;
+					if (active?.pointerId !== event.pointerId) return;
+					if (active.cancel) active.cancel();
+					else finishDrag(event.pointerId);
+				}}
 			>
 				<span
 					data-orientation="horizontal"

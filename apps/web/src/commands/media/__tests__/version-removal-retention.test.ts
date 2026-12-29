@@ -369,3 +369,514 @@ test("copy of the saved cut keeps its referenced held original and all still-liv
 		expect(removal.isHeldForRemoval(f.id, f.unusedId)).toBe(true);
 	} finally { releaseFixture(f); }
 });
+
+test("real prepareExit never starts destructive media IO while the source command history can still undo", async () => {
+	const f = await fixture();
+	// The fixture's actual saved checkpoint predates the files to be
+	// removed; no retained history requires their bytes in this case.
+	await recovery.projectBackups.removeAll({ projectId: f.id });
+	Reflect.set(f.editor.project, "isLoading", false);
+	spyOn(f.editor.project, "refreshCard").mockResolvedValue();
+	f.editor.save.start();
+	const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+	const remove = storage.deleteMediaAsset.bind(storage);
+	spyOn(storage, "deleteMediaAsset").mockImplementation(async args => {
+		if (args.projectId === f.id && args.id === f.mediaId) {
+			entered.resolve();
+			await finish.promise;
+		}
+		return remove(args);
+	});
+	const prepared = f.editor.project.prepareExit();
+	try {
+		const overlap = await Promise.race([
+			entered.promise.then(() => "reclaim" as const),
+			prepared.then(() => "prepared" as const),
+		]);
+		// The destructive IO, if it started in the old implementation,
+		// is already accepted by the storage backend when Undo arrives.
+		f.editor.command.undo();
+		f.editor.command.undo();
+		finish.resolve();
+		await prepared;
+		expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(1);
+		expect(f.deleted).toEqual([]);
+		expect(overlap).toBe("prepared");
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { finish.resolve(); await prepared.catch(() => {}); f.editor.save.stop(); releaseFixture(f); }
+});
+
+test("normal exit reclaims removed media only after clearing Undo; same-project opener waits for its accepted cleanup", async () => {
+	const f = await fixture();
+	await recovery.projectBackups.removeAll({ projectId: f.id });
+	Reflect.set(f.editor.project, "isLoading", false);
+	spyOn(f.editor.project, "refreshCard").mockResolvedValue();
+	f.editor.save.start();
+	const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+	const remove = storage.deleteMediaAsset.bind(storage);
+	const observations: boolean[] = [];
+	spyOn(storage, "deleteMediaAsset").mockImplementation(async args => {
+		if (args.projectId === f.id) observations.push(!f.editor.project.getActiveOrNull() && !f.editor.command.canUndo());
+		if (args.projectId === f.id && args.id === f.mediaId) {
+			started.resolve();
+			await finish.promise;
+		}
+		return remove(args);
+	});
+	let opening: Promise<void> | undefined;
+	try {
+		expect(await f.editor.project.exitProject()).toBe(true);
+		expect(f.editor.project.getActiveOrNull()).toBeNull();
+		await started.promise;
+		expect(observations.every(Boolean)).toBe(true);
+		// The normal loader, with only the migration adapter synthetic,
+		// must not read a project until its already-accepted cleanup settles.
+		spyOn(f.editor.project as unknown as { ensureStorageMigrations(): Promise<void> }, "ensureStorageMigrations").mockResolvedValue();
+		spyOn(f.editor.project as unknown as { updateThumbnailFromTimeline(): Promise<boolean> }, "updateThumbnailFromTimeline").mockResolvedValue(false);
+		const load = spyOn(storage, "loadProjectOrBackup").mockImplementation(async ({ id }) => storage.loadProject({ id }));
+		opening = f.editor.project.loadProject({ id: f.id });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(load).not.toHaveBeenCalled();
+		finish.resolve();
+		await opening;
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(f.editor.project.getActiveOrNull()?.metadata.id).toBe(f.id);
+		expect(f.editor.media.getAssets()).toEqual([]);
+		expect([...f.allFiles.get(f.id)!.keys()]).toEqual([]);
+		expect(f.editor.command.canUndo()).toBe(false);
+	} finally { finish.resolve(); await opening?.catch(() => {}); f.editor.save.stop(); releaseFixture(f); }
+});
+
+test("accepted edit between preparation and actual Home close invalidates the ticket, preserves Undo and bytes", async () => {
+	const f = await fixture();
+	await recovery.projectBackups.removeAll({ projectId: f.id });
+	Reflect.set(f.editor.project, "isLoading", false);
+	spyOn(f.editor.project, "refreshCard").mockResolvedValue();
+	f.editor.save.start();
+	const prepare = f.editor.project.prepareExit.bind(f.editor.project);
+	const interception = spyOn(f.editor.project, "prepareExit").mockImplementationOnce(async () => {
+		const ok = await prepare();
+		if (ok) {
+			f.editor.command.undo();
+			f.editor.command.undo();
+		}
+		return ok;
+	}).mockImplementation(prepare);
+	try {
+		expect(await f.editor.project.exitProject()).toBe(false);
+		expect(interception).toHaveBeenCalledTimes(1);
+		expect(f.editor.project.getActiveOrNull()?.metadata.id).toBe(f.id);
+		expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(1);
+		expect(f.deleted).toEqual([]);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		// A second ordinary Close now saves the accepted Undo and keeps
+		// its source intact even after the editor history has ended.
+		expect(await f.editor.project.exitProject()).toBe(true);
+		expect(f.editor.project.getActiveOrNull()).toBeNull();
+		expect(f.projects.get(f.id)!.scenes![0].tracks.main.elements).toHaveLength(1);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { f.editor.save.stop(); releaseFixture(f); }
+});
+
+async function restoreFixtureMedia(f: Awaited<ReturnType<typeof fixture>>) {
+	// Actual Undo returns the source's current files to Media and its edit
+	// to the timeline. Save a real current snapshot before duplicating it.
+	f.editor.command.undo();
+	f.editor.command.undo();
+	const latest = { ...f.editor.project.getActiveOrNull()!, scenes: f.editor.scenes.getScenes() };
+	await storage.saveSerializedProject({ serialized: storage.serializeProject({ project: latest }) });
+}
+
+test("interrupted duplicate media writes never publish a broken project or leave staged files", async () => {
+	const f = await fixture();
+	await restoreFixtureMedia(f);
+	const copyWrite = storage.saveMediaAsset.bind(storage);
+	const oneStored = Promise.withResolvers<void>();
+	const releaseLate = Promise.withResolvers<void>();
+	const lateStarted = Promise.withResolvers<void>();
+	let destination = "";
+	const seen: string[] = [];
+	spyOn(storage, "saveMediaAsset").mockImplementation(async args => {
+		if (args.projectId === f.id) return copyWrite(args);
+		destination = args.projectId;
+		seen.push(args.mediaAsset.id);
+		if (args.mediaAsset.id === f.originalId) {
+			await oneStored.promise;
+			throw new Error("synthetic disk full while copying camera original");
+		}
+		if (args.mediaAsset.id === f.unusedId) {
+			lateStarted.resolve();
+			await releaseLate.promise;
+		}
+		const result = await copyWrite(args);
+		if (args.mediaAsset.id === f.mediaId) oneStored.resolve();
+		return result;
+	});
+	let duplicating: Promise<string[]> | undefined;
+	try {
+		duplicating = f.editor.project.duplicateProjects({ ids: [f.id] });
+		// Retain a failure handler even while we wait for the accepted,
+		// deliberately late write of another asset.
+		const outcome = duplicating.then(() => "success", () => "failed");
+		await lateStarted.promise;
+		await oneStored.promise;
+		// The baseline publishes metadata before copying media, so this
+		// assertion sees a project pointing at a not-yet-complete file set.
+		const visibleDuringStaging = [...f.projects.keys()];
+		releaseLate.resolve();
+		expect(await outcome).toBe("failed");
+		expect(visibleDuringStaging).toEqual([f.id]);
+		expect(seen.sort()).toEqual([f.mediaId, f.originalId, f.unusedId].sort());
+		expect([...f.projects.keys()]).toEqual([f.id]);
+		expect(f.allFiles.get(destination)?.size ?? 0).toBe(0);
+		expect(f.allMetadata.get(destination)?.size ?? 0).toBe(0);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseLate.resolve(); await duplicating?.catch(() => {}); releaseFixture(f); }
+});
+
+test("successful duplicate publishes only once all media bytes and their original are staged", async () => {
+	const f = await fixture();
+	await restoreFixtureMedia(f);
+	const save = storage.saveProject.bind(storage);
+	const stagedAtPublish: Array<string[]> = [];
+	spyOn(storage, "saveProject").mockImplementation(async args => {
+		if (args.project.metadata.id !== f.id) {
+			stagedAtPublish.push([...f.allFiles.get(args.project.metadata.id)?.keys() ?? []].sort());
+			expect(await bytes(f.allFiles.get(args.project.metadata.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+			expect(await bytes(f.allFiles.get(args.project.metadata.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		}
+		return save(args);
+	});
+	try {
+		const [id] = await f.editor.project.duplicateProjects({ ids: [f.id] });
+		expect(stagedAtPublish).toEqual([[f.mediaId, f.originalId, f.unusedId].sort()]);
+		expect([...f.projects.keys()]).toEqual([f.id, id]);
+		expect(f.projects.get(id)!.scenes![0].tracks.main.elements).toHaveLength(1);
+	} finally { releaseFixture(f); }
+});
+
+for (const failure of ["absent", "committed", "unreadable"] as const) {
+	test(`duplicate publication failure (${failure}) never deletes bytes of a published or unverified project`, async () => {
+		const f = await fixture();
+		await restoreFixtureMedia(f);
+		const save = storage.saveProject.bind(storage);
+		let destination = "";
+		spyOn(storage, "saveProject").mockImplementation(async args => {
+			if (args.project.metadata.id === f.id) return save(args);
+			destination = args.project.metadata.id;
+			if (failure === "committed") await save(args);
+			throw new Error("synthetic metadata receipt failure");
+		});
+		spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => {
+			if (failure === "unreadable" && id === destination) throw new Error("synthetic receipt lookup unavailable");
+			return f.projects.get(id) ?? null;
+		});
+		try {
+			await expect(f.editor.project.duplicateProjects({ ids: [f.id] })).rejects.toThrow("metadata receipt failure");
+			expect(destination).not.toBe(f.id);
+			expect(f.projects.has(destination)).toBe(failure === "committed");
+			if (failure === "absent") {
+				expect(f.allFiles.get(destination)?.size ?? 0).toBe(0);
+				expect(f.allMetadata.get(destination)?.size ?? 0).toBe(0);
+			} else {
+				// A failed read must retain staged bytes: the row may exist.
+				expect(await bytes(f.allFiles.get(destination)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+				expect(await bytes(f.allFiles.get(destination)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+			}
+			expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+			expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		} finally { releaseFixture(f); }
+	});
+}
+
+test("one failed member of a multi-project duplicate cannot publish any incomplete destinations", async () => {
+	const f = await fixture();
+	await restoreFixtureMedia(f);
+	const other = crypto.randomUUID();
+	const otherAsset = "second-source-only";
+	const serialized = structuredClone(f.projects.get(f.id)!);
+	serialized.metadata = { ...serialized.metadata, id: other, name: "Second synthetic project" };
+	(serialized.scenes![0].tracks.main.elements[0] as { mediaId: string }).mediaId = otherAsset;
+	await storage.saveSerializedProject({ serialized });
+	await storage.saveMediaAsset({ projectId: other, mediaAsset: {
+		id: otherAsset, type: "video", name: "Second source.mp4", file: f.copy,
+		width: 96, height: 64, duration: 1, fps: 5,
+	} });
+	const copyWrite = storage.saveMediaAsset.bind(storage);
+	const newIds = new Set<string>();
+	spyOn(storage, "saveMediaAsset").mockImplementation(async args => {
+		if (args.projectId === f.id || args.projectId === other) return copyWrite(args);
+		newIds.add(args.projectId);
+		if (args.mediaAsset.id === otherAsset) throw new Error("synthetic second-project copy failure");
+		return copyWrite(args);
+	});
+	try {
+		await expect(f.editor.project.duplicateProjects({ ids: [f.id, other] })).rejects.toThrow("second-project copy failure");
+		expect(newIds.size).toBe(2);
+		expect([...f.projects.keys()].sort()).toEqual([f.id, other].sort());
+		for (const id of newIds) {
+			expect(f.allFiles.get(id)?.size ?? 0).toBe(0);
+			expect(f.allMetadata.get(id)?.size ?? 0).toBe(0);
+		}
+		expect(await bytes(f.allFiles.get(other)!.get(otherAsset)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+for (const mode of ["media", "file", "timeline"] as const) {
+	test(`Restore as New cannot report success with a missing active Board ${mode} source`, async () => {
+		const f = await fixture();
+		const { emptyDoc, makeNode, immediateOutput } = await import("@/nodes/model");
+		const snapshot = structuredClone(f.saved.project);
+		const boards = emptyDoc();
+		const board = boards.list[0];
+		const picked = makeNode("video", { x: 0, y: 0 }, {
+			mode,
+			source: mode === "timeline"
+				? { from: "clip", mediaId: f.unusedId, elementId: "old-clip", trackId: "old-track", name: "Historic input", type: "video" }
+				: { from: "media", id: f.unusedId },
+		});
+		board.nodes.push(picked);
+		snapshot.boards = boards;
+		expect(immediateOutput(board, picked.id)?.mediaId).toBe(f.unusedId);
+		const record = await recovery.projectBackups.addVerified({ serialized: snapshot, reason: "save" });
+		// Simulate an already damaged historical media store, NOT a user
+		// deletion: metadata still exists but this fixture's file is absent.
+		f.allFiles.get(f.id)!.delete(f.unusedId);
+		try {
+			await expect(f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: record.createdAt })).rejects.toThrow("required media");
+			expect([...f.projects.keys()]).toEqual([f.id]);
+			expect([...f.allFiles.keys()]).toEqual([f.id]);
+			expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+			expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		} finally { releaseFixture(f); }
+	});
+}
+
+test("Restore as New keeps active Canvas picks with actual bytes, while dormant Generate picks and text/gaps remain optional", async () => {
+	const f = await fixture();
+	const { emptyDoc, makeNode, immediateOutput } = await import("@/nodes/model");
+	const { makeGapClip } = await import("@/timeline/gaps");
+	const snapshot = structuredClone(f.saved.project);
+	const boards = emptyDoc();
+	const board = boards.list[0];
+	const picked = makeNode("video", { x: 0, y: 0 }, { mode: "media", source: { from: "media", id: f.mediaId } });
+	const dormant = makeNode("video", { x: 200, y: 0 }, {
+		mode: "generate", source: { from: "media", id: f.unusedId },
+		takes: [{ type: "video", mediaId: f.unusedId, madeAt: 0, sig: "old-optional-take" }],
+	});
+	// Old saved boards omit the mode of a file-backed node; the actual
+	// Canvas validator defaults it to File. Its source is real and present.
+	const legacy = makeNode("video", { x: 300, y: 0 }, { source: { from: "media", id: f.mediaId } });
+	delete legacy.mode;
+	const text = makeNode("text", { x: 400, y: 0 }, {
+		mode: "timeline", source: { from: "clip", mediaId: "", elementId: "words", trackId: "titles", name: "Title", type: "text", text: "Example" },
+	});
+	board.nodes.push(picked, dormant, legacy, text);
+	snapshot.boards = boards;
+	snapshot.scenes![0].tracks.main.elements.push(makeGapClip({ start: wasm.mediaTime({ ticks: wasm.TICKS_PER_SECOND }), duration: wasm.mediaTime({ ticks: wasm.TICKS_PER_SECOND }) }) as never);
+	expect(immediateOutput(board,picked.id)?.mediaId).toBe(f.mediaId);
+	expect(immediateOutput(board,dormant.id)).toBeUndefined();
+	expect(immediateOutput(board,legacy.id)?.mediaId).toBe(f.mediaId);
+	expect(immediateOutput(board,text.id)?.text).toBe("Example");
+	const record = await recovery.projectBackups.addVerified({ serialized: snapshot, reason: "save" });
+	f.allFiles.get(f.id)!.delete(f.unusedId);
+	try {
+		const id = await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: record.createdAt });
+		expect(id).not.toBeNull();
+		expect(f.projects.get(id!)!.boards?.list[0].nodes.find(node=>node.id===picked.id)?.source).toEqual(picked.source);
+		expect(f.projects.get(id!)!.boards?.list[0].nodes.find(node=>node.id===legacy.id)?.source).toEqual(legacy.source);
+		expect(await bytes(f.allFiles.get(id!)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(id!)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(f.projects.get(id!)!.scenes![0].tracks.main.elements).toHaveLength(2);
+	} finally { releaseFixture(f); }
+});
+
+test("Restore as New cancellation after publication cannot erase copied files if removing the new project row fails", async () => {
+	const f = await fixture();
+	const ctrl = new AbortController();
+	let destination = "";
+	spyOn(storage, "saveSerializedProject").mockImplementation(async args => {
+		f.projects.set(args.serialized.metadata.id, structuredClone(args.serialized));
+		if (args.serialized.metadata.id !== f.id) {
+			destination = args.serialized.metadata.id;
+			ctrl.abort();
+		}
+	});
+	spyOn(storage, "deleteProject").mockImplementation(async () => { throw new Error("synthetic tombstone store full"); });
+	spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => f.projects.get(id) ?? null);
+	try {
+		const result = await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt, signal: ctrl.signal });
+		expect(result).toBeNull();
+		expect(destination).not.toBe(f.id);
+		expect(f.projects.has(destination)).toBe(true);
+		expect([...f.allFiles.get(destination)!.keys()].sort()).toEqual([f.mediaId, f.originalId, f.unusedId].sort());
+		expect(await bytes(f.allFiles.get(destination)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(destination)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+test("Restore as New metadata receipt failure after a durable commit leaves that complete copy intact", async () => {
+	const f = await fixture();
+	let destination = "";
+	spyOn(storage, "saveSerializedProject").mockImplementation(async args => {
+		f.projects.set(args.serialized.metadata.id, structuredClone(args.serialized));
+		if (args.serialized.metadata.id !== f.id) {
+			destination = args.serialized.metadata.id;
+			throw new Error("synthetic lost publication receipt");
+		}
+	});
+	spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => f.projects.get(id) ?? null);
+	try {
+		await expect(f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt })).rejects.toThrow("save the restored project");
+		expect(f.projects.has(destination)).toBe(true);
+		expect([...f.allFiles.get(destination)!.keys()].sort()).toEqual([f.mediaId, f.originalId, f.unusedId].sort());
+		expect(await bytes(f.allFiles.get(destination)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(destination)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+test("cancelled published Restore-as-New waits for document removal before reclaiming the copy's media", async () => {
+	const f = await fixture();
+	const controller = new AbortController();
+	const started = Promise.withResolvers<void>(), proceed = Promise.withResolvers<void>();
+	let destination = "";
+	spyOn(storage, "saveSerializedProject").mockImplementation(async args => {
+		f.projects.set(args.serialized.metadata.id, structuredClone(args.serialized));
+		if (args.serialized.metadata.id !== f.id) {
+			destination = args.serialized.metadata.id;
+			controller.abort();
+		}
+	});
+	spyOn(storage, "deleteProject").mockImplementation(async ({ id }) => {
+		expect(id).toBe(destination);
+		started.resolve();
+		await proceed.promise;
+		f.projects.delete(id);
+	});
+	spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => f.projects.get(id) ?? null);
+	const restoring = f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt, signal: controller.signal });
+	try {
+		await started.promise;
+		// All copied bytes stay available while the row is still visible
+		// and the accepted metadata deletion awaits its durable receipt.
+		expect(f.projects.has(destination)).toBe(true);
+		expect(await bytes(f.allFiles.get(destination)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(destination)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		proceed.resolve();
+		expect(await restoring).toBeNull();
+		expect(f.projects.has(destination)).toBe(false);
+		expect(f.allFiles.get(destination)?.size ?? 0).toBe(0);
+		expect(f.allMetadata.get(destination)?.size ?? 0).toBe(0);
+		expect(f.projects.has(f.id)).toBe(true);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+	} finally { proceed.resolve(); await restoring.catch(() => {}); releaseFixture(f); }
+});
+
+test("unknown Restore-as-New metadata receipt preserves staged bytes rather than assuming no project exists", async () => {
+	const f = await fixture();
+	let destination = "";
+	spyOn(storage, "saveSerializedProject").mockImplementation(async args => {
+		destination = args.serialized.metadata.id;
+		throw new Error("synthetic save receipt unavailable");
+	});
+	spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => {
+		if (id === destination) throw new Error("synthetic raw record unavailable");
+		return f.projects.get(id) ?? null;
+	});
+	try {
+		await expect(f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt })).rejects.toThrow("save the restored project");
+		expect(destination).not.toBe(f.id);
+		expect(await bytes(f.allFiles.get(destination)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(destination)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+for (const mode of ["version", "recovery"] as const) {
+	test(`in-place ${mode} restore makes retained historical media immediately readable in the live editor`, async () => {
+		const f = await fixture();
+		Reflect.set(f.editor.project, "isLoading", false);
+		spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => f.projects.get(id) ?? null);
+		spyOn(storage, "replaceProjectIf").mockImplementation(async ({ id, expectedUpdatedAt, serialized }) => {
+			const previous = f.projects.get(id);
+			if (!previous || previous.metadata.updatedAt !== expectedUpdatedAt) {
+				return { replaced: false, conflict: !!previous, missing: !previous };
+			}
+			f.projects.set(id, structuredClone(serialized));
+			return { replaced: true, conflict: false, missing: false };
+		});
+		spyOn(f.editor.project, "loadAllProjects").mockResolvedValue();
+		try {
+			expect(f.editor.media.getAssets()).toEqual([]);
+			expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(0);
+			expect(removal.isHeldForRemoval(f.id, f.mediaId)).toBe(true);
+			if (mode === "recovery") {
+				Reflect.set(f.editor.project, "recoveryEntry", {
+					projectId: f.id, savedAt: Date.now() + 2000, reason: "unload", project: f.saved.project,
+				});
+				expect(await f.editor.project.applyRecovery()).toBe(true);
+			} else {
+				expect(await f.editor.project.restoreVersion({ id: f.id, createdAt: f.saved.createdAt })).toBe(true);
+			}
+			expect(f.editor.project.getActiveOrNull()?.metadata.id).toBe(f.id);
+			expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(1);
+			expect(f.projects.get(f.id)!.scenes![0].tracks.main.elements).toHaveLength(1);
+			expect(f.editor.media.getAssets().map(a=>a.id)).toEqual([f.mediaId]);
+			const live = f.editor.media.getAssets().find(asset=>asset.id===f.mediaId)!;
+			expect(await bytes(live.file)).toEqual(await bytes(f.copy));
+			expect(await bytes(f.editor.media.getEditingOriginal(f.mediaId)!.file)).toEqual(await bytes(f.original));
+			expect(live.editingOriginalId).toBe(f.editor.media.getEditingOriginal(f.mediaId)!.id);
+			expect(removal.isHeldForRemoval(f.id, f.mediaId)).toBe(false);
+			expect(removal.isHeldForRemoval(f.id, f.originalId)).toBe(false);
+			expect(removal.isHeldForRemoval(f.id, f.unusedId)).toBe(true);
+			expect(f.deleted).toEqual([]);
+			expect(f.editor.command.canUndo()).toBe(false);
+		} finally { releaseFixture(f); }
+	});
+}
+
+test("late in-place restore Media refresh cannot mutate a new project session or unhold old project files", async () => {
+	const f = await fixture();
+	Reflect.set(f.editor.project, "isLoading", false);
+	spyOn(storage, "readStoredProject").mockImplementation(async ({ id }) => f.projects.get(id) ?? null);
+	spyOn(storage, "replaceProjectIf").mockImplementation(async ({ id, expectedUpdatedAt, serialized }) => {
+		const previous=f.projects.get(id);
+		if(!previous||previous.metadata.updatedAt!==expectedUpdatedAt)return {replaced:false,conflict:!!previous,missing:!previous};
+		f.projects.set(id,structuredClone(serialized));return {replaced:true,conflict:false,missing:false};
+	});
+	spyOn(f.editor.project, "loadAllProjects").mockResolvedValue();
+	const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+	const load=storage.loadAllMediaAssets.bind(storage);
+	spyOn(storage,"loadAllMediaAssets").mockImplementation(async args => {
+		if (args.projectId===f.id) { entered.resolve(); await release.promise; }
+		return load(args);
+	});
+	const restore=f.editor.project.restoreVersion({id:f.id,createdAt:f.saved.createdAt});
+	try{
+		await entered.promise;
+		f.editor.project.closeProject();
+		const otherId=crypto.randomUUID();
+		const scene=scenes.buildDefaultScene({name:"New active project",isMain:true});
+		const project={...f.latest,metadata:{...f.latest.metadata,id:otherId},scenes:[scene],currentSceneId:scene.id};
+		f.editor.project.setActiveProject({project});
+		f.editor.scenes.initializeScenes({scenes:project.scenes,currentSceneId:scene.id});
+		const otherAsset={id:"new-live-asset",name:"other.mp4",type:"video" as const,file:f.copy,width:96,height:64,duration:1,fps:5};
+		f.editor.media.setAssets({assets:[otherAsset]});
+		release.resolve();
+		expect(await restore).toBe(true); // old project committed before navigation
+		expect(f.editor.project.getActiveOrNull()?.metadata.id).toBe(otherId);
+		expect(f.editor.media.getAssets()).toEqual([otherAsset]);
+		expect(removal.isHeldForRemoval(f.id,f.mediaId)).toBe(true);
+		expect(removal.isHeldForRemoval(f.id,f.originalId)).toBe(true);
+		expect(f.deleted).toEqual([]);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+	}finally{release.resolve();await restore.catch(()=>{});releaseFixture(f);}
+});

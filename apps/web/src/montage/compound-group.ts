@@ -22,3 +22,9 @@ export function compoundGroupsOf(track: TimelineTrack): GraphicElement[] {
 	const list = (track as unknown as Record<string, unknown>)[GROUPS];
 	return Array.isArray(list) ? (list as GraphicElement[]) : [];
 }
+
+/** Re-time transient render groups together with the clips they enclose. */
+export function mapCompoundGroups<T extends TimelineTrack>(track: T, map: (group: GraphicElement) => GraphicElement): T {
+	const groups = compoundGroupsOf(track);
+	return groups.length ? { ...track, [GROUPS]: groups.map(map) } as T : track;
+}

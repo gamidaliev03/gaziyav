@@ -182,7 +182,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					// non-uniform scale, so 200/100 reset to 100/50 and never to default.
 					onReset={resetScale}
 					keyframe={keyframe([scaleX, scaleY], [sx, sy])}
-					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit, onCancel: cancel })}
+					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit, onCancel: cancel, cancelOnReturnToStart: true })}
 				>
 					<Split slider>
 						<InspectorSlider
@@ -194,6 +194,8 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							resetValue={scaleX.default * 100}
 							onChange={(v) => setUniformScale(v)}
 							onCommit={commit}
+							onCancel={cancel}
+							cancelOnReturnToStart
 							onReset={() => write([{ param: scaleX, value: signX * scaleX.default }, { param: scaleY, value: signY * scaleY.default }], true)}
 						/>
 						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} onScrubCancel={cancel} onReset={resetScale} />
@@ -211,7 +213,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							isDefault={Math.abs(Math.abs(v) - param.default) < 1e-6}
 							onReset={() => reset([{ param, value: sign * param.default }])}
 							keyframe={keyframe([param], [v])}
-							onLabelPointerDown={labelScrub({ value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit, onCancel: cancel })}
+							onLabelPointerDown={labelScrub({ value: Math.abs(v) * 100, perPixel: 1, onPreview: (p) => setAxisScale(param, sign, Math.round(p)), onCommit: commit, onCancel: cancel, cancelOnReturnToStart: true })}
 						>
 							<Split slider>
 								<InspectorSlider
@@ -223,6 +225,8 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									resetValue={param.default * 100}
 									onChange={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
+									onCancel={cancel}
+									cancelOnReturnToStart
 								/>
 								<NumberParamField
 									param={percentParam(param, label)}
@@ -248,6 +252,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					onPreview: (v) => write([{ param: rotate, value: Math.max(rotate.min, Math.min(rotate.max ?? 360, Math.round(v))) }]),
 					onCommit: commit,
 					onCancel: cancel,
+					cancelOnReturnToStart: true,
 				})}
 			>
 				<Split slider>
@@ -260,6 +265,8 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						resetValue={rotate.default}
 						onChange={(v) => write([{ param: rotate, value: v }])}
 						onCommit={commit}
+						onCancel={cancel}
+						cancelOnReturnToStart
 					/>
 					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} onScrubCancel={cancel} onReset={resetRotation} />
 				</Split>

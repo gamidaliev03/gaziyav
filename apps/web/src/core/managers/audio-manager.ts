@@ -1300,11 +1300,12 @@ export class AudioManager {
 				duration: clip.duration,
 			});
 
-		const iterator = sink.buffers(sourceStartTime);
-		this.clipIterators.set(clip.id, iterator);
+		let iterator: AsyncGenerator<WrappedAudioBuffer, void, unknown> | undefined;
 		let consecutiveDroppedBufferCount = 0;
 
 		try {
+		iterator = sink.buffers(sourceStartTime);
+		this.clipIterators.set(clip.id, iterator);
 		for await (const { buffer, timestamp } of iterator) {
 			if (!this.editor.playback.getIsPlaying()) return;
 			if (sessionId !== this.playbackSessionId) return;
@@ -1342,7 +1343,7 @@ export class AudioManager {
 						this.setMixOrigin();
 					}
 					const resyncStartTime = this.getPlaybackTime();
-					this.clipIterators.delete(clip.id);
+					if (this.clipIterators.get(clip.id) === iterator) this.clipIterators.delete(clip.id);
 					void this.runClipIterator({ clip, startTime: resyncStartTime, sessionId });
 					return;
 				}
@@ -1402,10 +1403,13 @@ export class AudioManager {
 			if (sessionId === this.playbackSessionId && this.editor.playback.getIsPlaying()) {
 				console.warn("Audio clip playback stopped:", error);
 			}
-			return;
+			// A rejected next() need not close an async iterator itself. Release only our decoder read.
+			try { await iterator?.return(); } catch {}
+		} finally {
+			// A seek can already have installed another iterator with the same clip ID.
+			if (iterator && this.clipIterators.get(clip.id) === iterator) this.clipIterators.delete(clip.id);
 		}
 
-		this.clipIterators.delete(clip.id);
 		// don't remove from activeClipIds - prevents scheduler from restarting this clip
 		// the set is cleared on stopPlayback anyway
 	}
@@ -1422,7 +1426,18 @@ export class AudioManager {
 		const audioContext = this.ensureAudioContext();
 		if (!audioContext) return;
 
-		const buffer = await this.getPreparedClipBuffer({ clip });
+		let buffer: AudioBuffer | null;
+		try {
+			buffer = await this.getPreparedClipBuffer({ clip });
+		} catch (error) {
+			// Offline retime preparation can fail (for example under memory pressure).
+			// The failed promise is evicted by keepSized; never let the detached
+			// scheduler reject or substitute incorrectly retimed playback.
+			if (sessionId === this.playbackSessionId && this.editor.playback.getIsPlaying()) {
+				console.warn("Failed to prepare clip audio:", error);
+			}
+			return;
+		}
 		if (!buffer || !this.editor.playback.getIsPlaying()) return;
 		if (sessionId !== this.playbackSessionId) return;
 
@@ -1792,29 +1807,33 @@ export class AudioManager {
 		clip: AudioClipSource;
 	}): Promise<AudioBufferSink | null> {
 		const generation = this.sinkGeneration;
+		let input: Input | null = null;
 		try {
-			const input = new Input({
+			input = new Input({
 				source: fileSource(clip.file),
 				formats: ALL_FORMATS,
 			});
 			const audioTrack = await input.getPrimaryAudioTrack();
-			if (!audioTrack) {
-				input.dispose();
-				return null;
-			}
+			if (!audioTrack) return null;
 
 			const sink = new AudioBufferSink(audioTrack);
 			if (generation !== this.sinkGeneration) {
 				// The timeline changed while this decoder opened: it belongs to a dead session.
-				input.dispose();
 				return null;
 			}
 			this.inputs.set(clip.sourceKey, input);
 			this.sinks.set(clip.sourceKey, sink);
+			// The manager now owns the input and will dispose it when the session closes.
+			input = null;
 			return sink;
 		} catch (error) {
 			console.warn("Failed to initialize audio sink:", error);
 			return null;
+		} finally {
+			// Failed/obsolete opens must close the Input too, even if track discovery threw.
+			try { input?.dispose(); } catch (error) {
+				console.warn("Failed to dispose audio input:", error);
+			}
 		}
 	}
 }

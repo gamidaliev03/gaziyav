@@ -171,3 +171,98 @@ test("a reopen snapshot taken mid-swap is reconciled even when the write finishe
 		expect(await bytes(editor.media.getEditingOriginal(editor.media.getAssets()[0].id)!.file)).toEqual(await bytes(source));
 	} finally { release.resolve(); finish.resolve(); await opening.catch(() => {}); await pending.catch(() => {}); }
 });
+
+test("a proxy write that committed before losing its save receipt must not erase its authoritative camera original", async () => {
+	const { editor, open, mediaId, id, source, copy, files, metadata, release, pending } = await fixture();
+	const originalId = metadata.get(mediaId)!.editingOriginalId!;
+	// StorageService has already accepted list-first metadata and its
+	// atomic file write. Fail at the later disk-mirror scheduling receipt,
+	// when both the new record and new proxy bytes are already durable.
+	spyOn(storage as unknown as { copyToDisk: (id: string) => void }, "copyToDisk").mockImplementation(projectId => {
+		if (projectId===id && files.get(mediaId)===copy) throw new Error("synthetic lost proxy receipt after commit");
+	});
+	try {
+		release.resolve();
+		const result=await pending.catch(() => false);
+		expect(metadata.get(mediaId)!.editingOriginalId).toBe(originalId);
+		expect(await bytes(files.get(mediaId)!)).toEqual(await bytes(copy));
+		expect(files.has(originalId)).toBe(true);
+		expect(await bytes(files.get(originalId)!)).toEqual(await bytes(source));
+		expect(result).toBe(true); // exact committed bytes verified, not merely the receipt
+		expect(await bytes(editor.media.getAssets()[0].file)).toEqual(await bytes(copy));
+		expect(await bytes(editor.media.getEditingOriginal(mediaId)!.file)).toEqual(await bytes(source));
+		editor.project.closeProject();await open();
+		expect(await bytes(editor.media.getAssets()[0].file)).toEqual(await bytes(copy));
+		expect(await bytes(editor.media.getEditingOriginal(mediaId)!.file)).toEqual(await bytes(source));
+	} finally { release.resolve();await pending.catch(()=>{}); }
+});
+
+test("same-size but different proxy bytes after a failed receipt are not accepted and the camera file stays safe", async () => {
+	const { editor, id, mediaId, source, copy, files, metadata, release, pending }=await fixture();
+	const originalId=metadata.get(mediaId)!.editingOriginalId!;
+	const altered=await bytes(copy);altered[altered.length-1]^=1;
+	const wrong=new File([altered],copy.name,{type:copy.type,lastModified:copy.lastModified});
+	expect(wrong.size).toBe(copy.size);
+	spyOn(storage as unknown as {copyToDisk:(id:string)=>void},"copyToDisk").mockImplementation(projectId=>{
+		if(projectId===id&&files.get(mediaId)===copy){
+			files.set(mediaId,wrong);
+			throw new Error("synthetic differing durable bytes");
+		}
+	});
+	try{
+		release.resolve();
+		expect(await pending.catch(error=>error)).toBeInstanceOf(Error);
+		expect(files.get(mediaId)).toBe(wrong);
+		expect(await bytes(files.get(originalId)!)).toEqual(await bytes(source));
+		expect(await bytes(editor.media.getAssets()[0].file)).toEqual(await bytes(source));
+	}finally{release.resolve();await pending.catch(()=>{});}
+});
+
+test("unreadable proxy metadata after an uncertain receipt cannot justify deleting the kept original", async () => {
+	const { editor,open,id,mediaId,source,copy,files,metadata,release,pending }=await fixture();
+	const originalId=metadata.get(mediaId)!.editingOriginalId!;
+	spyOn(storage as unknown as {copyToDisk:(id:string)=>void},"copyToDisk").mockImplementation(projectId=>{
+		if(projectId===id&&files.get(mediaId)===copy)throw new Error("synthetic lost receipt");
+	});
+	const read=storage.loadMediaMetadata.bind(storage);
+	const readSpy=spyOn(storage,"loadMediaMetadata").mockImplementation(async args=>{
+		if(args.projectId===id&&args.id===mediaId)throw new Error("synthetic metadata read outage");
+		return read(args);
+	});
+	try{
+		release.resolve();
+		expect(await pending.catch(error=>error)).toBeInstanceOf(Error);
+		expect(await bytes(files.get(originalId)!)).toEqual(await bytes(source));
+		readSpy.mockRestore();
+		editor.project.closeProject();await open();
+		expect(await bytes(editor.media.getAssets()[0].file)).toEqual(await bytes(copy));
+		expect(await bytes(editor.media.getEditingOriginal(mediaId)!.file)).toEqual(await bytes(source));
+	}finally{release.resolve();await pending.catch(()=>{});}
+});
+
+test("a verified late proxy receipt never repaints another project's same-id live source", async () => {
+	const { editor,project,id,mediaId,source,copy,files,metadata,release,pending }=await fixture();
+	const originalId=metadata.get(mediaId)!.editingOriginalId!;
+	spyOn(storage as unknown as {copyToDisk:(id:string)=>void},"copyToDisk").mockImplementation(projectId=>{
+		if(projectId===id&&files.get(mediaId)===copy)throw new Error("synthetic lost receipt");
+	});
+	const entered=Promise.withResolvers<void>(),finish=Promise.withResolvers<void>();
+	const read=storage.loadStoredMediaFile.bind(storage);
+	spyOn(storage,"loadStoredMediaFile").mockImplementation(async args=>{
+		if(args.projectId===id&&args.id===mediaId){entered.resolve();await finish.promise;}
+		return read(args);
+	});
+	try{
+		release.resolve();
+		await entered.promise;
+		editor.project.closeProject();
+		editor.project.setActiveProject({project:{...project,metadata:{...project.metadata,id:"other-project"}}});
+		const other:MediaAsset={id:mediaId,name:"Other clip.mp4",type:"video",file:new File(["other"],"Other clip.mp4")};
+		editor.media.setAssets({assets:[other]});
+		finish.resolve();
+		expect(await pending).toBe(false);
+		expect(editor.media.getAssets()).toEqual([other]);
+		expect(await bytes(files.get(originalId)!)).toEqual(await bytes(source));
+		expect(await bytes(files.get(mediaId)!)).toEqual(await bytes(copy));
+	}finally{release.resolve();finish.resolve();await pending.catch(()=>{});}
+});

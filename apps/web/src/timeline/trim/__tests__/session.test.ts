@@ -309,3 +309,56 @@ describe("a trim on the editor", () => {
 		expect([find(committed(editor), "x").name, at(committed(editor), "c")]).toEqual(["renamed", [200, 100, 20]]);
 	});
 });
+
+test("long-film fast trim follows only the named picture's detached sound, not an aligned overlay copy; legacy sound fallback remains", () => {
+	const { editor, mainId } = open();
+	const tracks = committed(editor);
+	// Same file, source interval and timeline start — but two independent video owners and detached sounds.
+	// Overlay Linkage is off, while Audio Linkage is on. The overlay picture and its named sound must stay together.
+	editor.command.linkage = { enabled: true, kinds: ["audio"] };
+	const original = find(tracks, "b");
+	const overlay = { ...original, id: "overlay-copy", name: "Independent overlay" } as TimelineElement;
+	const overlaySound = { ...soundOf(overlay), id: "overlay-sound", detachedFrom: overlay.id } as TimelineElement;
+	const legacySound = { ...soundOf(original), id: "legacy-sound", detachedFrom: "missing-old-owner" } as TimelineElement;
+	const more = Array.from({ length: 2_000 }, (_, i) => ({ ...picture(`long-${i}`, 300 + i * 50, 50, 10), isSourceAudioEnabled: true }) as TimelineElement);
+	const titles = Array.from({ length: 40 }, (_, i) => ({ ...find(tracks, "x"), id: `extra-title-${i}`, startTime: (320 + i * 160) * F }) as TimelineElement);
+	editor.scenes.updateSceneTracks({
+		tracks: {
+			...tracks,
+			main: { ...tracks.main, elements: [...tracks.main.elements, ...more] },
+			overlay: [
+				...tracks.overlay.map((track) => ({ ...track, elements: [...track.elements, ...titles] })),
+				{ id: "independent-video", name: "Overlay", type: "video", elements: [overlay], hidden: false, muted: false },
+			],
+			audio: [
+				...tracks.audio.map((track) => ({ ...track, elements: track.elements.map((sound) => sound.id === "sb" ? { ...sound, detachedFrom: original.id } : sound) })),
+				{ id: "independent-audio", name: "Overlay sound", type: "audio", elements: [overlaySound], muted: false },
+				{ id: "legacy-audio", name: "Legacy sound", type: "audio", elements: [legacySound], muted: false },
+			],
+		} as SceneTracks,
+	});
+	const before = state(editor);
+	const trim = session.TrimSession.start(editor, { kind: "roll", trackId: mainId, leftId: "a", rightId: "b" });
+	if (!trim) throw new Error("no trim");
+	expect(trim.linkageLoad).toBeGreaterThan(session.LIVE_LINKAGE_LOAD);
+	const shape = (t: SceneTracks) => Object.fromEntries(["b", "sb", "overlay-copy", "overlay-sound", "legacy-sound"].map((id) => [id, at(t, id)]));
+	const expected = {
+		b: [110, 90, 60],
+		sb: [110, 90, 60],
+		"overlay-copy": [100, 100, 50],
+		"overlay-sound": [100, 100, 50],
+		"legacy-sound": [110, 90, 60],
+	};
+	trim.update(10 * F, { linked: false });
+	const fast = shape(editor.timeline.getPreviewTracks()!);
+	expect(state(editor)).toBe(before);
+	expect(editor.command.depth()).toBe(0);
+	trim.settle();
+	const settled = shape(editor.timeline.getPreviewTracks()!);
+	expect(trim.commit()).toBe(true);
+	const final = shape(committed(editor));
+	expect({ fast, settled, final }).toEqual({ fast: expected, settled: expected, final: expected });
+	expect(editor.command.depth()).toBe(1);
+	editor.command.undo();
+	expect(state(editor)).toBe(before);
+});

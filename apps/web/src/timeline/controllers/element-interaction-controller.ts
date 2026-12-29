@@ -95,7 +95,7 @@ export interface MagnetApi {
 	preview: (updates: { trackId: string; elementId: string; startTime: MediaTime }[]) => void;
 	discardPreview: () => void;
 	/** The track's elements after the drop, as one undo step. */
-	commit: (args: { trackId: string; elements: TimelineElement[]; selection: ElementRef[] }) => void;
+	commit: (args: { trackId: string; elements: TimelineElement[]; selection: ElementRef[]; copyIds?: ReadonlyMap<string, string> }) => void;
 }
 
 export interface ElementInteractionContext {
@@ -1055,6 +1055,7 @@ export class ElementInteractionController {
 					trackId,
 					elements: reorder.elements,
 					selection: reorder.insertedIds.map((elementId) => ({ trackId, elementId })),
+					...(drag.planIsCopy ? { copyIds: drag.copyIds } : {}),
 				});
 			}
 			this.finishSession();

@@ -98,15 +98,17 @@ export async function followJob(id: string, onUpdate: (s: JobState) => void): Pr
 	}
 }
 
-// Files sent to the server once per session: the same media is reused for voice, preflight and lipsync.
-const uploaded = new Map<string, Promise<{ fileId: string; duration: number; hasAudio: boolean; hasVideo: boolean }>>();
+// Reuse the same immutable File across voice, preflight and lipsync. An asset/key can
+// survive Relink, proxy replacement or a project switch while its File changes.
+// Never send an earlier fileId for the replacement, nor keep disposed Files alive.
+const uploaded = new WeakMap<File, Promise<Uploaded>>();
 
-export function uploadOnce(key: string, file: File, onProgress?: (p: number) => void) {
-	let p = uploaded.get(key);
+export function uploadOnce(_key: string, file: File, onProgress?: (p: number) => void) {
+	let p = uploaded.get(file);
 	if (!p) {
 		p = uploadFile(file, onProgress);
-		uploaded.set(key, p);
-		p.catch(() => uploaded.delete(key));
+		uploaded.set(file, p);
+		p.catch(() => { if (uploaded.get(file) === p) uploaded.delete(file); });
 	}
 	return p;
 }

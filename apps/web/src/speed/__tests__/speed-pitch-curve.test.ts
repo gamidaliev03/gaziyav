@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
-import { createElement, isValidElement, type ComponentProps, type ReactNode, type FocusEvent, type ChangeEvent } from "react";
+import { createElement, isValidElement, type ComponentProps, type ReactNode, type ReactElement, type FocusEvent, type ChangeEvent } from "react";
 import { renderToString } from "react-dom/server";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { AudioElement, VideoElement, RetimeConfig } from "@/timeline";
@@ -15,6 +15,8 @@ async function fixture(curveEnabled: boolean, kind: "video" | "audio" = "video")
 	const { SpeedFields } = await import("@/speed/components/speed-tab");
 	const { Switch } = await import("@/components/ui/switch");
 	const { NumberField } = await import("@/components/ui/number-field");
+	const { InspectorSlider } = await import("@/components/editor/panels/properties/components/inspector-ui");
+	const { Slider } = await import("@/components/ui/slider");
 	const sec = (s: number) => mediaTime({ ticks: s * 120000 });
 	EditorCore.reset();
 	const editor = EditorCore.getInstance();
@@ -62,7 +64,39 @@ async function fixture(curveEnabled: boolean, kind: "video" | "audio" = "video")
 		if (!pitch?.onCheckedChange || !speed?.onFocus) throw Error("Actual Speed controls missing");
 		return { pitch, speed };
 	};
-	return { editor, saved, timing, controls };
+	function sliderControl() {
+		type Pointer={pointerId:number;button:number;clientX:number;target:unknown;currentTarget:unknown;defaultPrevented:boolean;preventDefault():void};
+		type Props={children?:ReactNode;role?:string;ref?:{current:unknown};"aria-valuenow"?:number;
+			onPointerDown?:(e:Pointer)=>void;onPointerMove?:(e:Pointer)=>void;onPointerUp?:(e:Pointer)=>void};
+		let rendered!:ReactElement<Props>;
+		function find(node:ReactNode,predicate:(e:ReactElement)=>boolean):ReactElement|undefined{
+			if(Array.isArray(node)){for(const child of node){const result=find(child,predicate);if(result)return result;}return;}
+			if(!isValidElement(node))return;
+			return predicate(node)?node:find((node.props as {children?:ReactNode}).children,predicate);
+		}
+		function Harness(){
+			const controls=SpeedFields({element:saved(),trackId:ref.trackId});
+			const section=find(controls,n=>n.type===InspectorSlider);
+			if(!section)throw Error("Actual speed slider missing");
+			const slider=find(InspectorSlider(section.props as Parameters<typeof InspectorSlider>[0]),n=>n.type===Slider);
+			if(!slider)throw Error("Actual shared Slider missing");
+			rendered=(Slider as unknown as {render:(props:unknown,ref:null)=>ReactElement<Props>}).render(slider.props,null);
+			return null;
+		}
+		renderToString(createElement(Harness));
+		const thumb=find(rendered,e=>(e.props as Props).role==="slider");
+		if(!thumb)throw Error("Actual Speed thumb missing");
+		const start=Number((thumb.props as Props)["aria-valuenow"])*3;
+		const el={contains:(candidate:unknown)=>candidate===el,focus:()=>{}};
+		(thumb.props as Props).ref!.current=el;
+		let capture=false;
+		const rail={getBoundingClientRect:()=>({left:0,width:300}),setPointerCapture:()=>{capture=true},
+			hasPointerCapture:()=>capture,releasePointerCapture:()=>{capture=false;}};
+		const pointer=(x:number):Pointer=>({pointerId:1,button:0,clientX:x,target:el,currentTarget:rail,defaultPrevented:false,preventDefault(){}});
+		return {start,begin:()=>rendered.props.onPointerDown!(pointer(start)),move:(x:number)=>rendered.props.onPointerMove!(pointer(x)),
+			release:(x:number)=>rendered.props.onPointerUp!(pointer(x))};
+	}
+	return { editor, saved, timing, controls, sliderControl };
 }
 
 for (const kind of ["video", "audio"] as const) for (const curve of [true, false]) {
@@ -108,3 +142,26 @@ test("typing a genuinely new speed in Normal intentionally replaces a curve, whi
 	f.editor.command.undo();
 	expect(f.saved()).toEqual(before);
 });
+
+
+for(const kind of ["video","audio"] as const){
+	test(`returning the Normal Speed slider to its original thumb preserves a ${kind} speed ramp`,async()=>{
+		const f=await fixture(true,kind);
+		const before=structuredClone(f.saved()), timing=f.timing(), depth=f.editor.command.depth();
+		const slider=f.sliderControl();
+		slider.begin();slider.move(slider.start-36);
+		expect(f.editor.timeline.isPreviewActive()).toBe(true);
+		slider.move(slider.start);slider.release(slider.start);
+		await Promise.resolve();
+		expect({saved:f.saved(),timing:f.timing(),history:f.editor.command.depth(),preview:f.editor.timeline.isPreviewActive()})
+			.toEqual({saved:before,timing,history:depth,preview:false});
+		const next=f.sliderControl();
+		next.begin();next.move(next.start-36);next.release(next.start-36);
+		await Promise.resolve();
+		expect(f.saved().retime?.curve).toBeUndefined();
+		expect(f.editor.command.depth()).toBe(depth+1);
+		f.editor.command.undo();
+		expect(f.saved()).toEqual(before);
+		expect(f.timing()).toEqual(timing);
+	});
+}

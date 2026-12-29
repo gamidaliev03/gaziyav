@@ -124,6 +124,18 @@ export function holdOutOfUseMedia(projectId: string, id: string, held: boolean):
 	persistRemoved();
 }
 
+/** A restored, currently referenced and actually loaded file becomes live
+ * again. Clear only those proven IDs, without running any disk cleanup. */
+export function unholdMediaInUse(projectId: string, ids: Iterable<string>): void {
+	const pending = removedMedia.get(projectId);
+	if (!pending) return;
+	let changed = false;
+	for (const id of ids) if (pending.delete(id)) changed = true;
+	if (!changed) return;
+	if (!pending.size) removedMedia.delete(projectId);
+	persistRemoved();
+}
+
 /** Opening a project (no undo history yet): what was removed from it before a quit or crash goes for good. */
 export async function purgeRemovedMedia(projectId: string): Promise<void> {
 	const ids = removedMedia.get(projectId);

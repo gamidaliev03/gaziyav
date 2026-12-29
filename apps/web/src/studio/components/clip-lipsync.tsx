@@ -91,7 +91,7 @@ function RunMark({ run, projectId, elementId }: { run: Run; projectId: string; e
 								type="button"
 								className="rounded bg-primary px-2 py-1 text-primary-foreground hover:opacity-90"
 								data-clip-lip-retry=""
-								onClick={() => void speakAndLipsync(EditorCore.getInstance(), projectId, elementId)}
+								onClick={() => { if (run.retry) run.retry(); else void speakAndLipsync(EditorCore.getInstance(), projectId, elementId); }}
 							>
 								{t("Retry")}
 							</button>

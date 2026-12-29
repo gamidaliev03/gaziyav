@@ -47,6 +47,7 @@ export function FontPicker({
 	const [search, setSearch] = useState("");
 	const [activeTab, setActiveTab] = useState<FontTab>("bundled");
 	const searchInputRef = useRef<HTMLInputElement>(null);
+	const latestSelection = useRef(0);
 	const { atlas, status, fontNames, retry: handleRetry } = useFontAtlas({
 		open: open && activeTab === "all",
 	});
@@ -64,6 +65,7 @@ export function FontPicker({
 
 	const handleSelect = useCallback(
 		async ({ family }: { family: string }) => {
+			const selection = ++latestSelection.current;
 			if (!SYSTEM_FONTS.has(family) || isBundledFont(family)) {
 				try {
 					await loadFullFont({ family });
@@ -71,6 +73,9 @@ export function FontPicker({
 					// ignore load failure, font will fall back to system default
 				}
 			}
+			// The font list remains usable during a slow font load. Never let an older
+			// choice that completes last overwrite the user’s newer choice.
+			if (selection !== latestSelection.current) return;
 			onValueChange?.(family);
 			setOpen(false);
 		},

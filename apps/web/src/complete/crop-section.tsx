@@ -103,7 +103,7 @@ function CropSection({ element, trackId }: { element: TimelineElement; trackId: 
 						keyframe={keyframe}
 					>
 						<Split slider>
-							<InspectorSlider label={label} min={0} max={98} step={0.1} value={percent} resetValue={0} onChange={(p) => write(side, p)} onCommit={commit} />
+							<InspectorSlider label={label} min={0} max={98} step={0.1} value={percent} resetValue={0} onChange={(p) => write(side, p)} onCommit={commit} onCancel={cancel} cancelOnReturnToStart />
 							<NumberParamField param={{ ...PERCENT, label }} value={percent} unit="%" onPreview={(p) => write(side, p)} onCommit={commit} onScrubCancel={cancel} />
 						</Split>
 					</InspectorRow>
