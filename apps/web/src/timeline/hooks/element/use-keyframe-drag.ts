@@ -35,6 +35,18 @@ export function useKeyframeDrag({
 	} = useKeyframeSelection({ active });
 
 	const config: KeyframeDragConfig = {
+		context: {
+			getSnapshot: () => ({
+				projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+				sessionRevision: editor.project.getSessionRevision(),
+				sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			}),
+			subscribe: (listener) => {
+				const project = editor.project.subscribe(listener);
+				const scenes = editor.scenes.subscribe(listener);
+				return () => { project(); scenes(); };
+			},
+		},
 		zoomLevel,
 		element,
 		displayedStartTime,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { resolveInOutRange, useInOutStore } from "./store";
@@ -20,13 +20,7 @@ export function InOutRangeOverlay({
 	const outPoint = useInOutStore((s) => s.outPoint);
 	const duration = useEditor((e) => e.timeline.getTotalDuration());
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? null);
-	// Marks belong to the project they were set in: opening another one starts without them (export and lipsync
-	// read the same store, so they don't carry over either).
-	useEffect(() => {
-		if (projectId && useInOutStore.getState().projectId !== projectId) {
-			useInOutStore.setState({ projectId, inPoint: null, outPoint: null });
-		}
-	}, [projectId]);
+	// ScenesManager clears the range before notifying a different timeline; no render-time cleanup race.
 	const range = resolveInOutRange({ inPoint, outPoint, duration });
 	if (!range) return null;
 
@@ -41,6 +35,7 @@ export function InOutRangeOverlay({
 		event.stopPropagation();
 		const ruler = rootRef.current?.parentElement;
 		if (!ruler) return;
+		const contextRevision = useInOutStore.getState().contextRevision;
 		const toTicks = (clientX: number) => {
 			const x = clientX - ruler.getBoundingClientRect().left;
 			const ticks = Math.round((x / pixelsPerSecond) * TICKS_PER_SECOND);
@@ -49,6 +44,7 @@ export function InOutRangeOverlay({
 		const onMove = (move: MouseEvent) => {
 			const time = toTicks(move.clientX);
 			const store = useInOutStore.getState();
+			if (store.contextRevision !== contextRevision) { onUp(); return; }
 			const current = resolveInOutRange({
 				inPoint: store.inPoint,
 				outPoint: store.outPoint,
@@ -56,9 +52,9 @@ export function InOutRangeOverlay({
 			});
 			if (!current) return;
 			if (edge === "in" && time < current.end) {
-				store.setRange({ start: time, end: current.end, projectId });
+				store.setRange({ start: time, end: current.end, projectId, contextRevision });
 			} else if (edge === "out" && time > current.start) {
-				store.setRange({ start: current.start, end: time, projectId });
+				store.setRange({ start: current.start, end: time, projectId, contextRevision });
 			}
 		};
 		const onUp = () => {
@@ -76,6 +72,7 @@ export function InOutRangeOverlay({
 		if (event.button !== 0) return;
 		const ruler = rootRef.current?.parentElement;
 		const marks = useInOutStore.getState();
+		const { contextRevision } = marks;
 		const from = resolveInOutRange({ inPoint: marks.inPoint, outPoint: marks.outPoint, duration });
 		if (!ruler || !from) return;
 		event.preventDefault();
@@ -84,17 +81,21 @@ export function InOutRangeOverlay({
 		const length = from.end - from.start;
 		let moved = false;
 		const onMove = (move: MouseEvent) => {
+			if (useInOutStore.getState().contextRevision !== contextRevision) { detach(); return; }
 			const dx = move.clientX - x0;
 			if (!moved && Math.abs(dx) < 3) return;
 			moved = true;
 			const shift = Math.round((dx / pixelsPerSecond) * TICKS_PER_SECOND);
 			const start = Math.max(0, Math.min(Math.max(0, duration - length), from.start + shift));
-			useInOutStore.getState().setRange({ start, end: start + length, projectId });
+			useInOutStore.getState().setRange({ start, end: start + length, projectId, contextRevision });
 		};
-		const onUp = (up: MouseEvent) => {
+		const detach = () => {
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
-			if (moved) return;
+		};
+		const onUp = (up: MouseEvent) => {
+			detach();
+			if (moved || useInOutStore.getState().contextRevision !== contextRevision) return;
 			const x = up.clientX - ruler.getBoundingClientRect().left;
 			const ticks = Math.max(0, Math.min(duration, Math.round((x / pixelsPerSecond) * TICKS_PER_SECOND)));
 			editor.playback.seek({ time: mediaTime({ ticks }) });

@@ -28,6 +28,7 @@ export const WHY = {
 	marks: "Mark In (I) and Out (O) first",
 	sound: "Select a clip with sound",
 	noKeys: "The clip has no keyframes",
+	maskCut: "Cut is unavailable for mask points. Use Delete.",
 } as const;
 
 type Why = string | null;
@@ -128,8 +129,17 @@ const CHECKS: Partial<Record<TAction, (editor: EditorCore) => Why>> = {
 	"split-left": canTrimToPlayhead,
 	"split-right": canTrimToPlayhead,
 	"delete-selected": canDelete,
-	"ripple-delete": needClips,
-	"cut-selected": (editor) => (editor.selection.getSelectedKeyframes().length ? null : needClips(editor)),
+	"ripple-delete": (editor) => {
+		const kind = editor.selection.getActiveSelectionKind();
+		// Final Cut's ordinary Delete is ripple-delete. Keys and mask points
+		// are valid specific targets even without a selected owning clip.
+		return kind === "keyframes" || kind === "mask-points" ? null : needClips(editor);
+	},
+	"cut-selected": (editor) => {
+		const kind = editor.selection.getActiveSelectionKind();
+		if (kind === "mask-points") return WHY.maskCut;
+		return kind === "keyframes" ? null : needClips(editor);
+	},
 	"duplicate-selected": needClips,
 	"copy-attributes": (editor) => (selectedClips(editor).length ? null : WHY.nothing),
 	"toggle-elements-visibility-selected": needClips,

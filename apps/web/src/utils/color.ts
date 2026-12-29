@@ -70,7 +70,9 @@ function stripCssNoise({ text }: { text: string }): string {
 
 function colorToHexWithAlpha({ color }: { color: Rgb }): string {
 	const hex = formatHex(color).slice(1);
-	if (color.alpha !== undefined && color.alpha < 1) {
+	// An explicitly supplied opacity of 100% is a colour choice too. Keep the alpha
+	// byte so a receiver does not mistake it for RGB and inherit its old opacity.
+	if (color.alpha !== undefined) {
 		const hex8 = formatHex8(color);
 		return hex8.slice(1);
 	}
@@ -141,9 +143,11 @@ export function parseColorInput({
 }): string | null {
 	switch (format) {
 		case "hex": {
-			const cleaned = input.replace("#", "");
-			const isValidHex = /^[0-9a-fA-F]{3,8}$/.test(cleaned);
-			return isValidHex ? cleaned : null;
+			const cleaned = input.trim().replace(/^#/, "");
+			// CSS supports RGB, RGBA, RRGGBB and RRGGBBAA, never five or seven digits.
+			if (!/^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(cleaned)) return null;
+			// Inherited alpha may only be appended to a complete RGB triplet.
+			return cleaned.length <= 4 ? [...cleaned].map(digit => digit + digit).join("") : cleaned;
 		}
 		case "rgb": {
 			const parts = input.split(",").map((part) => parseInt(part.trim(), 10));

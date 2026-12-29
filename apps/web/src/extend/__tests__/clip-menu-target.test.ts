@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { TProject } from "@/project/types";
 import type { ElementRef } from "@/timeline/types";
-import { captureClipMenuTarget, isClipMenuTargetCurrent, selectMenuClip } from "../clip-menu-target";
+import { captureClipMenuTarget, isClipMenuTargetCurrent, previewClipMenuOverwrite, selectMenuClip } from "../clip-menu-target";
 
 let core: typeof import("@/core");
 let scenes: typeof import("@/timeline/scenes");
@@ -126,5 +126,77 @@ test("right-click on a different clip does not include an unrelated prior select
 		expect(editor.selection.getSelectedElements()).toEqual([refs[2]]);
 		expect(deletion.deleteLiveSelection({ editor })).toBe(1);
 		expect(editor.scenes.getActiveScene().tracks.main.elements.map(e=>e.id)).toEqual(refs.slice(0,2).map(r=>r.elementId));
+	} finally { core.EditorCore.reset(); }
+});
+
+test.each([false, true])("body menu overwrite uses the addressed clip, not an outside playhead (replace=%s)", (replaceRange) => {
+	const { editor, refs, sec } = setup();
+	try {
+		editor.selection.setSelectedElements({ elements: [refs[0]] });
+		expect(editor.clipboard.copy()).toBe(true);
+		editor.playback.seek({ time: sec(0) });
+		const before = editor.scenes.getActiveScene().tracks;
+		const depth = editor.command.depth();
+		const target = captureClipMenuTarget(editor, refs[1], .3)!;
+		const ranges = previewClipMenuOverwrite(editor, target, replaceRange);
+		expect(ranges.length).toBeGreaterThan(0);
+		expect(Math.min(...ranges.map(r => r.start))).toBe(sec(6.5));
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		const after = editor.scenes.getActiveScene().tracks;
+		expect(after.main.elements.find(e => e.id === refs[0].elementId)).toEqual(before.main.elements[0]);
+		expect(after.main.elements.find(e => e.id === refs[1].elementId)).not.toEqual(before.main.elements[1]);
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	} finally { core.EditorCore.reset(); }
+});
+
+test("inside the addressed clip, the existing playhead remains the overwrite time", () => {
+	const { editor, refs, sec } = setup();
+	try {
+		editor.selection.setSelectedElements({ elements: [refs[0]] });
+		expect(editor.clipboard.copy()).toBe(true);
+		editor.playback.seek({ time: sec(6) });
+		const target = captureClipMenuTarget(editor, refs[1], .8)!;
+		const ranges = previewClipMenuOverwrite(editor, target, false);
+		expect(Math.min(...ranges.map(r => r.start))).toBe(sec(6));
+		expect(editor.playback.getCurrentTime()).toBe(sec(6));
+		editor.clipboard.clearOverwritePreview();
+	} finally { core.EditorCore.reset(); }
+});
+
+test("clicking the far right edge still previews inside the addressed clip, never its following clip", () => {
+	const { editor, refs, sec } = setup();
+	try {
+		editor.selection.setSelectedElements({ elements: [refs[0]] });
+		expect(editor.clipboard.copy()).toBe(true);
+		editor.playback.seek({ time: sec(0) });
+		const target = captureClipMenuTarget(editor, refs[1], 1)!;
+		const ranges = previewClipMenuOverwrite(editor, target, false);
+		const start = Math.min(...ranges.map(r => r.start));
+		expect(start).toBeGreaterThanOrEqual(sec(5));
+		expect(start).toBeLessThan(sec(10));
+		expect(start % (Number(sec(1)) / 30)).toBe(0);
+		editor.clipboard.clearOverwritePreview();
+	} finally { core.EditorCore.reset(); }
+});
+
+test("missing or locked addressed clip cannot start an overwrite preview", () => {
+	const { editor, refs, sec } = setup();
+	try {
+		editor.selection.setSelectedElements({ elements: [refs[0]] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const target = captureClipMenuTarget(editor, refs[1], .3)!;
+		editor.timeline.deleteElements({ elements: [refs[1]] });
+		expect(previewClipMenuOverwrite(editor, target, false)).toEqual([]);
+		editor.command.undo();
+		const tracks = editor.scenes.getActiveScene().tracks;
+		editor.scenes.updateSceneTracks({ tracks: { ...tracks, main: { ...tracks.main, locked: true } } });
+		editor.playback.seek({ time: sec(0) });
+		const depth = editor.command.depth();
+		expect(previewClipMenuOverwrite(editor, target, true)).toEqual([]);
+		expect(editor.command.depth()).toBe(depth);
 	} finally { core.EditorCore.reset(); }
 });

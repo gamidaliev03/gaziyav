@@ -6,11 +6,15 @@
 //           the clip envelope multiplies in (sounds/mix/envelope.ts), over the compound's own place in time.
 //   picture — the compound's effects (its Color and Effects tabs) after the clip's own.
 // Pure: no editor core, no wasm.
-import type { ElementAnimations } from "@/animation/types";
+import type { ElementAnimations, ScalarChannel } from "@/animation/types";
 import type { TimelineElement, TimelineTrack } from "@/timeline/types";
+import type { MediaTime } from "@/wasm";
 
 /** Params key of the outer layers on a flattened clip (never saved: flattened tracks are made for playback only). */
 export const OUTER_MIX = "compound.outerMix";
+
+/** A nested compound held closed while Dismiss materializes only its parent. */
+export const HELD_COMPOSITION = "timeline.compound-held";
 
 /** One compound's gain over a clip inside it: its place (ticks, the flattened timeline's time), fades, volume curve. */
 export interface OuterMixLayer {
@@ -44,6 +48,7 @@ export function hasCompoundSound(compound: TimelineElement, trackMuted: boolean)
 		p.duckUnderVoice === true ||
 		num(p.pan) !== 0 ||
 		hasKeys(compound.animations, "volume") ||
+		hasKeys(compound.animations, "pan") ||
 		Object.keys(p).some((k) => AUDIO_FX_PARAM.test(k) && p[k] === true)
 	);
 }
@@ -51,16 +56,59 @@ export function hasCompoundSound(compound: TimelineElement, trackMuted: boolean)
 const clampDb = (v: number) => Math.max(-60, Math.min(20, v));
 const clampPan = (v: number) => Math.max(-100, Math.min(100, v));
 
+/** A copied scalar curve with the same static offset as its base parameter.
+ * Relative Bezier handles, key IDs and timing are preserved for Dismiss too. */
+function offsetScalarKeys(animations: ElementAnimations | undefined, path: "volume" | "pan", offset: number, clamp: (v: number) => number): ElementAnimations | undefined {
+	const channel = animations?.[path] as ScalarChannel | undefined;
+	if (!Array.isArray(channel?.keys) || channel.keys.length === 0 || !channel.keys.every(k => typeof k.value === "number" && Number.isFinite(k.value))) return animations;
+	return { ...animations, [path]: { ...channel, keys: channel.keys.map(k => ({ ...k, value: clamp(k.value + offset) })) } };
+}
+
 /** A clip inside the compound with the compound's sound on top of its own. */
 export function withCompoundSound<T extends TimelineElement>(el: T, compound: TimelineElement, trackMuted: boolean): T {
-	if (el.type !== "audio" && el.type !== "video") return el;
+	// Dismiss keeps nested compounds closed (temporarily marked as a held graphic).
+	// They still play sound; do not drop the containing compound's mix settings
+	// just because the nested composition was not expanded during this edit.
+	if (el.type !== "audio" && el.type !== "video" && !(el.type === "graphic" && el.definitionId === HELD_COMPOSITION)) return el;
 	const c = compound.params as Record<string, unknown>;
 	const params: Record<string, unknown> = { ...(el.params as Record<string, unknown>) };
 	if (trackMuted || c.muted === true) params.muted = true;
 	const animatedVolume = hasKeys(compound.animations, "volume");
-	if (!animatedVolume && num(c.volume) !== 0) params.volume = clampDb(num(params.volume) + num(c.volume));
+	let animations = el.animations;
+	const volumeOffset = num(c.volume);
+	if (!animatedVolume && volumeOffset !== 0) {
+		params.volume = clampDb(num(params.volume) + volumeOffset);
+		// Animated volume is resolved from its keys, not the base parameter.
+		// Apply the same bounded dB offset to copied scalar keys, preserving the
+		// original IDs, timings and relative Bezier handles. Dismiss can then
+		// materialize the audible curve without persisting a render-only marker.
+		animations = offsetScalarKeys(animations, "volume", volumeOffset, clampDb);
+	}
 	if (c.duckUnderVoice === true && params.voiceRole !== "yes") params.duckUnderVoice = true;
-	if (num(c.pan) !== 0 && !hasKeys(el.animations, "pan")) params.pan = clampPan(num(params.pan) + num(c.pan));
+	const panOffset = num(c.pan);
+	const animatedPan = hasKeys(compound.animations, "pan");
+	if (animatedPan && !hasKeys(el.animations, "pan")) {
+		// The compound's own keys are in its placed timeline clock. Its child
+		// may start later or have already been cut/retimed. Transfer the whole
+		// curve into the child's local clock, with its constant balance added.
+		// Keep handles relative and preserve the authored channel for Dismiss.
+		const parentPan = compound.animations?.pan as ScalarChannel;
+		const childPan = num(params.pan);
+		params.pan = clampPan(childPan + panOffset);
+		if (parentPan.keys.every(k => typeof k.value === "number" && Number.isFinite(k.value))) {
+			const shift = compound.startTime - el.startTime;
+			animations = { ...animations, pan: { ...parentPan, keys: parentPan.keys.map(k => ({
+				...k, time: (k.time + shift) as MediaTime, value: clampPan(k.value + childPan),
+			})) } };
+		}
+	} else if (!animatedPan && panOffset !== 0) {
+		// A static compound Balance belongs to the child's entire pan curve,
+		// not just clips with a constant pan.
+		params.pan = clampPan(num(params.pan) + panOffset);
+		animations = offsetScalarKeys(animations, "pan", panOffset, clampPan);
+	}
+	// Two authored moving pan envelopes require a separate composition rule;
+	// preserve the child's existing curve rather than overwriting its keys.
 	// the compound's audio effects on every clip that doesn't have that effect itself (its settings with it)
 	for (const [k, v] of Object.entries(c)) {
 		if (!AUDIO_FX_PARAM.test(k) || v !== true || params[k] === true) continue;
@@ -83,7 +131,7 @@ export function withCompoundSound<T extends TimelineElement>(el: T, compound: Ti
 	// alongside its own and any nested gain layers.
 	const inherited = readOuterMix(c);
 	if (inherited.length) params[OUTER_MIX] = [...readOuterMix(params), ...inherited];
-	return { ...el, params: params as T["params"] };
+	return { ...el, params: params as T["params"], ...(animations !== el.animations ? { animations } : {}) };
 }
 
 /** The outer layers on a flattened clip (none on a clip of the timeline itself). */

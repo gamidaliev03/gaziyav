@@ -170,11 +170,11 @@ async function frameOf(ref: ClipRef, at: number): Promise<Blob> {
 	canvas.width = Math.round(canvasSize.width * scale);
 	canvas.height = Math.round(canvasSize.height * scale);
 	try {
-		await renderer.renderToCanvas({
+		if (!(await renderer.renderToCanvas({
 			node: scene,
 			time: at as MediaTime,
 			targetCanvas: canvas,
-		});
+		}))) throw new Error(t("Wait for the current export to finish."));
 	} finally {
 		renderer.videoCache.clearAll();
 	}

@@ -43,7 +43,7 @@ import { canJoinCut, findCut, findNearestCut, joinCut, removeTransition, useSele
 export function useEditorActions() {
 	const editor = useEditor();
 	const { selectedElements, setElementSelection } = useElementSelection();
-	const { selectedKeyframes, clearKeyframeSelection } = useKeyframeSelection();
+	const { selectedKeyframes } = useKeyframeSelection();
 	const selectedMaskPointSelection = useEditor((e) =>
 		e.selection.getSelectedMaskPointSelection(),
 	);
@@ -272,32 +272,7 @@ export function useEditorActions() {
 					return;
 				}
 			}
-			switch (editor.selection.getActiveSelectionKind()) {
-				case "mask-points":
-					if (!selectedMaskPointSelection) {
-						return;
-					}
-					editor.timeline.deleteFreeformPathMaskPoints({
-						trackId: selectedMaskPointSelection.trackId,
-						elementId: selectedMaskPointSelection.elementId,
-						maskId: selectedMaskPointSelection.maskId,
-						pointIds: selectedMaskPointSelection.pointIds,
-					});
-					return;
-				case "keyframes":
-					if (selectedKeyframes.length === 0) {
-						return;
-					}
-					editor.timeline.removeKeyframes({ keyframes: selectedKeyframes });
-					clearKeyframeSelection();
-					return;
-				case "elements": {
-					deleteSelectionWithNotice(editor);
-					return;
-				}
-				default:
-					return;
-			}
+			deleteSelectionWithNotice(editor);
 		},
 		undefined,
 	);

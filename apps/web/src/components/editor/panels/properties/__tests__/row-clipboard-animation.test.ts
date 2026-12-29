@@ -371,3 +371,68 @@ test("Rotation row copies a keyed angle and pastes a new key rather than hidden 
 		f.editor.save.stop();
 	}
 });
+
+for(const scope of ["selected","track"] as const){
+	test(`actual Apply to ${scope} row menu edits the second clip's visible animation while leaving source keys and base intact`,async()=>{
+		const f=await fixture();
+		const { RowValueMenu }=await import("../components/row-value-menu");
+		const { mediaTime }=await import("@/wasm");
+		const { buildElementFromMedia }=await import("@/timeline/element-utils");
+		const sec=(s:number)=>mediaTime({ticks:s*120000});
+		const [source,target]=f.refs();
+		// The second clip animates too, but its current 40% is only interpolated between keys.
+		f.editor.timeline.upsertKeyframes({keyframes:[
+			{...target,propertyPath:"opacity",time:sec(0),value:.2},
+			{...target,propertyPath:"opacity",time:sec(2),value:.6},
+		]});
+		// A later, non-selected clip on the source track is outside this playhead.
+		const later=buildElementFromMedia({mediaId:"later",mediaType:"video",name:"Later",duration:sec(2),startTime:sec(8)});
+		f.editor.timeline.insertElement({element:{...later,params:{...later.params,opacity:.25}},placement:{mode:"explicit",trackId:source.trackId}});
+		// Insertion selects the new clip; restore the actual two targets before opening the menu.
+		f.editor.selection.setSelectedElements({elements:[source,target]});
+		const getLater=()=>f.editor.scenes.getActiveScene().tracks.main.elements.find(element=>element.name==="Later")!;
+		const laterBefore=structuredClone(getLater());
+		expect(laterBefore.startTime).toBeGreaterThan(sec(1));
+		const before=f.clips().map(({element})=>structuredClone(element));
+		const depth=f.editor.command.depth();
+		expect(f.atPlayhead()).toEqual([.7,.4]);
+		const row=RowValueMenu({rowId:"opacity",label:"Opacity",clipboard:f.row().clipboard,children:createElement("div")});
+		function find(node:ReactNode,predicate:(element:import("react").ReactElement)=>boolean):import("react").ReactElement|undefined{
+			if(Array.isArray(node)){for(const child of node){const result=find(child,predicate);if(result)return result;}return;}
+			if(!isValidElement(node))return;
+			return predicate(node)?node:find((node.props as {children?:ReactNode}).children,predicate);
+		}
+		const menu=find(row,n=>typeof (n.props as {actions?:unknown}).actions==="object")!;
+		let apply!:()=>void;
+		function Harness(){
+			const items=(menu.type as (props:unknown)=>ReactNode)(menu.props);
+			const item=find(items,n=>(n.props as {"data-apply-scope"?:string})["data-apply-scope"]===scope)!;
+			const props=item.props as {disabled?:boolean;onSelect:()=>void};
+			expect(props.disabled).toBe(false);
+			apply=props.onSelect;
+			return null;
+		}
+		renderToString(createElement(Harness));
+		try{
+			apply();
+			expect(f.atPlayhead()).toEqual([.7,.7]);
+			const after=f.clips().map(({element})=>element);
+			expect(after[0]).toEqual(before[0]); // no new key or hidden base change on the source
+			expect(after[1].params.opacity).toBe(before[1].params.opacity);
+			expect(after[1].animations?.opacity).not.toEqual(before[1].animations?.opacity);
+			expect(getLater().params.opacity).toBe(scope==="track"?.7:.25);
+			expect(getLater().animations).toEqual(laterBefore.animations);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			const afterOnce=structuredClone(f.clips().map(({element})=>element));
+			const laterOnce=structuredClone(getLater());
+			apply(); // applying the already visible value cannot generate a redundant key or Undo
+			expect(f.clips().map(({element})=>element)).toEqual(afterOnce);
+			expect(getLater()).toEqual(laterOnce);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			f.editor.command.undo();
+			expect(f.clips().map(({element})=>element)).toEqual(before);
+			expect(getLater()).toEqual(laterBefore);
+			expect(f.editor.command.depth()).toBe(depth);
+		}finally{f.editor.save.stop();}
+	});
+}

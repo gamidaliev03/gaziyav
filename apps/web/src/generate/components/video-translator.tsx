@@ -668,6 +668,7 @@ export function VideoTranslator() {
 			// ROUTE A: Timeline clip — exact timeline preflight, spend confirmation, stale-clip guard, and timeline apply.
 			const timelineClip = resolved.clip;
 			const startedClipKey = clipIdentity(timelineClip);
+			const startedSceneId = editor.scenes.getActiveSceneOrNull()?.id;
 			const quoted = await preflight(editor, projectId, pending.signal, timelineClip.elementId, {
 				modelId: lipModel.id,
 				voice: { modelId: ttsModel.id, voiceId: voice, chars, text: words, language: heard.language },
@@ -739,7 +740,7 @@ export function VideoTranslator() {
 					expectedAccount: account,
 				});
 			} else {
-				voiceOnly(editor, projectId, timelineClip.elementId);
+				if (!voiceOnly(editor, projectId, timelineClip.elementId, startedSceneId)) return;
 			}
 			const lip = useStudioStore.getState().clipRuns[`lipsync|${key}`];
 			if (lipsyncOn && lip?.error) throw new Error(lip.error);

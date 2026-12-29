@@ -25,8 +25,25 @@ function countClips(editor: EditorCore): number {
 	return [...tracks.overlay, tracks.main, ...tracks.audio].reduce((n, track) => n + track.elements.length, 0);
 }
 
-/** Menu, keyboard and command palette use the same deletion receipt. */
+/** Menu, keyboard and command palette use the same deletion receipt. Ripple is a
+ * clip-removal policy, never permission to delete the owner of selected keys or mask
+ * points. Read the specific selection live, before counting or deleting any clips.
+ * Returns the number of clips removed (zero for a key/point edit). */
 export function deleteSelectionWithNotice(editor: EditorCore, ripple = false): number {
+	const kind = editor.selection.getActiveSelectionKind();
+	if (kind === "keyframes") {
+		const keyframes = editor.selection.getSelectedKeyframes();
+		if (keyframes.length) {
+			editor.timeline.removeKeyframes({ keyframes });
+			if (editor.command.getLastCommitStatus() === "committed") editor.selection.clearKeyframeSelection();
+		}
+		return 0;
+	}
+	if (kind === "mask-points") {
+		const selection = editor.selection.getSelectedMaskPointSelection();
+		if (selection) editor.timeline.deleteFreeformPathMaskPoints(selection);
+		return 0;
+	}
 	const before = countClips(editor);
 	const count = deleteLiveSelection({ editor, ripple });
 	if (count > 0) notifyBulkDelete({ editor, count, linked: Math.max(0, before - countClips(editor) - count) });

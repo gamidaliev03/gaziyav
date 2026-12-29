@@ -58,11 +58,16 @@ test("a version is upgraded and its media staged before publishing an independen
 
 test("a version copy failure rolls back its staged media and never publishes a partial project", async () => {
 	const { clear, remove, saveFile, saveProject } = editorWithVersion();
-	saveFile.mockRejectedValueOnce(new Error("disk full"));
-	await expect(openVersionAsCopy(id, requested, "Restored copy")).rejects.toThrow("disk full");
+	const ioError = new Error("disk full");
+	saveFile.mockRejectedValueOnce(ioError);
+	const failure = await openVersionAsCopy(id, requested, "Restored copy").catch(error => error);
+	expect(failure).toBeInstanceOf(Error);
+	expect(failure.message).toContain("Couldn't copy media");
+	expect(failure.cause).toBe(ioError);
 	const failedId = saveFile.mock.calls[0][0].projectId;
 	expect(clear).toHaveBeenCalledWith({ projectId: failedId });
-	expect(remove).toHaveBeenCalledWith({ id: failedId });
+	// No project metadata was published, so only staged bytes need cleanup.
+	expect(remove).not.toHaveBeenCalled();
 	expect(saveProject).not.toHaveBeenCalled();
 });
 

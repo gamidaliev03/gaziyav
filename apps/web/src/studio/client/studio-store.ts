@@ -119,7 +119,7 @@ export interface PendingJob {
 	startedAt: number;
 	/** An accepted result/read failure: only this ID may be recovered, never a replacement. */
 	receiptOnly?: true;
-	/** The user stopped before acceptance; restore only the Retry card, never resume automatically. */
+	/** The user stopped waiting for an accepted job; restore only the Retry card, never resume automatically. */
 	waitStopped?: true;
 	meta: Record<string, unknown>;
 }

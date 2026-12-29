@@ -1796,6 +1796,7 @@ async function speak(args: Args, mode: "lipsync" | "under", signal: AbortSignal)
 	const found = findVideo(args.id);
 	if (mode === "lipsync" && (args.sound || args.speaker || args.cast)) return lipsyncTo(args, found, signal);
 	const ed = editor();
+	const sceneId = ed.scenes.getActiveSceneOrNull()?.id;
 	select([found]);
 	const store = useStudioStore.getState();
 	store.pin(pid, found.element.id);
@@ -1822,7 +1823,7 @@ async function speak(args: Args, mode: "lipsync" | "under", signal: AbortSignal)
 	const voiceSpent = underBudget() ? await charged("voice-over", voiceActual, tts.api, v?.job?.id) : "";
 	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
 	if (mode === "under") {
-		voiceOnly(ed, pid);
+		if (!voiceOnly(ed, pid, found.element.id, sceneId)) return `No voice was placed on the timeline. Reopen the original project and clip to add any saved voice.${voiceSpent ? ` ${voiceSpent}.` : ""}`;
 		return `The new voice is under the clip (${voice.name}, ${tts.model.title} on ${API_LABEL[tts.api]}).${voiceSpent ? ` ${voiceSpent}.` : ""}`;
 	}
 	const lipApproval = await approveAgentLipsync(ed, pid, found.element.id, lipModel, signal);
@@ -1849,6 +1850,7 @@ async function dub(args: Args, signal: AbortSignal) {
 	select([found]);
 	useStudioStore.getState().pin(pid, found.element.id);
 	const clip = currentClip(editor()) ?? fail("Select the clip first.");
+	const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
 	const language = DUB_LANGUAGES.find((l) => l.code === args.language || l.name.toLowerCase() === String(args.language).toLowerCase()) ?? fail(`Language: one of ${DUB_LANGUAGES.map((l) => l.code).join(", ")}`);
 	// The translation's length is known only after it: priced as the clip's own speech (~15 characters a second).
 	const dubSeconds = clipSeconds(found.element);
@@ -1874,6 +1876,7 @@ async function dub(args: Args, signal: AbortSignal) {
 	const voiceSpent = underBudget() ? await charged(dubWhat, v?.job?.cost ?? dubVoice, dubTts.api, v?.job?.id) : undefined;
 	let lipActual: number | undefined;
 	let lipJobId: string | undefined;
+	let placedUnder: boolean | undefined;
 	if (args.lipsync) {
 		const lipApproval = await approveAgentLipsync(editor(), pid, found.element.id, lipModel, signal);
 		if (signal.aborted) throw new DOMException("Stopped", "AbortError");
@@ -1882,9 +1885,9 @@ async function dub(args: Args, signal: AbortSignal) {
 		if (l?.error) fail(l.error);
 		lipActual = l?.job?.cost;
 		lipJobId = l?.job?.id;
-	} else voiceOnly(editor(), pid);
+	} else placedUnder = voiceOnly(editor(), pid, found.element.id, sceneId);
 	const spent = underBudget() && args.lipsync ? await charged(dubWhat, lipActual ?? dubLip.cost, dubLip.api, lipJobId) : voiceSpent;
-	return { translated: r.text.slice(0, 400), language: language!.name, voice: line(dubSpeaker), model: dubTts.model.title, ...(spent && { spent }) };
+	return { translated: r.text.slice(0, 400), language: language!.name, voice: line(dubSpeaker), model: dubTts.model.title, ...(placedUnder !== undefined && { placed: placedUnder }), ...(placedUnder === false && { note: "No voice was placed on the timeline. Reopen the original project and clip to add any saved voice." }), ...(spent && { spent }) };
 }
 
 /** What is said, as numbered phrases with timeline times, per clip (hear-tools.ts: cached per file, instant after edits). */

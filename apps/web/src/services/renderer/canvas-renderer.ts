@@ -396,8 +396,8 @@ export class CanvasRenderer {
 		time: number;
 		targetCanvas: HTMLCanvasElement;
 	}) {
-		// Skipped if the foreground surface is busy.
-		if (!(await this.render({ node, time, complete: true }))) return;
+		// A caller that encodes the canvas must distinguish a skipped render from a successfully drawn frame.
+		if (!(await this.render({ node, time, complete: true }))) return false;
 
 		const ctx = targetCanvas.getContext("2d");
 		if (!ctx) {
@@ -416,5 +416,6 @@ export class CanvasRenderer {
 				),
 		});
 		onRenderPerfFrameComplete();
+		return true;
 	}
 }

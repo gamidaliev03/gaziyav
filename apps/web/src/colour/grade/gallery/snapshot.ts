@@ -47,7 +47,7 @@ export async function renderFrame(tracks: SceneTracks): Promise<Frame | null> {
 	canvas.height = canvasSize.height;
 	try {
 		// (not the player's picture: the workspace viewers leave this frame out)
-		await drawAside(() => renderer.renderToCanvas({ node, time, targetCanvas: canvas }));
+		if (!(await drawAside(() => renderer.renderToCanvas({ node, time, targetCanvas: canvas })))) return null;
 	} finally {
 		renderer.videoCache.clearAll();
 	}

@@ -23,6 +23,23 @@ function editor(): EditorCore {
 	return EditorCore.getInstance();
 }
 
+/** A held key or tangent belongs to a single editing session/timeline, even if the next one has the same IDs. */
+function watchGestureContext(ed: EditorCore, cancel: () => void): () => void {
+	const snapshot = () => ({
+		projectId: ed.project.getActiveOrNull()?.metadata.id ?? null,
+		sessionRevision: ed.project.getSessionRevision(),
+		sceneId: ed.scenes.getActiveSceneOrNull()?.id ?? null,
+	});
+	const origin = snapshot();
+	const changed = () => {
+		const next = snapshot();
+		if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) cancel();
+	};
+	const stopProject = ed.project.subscribe(changed);
+	const stopScenes = ed.scenes.subscribe(changed);
+	return () => { stopProject(); stopScenes(); };
+}
+
 /** Local ticks on the frame grid of the timeline, and on the playhead when it is within SNAP_PX. */
 export function snapLocalTime({
 	element,
@@ -121,6 +138,7 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	let changed = false;
 	let moved: KeyRef[] = spec.keys;
 	let lastPosition: { x: number; y: number; fine: boolean } | null = null;
+	let ended = false;
 
 	const move = (event: PointerEvent) => {
 		if (event.pointerId !== spec.pointerId) return;
@@ -170,6 +188,9 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	};
 
 	const finish = (commit: boolean, event?: PointerEvent) => {
+		if (ended) return;
+		ended = true;
+		stopContext();
 		window.removeEventListener("pointermove", move, true);
 		window.removeEventListener("pointerup", up, true);
 		window.removeEventListener("pointercancel", cancelPointer, true);
@@ -199,6 +220,7 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 		if (event.pointerId === spec.pointerId) cancel();
 	};
 	const unregister = registerCanceller({ fn: cancel });
+	const stopContext = watchGestureContext(ed, cancel);
 	window.addEventListener("pointermove", move, true);
 	window.addEventListener("pointerup", up, true);
 	window.addEventListener("pointercancel", cancelPointer, true);
@@ -286,6 +308,7 @@ export function startHandleDrag({
 	const ed = editor();
 	const base = element.animations;
 	let changed = false;
+	let ended = false;
 	const move = (event: PointerEvent) => {
 		if (event.pointerId !== pointerId) return;
 		if (!changed && event.clientX === startX && event.clientY === startY) return;
@@ -299,6 +322,9 @@ export function startHandleDrag({
 		ed.timeline.previewElements({ updates: [{ trackId, elementId: element.id, updates: { animations } }] });
 	};
 	const finish = (commit: boolean) => {
+		if (ended) return;
+		ended = true;
+		stopContext();
 		window.removeEventListener("pointermove", move, true);
 		window.removeEventListener("pointerup", up, true);
 		window.removeEventListener("pointercancel", cancelPointer, true);
@@ -317,6 +343,7 @@ export function startHandleDrag({
 		if (event.pointerId === pointerId) cancel();
 	};
 	const unregister = registerCanceller({ fn: cancel });
+	const stopContext = watchGestureContext(ed, cancel);
 	window.addEventListener("pointermove", move, true);
 	window.addEventListener("pointerup", up, true);
 	window.addEventListener("pointercancel", cancelPointer, true);

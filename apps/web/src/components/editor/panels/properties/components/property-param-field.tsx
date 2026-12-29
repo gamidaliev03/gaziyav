@@ -308,6 +308,7 @@ function ParamInput({
 				className="w-full"
 				ariaLabel={label}
 				value={String(value).replace(/^#/, "").toUpperCase()}
+				mixed={mixed}
 				onChange={(color) => onPreview(`#${color}`)}
 				onChangeEnd={(color) => {
 					onPreview(`#${color}`);

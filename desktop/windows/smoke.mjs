@@ -5,11 +5,13 @@ import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
 import http from "node:http";
-import {spawn,spawnSync} from "node:child_process";
+import {spawn,spawnSync,execFileSync} from "node:child_process";
+import crypto from "node:crypto";
 import {fileURLToPath} from "node:url";
 import verifier from "./export-verify.cjs";
 assert(process.platform==="win32"&&process.arch==="x64"&&process.env.GITHUB_ACTIONS==="true","Windows x64 CI only");
-const [exe,out]=process.argv.slice(2).map(p=>path.resolve(p));
+const [exe,out,previousExe]=process.argv.slice(2).map(p=>path.resolve(p));
+if(previousExe) assert(fs.existsSync(previousExe)&&path.basename(previousExe)==="Gaziyav.exe"&&path.dirname(previousExe)!==path.dirname(exe),"Distinct earlier portable app required");
 assert(fs.existsSync(exe)&&path.basename(exe)==="Gaziyav.exe");
 fs.mkdirSync(out,{recursive:true});
 const run=fs.mkdtempSync(path.join(out,"portable-")),profile=path.join(run,"profile");
@@ -37,9 +39,9 @@ function lifecycle(pid){
     try{const value=JSON.parse(line);return value.pid===pid?[value]:[];}catch{return [];}
   });
 }
-async function launch(){
+async function launch(executable=exe){
   const port=await freePort();
-  child=spawn(exe,["--gaziyav-ci","--remote-debugging-port="+port,"--disable-background-networking","--disable-component-update","--disable-quic","--force-webrtc-ip-handling-policy=disable_non_proxied_udp","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--proxy-server=http://127.0.0.1:"+proxy,"--proxy-bypass-list=<-loopback>;127.0.0.1:47931"],{env:{...process.env,GAZIYAV_CI_PROFILE:profile},stdio:"ignore"});
+  child=spawn(executable,["--gaziyav-ci","--remote-debugging-port="+port,"--disable-background-networking","--disable-component-update","--disable-quic","--force-webrtc-ip-handling-policy=disable_non_proxied_udp","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","--proxy-server=http://127.0.0.1:"+proxy,"--proxy-bypass-list=<-loopback>;127.0.0.1:47931"],{env:{...process.env,GAZIYAV_CI_PROFILE:profile},stdio:"ignore"});
   const target=await retry(async()=>{
     if(child.exitCode!==null) throw Error("Windows executable exited "+child.exitCode);
     const pages=await(await fetch("http://127.0.0.1:"+port+"/json/list")).json();
@@ -160,7 +162,45 @@ async function nativeClose(p){
   record("native close completed",ok,detail);
   ws.close();ws=undefined;child=undefined;
 }
+/** A separate real upgrade test on an isolated CI profile, not the same-build cold sample test. */
+async function importedUpgrade(){
+  const manifest=executable=>JSON.parse(fs.readFileSync(path.join(path.dirname(executable),"resources","app","site-manifest.json"),"utf8"));
+  const priorManifest=manifest(previousExe),nextManifest=manifest(exe);
+  record("previous and candidate Windows apps are distinct packaged versions",priorManifest.version!==nextManifest.version&&priorManifest.sourceCommit!==nextManifest.sourceCommit,{prior:priorManifest.version,next:nextManifest.version});
+  const source=path.join(run,"import-source.webm"),ffmpeg=process.env.GAZIYAV_CI_FFMPEG;
+  assert(path.isAbsolute(ffmpeg),"Explicit independent fixture encoder required");
+  execFileSync(ffmpeg,["-nostdin","-v","error","-y","-f","lavfi","-i","color=c=green:s=320x180:r=30:d=3","-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=3","-c:v","libvpx","-pix_fmt","yuv420p","-c:a","libopus","-shortest",source],{windowsHide:true,timeout:30000});
+  const digest=crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex");
+  const visible=async(p,selector)=>{const point=await p.read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:"nearest",inline:"nearest"});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert(point,"Visible control "+selector);return point};
+  const state=p=>p.read(`(async()=>{const e=window.__studioBridge.editor(),p=e.project.getActive(),t=e.scenes.getActiveScene().tracks,a=e.media.getAssets()[0];if(!a?.file)return null;const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await a.file.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");return {project:p.metadata.id,name:p.metadata.name,clips:t.main.elements.map(x=>({id:x.id,media:x.mediaId,start:x.startTime,duration:x.duration,trimStart:x.trimStart,trimEnd:x.trimEnd})),asset:{id:a.id,name:a.name,hash,hasAudio:a.hasAudio}}})()`);
+  let p=await launch(previousExe);
+  const sample=(await p.snapshot()).project;
+  await p.click(await visible(p,"[data-demo-file]"));await p.click(await visible(p,"[data-demo-new-wide]"));
+  await retry(()=>p.read(`(()=>{const e=window.__studioBridge?.editor?.();return !!e?.project.getActiveOrNull()&&e.project.getActive().metadata.id!==${JSON.stringify(sample)}&&e.scenes.getActiveSceneOrNull()?.tracks.main.elements.length===0&&e.media.getAssets().length===0})()`),30000,"new empty project in previous app");
+  await nap(1000);
+  await p.send("DOM.enable");const doc=await p.send("DOM.getDocument");const input=await p.send("DOM.querySelector",{nodeId:doc.root.nodeId,selector:'input[type=file][multiple][accept*="video"]'});assert(input.nodeId,"ordinary media import input");
+  await p.send("DOM.setFileInputFiles",{nodeId:input.nodeId,files:[source]});
+  const asset=await retry(()=>p.read(`(()=>{const a=window.__studioBridge?.editor?.()?.media.getAssets()[0];return a?{id:a.id,type:a.type,hasAudio:a.hasAudio,duration:a.duration}:null})()`),30000,"imported synthetic user file");
+  record("previous Windows app imported synthetic video with audio",asset.type==="video"&&asset.hasAudio===true&&Math.abs(asset.duration-3)<.1,asset);
+  if((await p.snapshot()).main.length===0){const point=await visible(p,`[data-media-tile="${asset.id}"] [data-asset-tile]`);for(const count of [1,2])for(const type of ["mousePressed","mouseReleased"])await p.send("Input.dispatchMouseEvent",{type,...point,button:"left",buttons:type==="mousePressed"?1:0,clickCount:count});}
+  await retry(async()=>((await p.snapshot()).main.length===1),20000,"ordinary media tile placement");
+  const before=await state(p);record("previous app reads exact imported bytes",before.asset.hash===digest);
+  const points=await p.read(`(()=>{const c=document.querySelector('[data-timeline-element-id="'+${JSON.stringify(before.clips[0].id)}+'"]'),r=document.querySelector('[role=slider][aria-label="Timeline ruler"]');if(!c||!r)return null;const a=c.getBoundingClientRect(),b=r.getBoundingClientRect(),x=a.left+a.width*.5;return {clip:{x,y:a.top+a.height*.55},ruler:{x,y:b.top+b.height*.5}}})()`);assert(points);
+  await p.click(points.clip);await p.click(points.ruler);await p.key("b","KeyB",2);
+  const edited=await state(p);record("ordinary Windows split edits the imported clip",edited.clips.length===2&&edited.clips.every(c=>c.media===asset.id));
+  await p.shot("02-after-redo.png");await nativeClose(p);
+  fs.renameSync(source,path.join(run,"source-unavailable.webm"));record("original scratch import path is absent",!fs.existsSync(source));
+  p=await launch(exe);const reopened=await retry(async()=>{const s=await state(p);return s?.asset?.id===asset.id?s:null},30000,"candidate restoration of imported asset");
+  record("different Windows executable retained exact imported project and SHA",JSON.stringify(reopened)===JSON.stringify(edited),{project:reopened.project,asset:reopened.asset,clips:reopened.clips});
+  await p.shot("03-cold-reopened.png");await ordinaryExport(p,{project:reopened.project});
+  const file=path.join(run,"downloads","gaziyav-windows-smoke.mp4");
+  for(const t of ["0.5","2.5"]){const rgb=execFileSync(ffmpeg,["-nostdin","-v","error","-ss",t,"-i",file,"-frames:v","1","-vf","scale=1:1","-pix_fmt","rgb24","-f","rawvideo","-"],{windowsHide:true,timeout:30000});record("reopened imported green frame decodes at "+t+"s",rgb.length>=3&&rgb[1]>100&&rgb[0]<20&&rgb[2]<20,[...rgb.subarray(0,3)]);}
+  const pcm=execFileSync(ffmpeg,["-nostdin","-v","error","-i",file,"-map","0:a:0","-ac","1","-ar","48000","-f","f32le","-"],{windowsHide:true,timeout:30000,maxBuffer:4*1024*1024});let power=0,count=0;for(let i=0;i+4<=pcm.length;i+=4){const v=pcm.readFloatLE(i);power+=v*v;count++}const rms=Math.sqrt(power/count);record("reopened imported diagnostic audio remains audible",Number.isFinite(rms)&&rms>.005,{rms,count});
+  await nativeClose(p);
+}
 try{
+  if(previousExe){await importedUpgrade();}
+  else {
   let p=await launch();
   record("local editor in secure, sandboxed web context",await p.read(`location.origin===${JSON.stringify(origin)}&&isSecureContext&&typeof require==="undefined"&&typeof process==="undefined" && !!navigator.storage?.getDirectory`));
   const before=await p.snapshot();
@@ -200,6 +240,7 @@ try{
   record("cold restart after export retained the exact edited project",afterExport.project===reopened.project&&JSON.stringify(afterExport.main)===JSON.stringify(reopened.main)&&afterExport.audio===reopened.audio&&afterExport.overlay===reopened.overlay,afterExport);
   await p.shot("06-post-export-reopen.png");
   await nativeClose(p);
+  }
 }catch(error){
   fs.writeFileSync(path.join(run,"error.txt"),String(error.stack??error));throw error;
 }finally{

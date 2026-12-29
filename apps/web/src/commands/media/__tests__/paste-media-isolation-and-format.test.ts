@@ -8,6 +8,8 @@ import type { FrameRate } from "opencut-wasm";
 let coreMod: typeof import("@/core");
 let wasmMod: typeof import("@/wasm");
 let storageMod: typeof import("@/services/storage/service");
+let recoveryMod: typeof import("@/services/storage/recovery");
+let emptyBackups: { mockRestore: () => void };
 let addMediaMod: typeof import("@/commands/media/add-media-asset");
 let insertMod: typeof import("@/commands/timeline/element/insert-element");
 let batchMod: typeof import("@/commands/batch-command");
@@ -20,6 +22,7 @@ beforeAll(async () => {
 	coreMod = await import("@/core");
 	wasmMod = await import("@/wasm");
 	storageMod = await import("@/services/storage/service");
+	recoveryMod = await import("@/services/storage/recovery");
 	addMediaMod = await import("@/commands/media/add-media-asset");
 	insertMod = await import("@/commands/timeline/element/insert-element");
 	batchMod = await import("@/commands/batch-command");
@@ -128,6 +131,10 @@ const onUnhandled = (reason: unknown) => {
 };
 
 beforeEach(() => {
+	// These queue fixtures have no retained versions (Bun has no IndexedDB).
+	// Supply a complete empty history; uncertain history is intentionally
+	// tested separately in version-removal-retention.test.ts.
+	emptyBackups = spyOn(recoveryMod.projectBackups, "list").mockResolvedValue([]);
 	unhandled.length = 0;
 	process.on("unhandledRejection", onUnhandled);
 	coreMod.EditorCore.reset();
@@ -136,6 +143,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	emptyBackups.mockRestore();
 	process.off("unhandledRejection", onUnhandled);
 });
 

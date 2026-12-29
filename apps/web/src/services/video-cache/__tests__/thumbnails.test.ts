@@ -11,7 +11,7 @@ class FakeWorker {
 		if (message.type !== "job") return;
 		setTimeout(() => {
 			for (const time of message.times) {
-				const bitmap = { width: Math.round((message.height * 9) / 16), height: message.height, time, exact: message.exact };
+				const bitmap = { width: Math.round((message.height * 9) / 16), height: message.height, time, exact: message.exact, close: () => {} };
 				this.onmessage?.({ data: { type: "frame", id: message.id, mediaId: message.mediaId, time, height: message.height, bitmap } });
 			}
 			this.onmessage?.({ data: { type: "done", id: message.id } });

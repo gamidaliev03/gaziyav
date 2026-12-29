@@ -68,6 +68,7 @@ const lastBytes = new Map<string, number>();
 const gone = new Set<string>();
 const pending = new Map<string, ReadCopy>();
 const writing = new Map<string, Promise<boolean>>();
+const mediaRetentionLeases = new Map<string, symbol>();
 const inFlightControllers = new Map<string, AbortController>();
 const generations = new Map<string, number>();
 const seededGenerationFloors = new Map<string, number>();
@@ -423,7 +424,7 @@ async function write(
 }
 
 function schedule(projectId: string, wait?: number): void {
-	if (timers.has(projectId) || writing.has(projectId) || !pending.has(projectId) || gone.has(projectId)) return;
+	if (timers.has(projectId) || writing.has(projectId) || mediaRetentionLeases.has(projectId) || !pending.has(projectId) || gone.has(projectId)) return;
 	const gap = (lastBytes.get(projectId) ?? 0) > BIG_BYTES ? BIG_GAP_MS : GAP_MS;
 	timers.set(projectId, setTimeout(() => {
 		timers.delete(projectId);
@@ -432,6 +433,7 @@ function schedule(projectId: string, wait?: number): void {
 }
 
 function flush(projectId: string): Promise<boolean> {
+	if (mediaRetentionLeases.has(projectId)) return Promise.resolve(!pending.has(projectId));
 	const current = writing.get(projectId);
 	if (current) return current;
 	const read = pending.get(projectId);
@@ -528,6 +530,36 @@ export async function flushPendingDiskCopy(projectId: string, waitMs = CHECKPOIN
 		return await Promise.race([drain, new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); })]);
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/** Same-renderer guard between a complete native history read and media
+ * reclamation. Never authorize deletion from an old/incomplete server list.
+ * New mirror work stays queued and reads current storage after release. */
+export async function acquireDiskMediaRetention(projectId: string): Promise<{ mediaIds: string[]; release: () => void } | null> {
+	if (!enabled()) return { mediaIds: [], release() {} };
+	if (writing.has(projectId) || pending.has(projectId) || mediaRetentionLeases.has(projectId)) return null;
+	const token = Symbol();
+	mediaRetentionLeases.set(projectId, token);
+	const release = () => {
+		if (mediaRetentionLeases.get(projectId) !== token) return;
+		mediaRetentionLeases.delete(projectId);
+		schedule(projectId);
+	};
+	try {
+		const response = await fetch(`${BASE}/${encodeURIComponent(projectId)}/media-retention`, {
+			cache: "no-store", signal: AbortSignal.timeout(5000),
+		});
+		if (!response.ok) throw new Error("Disk media retention unavailable");
+		const data: unknown = await response.json();
+		const mediaIds = (data as { mediaIds?: unknown } | null)?.mediaIds;
+		if (!Array.isArray(mediaIds) || !mediaIds.every(id => typeof id === "string" && id.length > 0)) {
+			throw new Error("Unverified disk media retention list");
+		}
+		return { mediaIds, release };
+	} catch {
+		release();
+		return null;
 	}
 }
 
@@ -666,6 +698,7 @@ export function resetDiskCopiesForTests(): void {
 	gone.clear();
 	pending.clear();
 	writing.clear();
+	mediaRetentionLeases.clear();
 	generations.clear();
 	seededGenerationFloors.clear();
 	failures.clear();

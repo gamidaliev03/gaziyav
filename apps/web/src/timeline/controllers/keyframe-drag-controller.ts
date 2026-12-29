@@ -102,6 +102,11 @@ const IDLE_DRAG_STATE: KeyframeDragState = {
 // --- Config ---
 
 export interface KeyframeDragConfig {
+	/** A keyframe gesture is owned by the project/session/timeline where it began. */
+	context?: {
+		getSnapshot: () => { projectId: string | null; sessionRevision: number; sceneId: string | null };
+		subscribe: (listener: () => void) => () => void;
+	};
 	zoomLevel: number;
 	getFps: () => FrameRate | null;
 	element: TimelineElement;
@@ -135,6 +140,7 @@ export class KeyframeDragController {
 	private didDrag = false;
 	private readonly subscribers = new Set<() => void>();
 	private readonly configRef: KeyframeDragConfigRef;
+	private unsubscribeContext: (() => void) | null = null;
 
 	constructor(deps: { configRef: KeyframeDragConfigRef }) {
 		this.configRef = deps.configRef;
@@ -296,6 +302,16 @@ export class KeyframeDragController {
 	}
 
 	private activate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
+		const context = this.config.context;
+		if (context) {
+			const origin = context.getSnapshot();
+			this.unsubscribeContext = context.subscribe(() => {
+				const next = context.getSnapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) this.cancel();
+			});
+		}
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
 		document.addEventListener("pointercancel", this.cancel);
@@ -303,6 +319,8 @@ export class KeyframeDragController {
 	}
 
 	private deactivate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
 		document.removeEventListener("pointercancel", this.cancel);

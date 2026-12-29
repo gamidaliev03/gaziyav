@@ -112,3 +112,74 @@ describe("keys for the new keyframe commands", () => {
 		expect(keys()).toHaveLength(3);
 	});
 });
+
+test("Final Cut Pro's ripple-delete key removes only the selected keyframe, not its owning clip", async () => {
+	const { editor, element, keys, selectKey } = setup();
+	const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+	selectKey("opacity");
+	const before = editor.scenes.getActiveScene().tracks;
+	const beforeKeys = keys();
+	const depth = editor.command.depth(), id = element().id;
+	expect(editor.selection.getActiveSelectionKind()).toBe("keyframes");
+	expect(editor.selection.getSelectedElements()).toHaveLength(1);
+	deleteSelectionWithNotice(editor, true); // exact action receipt from the Final Cut Pro keymap
+	expect(editor.scenes.getActiveScene().tracks.main.elements.map(e => e.id)).toEqual([id]);
+	expect(keys()).toEqual(beforeKeys.slice(1));
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+});
+
+test("selected keyframes can be deleted without a selected owning clip in either keymap", async () => {
+	const { editor, keys, selectKey } = setup();
+	const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+	const { whyNot } = await import("@/actions/preconditions");
+	editor.selection.clearSelection();
+	selectKey("opacity");
+	expect(editor.selection.getSelectedElements()).toHaveLength(0);
+	expect(whyNot("ripple-delete")).toBeNull();
+	const before = editor.scenes.getActiveScene().tracks;
+	const depth = editor.command.depth();
+	deleteSelectionWithNotice(editor, true);
+	expect(keys()).toHaveLength(2);
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+});
+
+test("Final Cut Pro's delete key respects a live freeform-mask point selection", async () => {
+	const { editor, trackId, element } = setup();
+	const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+	const { freeformMaskDefinition } = await import("@/masks/freeform/definition");
+	const path = ["a", "b", "c", "d"].map((id, i) => ({ id, x: i % 2 ? .2 : -.2, y: i < 2 ? -.2 : .2, inX: 0, inY: 0, outX: 0, outY: 0 }));
+	const defaults = freeformMaskDefinition.buildDefault({} as never);
+	const mask = { ...defaults, id: "freeform-fixture", params: { ...defaults.params, path, closed: true } };
+	const id = element().id;
+	const tracks = editor.scenes.getActiveScene().tracks;
+	editor.scenes.updateSceneTracks({ tracks: { ...tracks, main: { ...tracks.main, elements: [{ ...element(), masks: [mask] } as never] } } });
+	editor.selection.setSelectedElements({ elements: [{ trackId, elementId: id }] });
+	editor.selection.setSelectedMaskPoints({ selection: { trackId, elementId: id, maskId: mask.id, pointIds: ["b"] } });
+	const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+	expect(editor.selection.getActiveSelectionKind()).toBe("mask-points");
+	deleteSelectionWithNotice(editor, true);
+	expect(editor.scenes.getActiveScene().tracks.main.elements.map(e => e.id)).toEqual([id]);
+	expect((element() as unknown as { masks: typeof mask[] }).masks[0].params.path.map(p => p.id)).toEqual(["a", "c", "d"]);
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+});
+
+test("a refused locked keyframe delete retains its most-specific live selection", async () => {
+	const { editor, trackId, element, selectKey } = setup();
+	const { toggleTrackLock } = await import("@/timeline/track-lock");
+	const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+	toggleTrackLock(editor, trackId);
+	editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element().id }] });
+	selectKey("opacity");
+	const snapshot = editor.selection.getSnapshot();
+	const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+	deleteSelectionWithNotice(editor, true);
+	expect(editor.selection.getSnapshot()).toEqual(snapshot);
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	expect(editor.command.depth()).toBe(depth);
+});

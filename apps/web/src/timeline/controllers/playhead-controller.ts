@@ -44,6 +44,11 @@ type Session = { kind: "idle" } | ScrubSession;
 // --- Config ---
 
 export interface PlayheadConfig {
+	/** A scrub owns only the project/session/timeline where the pointer was pressed. */
+	context?: {
+		getSnapshot: () => { projectId: string | null; sessionRevision: number; sceneId: string | null };
+		subscribe: (listener: () => void) => () => void;
+	};
 	zoomLevel: number;
 	duration: MediaTime;
 	getCurrentTime: () => MediaTime;
@@ -108,6 +113,7 @@ export class PlayheadController {
 	private session: Session = { kind: "idle" };
 	private readonly configRef: PlayheadConfigRef;
 	private unregisterCanceller: (() => void) | null = null;
+	private unsubscribeContext: (() => void) | null = null;
 
 	constructor(deps: { configRef: PlayheadConfigRef }) {
 		this.configRef = deps.configRef;
@@ -133,14 +139,16 @@ export class PlayheadController {
 	cancel(): void {
 		if (this.session.kind !== "scrubbing") return;
 		const { startTime } = this.session;
-		this.session = { kind: "idle" };
-		this.deactivate();
-		this.config.setScrubbing(false);
-		hapticPlayheadSnap(null);
+		this.abandonScrub();
 		seekFromPointer(() => this.config.seek(startTime));
 	}
 
 	destroy(): void {
+		this.abandonScrub();
+	}
+
+	/** Leaving the timeline must release the scrub without seeking to the old timeline's time. */
+	private abandonScrub(): void {
 		const wasScrubbing = this.session.kind === "scrubbing";
 		this.session = { kind: "idle" };
 		this.deactivate();
@@ -246,6 +254,19 @@ export class PlayheadController {
 	// --- Private ---
 
 	private activate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
+		const context = this.config.context;
+		if (context) {
+			const origin = context.getSnapshot();
+			this.unsubscribeContext = context.subscribe(() => {
+				const next = context.getSnapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) {
+					// The next timeline owns its remembered playhead; Esc's old start time is not valid here.
+					this.abandonScrub();
+				}
+			});
+		}
 		if (typeof window !== "undefined") {
 			window.addEventListener("mousemove", this.handleMouseMove);
 			window.addEventListener("mouseup", this.handleMouseUp);
@@ -261,6 +282,8 @@ export class PlayheadController {
 	};
 
 	private deactivate(): void {
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 		if (typeof window !== "undefined") {
 			window.removeEventListener("mousemove", this.handleMouseMove);
 			window.removeEventListener("mouseup", this.handleMouseUp);

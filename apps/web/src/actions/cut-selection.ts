@@ -4,6 +4,9 @@ import { rememberAttributes } from "./attributes-clipboard";
 
 /** The timeline action, shared by keyboard/native/menu routes. */
 export function cutSelectedClips(editor: EditorCore): boolean {
+	// This is a clip-only command. An unsupported specific selection must not
+	// fall back to cutting its retained owning clip and linked elements.
+	if (editor.selection.getActiveSelectionKind() !== "elements") return false;
 	const live = liveSelectedElements(editor);
 	if (live.length === 0) return false;
 	const scene = editor.scenes.getActiveSceneOrNull();

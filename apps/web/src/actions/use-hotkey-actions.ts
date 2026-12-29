@@ -245,7 +245,7 @@ export function useHotkeyActions() {
 	useActionHandler(
 		"play-in-to-out",
 		() => {
-			const { inPoint, outPoint } = useInOutStore.getState();
+			const { inPoint, outPoint, contextRevision } = useInOutStore.getState();
 			const range = resolveInOutRange({
 				inPoint,
 				outPoint,
@@ -260,6 +260,7 @@ export function useHotkeyActions() {
 			seekTicks(editor, range.start);
 			editor.playback.play();
 			const unsubscribe = editor.playback.onUpdate((time) => {
+				if (useInOutStore.getState().contextRevision !== contextRevision) { stop(); return; }
 				if (time >= range.end) {
 					stop();
 					editor.playback.pause();

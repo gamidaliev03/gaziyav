@@ -86,6 +86,8 @@ export class VideoCache {
 	private sinks = new Map<string, VideoSinkData>();
 	private initPromises = new Map<string, Promise<void>>();
 	private initFiles = new Map<string, File>();
+	/** The latest File identity for a key while requests are in flight, including before admission starts. */
+	private requestFiles = new Map<string, File>();
 	private frameChain = new Map<string, Promise<unknown>>();
 	private seekGenerations = new Map<string, number>();
 	/** Bumped when a decoder of a key is closed: the one opening meanwhile is of a file that is gone — it does not come back. */
@@ -244,6 +246,11 @@ export class VideoCache {
 		if (signal?.aborted) {
 			return { status: "cancelled", frame: null, reason: "aborted" };
 		}
+		// Claim this File before any await, even when its decoder is only queued for admission. A replacement
+		// must invalidate the old opening/waiting request before either can publish a sink for this same key.
+		const previousFile = this.requestFiles.get(mediaId) ?? this.sinks.get(mediaId)?.file;
+		if (previousFile !== undefined && previousFile !== file) this.closeSink({ key: mediaId });
+		this.requestFiles.set(mediaId, file);
 		// In flight from the first line (before any await): a parallel request's eviction leaves this decoder alone.
 		this.inFlight.set(mediaId, (this.inFlight.get(mediaId) ?? 0) + 1);
 		// The decoder's revision when the request started: one closed/relinked since then is not revived for this request.
@@ -255,7 +262,10 @@ export class VideoCache {
 		} finally {
 			const left = (this.inFlight.get(mediaId) ?? 1) - 1;
 			if (left > 0) this.inFlight.set(mediaId, left);
-			else this.inFlight.delete(mediaId);
+			else {
+				this.inFlight.delete(mediaId);
+				this.requestFiles.delete(mediaId);
+			}
 		}
 	}
 
@@ -290,16 +300,7 @@ export class VideoCache {
 		revision: RevisionSnapshot;
 		signal?: AbortSignal;
 	}): Promise<VideoFrameResult> {
-		let activeRevision = revision;
-		const existingBefore = this.sinks.get(mediaId);
-		if (existingBefore && existingBefore.file !== undefined && existingBefore.file !== file) {
-			if (this.isRevisionStale(mediaId, activeRevision)) {
-				return { status: "cancelled", frame: null, reason: "superseded-media" };
-			}
-			// Caller supplied a new File identity for this key without prior clearVideo: close stale sink and refresh own revision.
-			this.closeSink({ key: mediaId });
-			activeRevision = this.snapshotRevision(mediaId);
-		}
+		const activeRevision = revision;
 
 		const ensured = await this.ensureSink({ mediaId, file, revision: activeRevision, signal });
 		if (!ensured || signal?.aborted || this.isRevisionStale(mediaId, activeRevision)) {
@@ -988,6 +989,7 @@ export class VideoCache {
 
 		this.initPromises.delete(key);
 		this.initFiles.delete(key);
+		this.requestFiles.delete(key);
 		this.frameChain.delete(key);
 		this.seekGenerations.delete(key);
 		// the decoder opening or waiting meanwhile is of the file that is gone

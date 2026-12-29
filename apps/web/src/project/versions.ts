@@ -3,11 +3,7 @@
 // editing, the last 24 — services/storage/server/project-files.ts), so a version survives the store it protects.
 // A version opens as a copy: the project itself is never touched. IDEAL reliable §4, audit #7–9, #11.
 import { EditorCore } from "@/core";
-import { boardsForProjectCopy } from "@/nodes/model";
-import { generateUUID } from "@/utils/id";
-import { upgradeProjectSnapshot } from "@/services/storage/migrations";
 import { isOpenableProject } from "@/services/storage/recovery";
-import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
 
 export type ProjectVersion = {
@@ -51,34 +47,21 @@ async function serializedOf(projectId: string, v: ProjectVersion): Promise<Seria
  * returns the new project's id, or null when the version can't be read.
  */
 export async function openVersionAsCopy(projectId: string, v: ProjectVersion, name: string): Promise<string | null> {
-	const serialized = await serializedOf(projectId, v);
-	if (!isOpenableProject(serialized) || serialized.metadata.id !== projectId) return null;
-	const upgraded = await upgradeProjectSnapshot(serialized);
-	if (!isOpenableProject(upgraded)) return null;
 	const core = EditorCore.getInstance();
-	const stillHere = () => core.project.getActiveOrNull()?.metadata.id === projectId;
-	// what is on the screen goes to storage first; the copy gets this project's media (files and their records)
-	if (!stillHere() || !(await core.save.flush()) || !stillHere()) return null;
-	const newId = generateUUID();
-	const now = new Date().toISOString();
-	// a stored record carries its store key as `id`: the copy must not keep the project's (it was written over it)
-	const { id: _ownId, ...content } = upgraded as SerializedProject & { id?: string };
-	const media = await storageService.loadAllMediaAssets({ projectId });
-	try {
-		for (const mediaAsset of media) await storageService.saveMediaAsset({ projectId: newId, mediaAsset });
-		if (!stillHere() || (core.save.getIsDirty() && !(await core.save.flush())) || !stillHere()) {
-			await storageService.deleteProjectMedia({ projectId: newId });
-			return null;
-		}
-		await storageService.saveSerializedProject({
-			serialized: { ...content, ...(content.boards && { boards: boardsForProjectCopy(content.boards) }), metadata: { ...upgraded.metadata, id: newId, name, createdAt: now, updatedAt: now, renamed: true } },
-		});
-	} catch (error) {
-		await Promise.allSettled([storageService.deleteProject({ id: newId }), storageService.deleteProjectMedia({ projectId: newId })]);
-		throw error;
-	} finally {
-		for (const { url } of media) if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
-	}
-	void core.project.loadAllProjects();
-	return newId;
+	const session = core.project.getSessionRevision(), mediaSession = core.media.getSessionToken();
+	const stillHere = () => core.project.getActiveOrNull()?.metadata.id === projectId &&
+		core.project.getSessionRevision() === session && core.media.getSessionToken() === mediaSession;
+	if (!stillHere()) return null;
+	const serialized = await serializedOf(projectId, v);
+	if (!isOpenableProject(serialized) || serialized.metadata.id !== projectId || !stillHere()) return null;
+	// The open edit must be saved first. Recheck the same live session and
+	// flush any additional edits before publishing, even after a long copy.
+	if (!(await core.save.flush()) || !stillHere()) return null;
+	return core.project.openVersionSnapshotAsCopy({
+		sourceProjectId: projectId,
+		snapshot: serialized,
+		name,
+		hasOwnershipDiverged: () => !stillHere(),
+		beforePublication: async () => stillHere() && (!core.save.getIsDirty() || await core.save.flush()) && stillHere(),
+	});
 }

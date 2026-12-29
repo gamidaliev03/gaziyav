@@ -7,6 +7,14 @@ on:
         description: "Exact tested Pages commit (40 lowercase hex characters)"
         required: true
         type: string
+      previous_version:
+        description: "Optional published Windows version to verify upgrade from"
+        required: false
+        type: string
+      previous_sha256:
+        description: "Exact SHA-256 of that published Windows ZIP, required with previous_version"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -90,6 +98,23 @@ jobs:
         shell: pwsh
         run: |
           node desktop/windows/smoke.mjs "$env:GAZIYAV_PORTABLE/Gaziyav.exe" "$env:RUNNER_TEMP/gaziyav-windows-evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Optional Windows upgrade — prior published EXE, imported file, exact cold restore and MP4
+        if: ${{ inputs.previous_version != '' }}
+        shell: pwsh
+        env:
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+          PREVIOUS_SHA256: ${{ inputs.previous_sha256 }}
+        run: |
+          if ($env:PREVIOUS_VERSION -cnotmatch '^1\.0\.[0-9]+$' -or $env:PREVIOUS_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or $env:PREVIOUS_VERSION -ceq $env:GAZIYAV_VERSION) { throw 'Supply a distinct prior release and its exact SHA-256' }
+          $zip = Join-Path $env:RUNNER_TEMP "Gaziyav-$env:PREVIOUS_VERSION-Windows-x64-portable.zip"
+          Invoke-WebRequest -Uri "https://github.com/gamidaliev03/gaziyav/releases/download/v$env:PREVIOUS_VERSION/Gaziyav-$env:PREVIOUS_VERSION-Windows-x64-portable.zip" -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:PREVIOUS_SHA256) { throw 'Previous release SHA-256 mismatch' }
+          $prior = Join-Path $env:RUNNER_TEMP 'gaziyav-previous-portable'
+          Expand-Archive -LiteralPath $zip -DestinationPath $prior
+          $previousExe = Join-Path $prior "Gaziyav-$env:PREVIOUS_VERSION-Windows-x64/Gaziyav.exe"
+          if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) { throw 'Prior executable not present' }
+          node desktop/windows/smoke.mjs "$env:GAZIYAV_PORTABLE/Gaziyav.exe" "$env:RUNNER_TEMP/gaziyav-windows-evidence" "$previousExe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep Windows test evidence, including failures
         if: always()

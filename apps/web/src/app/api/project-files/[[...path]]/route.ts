@@ -1,7 +1,7 @@
 // The projects' disk copies (services/storage/server/project-files.ts): GET = the list, GET <id> = one copy ("null"
 // when there is none), POST <id> = write it, DELETE <id> = the project was deleted for good.
 import { readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
-import { MAX_PROJECT_CODE_UNITS, listProjectFiles, listProjectVersions, readProjectFile, readProjectVersion, removeProjectFile, writeProjectFile } from "@/services/storage/server/project-files";
+import { MAX_PROJECT_CODE_UNITS, listProjectFiles, listProjectVersions, projectMediaRetentionIds, readProjectFile, readProjectVersion, removeProjectFile, writeProjectFile } from "@/services/storage/server/project-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +29,7 @@ export async function GET(req: Request, ctx: Ctx) {
 	try {
 		if (!id) return json(listProjectFiles());
 		// GET <id>/versions = the versions kept by time outside the copy; GET <id>/versions/<file> = one of them
+		if (sub === "media-retention" && !file) return json({ mediaIds: projectMediaRetentionIds(id) });
 		if (sub === "versions" && !file) return json(listProjectVersions(id));
 		if (sub === "versions") return new Response(readProjectVersion(id, file) ?? "null", { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 		return new Response(readProjectFile(id) ?? "null", { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });

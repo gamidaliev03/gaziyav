@@ -10,7 +10,7 @@ import {
 	projectFps,
 	ScenesSnapshotCommand,
 } from "@/montage/compositions";
-import { OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
+import { HELD_COMPOSITION, OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
 import { COMPOUND_RATE, compoundRate, scaleCompoundAnimations } from "@/montage/compound-speed";
 import { expandToGroups } from "@/timeline/groups";
 import { buildEmptyTrack } from "@/timeline/placement";
@@ -148,9 +148,6 @@ export function createCompoundClip(editor: EditorCore): boolean {
 }
 
 export type DismissResult = "done" | "none" | "ai";
-
-/** A nested compound clip while its parent is dismissed: an ordinary graphic to the flattening, so it stays closed. */
-const HELD_COMPOSITION = "timeline.compound-held";
 
 function holdCompositions(scene: TScene): TScene {
 	const hold = <T extends TimelineTrack>(track: T): T =>

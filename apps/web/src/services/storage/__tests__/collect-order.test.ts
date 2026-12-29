@@ -20,6 +20,7 @@ function slowCopy() {
 	const copying = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
 	(svc as unknown as { getProjectMediaAdapters: () => unknown }).getProjectMediaAdapters = () => ({
 		mediaAssetsAdapter: {
+			get: async (key: string) => files.get(key) ?? null,
 			set: async ({ key, value }: { key: string; value: File }) => { copying.resolve(); await finish.promise; files.set(key, value); },
 			remove: async (key: string) => { files.delete(key); },
 		},
@@ -85,4 +86,18 @@ test("a changed display name alone does not block collecting the same source", a
 	expect(f.meta.get(f.id)?.name).toBe("Renamed take.mov");
 	expect(f.meta.get(f.id)?.inPlace).toBeUndefined();
 	expect(f.files.get(f.id)).toBe(f.asset.file);
+});
+
+test("Collect cannot publish an in-project receipt without a readable complete durable File", async () => {
+	const f = slowCopy();
+	f.finish();
+	const adapters = (f.svc as unknown as { getProjectMediaAdapters: () => any }).getProjectMediaAdapters();
+	const current = adapters.mediaAssetsAdapter.get;
+	adapters.mediaAssetsAdapter.get = async (key: string) => {
+		const file = await current(key);
+		return file ? new File(["cut"], file.name) : null;
+	};
+	(f.svc as unknown as { getProjectMediaAdapters: () => unknown }).getProjectMediaAdapters = () => adapters;
+	await expect(f.svc.collectMediaAsset({ projectId: f.projectId, asset: f.asset })).rejects.toThrow("incomplete");
+	expect(f.meta.get(f.id)?.inPlace).toBe(true);
 });

@@ -767,6 +767,7 @@ export function LipsyncView() {
 				if (o.sample) {
 					await lipsyncSample(editor, projectId, id, undefined, {
 						sampleModel: sampleOffer?.model,
+						expectedSceneId: sceneId,
 						maxUsd: agreed,
 						expectedAccount: lipsyncAccount,
 						expectedConnection,
@@ -790,7 +791,7 @@ export function LipsyncView() {
 						});
 						if (!v?.done) return;
 					}
-					voiceOnly(editor, projectId, id);
+					voiceOnly(editor, projectId, id, sceneId);
 				} else {
 					await speakAndLipsync(editor, projectId, id, {
 						fresh: o.fresh,

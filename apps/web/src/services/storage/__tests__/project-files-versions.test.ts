@@ -123,3 +123,51 @@ test("an older project with no scenes or media can still recover from its previo
 	expect(pf.listProjectFiles().filter(({ id }) => id === "older")).toHaveLength(1);
 	expect(displayName(pf.readProjectFile("older"))).toBe("4");
 });
+
+test("strict disk media roots include current, previous and retained version dependencies, not unrelated pool rows", async () => {
+	const id = "retention-roots";
+	const row = (id: string, extra: Record<string, unknown> = {}) => ({
+		id, name: id + ".mp4", type: "video", size: 100, lastModified: 1, ...extra,
+	});
+	const disk = (n: number, mediaId?: string, media: ReturnType<typeof row>[] = []) => {
+		const copy = snapshot(id, n);
+		copy.project.metadata.updatedAt = new Date(now.getTime() + n).toISOString();
+		return {
+			...copy, media,
+			project: { ...copy.project, scenes: [{ tracks: { main: { elements: mediaId ? [{ mediaId }] : [] }, overlay: [], audio: [] } }] },
+		};
+	};
+	// First saved copy becomes a kept disk version; later saves rotate .prev.
+	pf.writeProjectFile(id, JSON.stringify(disk(1, "historic", [
+		row("historic", { neural: { sourceId: "historic-base" }, editingOriginalId: "historic-camera" }),
+		row("historic-base"), row("historic-camera", { editingOriginalOf: "historic" }),
+		row("unrelated"), row("unselected-camera", { editingOriginalOf: "historic" }),
+	])));
+	pf.writeProjectFile(id, JSON.stringify(disk(2, "previous", [
+		row("previous"), row("legacy-camera", { editingOriginalOf: "previous" }), row("unrelated"),
+	])));
+	pf.writeProjectFile(id, JSON.stringify(disk(3, "current", [row("current"), row("unrelated")])));
+	expect(new Set(pf.projectMediaRetentionIds(id))).toEqual(new Set([
+		"historic", "historic-base", "historic-camera", "previous", "legacy-camera", "current",
+	]));
+	const { GET } = await import("@/app/api/project-files/[[...path]]/route");
+	const response = await GET(new Request("http://127.0.0.1:3000/api/project-files/" + id + "/media-retention", { headers: { host: "127.0.0.1:3000" } }), {
+		params: Promise.resolve({ path: [id, "media-retention"] }),
+	});
+	expect(response.ok).toBe(true);
+	expect(new Set((await response.json()).mediaIds)).toEqual(new Set(pf.projectMediaRetentionIds(id)));
+});
+
+test("strict disk media retention refuses corrupt or incomplete history instead of claiming it is empty", () => {
+	const id = "retention-incomplete";
+	pf.writeProjectFile(id, JSON.stringify(snapshot(id, 1)));
+	const version = pf.listProjectVersions(id)[0].file;
+	fs.writeFileSync(path.join(dir, "projects", "versions", id, version), "{broken JSON");
+	expect(() => pf.projectMediaRetentionIds(id)).toThrow();
+	const other = "retention-missing-row";
+	const copy = snapshot(other, 1);
+	const doc = { ...copy, project: { ...copy.project, scenes: [{ tracks: { main: { elements: [{ mediaId: "unknown" }] }, overlay: [], audio: [] } }] } };
+	pf.writeProjectFile(other, JSON.stringify(doc));
+	expect(() => pf.projectMediaRetentionIds(other)).toThrow("incomplete media metadata");
+	expect(pf.projectMediaRetentionIds("no-retained-history")).toEqual([]);
+});

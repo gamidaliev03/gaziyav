@@ -9,7 +9,7 @@ import { includeMediaDependencies } from "@/media/references";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
 import { OPFSAdapter, UnsafeMediaOverwriteError } from "./opfs-adapter";
 import { forgetDamaged, markDamaged, storedFileDamaged } from "@/relink/damaged";
-import { attachOriginals, importSourceOf } from "@/media/originals";
+import { attachOriginals, importSourceOf, type Original } from "@/media/originals";
 import { fileBeingStored, isStoring, trackStore } from "@/media/store-tracker";
 import { cutCopy } from "./cut-copies";
 import {
@@ -913,8 +913,7 @@ class StorageService {
 	 * missing or short) is used from its original at once and copied again behind it; every other one from its copy.
 	 * All the originals come in one round trip to the Mac app. Order kept; a file that can't be had is left out (offline).
 	 */
-	private async loadMediaAssetsByIds({ projectId, ids, redo = false }: { projectId: string; ids: string[]; redo?: boolean }): Promise<MediaAsset[]> {
-		const { mediaMetadataAdapter, mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
+	private async loadMediaAssetsByIds({ projectId, ids, redo = false, retryStale = true }: { projectId: string; ids: string[]; redo?: boolean; retryStale?: boolean }): Promise<MediaAsset[]> {
 		// Parallel (bounded) reading: a project with 100+ files used to open one by one.
 		// A single broken file no longer prevents the rest of the project from loading.
 		const entries: Array<{ metadata: MediaAssetData | null; stored: File | null }> = new Array(ids.length).fill({ metadata: null, stored: null });
@@ -969,27 +968,27 @@ class StorageService {
 					results[index] = await this.storedAsset(metadata, stored, reportDamage);
 					return;
 				}
-				if (!original.file) {
-					if (metadata.inPlace) console.warn("[storage] the original is not where it was", { id: metadata.id, name: metadata.name, status: original.status });
-					// a cut copy whose original is gone too: what is left of the copy says «damaged», as before
-					results[index] = metadata.inPlace ? null : await this.storedAsset(metadata, stored, reportDamage);
+				const attached = await this.acceptAttachedOriginal(projectId, metadata, original, redo);
+				if (attached.kind === "stale") {
+					// A native file attachment can return after Relink, Delete,
+					// Collect or a second open. Read the new owner once, never
+					// return the old source as the newly selected asset.
+					if (retryStale) {
+						const [latest] = await this.loadMediaAssetsByIds({ projectId, ids: [metadata.id], retryStale: false });
+						results[index] = latest ?? null;
+					}
 					return;
 				}
-				// a file used in place has no copy: what is there is left by a «Collect» a crash cut short
-			if (redo && metadata.inPlace && stored && !isStoring(metadata.id, projectId)) void mediaAssetsAdapter.remove(metadata.id).catch(() => {});
-			// renamed, moved, or changed in place: the list follows it
-				const now: MediaAssetData = original.source ? { ...metadata, source: original.source, size: original.source.size, lastModified: original.source.lastModified } : metadata;
-				if (original.source) await mediaMetadataAdapter.set({ key: metadata.id, value: now }).catch(() => {});
-				if (reportDamage) forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf });
-				const file = asNamedFile(original.file, metadata.name);
-				results[index] = await this.assetOf(now, file);
-				if (!metadata.inPlace && redo) {
-					// the copy a crash cut short is made again from the original, behind the clip that plays now
-					redone++;
-					const copy = mediaAssetsAdapter.set({ key: metadata.id, value: original.file }).then(() => this.copyToDisk(projectId));
-					trackStore(metadata.id, copy, original.file, projectId);
-					copy.catch((error) => console.warn("[storage] could not copy the original again", metadata.name, error));
+				if (attached.kind === "stored") {
+					if (!original.file && attached.metadata.inPlace) {
+						console.warn("[storage] the original is not where it was", { id: metadata.id, name: metadata.name, status: original.status });
+					}
+					results[index] = attached.metadata.inPlace ? null : await this.storedAsset(attached.metadata, attached.file, reportDamage);
+					return;
 				}
+				if (reportDamage) forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf });
+				results[index] = await this.assetOf(attached.metadata, asNamedFile(attached.file, attached.metadata.name));
+				if (attached.repairing) redone++;
 			} catch (error) {
 				console.error("[storage] Failed to load media asset", metadata.id, error);
 			}
@@ -1006,14 +1005,78 @@ class StorageService {
 	}
 
 	/**
+	 * Native attach is asynchronous and happens outside the write queue. Its
+	 * result does not own a storage row until the current source is checked
+	 * inside that queue. A crash-copy repair remains a background task, but
+	 * holds the same per-id queue until its bytes finish, so a later Relink
+	 * cannot be overwritten by the repair.
+	 */
+	private async acceptAttachedOriginal(projectId: string, snapshot: MediaAssetData, original: Original, redo: boolean): Promise<
+		| { kind: "stale" }
+		| { kind: "stored"; metadata: MediaAssetData; file: File | null }
+		| { kind: "attached"; metadata: MediaAssetData; file: File; repairing: boolean }
+	> {
+		type Result = Awaited<ReturnType<StorageService["acceptAttachedOriginal"]>>;
+		// Keep this storage path usable by older WebKit as well.
+		let resolveReady!: (result: Result) => void, rejectReady!: (reason: unknown) => void;
+		const ready = new Promise<Result>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+		const write = this.writeMedia(projectId, snapshot.id, async () => {
+			const { mediaMetadataAdapter, mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
+			const current = await mediaMetadataAdapter.get(snapshot.id);
+			const before = snapshot.source, now = current?.source;
+			if (!current || !before || !now ||
+				before.path !== now.path || before.size !== now.size || before.lastModified !== now.lastModified ||
+				before.dev !== now.dev || before.ino !== now.ino ||
+				!!snapshot.inPlace !== !!current.inPlace || snapshot.type !== current.type ||
+				snapshot.editingOriginalId !== current.editingOriginalId || snapshot.editingOriginalOf !== current.editingOriginalOf) {
+				resolveReady({ kind: "stale" });
+				return;
+			}
+			const stored = await mediaAssetsAdapter.get(snapshot.id);
+			// A separate copy with the same metadata might already have finished
+			// since the read. Keep it rather than rebuilding it from old bytes.
+			if ((!current.inPlace && !cutCopy(current, stored)) || !original.file) {
+				resolveReady({ kind: "stored", metadata: current, file: stored });
+				return;
+			}
+			if (redo && current.inPlace && stored && !isStoring(current.id, projectId)) {
+				await mediaAssetsAdapter.remove(current.id).catch(() => {});
+			}
+			// Merge the newly resolved source into the latest row. Rename,
+			// visibility and effect metadata edits during attach must survive.
+			const metadata: MediaAssetData = original.source ? { ...current, source: original.source,
+				size: original.source.size, lastModified: original.source.lastModified } : current;
+			if (original.source) await mediaMetadataAdapter.set({ key: current.id, value: metadata }).catch(() => {});
+			const repairing = !current.inPlace && redo;
+			resolveReady({ kind: "attached", metadata, file: original.file, repairing });
+			if (repairing) {
+				// Show the native original now; ordinary writes still serialize
+				// behind this recovery, and do not inherit the old attachment.
+				const copy = mediaAssetsAdapter.set({ key: current.id, value: original.file }).then(() => this.copyToDisk(projectId));
+				trackStore(current.id, copy, original.file, projectId);
+				await copy.catch(error => console.warn("[storage] could not copy the original again", current.name, error));
+			}
+		});
+		void write.catch(rejectReady);
+		return ready;
+	}
+
+	/**
 	 * «Collect files into the project»: a file used where it is gets a copy in the project, then its line says so. Cut
 	 * by a crash, the line still says «where it is» (the original is used) and the half copy is cleared at the next open.
 	 */
-	async collectMediaAsset({ projectId, asset }: { projectId: string; asset: MediaAsset }): Promise<boolean> {
+	async collectMediaAsset(args: { projectId: string; asset: MediaAsset }): Promise<boolean> {
+		return (await this.collectMediaAssetWithFile(args)) !== null;
+	}
+
+	/** The exact independent File receipt, read while the accepted collection
+	 * still owns its storage key. The live editor must not keep the external
+	 * disk-backed File after telling the user that collection is complete. */
+	async collectMediaAssetWithFile({ projectId, asset }: { projectId: string; asset: MediaAsset }): Promise<File | null> {
 		return this.writeMedia(projectId, asset.id, async () => {
 			const { mediaMetadataAdapter, mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
 			const listed = await mediaMetadataAdapter.get(asset.id);
-			if (!listed?.inPlace) return false;
+			if (!listed?.inPlace) return null;
 			// Collect snapshots the whole list before copying, sometimes minutes
 			// before this item. Never put an earlier source under a later relink.
 			const before = asset.source, now = listed.source;
@@ -1022,10 +1085,12 @@ class StorageService {
 				throw new Error("The source changed before collection. Collect its current file instead.");
 			}
 			await mediaAssetsAdapter.set({ key: asset.id, value: asset.file });
+			const durable = await mediaAssetsAdapter.get(asset.id);
+			if (!durable || durable.size !== asset.file.size) throw new Error("The collected media copy is incomplete");
 			const { inPlace: _inPlace, ...copied } = listed;
 			await mediaMetadataAdapter.set({ key: asset.id, value: { ...copied, size: asset.file.size, lastModified: asset.file.lastModified } });
 			this.copyToDisk(projectId);
-			return true;
+			return asNamedFile(durable, asset.name);
 		});
 	}
 

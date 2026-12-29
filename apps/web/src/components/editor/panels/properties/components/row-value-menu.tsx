@@ -11,11 +11,11 @@ import {
 import { EditorCore } from "@/core";
 import type { ParamValue } from "@/params";
 import { resolveAnimationPathValueAtTime } from "@/animation";
-import { getElementParams } from "@/params/registry";
+import { getElementParams, readElementParamValue } from "@/params/registry";
 import { buildParamUpdates } from "../hooks/apply-params";
 import { getElementPlayhead } from "../hooks/use-element-playhead";
 import { type CopiedValues, setCopiedValues, useParamValueClipboard } from "@/params/value-clipboard";
-import { applyParamValues, type ClipScope, countParamTargets, paramValuesPatch, readParamValues } from "@/actions/apply-to-all";
+import { applyParamValues, clipsInScope, type ClipScope, countParamTargets, paramValuesPatch, readParamValues } from "@/actions/apply-to-all";
 import { toast } from "sonner";
 
 /** How a row copies and pastes its value; rows without one use the selected clips' params named by the row id. */
@@ -138,6 +138,33 @@ export function RowValueMenu({
 	);
 }
 
+/** Apply the displayed row values the same way its fields do: key animated targets at the
+ * current playhead, keep base edits outside a clip, and leave a source already showing the value alone. */
+function applyVisibleRowValues(editor: EditorCore, values: Record<string, ParamValue>, scope: ClipScope): number {
+	const playheadTime = editor.playback.getCurrentTime();
+	const updates = clipsInScope(editor, scope).flatMap(({ track, element }) => {
+		const params = getElementParams({ element });
+		const entries = Object.entries(values).flatMap(([key, value]) => {
+			const param = params.find(candidate => candidate.key === key);
+			return param ? [{ param, value }] : [];
+		});
+		if (entries.length !== Object.keys(values).length) return [];
+		const place = getElementPlayhead({ playheadTime, startTime: element.startTime, duration: element.duration });
+		const changed = entries.filter(({ param, value }) => {
+			const base = readElementParamValue({ element, param }) ?? param.default;
+			const shown = place.isPlayheadWithinElementRange
+				? resolveAnimationPathValueAtTime({ animations: element.animations, propertyPath: param.key, localTime: place.localTime, fallbackValue: base })
+				: base;
+			return shown !== value;
+		});
+		if (changed.length === 0) return [];
+		const patch = buildParamUpdates({ element, entries: changed, ...place });
+		return Object.keys(patch).length > 0 ? [{ trackId: track.id, elementId: element.id, patch }] : [];
+	});
+	if (updates.length > 0) editor.timeline.updateElements({ updates });
+	return updates.length;
+}
+
 /** Rendered only while the menu is open: what can be pasted and applied is worked out then, not on every edit. */
 function RowValueMenuItems({ actions }: { actions: RowValueClipboard }) {
 	const copied = useParamValueClipboard((state) => state.copied);
@@ -148,7 +175,7 @@ function RowValueMenuItems({ actions }: { actions: RowValueClipboard }) {
 	// «Apply to all»: this row's value onto the other selected clips, or every clip of their tracks (one ⌘Z).
 	const applyTo = (scope: ClipScope) => {
 		if (!own) return;
-		const changed = applyParamValues(editor, own.values, scope);
+		const changed = applyVisibleRowValues(editor, own.values, scope);
 		if (changed > 0) toast.success(`${own.label} applied to ${changed} ${changed === 1 ? "clip" : "clips"}`);
 	};
 	return (

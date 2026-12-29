@@ -45,21 +45,24 @@ export function resolveTypedColor({
 	format,
 	current,
 	alpha,
+	allowSameColor = false,
 }: {
 	input: string;
 	format: ColorFormat;
 	current: string;
 	alpha: number;
+	/** A deliberate edit of Mixed clips may choose the first clip's existing colour. */
+	allowSameColor?: boolean;
 }): string | null {
 	const parsed = parseColorInput({ input, format });
-	let next: string | null = parsed ? appendAlpha({ rgbHex: parsed, alpha }) : null;
+	let next: string | null = parsed ? (parsed.length === 8 ? parsed : appendAlpha({ rgbHex: parsed, alpha })) : null;
 	if (!next) {
 		const extracted = extractColorFromText({ text: input });
 		if (extracted) {
 			next = extracted.length > 6 ? extracted : appendAlpha({ rgbHex: extracted, alpha });
 		}
 	}
-	if (!next || isSameColor({ a: next, b: current })) return null;
+	if (!next || (!allowSameColor && isSameColor({ a: next, b: current }))) return null;
 	return next;
 }
 
@@ -77,6 +80,7 @@ const CHECKERBOARD_STYLE = {
 
 interface ColorPickerContentProps {
 	value?: string;
+	mixed?: boolean;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
 	allowAlpha?: boolean;
@@ -86,6 +90,7 @@ interface ColorPickerContentProps {
 
 function ColorPickerContent({
 	value = "FFFFFF",
+	mixed = false,
 	onChange,
 	onChangeEnd,
 	allowAlpha = true,
@@ -97,6 +102,7 @@ function ColorPickerContent({
 	>(null);
 	const [internalHue, setInternalHue] = useState(0);
 	const [inputValue, setInputValue] = useState(value);
+	const inputEdited = useRef(false);
 	const [colorFormat, setColorFormat] = useState<ColorFormat>("hex");
 
 	const saturationRef = useRef<HTMLButtonElement>(null);
@@ -110,11 +116,11 @@ function ColorPickerContent({
 		(nextHex: string) => {
 			latestDragColorRef.current = nextHex;
 			const gesture = gestureRef.current;
-			if (gesture && !gesture.changed && isSameColor({ a: nextHex, b: gesture.start })) return;
+			if (!mixed && gesture && !gesture.changed && isSameColor({ a: nextHex, b: gesture.start })) return;
 			if (gesture) gesture.changed = true;
 			onChange?.(nextHex);
 		},
-		[onChange],
+		[onChange, mixed],
 	);
 
 	const isEyeDropperSupported =
@@ -129,7 +135,8 @@ function ColorPickerContent({
 
 	useEffect(() => {
 		setInputValue(formatColorValue({ hex: value, format: colorFormat }));
-	}, [value, colorFormat]);
+		inputEdited.current = false;
+	}, [value, colorFormat, mixed]);
 
 	useEffect(() => {
 		const handleMouseMove = (event: MouseEvent) => {
@@ -207,7 +214,7 @@ function ColorPickerContent({
 			const result = await dropper.open();
 			const hex = result.sRGBHex.replace("#", "").toLowerCase();
 			const finalHex = appendAlpha({ rgbHex: hex, alpha });
-			if (isSameColor({ a: finalHex, b: value })) return;
+			if (!mixed && isSameColor({ a: finalHex, b: value })) return;
 			onChange?.(finalHex);
 			onChangeEnd?.(finalHex);
 		} catch {
@@ -263,15 +270,26 @@ function ColorPickerContent({
 	};
 
 	const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+		inputEdited.current = true;
 		setInputValue(
 			colorFormat === "hex"
-				? event.target.value.replace("#", "")
+				? event.target.value.replace(/^#/, "")
 				: event.target.value,
 		);
 	};
 
+	const cancelInputValue = () => {
+		inputEdited.current = false;
+		setInputValue(formatColorValue({ hex: value, format: colorFormat }));
+	};
+
 	const commitInputValue = () => {
-		const nextHex = resolveTypedColor({ input: inputValue, format: colorFormat, current: value, alpha });
+		// Paste commits immediately; Escape has discarded the local draft. Neither
+		// a subsequent blur nor closing the popover should commit that old text.
+		if (!inputEdited.current) return cancelInputValue();
+		const allowSameColor = mixed;
+		inputEdited.current = false;
+		const nextHex = resolveTypedColor({ input: inputValue, format: colorFormat, current: value, alpha, allowSameColor });
 		if (!nextHex) {
 			// Unreadable ("zzzz") or unchanged: show the colour the clip really has, commit nothing.
 			setInputValue(formatColorValue({ hex: value, format: colorFormat }));
@@ -284,8 +302,13 @@ function ColorPickerContent({
 	const handleInputBlur = () => commitInputValue();
 
 	const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-		// Enter only leaves the field; leaving commits. Committing here too made two undo steps per colour.
-		if (event.key === "Enter") event.currentTarget.blur();
+		// Enter only leaves the field; leaving commits. Escape discards the draft before blur.
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			cancelInputValue();
+			event.currentTarget.blur();
+		} else if (event.key === "Enter") event.currentTarget.blur();
 	};
 
 	const handlePaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
@@ -294,11 +317,12 @@ function ColorPickerContent({
 		if (!extractedHex) return;
 
 		event.preventDefault();
+		inputEdited.current = false;
 		const hasExplicitAlpha = extractedHex.length > 6;
 		const finalHex = hasExplicitAlpha
 			? extractedHex
 			: appendAlpha({ rgbHex: extractedHex, alpha });
-		if (isSameColor({ a: finalHex, b: value })) return;
+		if (!mixed && isSameColor({ a: finalHex, b: value })) return;
 		onChange?.(finalHex);
 		onChangeEnd?.(finalHex);
 	};
@@ -324,6 +348,9 @@ function ColorPickerContent({
 			onCloseAutoFocus={(event) => {
 				event.preventDefault();
 			}}
+			// Radix may handle Escape at the popup level before the focused
+			// input receives it. Mark the draft cancelled before closing/blur.
+			onEscapeKeyDown={cancelInputValue}
 			onInteractOutside={(event) => {
 				if (isDragging) event.preventDefault();
 			}}
@@ -449,6 +476,8 @@ function ColorPickerContent({
 
 interface ColorPickerProps {
 	value?: string;
+	/** Several clips with different colours; the first is a reference, not a common value. */
+	mixed?: boolean;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
 	allowAlpha?: boolean;
@@ -464,6 +493,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 		{
 			className,
 			value = "FFFFFF",
+			mixed = false,
 			onChange,
 			onChangeEnd,
 			allowAlpha,
@@ -477,13 +507,23 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 		const { alpha } = parseHexAlpha({ hex: value });
 
 		const [inputValue, setInputValue] = useState(value);
+		const inputEdited = useRef(false);
 
 		useEffect(() => {
 			setInputValue(value);
-		}, [value]);
+			inputEdited.current = false;
+		}, [value, mixed]);
+
+		const cancelInputValue = () => {
+			inputEdited.current = false;
+			setInputValue(value);
+		};
 
 		const commitInputValue = (raw: string) => {
-			const nextHex = resolveTypedColor({ input: raw.replace("#", ""), format: "hex", current: value, alpha });
+			if (!inputEdited.current) return cancelInputValue();
+			const allowSameColor = mixed;
+			inputEdited.current = false;
+			const nextHex = resolveTypedColor({ input: raw, format: "hex", current: value, alpha, allowSameColor });
 			if (!nextHex) {
 				// Unreadable or unchanged: back to the real colour, no commit (no empty undo step).
 				setInputValue(value);
@@ -494,7 +534,8 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 		};
 
 		const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-			setInputValue(event.target.value.replace("#", ""));
+			inputEdited.current = true;
+			setInputValue(event.target.value.replace(/^#/, ""));
 		};
 
 		const handleInputBlur = () => commitInputValue(inputValue);
@@ -502,8 +543,13 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 		const handleInputKeyDown = (
 			event: React.KeyboardEvent<HTMLInputElement>,
 		) => {
-			// Enter only leaves the field; leaving commits once.
-			if (event.key === "Enter") event.currentTarget.blur();
+			// Enter only leaves the field; leaving commits once. Escape never commits.
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				cancelInputValue();
+				event.currentTarget.blur();
+			} else if (event.key === "Enter") event.currentTarget.blur();
 		};
 
 		const handlePaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
@@ -511,11 +557,12 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 			const extractedHex = extractColorFromText({ text: pastedText });
 			if (!extractedHex) return;
 			event.preventDefault();
+			inputEdited.current = false;
 			const hasExplicitAlpha = extractedHex.length > 6;
 			const finalHex = hasExplicitAlpha
 				? extractedHex
 				: appendAlpha({ rgbHex: extractedHex, alpha });
-			if (isSameColor({ a: finalHex, b: value })) return;
+			if (!mixed && isSameColor({ a: finalHex, b: value })) return;
 			onChange?.(finalHex);
 			onChangeEnd?.(finalHex);
 		};
@@ -563,6 +610,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 				</div>
 				<ColorPickerContent
 					value={value}
+					mixed={mixed}
 					onChange={onChange}
 					onChangeEnd={onChangeEnd}
 					allowAlpha={allowAlpha}

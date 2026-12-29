@@ -7,6 +7,7 @@ import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media
 import type { MediaAsset } from "@/media/types";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
 import { storageService } from "@/services/storage/service";
+import { acquireDiskMediaRetention } from "@/services/storage/disk-copies";
 import { getRecoveryJournalState, isOpenableProject, projectBackups, readRecoveryJournalsForMediaRetention } from "@/services/storage/recovery";
 import { videoCache } from "@/services/video-cache/service";
 import { waveformCache } from "@/services/waveform-cache/service";
@@ -57,6 +58,7 @@ async function deleteAfterVersionCheck(projectId: string, pending: Set<string>, 
 	if (!ids.length) return;
 	const revision = projectBackups.mediaRetentionRevision(projectId);
 	if (revision === null) return; // an in-flight version may still reference these bytes
+	let disk: Awaited<ReturnType<typeof acquireDiskMediaRetention>> = null;
 	try {
 		const recovery = EditorCore.getInstance().project.getRecoveryCandidate();
 		if (recovery?.projectId === projectId) return; // unresolved recovery may own older media
@@ -64,9 +66,12 @@ async function deleteAfterVersionCheck(projectId: string, pending: Set<string>, 
 		const backups = await projectBackups.list({ projectId, requireComplete: true });
 		const journals = await readRecoveryJournalsForMediaRetention(projectId);
 		if (!journals) return;
+		disk = await acquireDiskMediaRetention(projectId);
+		if (!disk) return;
 		const snapshots = [...backups.map(backup => backup.project), ...journals.map(journal => journal.project)];
 		if (snapshots.some(snapshot => !isOpenableProject(snapshot) || snapshot.metadata.id !== projectId)) return;
 		const retained = mediaIdsIn(snapshots.map(snapshot => [snapshot.scenes, snapshot.boards]));
+		for (const mediaId of disk.mediaIds) retained.add(mediaId);
 		const queue = [...retained];
 		for (let start = 0; start < queue.length;) {
 			const batch = queue.slice(start, start + 8);
@@ -103,7 +108,25 @@ async function deleteAfterVersionCheck(projectId: string, pending: Set<string>, 
 	} catch (error) {
 		// Cannot certify retention, so leave the removal journal hidden and retry.
 		console.warn("Couldn't verify retained media versions:", error);
-	}
+	} finally { disk?.release(); }
+}
+
+/** Import Undo can hide its new file immediately but must use the same
+ * complete history check as any other media removal. Serialize independent
+ * import reclamations in one project so an empty-history cleanup does not
+ * leave a sibling behind just because it held the project's short lease. */
+const importReclaims = new Map<string, Promise<void>>();
+export function reclaimUndoneMedia(projectId: string, ids: readonly string[]): Promise<void> {
+	const run = async () => {
+		const pending = removedMedia.get(projectId);
+		if (!pending) return;
+		await deleteAfterVersionCheck(projectId, pending, ids.filter(id => pending.has(id)));
+	};
+	const work = (importReclaims.get(projectId) ?? Promise.resolve()).then(run);
+	importReclaims.set(projectId, work);
+	const clear = () => { if (importReclaims.get(projectId) === work) importReclaims.delete(projectId); };
+	void work.then(clear, clear);
+	return work;
 }
 
 /** Hidden from Media while its bytes are retained for Undo (or a deferred disk cleanup). */

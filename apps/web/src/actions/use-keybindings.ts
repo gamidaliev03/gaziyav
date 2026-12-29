@@ -220,6 +220,9 @@ export function useKeybindingsListener() {
 				ev.preventDefault();
 				return;
 			}
+			// Native selected text owns its Cut even inside Media. Otherwise an unsupported Media Cut
+			// is consumed too: never remove a different Timeline selection or replace its clipboard.
+			if (boundAction === "cut-selected" && isNativeCopyOrCutKeyEvent(ev, "cut") && hasActiveNonEmptyTextSelection()) return;
 			// ⌫ / Delete in Media: both the ordinary and ripple-delete keymap bindings belong to Media.
 			if (routeMediaDeleteAction(boundAction)) {
 				ev.preventDefault();
@@ -234,7 +237,12 @@ export function useKeybindingsListener() {
 				return;
 			}
 			if (boundAction === "cut-selected" && isNativeCopyOrCutKeyEvent(ev, "cut")) {
-				if (hasActiveNonEmptyTextSelection()) return;
+				// Mask points have no clipboard representation. The action guard explains
+				// the refusal; also prevent a native cut event from stamping an old marker.
+				if (editor.selection.getActiveSelectionKind() === "mask-points") {
+					ev.preventDefault();
+					handledCodes.add(ev.code);
+				}
 				invokeAction("cut-selected", undefined, "keypress");
 				return;
 			}

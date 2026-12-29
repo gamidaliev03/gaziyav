@@ -300,6 +300,7 @@ export class TrimPointer {
 		const session = TrimSession.start(editor, hit.target);
 		const onMove = (e: MouseEvent) => this.onMove(e);
 		const onUp = (e: MouseEvent) => this.onUp(e);
+		const onCancel = () => this.cancel();
 		const onScroll = () => {
 			if (this.gesture) this.noteMovement(this.gesture, scroller.scrollLeft);
 			this.schedule();
@@ -340,6 +341,8 @@ export class TrimPointer {
 			stop: () => {
 				document.removeEventListener("mousemove", onMove, true);
 				document.removeEventListener("mouseup", onUp, true);
+				document.removeEventListener("pointercancel", onCancel);
+				if (typeof window !== "undefined") window.removeEventListener("blur", onCancel);
 				scroller.removeEventListener("scroll", onScroll);
 				if (frameRequest) cancelAnimationFrame(frameRequest);
 				if (gesture.rest) clearTimeout(gesture.rest);
@@ -358,6 +361,9 @@ export class TrimPointer {
 		this.gesture = gesture;
 		document.addEventListener("mousemove", onMove, true);
 		document.addEventListener("mouseup", onUp, true);
+		// Like classic trim and Rate Stretch, an interrupted gesture is not a release.
+		document.addEventListener("pointercancel", onCancel);
+		if (typeof window !== "undefined") window.addEventListener("blur", onCancel);
 		scroller.addEventListener("scroll", onScroll, { passive: true });
 		if (session) {
 			document.documentElement.dataset.trimDrag = cursorFor(hit.target);

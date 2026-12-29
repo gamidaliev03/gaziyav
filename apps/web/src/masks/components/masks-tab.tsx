@@ -664,6 +664,7 @@ function MaskNumberField({
 			// Esc/pointercancel must drop the live mask, not preview the rounded field's old value.
 			// A shape dragged on the canvas can contain fractional geometry the field does not display.
 			onScrubCancel={() => editor.timeline.discardPreview()}
+			cancelOnReturnToStart
 		/>
 	);
 }

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
 import { isProjectDiskCopy, projectEditTime } from "../project-copy";
+import { mediaDependencies, mediaIdsIn } from "@/media/references";
 
 export const MAX_PROJECT_CODE_UNITS = 300 * 1024 * 1024;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -353,6 +354,56 @@ export function listProjectVersions(id: string): Array<{ file: string; savedAt: 
 		return { file: path.basename(f), savedAt: st.mtimeMs, bytes: st.size };
 	});
 }
+/** Strict compact retention roots for media reclamation, not the forgiving
+ * versions UI: current, .prev and every kept disk version can reopen an
+ * edit. An unreadable/oversized/incomplete history is NOT an empty list. */
+export function projectMediaRetentionIds(id: string): string[] {
+	const current = fileOf(id);
+	if (readTombstone(id)) return [];
+	let versions: string[];
+	try {
+		const dir = versionDir(id);
+		versions = fs.readdirSync(dir).filter(name => name.endsWith(".json")).map(name => path.join(dir, name));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		versions = [];
+	}
+	const roots = new Set<string>();
+	let remaining = 128 * 1024 * 1024; // bounded read; defer reclaim on very large histories
+	for (const [file, optional] of [[current, true], [`${current}.prev`, true], ...versions.map(file => [file, false] as const)] as const) {
+		let size: number;
+		try { size = fs.statSync(file).size; }
+		catch (error) {
+			if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		if (size > remaining) throw new Error("Disk version history exceeds media-retention read budget");
+		remaining -= size;
+		// Once a file is known to exist, any read error is uncertainty.
+		const copy: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+		if (!isProjectDiskCopy(copy, id)) throw new Error("Could not verify a disk project version");
+		const byId = new Map(copy.media.map(asset => [asset.id, asset]));
+		const legacyOriginals = new Map<string, string[]>();
+		for (const asset of copy.media) if (asset.editingOriginalOf) {
+			const old = legacyOriginals.get(asset.editingOriginalOf) ?? [];
+			old.push(asset.id);
+			legacyOriginals.set(asset.editingOriginalOf, old);
+		}
+		const retained = mediaIdsIn([copy.project.scenes, copy.project.boards]);
+		for (const mediaId of retained) {
+			const metadata = byId.get(mediaId);
+			if (!metadata) throw new Error("A disk version has incomplete media metadata");
+			for (const dependency of mediaDependencies(metadata)) retained.add(dependency);
+			if (metadata.editingOriginalId) retained.add(metadata.editingOriginalId);
+			else if (metadata.editingOriginalId === undefined) {
+				for (const original of legacyOriginals.get(mediaId) ?? []) retained.add(original);
+			}
+		}
+		for (const mediaId of retained) roots.add(mediaId);
+	}
+	return [...roots];
+}
+
 function keepVersion(id: string, file: string, bytes: number) {
 	try {
 		const list = versionsOf(id);

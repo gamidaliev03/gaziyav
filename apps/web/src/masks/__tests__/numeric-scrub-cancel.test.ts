@@ -127,3 +127,42 @@ for (const key of ["width", "centerX"] as const) for (const cancel of ["Escape",
 		}
 	});
 }
+
+for (const key of ["width", "centerX"] as const) {
+	test(`mask ${key}: actual displayed number grip returned to start does not round precise canvas geometry or create Undo`, async () => {
+		const f=await fixture();
+		const exact=structuredClone(f.get()),depth=f.ed.command.depth();
+		const props=f.control(key);
+		let press!: (event:unknown)=>void;
+		function Harness(){
+			const number=f.UI.NumberField(props);
+			const grip=find(number,n=>(n.props as {"aria-label"?:string})["aria-label"]==="Drag to adjust value");
+			if(!grip)throw Error("Actual visible mask grip missing");
+			press=(grip.props as {onPointerDown:(event:unknown)=>void}).onPointerDown;
+			return null;
+		}
+		renderToString(createElement(Harness));
+		const scope=new EventTarget(),prior=Object.getOwnPropertyDescriptor(globalThis,"document");
+		Object.defineProperty(globalThis,"document",{configurable:true,value:scope});
+		const down=()=>press({button:0,clientX:100});
+		const move=(x:number,delta:number)=>scope.dispatchEvent(Object.assign(new Event("pointermove"),{clientX:x,movementX:delta}));
+		const up=()=>scope.dispatchEvent(new Event("pointerup"));
+		try{
+			down();move(120,20);
+			expect(f.ed.timeline.isPreviewActive()).toBe(true);
+			expect(f.get(true)).not.toEqual(exact);
+			move(100,-20);up();
+			expect(f.get()).toEqual(exact);
+			expect(f.ed.timeline.isPreviewActive()).toBe(false);
+			expect(f.ed.command.depth()).toBe(depth);
+			// A genuine one-direction adjustment still commits, one Undo restores the exact original.
+			down();move(120,20);up();
+			expect(f.get()).not.toEqual(exact);
+			expect(f.ed.command.depth()).toBe(depth+1);
+			f.ed.command.undo();expect(f.get()).toEqual(exact);
+		}finally{
+			cancelInteraction();
+			if(prior)Object.defineProperty(globalThis,"document",prior);else Reflect.deleteProperty(globalThis,"document");
+		}
+	});
+}

@@ -28,6 +28,7 @@ import { buildDefaultScene, getProjectDurationFromScenes } from "@/timeline/scen
 import { cardIsOld, firstClipPicture } from "@/project/card-picture";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
+import { VideoCache } from "@/services/video-cache/service";
 import { releaseUnpinnedCustomLuts } from "@/effects/luts/looks";
 import {
 	CURRENT_PROJECT_VERSION,
@@ -1253,18 +1254,47 @@ export class ProjectManager {
 		});
 	}
 
+	/** The editor's Versions dialog accepts browser and native-disk snapshots.
+	 * Use the same validated staging/publication path as Restore-as-New,
+	 * rather than maintaining a second, less safe media-copy implementation. */
+	async openVersionSnapshotAsCopy({
+		sourceProjectId, snapshot, name, hasOwnershipDiverged, beforePublication,
+	}: {
+		sourceProjectId: string;
+		snapshot: SerializedProject;
+		name: string;
+		hasOwnershipDiverged: () => boolean;
+		beforePublication: () => Promise<boolean>;
+	}): Promise<string | null> {
+		return this.saveSnapshotAsNewProject({
+			sourceProjectId, snapshot, suffix: "restored", name,
+			hasOwnershipDiverged, beforePublication, stripCopiedReceipts: true,
+			// The editor route subsequently opens the copy, whose join-on-open
+			// records its own before-join version as it did previously.
+			joinBeforePublication: false,
+		});
+	}
+
 	private async saveSnapshotAsNewProject({
 		sourceProjectId,
 		snapshot,
 		suffix,
+		name,
 		signal,
 		hasOwnershipDiverged,
+		beforePublication,
+		stripCopiedReceipts = false,
+		joinBeforePublication = true,
 	}: {
 		sourceProjectId: string;
 		snapshot: SerializedProject;
 		suffix: string;
+		name?: string;
 		signal?: AbortSignal;
 		hasOwnershipDiverged?: () => boolean;
+		beforePublication?: () => Promise<boolean>;
+		stripCopiedReceipts?: boolean;
+		joinBeforePublication?: boolean;
 	}): Promise<string | null> {
 		const isCancelled = () => Boolean(signal?.aborted) || Boolean(hasOwnershipDiverged?.());
 		if (isCancelled()) return null;
@@ -1281,15 +1311,17 @@ export class ProjectManager {
 		}
 
 		let normalized = upgraded;
-		try {
-			const { joinedDocument } = await import("@/project/join-on-open");
-			if (isCancelled()) return null;
-			const joined = joinedDocument(upgraded);
-			if (isProjectSnapshot(joined, sourceProjectId) && isOpenableProject(joined)) {
-				normalized = joined;
+		if (joinBeforePublication) {
+			try {
+				const { joinedDocument } = await import("@/project/join-on-open");
+				if (isCancelled()) return null;
+				const joined = joinedDocument(upgraded);
+				if (isProjectSnapshot(joined, sourceProjectId) && isOpenableProject(joined)) {
+					normalized = joined;
+				}
+			} catch {
+				normalized = upgraded;
 			}
-		} catch {
-			normalized = upgraded;
 		}
 
 		const newProjectId = generateUUID();
@@ -1298,10 +1330,11 @@ export class ProjectManager {
 		const { id: _storedId, ...content } = normalized as SerializedProject & { id?: string };
 		const nextSerialized: SerializedProject = {
 			...content,
+			...(stripCopiedReceipts && content.boards && { boards: boardsForProjectCopy(content.boards) }),
 			metadata: {
 				...normalized.metadata,
 				id: newProjectId,
-				name: `${normalized.metadata.name} (${suffix})`,
+				name: name ?? `${normalized.metadata.name} (${suffix})`,
 				createdAt: now,
 				updatedAt: now,
 				renamed: true,
@@ -1384,7 +1417,8 @@ export class ProjectManager {
 				}
 			}
 
-			if (isCancelled()) {
+			const canPublish = !isCancelled() && (!beforePublication || await beforePublication());
+			if (!canPublish || isCancelled()) {
 				if (stagedMediaWritten) {
 					await storageService.deleteProjectMedia({ projectId: newProjectId }).catch(() => {});
 				}
@@ -2257,6 +2291,9 @@ export class ProjectManager {
 			width: canvasSize.width,
 			height: canvasSize.height,
 			fps: this.active.settings.fps,
+			// A card may seek to the start of a clip while the live preview is playing elsewhere.
+			// Never borrow its active decoder or leave the card's own input open after finishing.
+			videoCache: new VideoCache({ prefetch: false }),
 		});
 
 		const tempCanvas = document.createElement("canvas");
@@ -2268,12 +2305,16 @@ export class ProjectManager {
 		const total = Math.max(0, Number(duration) || 0);
 		const moments = [0, total * 0.25, total * 0.5].filter((t, i, all) => all.indexOf(t) === i);
 		let picked = false;
-		for (const time of moments) {
-			await renderer.renderToCanvas({ node: scene, time: time as typeof duration, targetCanvas: tempCanvas });
-			if (!isMostlyBlack(tempCanvas)) {
-				picked = true;
-				break;
+		try {
+			for (const time of moments) {
+				const rendered = await renderer.renderToCanvas({ node: scene, time: time as typeof duration, targetCanvas: tempCanvas });
+				if (rendered && !isMostlyBlack(tempCanvas)) {
+					picked = true;
+					break;
+				}
 			}
+		} finally {
+			renderer.videoCache.clearAll();
 		}
 
 		// Small and light: the projects page shows ~240 px cards.

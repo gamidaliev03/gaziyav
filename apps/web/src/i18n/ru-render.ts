@@ -1,5 +1,6 @@
 // Russian text of this area, keyed by the English source text like ru.ts.
 export const RU_RENDER: Record<string, string> = {
+	"Wait for the current export to finish.": "Дождитесь завершения текущего экспорта.",
 	"Rendering an AI layer failed. Try Export again.": "Не удалось обработать графический слой. Повторите экспорт.",
 	"The graphics renderer could not start.": "Не удалось запустить обработку графики.",
 	"The graphics renderer lost the job status. Try Export again.": "Не удалось получить состояние обработки графики. Повторите экспорт.",

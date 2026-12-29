@@ -106,7 +106,7 @@ import { isElementMuted } from "@/timeline/audio-state";
 import { LayerTransitionMenuItem } from "@/transitions/components/layer-transition-section";
 import { roundFrameTicks, TICKS_PER_SECOND } from "@/wasm";
 import { canExtend, openExtend } from "./run";
-import { isClipMenuTargetCurrent, selectMenuClip, type ClipMenuTarget } from "./clip-menu-target";
+import { isClipMenuTargetCurrent, previewClipMenuOverwrite, selectMenuClip, type ClipMenuTarget } from "./clip-menu-target";
 
 /** The AI tools of the inspector a clip can be sent to from its menu (each opens its own row there). */
 const AI_SECTIONS: ReadonlyArray<{
@@ -480,7 +480,7 @@ export function ClipContextMenuContent({
 						disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 						onClick={(event) => {
 							event.stopPropagation();
-							editor.clipboard.previewOverwrite({ targetTrackId: trackId, replaceRange: false, notifyLocked: true });
+							previewClipMenuOverwrite(editor, target, false);
 						}}
 					>
 						{t("Paste Over…")}
@@ -491,7 +491,7 @@ export function ClipContextMenuContent({
 						disabled={!editor.clipboard.canPreviewOverwriteOn(trackId)}
 						onClick={(event) => {
 							event.stopPropagation();
-							editor.clipboard.previewOverwrite({ targetTrackId: trackId, replaceRange: true, notifyLocked: true });
+							previewClipMenuOverwrite(editor, target, true);
 						}}
 					>
 						{t("Replace Range…")}

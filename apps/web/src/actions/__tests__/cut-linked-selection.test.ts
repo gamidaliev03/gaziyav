@@ -136,3 +136,48 @@ test.each([{linkage:true,locked:false},{linkage:false,locked:false},{linkage:tru
 		editor.command.undo();expect(f.snapshot()).toEqual(before);
 	} finally {f.close()}
 });
+
+test("Cut cannot remove the owning clip and its linked elements while mask points are active", async () => {
+	const f = fixture(true);
+	try {
+		const { editor, A } = f;
+		editor.selection.setSelectedElements({ elements: [f.ref("Picture B")] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const previous = editor.clipboard.getEntry(), revision = editor.clipboard.getRevision(), marker = editor.clipboard.getMarker();
+		const { freeformMaskDefinition } = await import("@/masks/freeform/definition");
+		const defaults = freeformMaskDefinition.buildDefault({} as never);
+		const path = ["a", "b", "c", "d"].map((id, i) => ({ id, x: i % 2 ? .2 : -.2, y: i < 2 ? -.2 : .2, inX: 0, inY: 0, outX: 0, outY: 0 }));
+		const mask = { ...defaults, id: "synthetic-mask", params: { ...defaults.params, path, closed: true } };
+		editor.timeline.updateElements({ updates: [{ ...A, patch: { masks: [mask] } as never }] });
+		editor.selection.setSelectedElements({ elements: [A] });
+		editor.selection.setSelectedMaskPoints({ selection: { ...A, maskId: mask.id, pointIds: ["b"] } });
+		expect(editor.selection.getActiveSelectionKind()).toBe("mask-points");
+		const before = f.snapshot(), depth = editor.command.depth(), selected = editor.selection.getSnapshot();
+		expect(action.cutSelectedClips(editor)).toBe(false);
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.selection.getSnapshot()).toEqual(selected);
+		expect(editor.clipboard.getEntry()).toBe(previous);
+		expect(editor.clipboard.getRevision()).toBe(revision);
+		expect(editor.clipboard.getMarker()).toBe(marker);
+		// A body selection intentionally selects the entire clip, and ordinary Cut still works.
+		editor.selection.setSelectedElements({ elements: [A] });
+		expect(action.cutSelectedClips(editor)).toBe(true);
+		expect(f.items().some(i => i.elementId === A.elementId)).toBe(false);
+		editor.command.undo();
+		expect(f.snapshot()).toEqual(before);
+	} finally { f.close(); }
+});
+
+test("the shared Cut precondition refuses unsupported mask-point clipboard operations", async () => {
+	const f = fixture(false);
+	try {
+		const { editor, A } = f;
+		editor.selection.setSelectedElements({ elements: [A] });
+		editor.selection.setSelectedMaskPoints({ selection: { ...A, maskId: "synthetic-mask", pointIds: ["b"] } });
+		const { whyNot } = await import("@/actions/preconditions");
+		expect(whyNot("cut-selected")).toBe("Cut is unavailable for mask points. Use Delete.");
+		editor.selection.setSelectedElements({ elements: [A] });
+		expect(whyNot("cut-selected")).toBeNull();
+	} finally { f.close(); }
+});

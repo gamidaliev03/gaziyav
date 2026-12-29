@@ -49,7 +49,9 @@ export async function renderStillFrame(
 				requestCompositorRedraw();
 			}
 		} else {
-			await renderer.renderToCanvas({ node: motion?.tree ?? tree, time, targetCanvas: canvas });
+			if (!(await renderer.renderToCanvas({ node: motion?.tree ?? tree, time, targetCanvas: canvas }))) {
+				throw new Error("The compositor is busy exporting.");
+			}
 		}
 	} finally {
 		motion?.release();

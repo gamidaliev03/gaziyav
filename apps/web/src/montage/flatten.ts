@@ -14,6 +14,7 @@ import { hasCompoundPicture, hasCompoundSound, isTrackMuted, OUTER_MIX, readOute
 import { readMixSettings } from "@/sounds/mix/fades";
 import { compoundRate, compoundWindow, trackToParentTime } from "./compound-speed";
 import { needsCompoundGroup, tagCompoundGroup } from "./compound-group";
+import { mapVisualPresetClock } from "@/animation/visual-preset-clock";
 
 let TICKS = 120000;
 /** The editor's ticks per second (set once by compositions.ts from the wasm timebase). */
@@ -51,6 +52,9 @@ function placeInWindow<T extends TimelineElement>(el: T, w: Window, keepAuthored
 	if (start < w.start) out = cutHead(out, w.start - start);
 	const over = out.startTime + out.duration - w.end;
 	if (over > 0) out = cutTail(out, over);
+	if (keepAuthoredFades && (start < w.start || over > 0)) {
+		out = mapVisualPresetClock(el, out, Math.max(0, w.start - start), 1);
+	}
 	// Opening a compound's visible window (including a marked export) does not edit
 	// the clips inside it. A clipped inner fade must not restart or resize to that
 	// window. Carry its envelope in the authored parent's time; the same gain
@@ -447,7 +451,7 @@ export function flattenCompositions({
 					keepAiLayers,
 				});
 				if (sped) {
-					const map = <K extends TimelineTrack>(t: K): K => trackToParentTime(t, el, speed);
+					const map = <K extends TimelineTrack>(t: K): K => trackToParentTime(t, el, speed, !keepAiLayers);
 					inner.tracks = { overlay: inner.tracks.overlay.map(map), main: map(inner.tracks.main), audio: inner.tracks.audio.map(map) };
 					// motion graphics inside keep their own pace: placed and cut at the compound's speed
 					inner.items = inner.items.map((it) => ({ ...it, from: sec(el.startTime - el.trimStart) + it.from / speed, dur: it.dur / speed }));

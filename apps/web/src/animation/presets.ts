@@ -8,6 +8,7 @@
  * The keyframable `anim.*` channels (offsetX/offsetY/scale/rotate/opacity/
  * reveal) are added on top, so hand-made keyframes still work.
  */
+import { readVisualPresetClock } from "./visual-preset-clock";
 import { resolveAnimationPathValueAtTime } from "@/animation/resolve";
 import type { ElementAnimations } from "@/animation/types";
 import { TICKS_PER_SECOND } from "@/wasm";
@@ -351,6 +352,16 @@ export function resolveTextAnimFrame({
 	const frame: TextAnimFrame = { ...IDENTITY_ANIM_FRAME };
 	const t = Math.max(0, localTime) / TICKS_PER_SECOND;
 	const total = Math.max(0, duration) / TICKS_PER_SECOND;
+	// A compound window may have clipped or retimed the visual leaf. Only the
+	// procedural preset phase is mapped to source time; anim.* keyframes below
+	// keep their already-shifted local clock.
+	const inClock = readVisualPresetClock(params, "in");
+	const outClock = readVisualPresetClock(params, "out");
+	const loopClock = readVisualPresetClock(params, "loop");
+	const sourceTime = (clock: typeof inClock) => clock ? Math.max(0, Math.min(clock.duration, clock.offset + Math.max(0, localTime) * clock.rate)) / TICKS_PER_SECOND : t;
+	const sourceDuration = (clock: typeof inClock) => clock ? clock.duration / TICKS_PER_SECOND : total;
+	const inTotal = sourceDuration(inClock), outTotal = sourceDuration(outClock);
+	const inTime = sourceTime(inClock), outTime = sourceTime(outClock);
 	const inDuration = Math.max(
 		0.05,
 		readNumber(params, "anim.inDuration", DEFAULT_ANIM_IN_DURATION),
@@ -360,19 +371,19 @@ export function resolveTextAnimFrame({
 		readNumber(params, "anim.outDuration", DEFAULT_ANIM_OUT_DURATION),
 	);
 	// Short clips: entrance and exit share the clip instead of overlapping.
-	const fitIn = Math.min(inDuration, total * (animOut === "none" ? 1 : 0.6));
-	const fitOut = Math.min(outDuration, total * (animIn === "none" ? 1 : 0.4));
+	const fitIn = Math.min(inDuration, inTotal * ((inClock ? inClock.otherEdge : animOut !== "none") ? 0.6 : 1));
+	const fitOut = Math.min(outDuration, outTotal * ((outClock ? outClock.otherEdge : animIn !== "none") ? 0.4 : 1));
 
 	if (animLoop !== "none") {
-		applyLoop({ frame, kind: animLoop, t, canvasWidth, canvasHeight });
+		applyLoop({ frame, kind: animLoop, t: sourceTime(loopClock), canvasWidth, canvasHeight });
 	}
 	if (animIn !== "none" && fitIn > 0) {
 		applyIn({
 			frame,
 			kind: animIn,
 			// a motion title's text starts after its plate (anim.inDelay, s)
-			p: clamp01((t - Math.max(0, readNumber(params, "anim.inDelay", 0))) / fitIn),
-			t,
+			p: clamp01((inTime - Math.max(0, readNumber(params, "anim.inDelay", 0))) / fitIn),
+			t: inTime,
 			canvasWidth,
 			canvasHeight,
 		});
@@ -383,7 +394,7 @@ export function resolveTextAnimFrame({
 		applyOut({
 			frame,
 			kind: animOut,
-			q: clamp01(1 - (total - t) / fitOut),
+			q: clamp01(1 - (outTotal - outTime) / fitOut),
 			canvasWidth,
 			canvasHeight,
 		});

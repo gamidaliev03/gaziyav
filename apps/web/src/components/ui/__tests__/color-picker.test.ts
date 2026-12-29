@@ -23,6 +23,11 @@ describe("colour picker: typed colours", () => {
 		expect(resolveTypedColor({ input: "FFF", format: "hex", current: "FFFFFF", alpha: 1 })).toBeNull();
 	});
 
+	test("an explicit Mixed same-color edit is accepted, but malformed input is not", () => {
+		expect(resolveTypedColor({ input: "FFFFFF", format: "hex", current: "FFFFFF", alpha: 1, allowSameColor: true })).toBe("FFFFFF");
+		expect(resolveTypedColor({ input: "zzzz", format: "hex", current: "FFFFFF", alpha: 1, allowSameColor: true })).toBeNull();
+	});
+
 	test("an unreadable value commits nothing", () => {
 		expect(resolveTypedColor({ input: "zzzz", format: "hex", current: "FF0000", alpha: 1 })).toBeNull();
 		expect(resolveTypedColor({ input: "", format: "hex", current: "FF0000", alpha: 1 })).toBeNull();
@@ -31,5 +36,24 @@ describe("colour picker: typed colours", () => {
 	test("other formats and CSS text still work", () => {
 		expect(resolveTypedColor({ input: "0, 0, 255", format: "rgb", current: "FFFFFF", alpha: 1 })).toBe("0000ff");
 		expect(resolveTypedColor({ input: "color: #123456;", format: "hex", current: "FFFFFF", alpha: 1 })).toBe("123456");
+	});
+});
+
+describe("colour picker: hexadecimal alpha and validity", () => {
+	const base={format:"hex" as const,current:"FFFFFF80",alpha:128/255};
+	test("explicit alpha replaces, rather than appends the old one",()=>{
+		expect(resolveTypedColor({...base,input:"11223340"})).toBe("11223340");
+		expect(resolveTypedColor({...base,input:"112233FF"})).toBe("112233FF");
+		expect(resolveTypedColor({...base,input:"1234"})).toBe("11223344");
+	});
+	test("explicit CSS alpha 1 is opaque, RGB-only CSS inherits the current alpha",()=>{
+		expect(resolveTypedColor({...base,input:"color: rgba(17, 34, 51, 1);"})).toBe("112233ff");
+		expect(resolveTypedColor({...base,input:"color: #112233;"})).toBe("11223380");
+	});
+	test("short RGB expands before inheriting existing alpha",()=>{
+		expect(resolveTypedColor({...base,input:"ABC"})).toBe("AABBCC80");
+	});
+	test("five or seven hex digits and misplaced hash are invalid drafts",()=>{
+		for(const input of ["12345","1234567","12#3"])expect(resolveTypedColor({...base,input})).toBeNull();
 	});
 });

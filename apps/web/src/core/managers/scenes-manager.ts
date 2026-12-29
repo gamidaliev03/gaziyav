@@ -1,4 +1,5 @@
 import type { EditorCore } from "@/core";
+import { useInOutStore } from "@/in-out/store";
 import type { Bookmark, SceneTracks, TScene } from "@/timeline";
 import { storageService } from "@/services/storage/service";
 import {
@@ -157,6 +158,10 @@ export class ScenesManager {
 		if (leaving && leaving.id !== sceneId) this.playheads.set(leaving.id, this.editor.playback.getCurrentTime());
 
 		const activeProject = this.editor.project.getActive();
+		const projectId = activeProject?.metadata.id ?? null;
+		if (leaving?.id !== sceneId || useInOutStore.getState().projectId !== projectId) {
+			useInOutStore.getState().resetForTimeline(projectId);
+		}
 
 		if (activeProject) {
 			const updatedProject = {
@@ -261,12 +266,14 @@ export class ScenesManager {
 					currentSceneId: result.project.currentSceneId,
 				});
 
+				useInOutStore.getState().resetForTimeline(projectId);
 				this.list = ensuredScenes;
 				this.active = currentScene;
 				this.notify();
 			}
 		} catch (error) {
 			console.error("Failed to load project scenes:", error);
+			useInOutStore.getState().resetForTimeline(null);
 			this.list = [];
 			this.active = null;
 			this.notify();
@@ -290,6 +297,7 @@ export class ScenesManager {
 
 		this.playheads.clear();
 		this.views.clear();
+		useInOutStore.getState().resetForTimeline(this.editor.project.getActiveOrNull()?.metadata.id ?? null);
 		this.list = ensuredScenes;
 		this.active = currentScene || fallbackScene;
 		this.notify();
@@ -315,6 +323,7 @@ export class ScenesManager {
 	}
 
 	clearScenes(): void {
+		useInOutStore.getState().resetForTimeline(null);
 		this.playheads.clear();
 		this.views.clear();
 		this.list = [];
@@ -344,11 +353,16 @@ export class ScenesManager {
 		scenes: TScene[];
 		activeSceneId?: string;
 	}): void {
-		this.list = scenes;
 		const nextActiveSceneId = activeSceneId ?? this.active?.id ?? null;
-		this.active = nextActiveSceneId
+		const nextActive = nextActiveSceneId
 			? (scenes.find((scene) => scene.id === nextActiveSceneId) ?? null)
 			: null;
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id ?? null;
+		if (nextActive?.id !== this.active?.id || useInOutStore.getState().projectId !== projectId) {
+			useInOutStore.getState().resetForTimeline(projectId);
+		}
+		this.list = scenes;
+		this.active = nextActive;
 		if (this.active) this.editor.selection.keepPresent({ tracks: this.active.tracks });
 		this.notify();
 

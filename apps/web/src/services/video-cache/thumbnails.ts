@@ -99,6 +99,13 @@ export function peekThumbnail(mediaId: string, time: number, height: number): Im
  * frames go, and the worker lets go of its file and its decoder of it.
  */
 export function forgetThumbnails(mediaId: string): void {
+	// Stop every job for the obsolete file before the worker forgets its demuxer. A frame already
+	// transferred across the worker boundary must not resurrect old filmstrip pixels after relink.
+	for (const [id, job] of [...jobs]) {
+		if (job.mediaId !== mediaId) continue;
+		post({ type: "cancel", id });
+		job.finish();
+	}
 	for (const [key, entry] of [...cache]) {
 		if (!key.startsWith(`${mediaId}|`)) continue;
 		cache.delete(key);
@@ -145,21 +152,47 @@ function store(key: string, bitmap: ImageBitmap, exact: boolean) {
 	noteUse(budget);
 }
 
+function retireWorker(thread: Worker, error: unknown): void {
+	// A renderer/worker failure must not strand all subsequent filmstrip requests on the dead worker.
+	if (worker !== thread) return;
+	worker = null;
+	console.warn("Thumbnail worker failed:", error);
+	try { thread.terminate(); } catch {}
+	for (const job of [...jobs.values()]) job.finish();
+}
+
 function post(message: ThumbnailWorkerRequest) {
-	worker?.postMessage(message);
+	const thread = worker;
+	if (!thread) return;
+	try { thread.postMessage(message); }
+	catch (error) { retireWorker(thread, error); }
 }
 
 function getWorker(): Worker | null {
 	if (worker) return worker;
 	if (typeof window === "undefined" || typeof Worker === "undefined") return null;
-	worker = new Worker(new URL("./thumbnails.worker.ts", import.meta.url), { type: "module" });
-	worker.onmessage = (event: MessageEvent<ThumbnailWorkerResponse>) => {
+	let thread: Worker;
+	try { thread = new Worker(new URL("./thumbnails.worker.ts", import.meta.url), { type: "module" }); }
+	catch (error) {
+		console.warn("Thumbnail worker failed:", error);
+		return null;
+	}
+	worker = thread;
+	thread.onmessage = (event: MessageEvent<ThumbnailWorkerResponse>) => {
 		const message = event.data;
+		if (worker !== thread) {
+			if (message.type === "frame") message.bitmap.close();
+			return;
+		}
 		const job = jobs.get(message.id);
 		if (message.type === "frame") {
-			const exact = job?.exact ?? false;
-			store(keyOf(message.mediaId, message.time, message.height), message.bitmap, exact);
-			job?.onFrame(message.time, message.bitmap);
+			if (!job || job.mediaId !== message.mediaId) {
+				// An aborted/forgotten request no longer owns the cache or any tile. Release its transferred bitmap.
+				message.bitmap.close();
+				return;
+			}
+			store(keyOf(message.mediaId, message.time, message.height), message.bitmap, job.exact);
+			job.onFrame(message.time, message.bitmap);
 		} else if (message.type === "error") {
 			console.warn("Thumbnails failed:", message.message);
 			job?.finish();
@@ -167,10 +200,7 @@ function getWorker(): Worker | null {
 			job?.finish();
 		}
 	};
-	worker.onerror = (event) => {
-		console.warn("Thumbnail worker failed:", event.message);
-		for (const job of [...jobs.values()]) job.finish();
-	};
+	thread.onerror = (event) => retireWorker(thread, event.message);
 	if (paused) post({ type: "pause", paused });
 	return worker;
 }

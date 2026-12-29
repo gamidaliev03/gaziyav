@@ -300,12 +300,15 @@ export function deleteSelectedMedia(): boolean {
 
 /** The two shipped keymaps bind Delete to different edit actions. In the focused Media list
  * both must use Media's selection and confirmation, not the retained Timeline selection.
+ * Cut is not a Media operation; consume it without deleting files or replacing the clip clipboard.
  * Preserve the existing standalone Source Monitor behavior outside the actual Media panel. */
 export function routeMediaDeleteAction(action: TActionWithOptionalArgs): boolean {
 	if (action === "delete-selected") return deleteSelectedMedia();
-	if (action !== "ripple-delete") return false;
+	if (action !== "ripple-delete" && action !== "cut-selected") return false;
 	const active = document.activeElement;
-	return active instanceof HTMLElement && !!active.closest("[data-assets-panel]") && deleteSelectedMedia();
+	if (!(active instanceof HTMLElement) || !active.closest("[data-assets-panel]")) return false;
+	if (action === "cut-selected") return !!active.closest(`[${SOURCE_SCOPE_ATTR}]`);
+	return deleteSelectedMedia();
 }
 
 /** The keys that move the monitor's playhead by themselves. */

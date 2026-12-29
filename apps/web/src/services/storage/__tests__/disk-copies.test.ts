@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
 	copyToDiskSoon,
+	acquireDiskMediaRetention,
 	flushPendingDiskCopy,
 	listDiskCopies,
 	removeDiskCopy,
@@ -30,6 +31,7 @@ beforeEach(() => {
 	reply = (copy) => receiptFor(copy);
 	Object.defineProperty(globalThis, "window", { configurable: true, value: { studioApp: {} } });
 	globalThis.fetch = (async (_input: string | URL | Request, request?: RequestInit) => {
+		if (String(_input).endsWith("/media-retention")) return Response.json({ mediaIds: ["retained-media"] });
 		if (request?.method !== "POST") return Response.json({ ok: true });
 		const copy = JSON.parse(String(request.body)) as ProjectDiskCopy;
 		writes.push(copy.savedAt);
@@ -136,4 +138,32 @@ test("Home can use local projects when the disk mirror list stalls", async () =>
 	} finally {
 		timeout.mockRestore();
 	}
+});
+
+test("native retention cannot start with a pending mirror write, and a new write waits until lease release", async () => {
+	queue(1);
+	expect(await acquireDiskMediaRetention(id)).toBeNull();
+	expect(await flushPendingDiskCopy(id)).toBe(true);
+	const proof = await acquireDiskMediaRetention(id);
+	expect(proof?.mediaIds).toEqual(["retained-media"]);
+	try {
+		queue(2);
+		expect(await flushPendingDiskCopy(id)).toBe(false);
+		expect(writes).toEqual([1]);
+		expect(await acquireDiskMediaRetention(id)).toBeNull();
+	} finally { proof?.release(); }
+	expect(await flushPendingDiskCopy(id)).toBe(true);
+	expect(writes).toEqual([1, 2]);
+});
+
+test("unavailable or malformed native retention manifest does not authorize deletion or strand the mirror queue", async () => {
+	const normal = globalThis.fetch;
+	for (const response of [Response.json(null), Response.json({ mediaIds: [42] }), new Response(null, { status: 503 })]) {
+		globalThis.fetch = Object.assign(async () => response, { preconnect: normal.preconnect });
+		expect(await acquireDiskMediaRetention(id)).toBeNull();
+	}
+	globalThis.fetch = normal;
+	queue(3);
+	expect(await flushPendingDiskCopy(id)).toBe(true);
+	expect(writes).toEqual([3]);
 });

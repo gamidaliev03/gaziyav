@@ -9,6 +9,7 @@ import type { CurveHandle, ElementAnimations } from "@/animation/types";
 import type { RetimeConfig, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { OUTER_MIX, type OuterMixLayer } from "./compound-sound";
 import { mapCompoundGroups } from "./compound-group";
+import { mapVisualPresetClock } from "@/animation/visual-preset-clock";
 
 export const COMPOUND_RATE = "compound.rate";
 /** Voices inside keep their pitch at the compound's speed. */
@@ -64,7 +65,7 @@ export function scaleRetime(retime: RetimeConfig | undefined, rate: number, keep
 }
 
 /** A clip of the compound's own timeline (cut to its window) at its place on the parent's, at the compound's speed. */
-export function toParentTime<T extends TimelineElement>(el: T, compound: TimelineElement, rate: number): T {
+export function toParentTime<T extends TimelineElement>(el: T, compound: TimelineElement, rate: number, keepPresetClock = true): T {
 	const at = (t: number) => Math.round(compound.startTime - compound.trimStart + t / rate);
 	const out: Record<string, unknown> = {
 		...el,
@@ -85,19 +86,19 @@ export function toParentTime<T extends TimelineElement>(el: T, compound: Timelin
 			})),
 		};
 	}
-	return out as T;
+	return keepPresetClock ? mapVisualPresetClock(el, out as T, 0, rate) : out as T;
 }
 
 /** A whole track of the compound's timeline mapped to the parent's (its transitions as long as the clips are short). */
-export function trackToParentTime<K extends TimelineTrack>(track: K, compound: TimelineElement, rate: number): K {
+export function trackToParentTime<K extends TimelineTrack>(track: K, compound: TimelineElement, rate: number, keepPresetClock = true): K {
 	const transitions = (track as { transitions?: { duration: number }[] }).transitions;
 	const mapped = {
 		...track,
-		elements: (track.elements as TimelineElement[]).map((e) => toParentTime(e, compound, rate)),
+		elements: (track.elements as TimelineElement[]).map((e) => toParentTime(e, compound, rate, keepPresetClock)),
 		...(transitions ? { transitions: transitions.map((t) => ({ ...t, duration: Math.round(t.duration / rate) })) } : {}),
 	} as K;
 	// Nested masks are evaluated in the same parent clock as their contents. A
 	// group left in the inner timeline's clock is inactive while its clips play,
 	// so the compositor draws them unmasked (or its animated mask drifts).
-	return mapCompoundGroups(mapped, (group) => toParentTime(group, compound, rate));
+	return mapCompoundGroups(mapped, (group) => toParentTime(group, compound, rate, keepPresetClock));
 }

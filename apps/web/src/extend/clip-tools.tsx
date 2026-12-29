@@ -176,6 +176,7 @@ function TranslateTool({ trackId, elementId }: { trackId: string; elementId: str
 		const projectId = chooseClip(trackId, elementId);
 		const now = currentClip(editor);
 		if (!now) return setProblem(t("Select a clip with speech"));
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		try {
 			const patch = useStudioStore.getState().patch;
 			if (cloning) {
@@ -191,7 +192,7 @@ function TranslateTool({ trackId, elementId }: { trackId: string; elementId: str
 			const voiced = await voiceover(editor, projectId);
 			if (voiced?.error) throw new Error(voiced.error);
 			if (lips) await lipsync(editor, projectId, undefined, { maxUsd: p.lipUsd });
-			else voiceOnly(editor, projectId);
+			else voiceOnly(editor, projectId, now.elementId, sceneId);
 		} catch (e) {
 			toast.error((e as Error).message.split("\n\nDetails:")[0]);
 		} finally {

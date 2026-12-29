@@ -1,6 +1,7 @@
 import type { EditorCore } from "@/core";
 import type { ElementRef } from "@/timeline/types";
 import { expandToGroups } from "@/timeline/groups";
+import { lastFrameMediaTime, mediaTime, roundFrameTicks } from "@/wasm";
 
 /** One immutable menu invocation, independent of later right-clicks and selection changes. */
 export type ClipMenuTarget = {
@@ -45,4 +46,27 @@ export function selectMenuClip(editor: EditorCore, target: ClipMenuTarget): bool
 		});
 	}
 	return true;
+}
+
+/** Preview the overwrite addressed by the clip's own context menu, not another clip
+ * under an unrelated playhead. Like the body Split action, keep the user's playhead
+ * position when it is already inside this clip; otherwise use the clicked frame. */
+export function previewClipMenuOverwrite(editor: EditorCore, target: ClipMenuTarget, replaceRange: boolean) {
+	if (!isClipMenuTargetCurrent(editor, target)) return [];
+	const element = editor.timeline.getTrackById({ trackId: target.clip.trackId })?.elements.find(e => e.id === target.clip.elementId);
+	if (!element || element.duration <= 0) return [];
+	const start = element.startTime;
+	const end = start + element.duration;
+	const now = editor.playback.getCurrentTime();
+	let time = now;
+	if (now < start || now >= end) {
+		const fraction = Number.isFinite(target.clickFraction) ? Math.max(0, Math.min(1, target.clickFraction)) : .5;
+		const clicked = Math.round(start + element.duration * fraction);
+		const fps = editor.project.getActiveOrNull()?.settings.fps;
+		const frame = fps ? roundFrameTicks({ ticks: clicked, fps }) : clicked;
+		const last = fps ? lastFrameMediaTime({ duration: mediaTime({ ticks: end }), fps }) : end - 1;
+		// Near the right edge, rounding must never move the target into the next clip.
+		time = mediaTime({ ticks: Math.max(start, Math.min(end - 1, last, frame)) });
+	}
+	return editor.clipboard.previewOverwrite({ targetTrackId: target.clip.trackId, time, replaceRange, notifyLocked: true });
 }

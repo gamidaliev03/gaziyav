@@ -43,6 +43,8 @@ type CommittedEditingCopy = {
 	copy: File;
 };
 
+type CommittedCollection = { source: File; copy: File };
+
 type PendingEditingSwap = {
 	assetId: string;
 	sessionToken: number;
@@ -77,6 +79,7 @@ export class MediaManager {
 	private copying = new Map<string, AbortController>();
 	/** Undo/Redo can restore a snapshot cloned before an atomic proxy replacement committed. */
 	private committedEditingCopies = new Map<string, CommittedEditingCopy>();
+	private committedCollections = new Map<string, CommittedCollection>();
 	private probing = new Map<string, Promise<MediaProbe | null>>();
 
 	constructor(private editor: EditorCore) {}
@@ -92,6 +95,7 @@ export class MediaManager {
 		this.loadSequence++;
 		this.isLoading = false;
 		this.committedEditingCopies.clear();
+		this.committedCollections.clear();
 		return this.sessionToken;
 	}
 
@@ -897,6 +901,7 @@ export class MediaManager {
 	async clearProjectMedia({ projectId }: { projectId: string }): Promise<void> {
 		this.stopEditingCopies();
 		this.committedEditingCopies.clear();
+		this.committedCollections.clear();
 		waveformCache.clearAll();
 
 		this.assets.forEach((asset) => {
@@ -957,17 +962,38 @@ export class MediaManager {
 	 * (the background brief waits for each copy). Returns how many were collected and the names that could not be.
 	 */
 	async collectIntoProject({ projectId, onProgress }: { projectId: string; onProgress?: (done: number, total: number) => void }): Promise<{ collected: number; failed: string[] }> {
+		const sessionToken = this.sessionToken;
+		if (!this.isSessionActive(projectId, sessionToken)) return { collected: 0, failed: [] };
 		const todo = this.getInPlaceAssets();
 		let collected = 0;
 		const failed: string[] = [];
 		for (const [i, asset] of todo.entries()) {
 			onProgress?.(i, todo.length);
-			const copy = storageService.collectMediaAsset({ projectId, asset });
-			trackStore(asset.id, copy, asset.file, projectId);
+			const source = asset.file;
+			const copy = storageService.collectMediaAssetWithFile({ projectId, asset: { ...asset, file: source } });
+			trackStore(asset.id, copy, source, projectId);
 			try {
-				if (await copy) {
-					asset.inPlace = undefined;
-					collected++;
+				const durable = await copy;
+				if (!durable) continue;
+				collected++;
+				// The source may be a removable disk-backed File. Rebind both
+				// the current tile and the hidden full-quality camera original
+				// before the Collect success receipt allows disconnection.
+				if (this.editor.project.getActiveOrNull()?.metadata.id !== projectId) continue;
+				const live = asset.editingOriginalOf ? this.originals.get(asset.editingOriginalOf)
+					: this.assets.find(item => item.id === asset.id);
+				const sameSession = this.isSessionActive(projectId, sessionToken);
+				const sameOwner = live?.id === asset.id && live.file === source;
+				if (!sameOwner && !(sameSession && !live && isHeldForRemoval(projectId, asset.id))) continue;
+				const committed = { source, copy: durable };
+				this.committedCollections.set(asset.id, committed);
+				if (sameOwner && live) {
+					const url = URL.createObjectURL(durable);
+					this.applyCommittedCollection(live, committed, url);
+					if (sameSession && live !== asset) this.applyCommittedCollection(asset, committed, url);
+					videoCache.clearVideo({ mediaId: asset.editingOriginalOf ?? asset.id });
+					this.assets = [...this.assets];
+					this.notify();
 				}
 			} catch (error) {
 				console.error("[media] could not collect", asset.name, error);
@@ -976,6 +1002,15 @@ export class MediaManager {
 		}
 		onProgress?.(todo.length, todo.length);
 		return { collected, failed };
+	}
+
+	private applyCommittedCollection(asset: MediaAsset, committed: CommittedCollection, url: string): void {
+		if (asset.file !== committed.source) return;
+		const oldUrl = asset.url;
+		asset.file = committed.copy;
+		asset.inPlace = undefined;
+		asset.url = url;
+		if (oldUrl?.startsWith("blob:") && oldUrl !== url) URL.revokeObjectURL(oldUrl);
 	}
 
 	getAssets(): MediaAsset[] {
@@ -988,6 +1023,14 @@ export class MediaManager {
 		// were replaced. Reconnect only an exact source and matching original;
 		// a relinked/different file with the same id never inherits this proxy.
 		for (const asset of assets) {
+			const collection = this.committedCollections.get(asset.id);
+			if (collection && asset.file === collection.source) {
+				const active = this.assets.find(item => item.id === asset.id);
+				if (!active || active.file === collection.source || active.file === collection.copy) {
+					this.applyCommittedCollection(asset, collection, active?.file === collection.copy && active.url
+						? active.url : URL.createObjectURL(collection.copy));
+				}
+			}
 			const committed = this.committedEditingCopies.get(asset.id);
 			if (!committed || asset.file !== committed.source || this.originals.get(asset.id)?.id !== committed.originalId) continue;
 			const active = this.assets.find(item => item.id === asset.id && item.file === committed.copy);

@@ -18,6 +18,7 @@ import {
 	UpdateProjectSettingsCommand,
 } from "@/commands/project/update-project-settings";
 import { trackStore } from "@/media/store-tracker";
+import { holdOutOfUseMedia, reclaimUndoneMedia, unholdMediaInUse } from "./remove-media-asset";
 import { dropOrphanTransitions } from "@/timeline/orphan-transitions";
 import type { SceneTracks, TimelineElement, TimelineTrack, TScene } from "@/timeline/types";
 import type { TProject } from "@/project/types";
@@ -241,6 +242,7 @@ export class AddMediaAssetCommand extends Command {
 		const ledger = getOrCreateLedger(this.projectId, this.assetId);
 		const execGen = ++ledger.generation;
 		ledger.desired = "present";
+		unholdMediaInUse(this.projectId, [this.assetId]);
 		clearFailedImport(this.projectId, this.assetId);
 		const owningSession = isOwningProjectActive ? editor.project.getSessionRevision() : null;
 		const owningMediaSession = isOwningProjectActive ? editor.media.getSessionToken() : null;
@@ -456,6 +458,10 @@ export class AddMediaAssetCommand extends Command {
 		const assetId = this.assetId;
 		const originalIdsToDelete = new Set<string>(ledger.knownOriginalIds);
 		if (liveOriginalId) originalIdsToDelete.add(liveOriginalId);
+		// Undo hides these rows now, including an import whose durable write
+		// is still in flight. A retained version/recovery may own them.
+		holdOutOfUseMedia(projectId, assetId, true);
+		for (const originalId of originalIdsToDelete) holdOutOfUseMedia(projectId, originalId, true);
 
 		const runDelete = async () => {
 			const currentEditor = EditorCore.getInstance();
@@ -468,21 +474,16 @@ export class AddMediaAssetCommand extends Command {
 				currentEditor.media.getAssets().some((item) => item.id === assetId) ||
 				(reopened && currentEditor.media.isLoadingMedia())
 			);
-			if (!newerLiveOwner) {
-				await storageService.deleteMediaAsset({ projectId, id: assetId }).catch((error) => {
-					console.error("Failed to delete media item on undo:", error);
-				});
-			}
+			const reclaim = newerLiveOwner ? [] : [assetId];
+			const liveOwner = sameProject ? currentEditor.media.getAssets().find(item => item.id === assetId) : undefined;
+			if (liveOwner) unholdMediaInUse(projectId, [assetId]);
+			const originalOwner = liveOwner ? currentEditor.media.getEditingOriginal(assetId)?.id : undefined;
 			for (const originalId of originalIdsToDelete) {
-				await storageService
-					.deleteMediaAsset({ projectId, id: originalId })
-					.catch((error) => {
-						console.error("Failed to delete the original behind an editing copy on undo:", error);
-					});
-				if (ledger.generation === undoGen) {
-					ledger.knownOriginalIds.delete(originalId);
-				}
+				if (originalId === originalOwner) unholdMediaInUse(projectId, [originalId]);
+				else reclaim.push(originalId);
+				if (ledger.generation === undoGen) ledger.knownOriginalIds.delete(originalId);
 			}
+			await reclaimUndoneMedia(projectId, reclaim);
 		};
 
 		const wasIdle = ledger.inFlightCount === 0;
