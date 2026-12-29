@@ -37,6 +37,7 @@ interface UseTimelineZoomReturn {
 	}) => void;
 	handleWheel: (event: ReactWheelEvent) => void;
 	saveScrollPosition: () => void;
+	scheduleSceneScroll: ZoomController["scheduleSceneScroll"];
 	/** The scroll the zoom being rendered lands on (see ZoomController.projectScrollLeft). */
 	projectScrollLeft: (zoomLevel: number, viewportWidth: number) => number | null;
 }
@@ -52,6 +53,12 @@ export function useTimelineZoom({
 }: UseTimelineZoomProps): UseTimelineZoomReturn {
 	const editor = useEditor();
 	const config: ZoomConfig = {
+		getSceneViewOwner: () => ({
+			projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+			sessionRevision: editor.project.getSessionRevision(),
+			sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			activationRevision: editor.scenes.getActivationRevision(),
+		}),
 		minZoom,
 		getContainerEl: () => containerRef.current,
 		getTracksScrollEl: () => tracksScrollRef.current,
@@ -104,6 +111,7 @@ export function useTimelineZoom({
 		zoomAt: controller.zoomAt,
 		handleWheel: controller.handleWheel,
 		saveScrollPosition: controller.saveScrollPosition,
+		scheduleSceneScroll: controller.scheduleSceneScroll,
 		projectScrollLeft: controller.projectScrollLeft,
 	};
 }

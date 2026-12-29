@@ -30,6 +30,7 @@ export const WHY = {
 	noKeys: "The clip has no keyframes",
 	maskCut: "Cut is unavailable for mask points. Use Delete.",
 	maskCopy: "Copy is unavailable for mask points.",
+	maskPaste: "Paste is unavailable for mask points.",
 } as const;
 
 type Why = string | null;
@@ -143,6 +144,8 @@ const CHECKS: Partial<Record<TAction, (editor: EditorCore) => Why>> = {
 		return needClips(editor);
 	},
 	"copy-selected": (editor) => editor.selection.getActiveSelectionKind() === "mask-points" ? WHY.maskCopy : null,
+	"paste-copied": (editor) => editor.selection.getActiveSelectionKind() === "mask-points" ? WHY.maskPaste : null,
+	"paste-over": (editor) => editor.selection.getActiveSelectionKind() === "mask-points" ? WHY.maskPaste : null,
 	"cut-selected": (editor) => {
 		const kind = editor.selection.getActiveSelectionKind();
 		if (kind === "mask-points") return WHY.maskCut;

@@ -23,7 +23,8 @@ import { Input, ALL_FORMATS, AudioBufferSink } from "mediabunny";
 // Safari up to 18 has no AudioDecoder for pages: AAC goes through the system decoder there (a no-op elsewhere)
 import "./aac-fallback";
 import { fileSource } from "@/media/file-source";
-import { gatherChunks, stereoSources, trackBase } from "@/media/audio-gather";
+import { stereoSources, trackBase } from "@/media/audio-gather";
+import { gatherTrackAudio, mayContainSparseAac, readSparseAacAudioFile } from "@/media/aac-timestamp-gaps";
 import { clipSampleSpan, clipTimeAtSample } from "@/media/clip-samples";
 import { TICKS_PER_SECOND } from "@/wasm";
 import {
@@ -799,6 +800,12 @@ async function resolveAudioBufferForAsset({
 	throwIfAborted(signal);
 	if (asset.type === "audio") {
 		try {
+			if (mayContainSparseAac(asset.file, asset.name)) {
+				const sparse = await readSparseAacAudioFile(asset.file, audioContext, MAX_AUDIO_CHANNELS, signal);
+				if (sparse) {
+					return sparse.sampleRate === audioContext.sampleRate ? sparse : await resampleAudioBuffer({ buffer: sparse, written: sparse.length, targetSampleRate: audioContext.sampleRate, signal });
+				}
+			}
 			const arrayBuffer = await asset.file.arrayBuffer();
 			throwIfAborted(signal);
 			return await audioContext.decodeAudioData(arrayBuffer.slice(0));
@@ -832,7 +839,7 @@ async function resolveAudioBufferForAsset({
 		// zero as the mixdown's windowed reader (audio-gather.ts): a sound that starts late keeps its silence.
 		const base = await trackBase(sink.buffers(0, 0.001));
 		throwIfAborted(signal);
-		const got = await gatherChunks(abortableChunks(sink.buffers(0), signal), { context: audioContext, base, from: 0, to: seconds, maxChannels: MAX_AUDIO_CHANNELS });
+		const got = await gatherTrackAudio(audioTrack, sink, { context: audioContext, base, from: 0, to: seconds, maxChannels: MAX_AUDIO_CHANNELS, signal, wholeTrack: true });
 		throwIfAborted(signal);
 		if (!got) return null;
 		const nativeBuffer = got.buffer;
@@ -1521,7 +1528,7 @@ async function mixClipFromFile({
 
 /** Parts of the assets' sound tracks, at the context's rate; each asset's file stays open until `dispose`. */
 export function clipAudioReader(audioContext: AudioContext, signal?: AbortSignal): ClipAudioReader {
-	const opened = new Map<string, Promise<{ input: Input; sink: AudioBufferSink; base: number } | null>>();
+	const opened = new Map<string, Promise<{ input: Input; sink: AudioBufferSink; audioTrack: NonNullable<Awaited<ReturnType<Input["getPrimaryAudioTrack"]>>>; base: number } | null>>();
 	const disposedInputs = new WeakSet<Input>();
 	let disposed = false;
 
@@ -1573,7 +1580,7 @@ export function clipAudioReader(audioContext: AudioContext, signal?: AbortSignal
 				throwIfAborted(signal);
 				return null;
 			}
-			return { input, sink, base };
+			return { input, sink, audioTrack: track, base };
 		} catch (error) {
 			disposeInputOnce(input);
 			throw error;
@@ -1595,9 +1602,8 @@ export function clipAudioReader(audioContext: AudioContext, signal?: AbortSignal
 			const track = await source;
 			throwIfAborted(signal);
 			if (!track) return null;
-			const got = await gatherChunks(
-				abortableChunks(track.sink.buffers(track.base + from, track.base + to), signal),
-				{ context: audioContext, base: track.base, from, to, maxChannels: MAX_AUDIO_CHANNELS },
+			const got = await gatherTrackAudio(track.audioTrack, track.sink,
+				{ context: audioContext, base: track.base, from, to, maxChannels: MAX_AUDIO_CHANNELS, signal },
 			);
 			throwIfAborted(signal);
 			if (!got) return null;

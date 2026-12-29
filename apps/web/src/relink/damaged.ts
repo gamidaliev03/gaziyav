@@ -12,14 +12,16 @@ import type { MediaType } from "@/media/types";
 const damaged = new Map<string, string>();
 /** The user's originals behind editing copies that are damaged: the copy's media id → the original's name. */
 const damagedOriginals = new Map<string, string>();
+// Duplicates share media IDs, not original-file availability.
+const originalKey = (copyId: string, projectId?: string) => `${projectId ?? ""}\u0000${copyId}`;
 
-export function markDamaged(mediaId: string, name: string, { originalOf }: { originalOf?: string } = {}): void {
-	if (originalOf) damagedOriginals.set(originalOf, name);
+export function markDamaged(mediaId: string, name: string, { originalOf, projectId }: { originalOf?: string; projectId?: string } = {}): void {
+	if (originalOf) damagedOriginals.set(originalKey(originalOf, projectId), name);
 	else damaged.set(mediaId, name);
 }
 
-export function forgetDamaged(mediaId: string, { originalOf }: { originalOf?: string } = {}): void {
-	if (originalOf) damagedOriginals.delete(originalOf);
+export function forgetDamaged(mediaId: string, { originalOf, projectId }: { originalOf?: string; projectId?: string } = {}): void {
+	if (originalOf) damagedOriginals.delete(originalKey(originalOf, projectId));
 	else damaged.delete(mediaId);
 }
 
@@ -28,8 +30,8 @@ export function isDamaged(mediaId: string): boolean {
 }
 
 /** The original behind this editing copy is damaged (the export renders from the copy): its name, else null. */
-export function damagedOriginalOf(copyId: string): string | null {
-	return damagedOriginals.get(copyId) ?? null;
+export function damagedOriginalOf(copyId: string, projectId?: string): string | null {
+	return damagedOriginals.get(originalKey(copyId, projectId)) ?? null;
 }
 
 /** The containers mediabunny reads: only for these is «no format / no track» evidence of damage. */

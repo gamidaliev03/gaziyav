@@ -49,6 +49,7 @@ export const useSelectedCut = create<{
 					projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
 					sessionRevision: editor.project.getSessionRevision(),
 					sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+					activationRevision: editor.scenes.getActivationRevision(),
 				});
 				const owner = snapshot();
 				const clearIfContextChanged = () => {
@@ -59,7 +60,9 @@ export const useSelectedCut = create<{
 						EditorCore.peekInstance() !== editor ||
 						next.projectId !== owner.projectId ||
 						next.sessionRevision !== owner.sessionRevision ||
-						next.sceneId !== owner.sceneId
+						next.sceneId !== owner.sceneId ||
+						// Restore can replace the active timeline without changing its saved IDs or session.
+						next.activationRevision !== owner.activationRevision
 					) get().setCut(null);
 				};
 				const stopProject = editor.project.subscribe(clearIfContextChanged);

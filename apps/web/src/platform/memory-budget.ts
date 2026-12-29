@@ -10,7 +10,7 @@ import type { HardwareTier } from "./hardware";
 import { hardwareInfo, hardwareTier, onHardware, rememberHardware } from "./hardware-client";
 import { onMemoryPressure, onPressureLevel } from "./memory-pressure";
 
-export type CacheName = "video.decoders" | "video.back" | "thumbnails" | "waveforms" | "audio.decoded" | "audio.prepared";
+export type CacheName = "video.decoders" | "video.back" | "thumbnails" | "images.decoded" | "waveforms" | "audio.decoded" | "audio.prepared";
 export type BudgetLevel = "normal" | "background" | "warning" | "critical";
 
 type Spec = { unit: "count" | "bytes"; base: number; standard: number; pro: number; floor: number; what: string };
@@ -20,6 +20,7 @@ export const BUDGETS: Record<CacheName, Spec> = {
 	"video.decoders": { unit: "count", base: 3, standard: 6, pro: 8, floor: 2, what: "open video decoders (3 frame canvases each)" },
 	"video.back": { unit: "bytes", base: 64 * MB, standard: 192 * MB, pro: 256 * MB, floor: 0, what: "frames kept for playing backwards, per decoder" },
 	thumbnails: { unit: "bytes", base: 32 * MB, standard: 64 * MB, pro: 128 * MB, floor: 0, what: "filmstrip frames" },
+	"images.decoded": { unit: "bytes", base: 128 * MB, standard: 256 * MB, pro: 512 * MB, floor: 0, what: "decoded still image sources (estimated RGBA bytes)" },
 	waveforms: { unit: "bytes", base: 16 * MB, standard: 64 * MB, pro: 128 * MB, floor: 0, what: "waveform peaks" },
 	"audio.decoded": { unit: "bytes", base: 128 * MB, standard: 512 * MB, pro: 1024 * MB, floor: 0, what: "whole decoded sound (retimed clips)" },
 	"audio.prepared": { unit: "bytes", base: 64 * MB, standard: 256 * MB, pro: 512 * MB, floor: 0, what: "retimed clip sound" },

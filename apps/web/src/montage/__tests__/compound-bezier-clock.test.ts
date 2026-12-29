@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { ElementAnimations, ScalarChannel } from "@/animation/types";
-import type { GraphicElement, SceneTracks, TScene } from "@/timeline/types";
+import type { GraphicElement, SceneTracks, TScene, TimelineElement } from "@/timeline/types";
 import type { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import type { MediaTime } from "@/wasm";
 
@@ -154,3 +154,80 @@ for (const { speed, trimmed } of [{ speed: 2, trimmed: false }, { speed: .5, tri
 		expect((read().animations![colorPath] as ScalarChannel).keys).toEqual(originalKeys);
 	});
 }
+
+const duotonePath="effects.duo.params.shadows";
+const highlightsPath="effects.duo.params.highlights";
+const lookPath="effects.fx.params.look";
+const rgba=(r:[number,number],g:[number,number],b:[number,number])=>({r:channel(...r),g:channel(...g),b:channel(...b),a:channel(1,1)});
+const compoundFx=(el:GraphicElement):GraphicElement=>({
+ ...el,effects:[
+  {id:"duo",type:"kadr.effect.duotone",enabled:true,params:{shadows:"#ff0000",highlights:"#00ff00"}},
+  {id:"fx",type:"studio.color",enabled:true,params:{exposure:.25}},
+ ],animations:{
+  [duotonePath]:rgba([1,.05],[0,.8],[.1,1]),
+  [highlightsPath]:rgba([.2,.9],[1,.1],[0,.8]),
+  [colorPath]:channel(),
+  [lookPath]:{keys:[{id:"look",time:tick(1),value:"none"}]},
+ },
+});
+const childWithSharpen=(el:GraphicElement):GraphicElement=>({...el,effects:[{id:"sharp",type:"studio.sharpen",enabled:true,params:{amount:.65}}]});
+async function compoundUniformsAt(flat:SceneTracks,current:number,isPreview:boolean){
+ const root=buildScene({tracks:flat,canvasSize:canvas,mediaAssets:[],duration:tick(20),background:{type:"color",color:"#000000"},isPreview});
+ const result=await resolveRenderTree({node:root,renderer,time:tick(current),strict:!isPreview});expect(result.issues).toEqual([]);
+ const node=root.children.find(n=>n instanceof GraphicNode&&n.params.elementId==="shape") as InstanceType<typeof GraphicNode>;
+ const passes=node.resolved!.effectPasses.flat();
+ const read=(shader:string)=>Array.from(passes.find(p=>p.shader===shader)!.uniforms.u_params as number[]);
+ return {duotone:read("kadr.effect.duotone"),scalar:read("studio.color")[0],sharp:read("studio.sharpen")[0],order:passes.map(p=>p.shader)};
+}
+const referenceShape=()=>{const x=childWithSharpen(graphic("shape",4,{fill:"#777777"})),p=compoundFx(x);return {...p,effects:[...x.effects!,...p.effects!]};};
+function delayedCompound(nested:boolean,trim:number){
+ const child=childWithSharpen({...graphic("shape",2.75,{fill:"#777777"}),startTime:tick(nested?.5:1.25)});
+ const scenes=nested?[childScene("leaf",[child]),childScene("inner",[holder("middle","leaf",1,3.25,.75)])]:[childScene("inner",[child])];
+ const outer=compoundFx(holder("outer","inner",1,4-trim,5,trim));
+ return {tracks:tracks("main",[outer]),scenes,outer};
+}
+const sampleTimes=[1.5,2,2.75,3.25];
+for(const v of [{nested:false,trim:0},{nested:true,trim:0},{nested:true,trim:.5}]){
+ test(`actual delayed compound Duotone RGBA channels follow parent effect clock, nested=${v.nested}, trim=${v.trim}`,async()=>{
+  const p=delayedCompound(v.nested,v.trim),authored=JSON.stringify(p),flattened=flattenCompositions({tracks:p.tracks,scenes:p.scenes}).tracks;
+  const flatShape=[...flattened.main.elements,...flattened.overlay.flatMap(t=>t.elements as TimelineElement[])].find(e=>e.id==="shape") as GraphicElement;
+  expect(flatShape.effects?.map(e=>e.type)).toEqual(["studio.sharpen","kadr.effect.duotone","studio.color"]);
+  const reference=tracks("ref",[referenceShape()]);
+  const pairs:{parentLocal:number;expected:number[];actual:number[];scalar:number[];isPreview:boolean}[]=[];
+  for(const isPreview of [true,false])for(const local of sampleTimes){
+   const expected=await compoundUniformsAt(reference,local,isPreview),actual=await compoundUniformsAt(flattened,5+local,isPreview);
+   expect(actual.scalar).toBeCloseTo(expected.scalar,5);expect(actual.sharp).toBeCloseTo(.65,5);expect(actual.order).toEqual(expected.order);
+   pairs.push({parentLocal:local,expected:expected.duotone,actual:actual.duotone,scalar:[expected.scalar,actual.scalar],isPreview});
+  }
+  console.log("COMPOSITE DUOTONE",JSON.stringify({nested:v.nested,trim:v.trim,pairs}));
+  // Its own original IDs and relative Bezier handles travel unchanged; just
+  // put every component key in the new child-local time, as the scalar keys are.
+  const appended=flatShape.effects!.find(e=>e.type==="kadr.effect.duotone")!,color=flatShape.effects!.find(e=>e.type==="studio.color")!;
+  const shift=p.outer.startTime-flatShape.startTime;
+  for(const param of ["shadows","highlights"]){
+   const source=p.outer.animations![`effects.duo.params.${param}`] as Record<string,ScalarChannel>,copied=flatShape.animations![`effects.${appended.id}.params.${param}`] as Record<string,ScalarChannel>;
+   for(const key of ["r","g","b","a"])expect(copied[key].keys).toEqual(source[key].keys.map(k=>({...k,time:(k.time+shift) as MediaTime})));
+  }
+  expect(flatShape.animations![`effects.${color.id}.params.look`]).toEqual({keys:[{id:"look",time:(tick(1)+shift) as MediaTime,value:"none"}]});
+  for(const pair of pairs)expect(pair.actual).toEqual(pair.expected);
+  expect(JSON.stringify(p)).toBe(authored);
+ });
+}
+
+const { dismissCompoundClips }=await import("@/timeline/compound");
+test("actual nested Dismiss preserves parent Duotone RGBA clock, order and exact Undo/Redo",async()=>{
+ const p=delayedCompound(true,0),main={...childScene("root",[p.outer]),isMain:true,nested:false},scenes=[main,...p.scenes];
+ EditorCore.reset();const editor=EditorCore.getInstance();editor.save.stop();
+ editor.project.setActiveProject({project:{metadata:{id:"test",name:"Delayed compound Duotone",createdAt:new Date(0),updatedAt:new Date(0)},scenes,currentSceneId:main.id,settings:{fps:{numerator:30,denominator:1},canvasSize:canvas,background:{type:"color",color:"#000000"}},version:1} as unknown as import("@/project/types").TProject});
+ editor.scenes.setScenes({scenes,activeSceneId:main.id});editor.selection.setSelectedElements({elements:[{trackId:main.tracks.main.id,elementId:p.outer.id}]});editor.command.isRippleEnabled=false;
+ const snapshot=()=>JSON.stringify(editor.scenes.getScenes().map(s=>s.tracks));const old=snapshot(),depth=editor.command.depth();
+ const actual=()=>flattenCompositions({tracks:editor.scenes.getActiveScene().tracks,scenes:editor.scenes.getScenes()}).tracks,reference=tracks("ref",[referenceShape()]);
+ const initial=actual(),before=await Promise.all(sampleTimes.map(t=>compoundUniformsAt(initial,5+t,true)));
+ expect(dismissCompoundClips(editor)).toBe("done");const firstDismiss=snapshot();const held=editor.scenes.getActiveScene().tracks.main.elements.find(e=>e.type==="graphic"&&e.id==="middle");expect(held).toBeDefined();
+ const material=actual(),after=await Promise.all(sampleTimes.map(t=>compoundUniformsAt(material,5+t,false)));
+ const expected=await Promise.all(sampleTimes.map(t=>compoundUniformsAt(reference,t,false)));
+ console.log("COMPOSITE DISMISS",JSON.stringify({before:before.map(e=>e.duotone),after:after.map(e=>e.duotone),expected:expected.map(e=>e.duotone)}));
+ expect(editor.command.depth()).toBe(depth+1);
+ editor.command.undo();expect(snapshot()).toBe(old);editor.command.redo();expect(snapshot()).toBe(firstDismiss);
+ expect(after).toEqual(expected);expect(before).toEqual(expected);
+});

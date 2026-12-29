@@ -178,9 +178,9 @@ test("a damaged retained-but-unselected original cannot warn about the new direc
 		// Simulate damage in a historical record, not the selected source.
 		f.files.set(f.oldOriginalId, new File(["short"], f.camera.name, { type: "video/mp4" }));
 		await reopen(f);
-		expect(damaged.damagedOriginalOf(f.mediaId)).toBeNull();
+		expect(damaged.damagedOriginalOf(f.mediaId, f.id)).toBeNull();
 		expect(await bytes((await f.editor.media.withExportOriginals(f.editor.media.getAssets()))[0].file)).toEqual(await bytes(f.replacement));
-	} finally { damaged.forgetDamaged(f.oldOriginalId, { originalOf: f.mediaId }); }
+	} finally { damaged.forgetDamaged(f.oldOriginalId, { originalOf: f.mediaId, projectId: f.id }); }
 });
 
 test("a healthy retained old original cannot hide damage in the explicitly selected converted source", async () => {
@@ -194,9 +194,106 @@ test("a healthy retained old original cannot hide damage in the explicitly selec
 		const old = f.metadata.get(f.oldOriginalId)!;
 		f.metadata.delete(f.oldOriginalId); f.metadata.set(f.oldOriginalId, old);
 		const preview = await reopen(f);
-		expect(damaged.damagedOriginalOf(f.mediaId)).toBe(f.replacement.name);
+		expect(damaged.damagedOriginalOf(f.mediaId, f.id)).toBe(f.replacement.name);
 		expect(f.editor.media.getEditingOriginal(f.mediaId)).toBeUndefined();
 		expect(await bytes((await f.editor.media.withExportOriginals([preview]))[0].file)).toEqual(await bytes(f.replacement));
 		expect(await bytes(f.files.get(f.oldOriginalId)!)).toEqual(await bytes(f.camera));
-	} finally { damaged.forgetDamaged(selected, { originalOf: f.mediaId }); }
+	} finally { damaged.forgetDamaged(selected, { originalOf: f.mediaId, projectId: f.id }); }
 });
+
+const parkedWrite = () => {
+	let start!: () => void, release!: () => void;
+	let fail!: (reason: Error) => void;
+	const started = new Promise<void>(resolve => { start = resolve; });
+	const gate = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
+	return { start, started, gate, release, fail };
+};
+
+type TestFileAdapter = { set(args: { key: string; value: File }): Promise<void> };
+const fileAdapter = (id: string) => (storage as unknown as {
+	getProjectMediaAdapters(args: { projectId: string }): { mediaAssetsAdapter: TestFileAdapter };
+}).getProjectMediaAdapters({ projectId: id }).mediaAssetsAdapter;
+
+for (const method of ["manual", "folder"] as const) {
+	for (const stage of ["visible", "camera"] as const) {
+		test(`${method} Relink: native close waits for the accepted ${stage} write without publishing a pending import`, async () => {
+			const f = await fixture();
+			const tracker = await import("@/media/store-tracker");
+			const probes = await import("@/media/probe");
+			spyOn(probes, "probeMedia").mockResolvedValue(null);
+			const proxy = new File([f.camera], "Preview.mp4", { type: "video/mp4" });
+			spyOn(processing, "processMediaAssets").mockResolvedValue([{ ...f.base, name: f.replacement.name, file: proxy, editingOriginal: f.replacement }]);
+			const IO = parkedWrite(), adapter = fileAdapter(f.id);
+			const save = adapter.set.bind(adapter);
+			spyOn(adapter, "set").mockImplementation(async args => {
+				if (stage === "visible" ? args.key === f.mediaId : args.key !== f.mediaId) {
+					IO.start(); await IO.gate;
+				}
+				await save(args);
+			});
+			const notices: string[] = [];
+			const off = tracker.onStored(id => notices.push(id));
+			const operation = method === "manual"
+				? relink.relinkCandidateSelection(f.editor, { mediaId: f.mediaId, file: f.replacement })
+				: relink.relinkFromFiles(f.editor, [f.replacement]);
+			try {
+				await IO.started;
+				expect(tracker.hasPendingMediaStores()).toBe(true);
+				expect(await tracker.flushPendingMediaStores(10)).toBe(false);
+				// A Relink receipt must not enter the import lookup: a reopen
+				// may have its own asset and listeners must not see a new import.
+				expect(tracker.isStoring(f.mediaId, f.id)).toBe(false);
+				expect(tracker.fileBeingStored(f.mediaId, f.id)).toBeUndefined();
+				expect(notices).toEqual([]);
+				const chosen = f.metadata.get(f.mediaId)?.editingOriginalId;
+				expect(typeof chosen).toBe("string");
+				if (stage === "camera") expect(await bytes(f.files.get(f.mediaId)!)).toEqual(await bytes(proxy));
+				IO.release();
+				const result = await operation;
+				if ("ok" in result) expect(result.ok).toBe(true);
+				else expect(result.relinked).toEqual([f.mediaId]);
+				expect(await tracker.flushPendingMediaStores()).toBe(true);
+				const preview = await reopen(f);
+				expect(preview.editingOriginalId).toBe(chosen);
+				expect(await bytes((await f.editor.media.withExportOriginals([preview]))[0].file)).toEqual(await bytes(f.replacement));
+				expect(await bytes(f.files.get(f.oldOriginalId)!)).toEqual(await bytes(f.camera));
+				expect(notices).toEqual([]);
+			} finally { IO.release(); await operation; off(); await tracker.flushPendingMediaStores(); }
+		});
+	}
+
+	test(`${method} Relink: failed accepted write refuses pending close then releases cleanly for retry`, async () => {
+		const f = await fixture();
+		const tracker = await import("@/media/store-tracker");
+		const probes = await import("@/media/probe");
+		spyOn(probes, "probeMedia").mockResolvedValue(null);
+		const IO = parkedWrite(), adapter = fileAdapter(f.id);
+		const save = adapter.set.bind(adapter);
+		const spy = spyOn(adapter, "set").mockImplementation(async args => {
+			if (args.key === f.mediaId) { IO.start(); await IO.gate; }
+			await save(args);
+		});
+		const run = () => method === "manual"
+			? relink.relinkCandidateSelection(f.editor, { mediaId: f.mediaId, file: f.replacement })
+			: relink.relinkFromFiles(f.editor, [f.replacement]);
+		const operation = run();
+		try {
+			await IO.started;
+			const closing = tracker.flushPendingMediaStores();
+			IO.fail(new Error("synthetic Relink write failure"));
+			expect(await closing).toBe(false);
+			const result = await operation;
+			if ("ok" in result) expect(result.ok).toBe(false);
+			else expect(result.relinked).toEqual([]);
+			expect(tracker.hasPendingMediaStores()).toBe(false);
+			expect(await tracker.flushPendingMediaStores()).toBe(true);
+			expect(f.files.has(f.mediaId)).toBe(false);
+			expect(await bytes(f.files.get(f.oldOriginalId)!)).toEqual(await bytes(f.camera));
+			spy.mockRestore();
+			const retry = await run();
+			if ("ok" in retry) expect(retry.ok).toBe(true);
+			else expect(retry.relinked).toEqual([f.mediaId]);
+			expect(await bytes((await reopen(f)).file)).toEqual(await bytes(f.replacement));
+		} finally { IO.release(); await operation; await tracker.flushPendingMediaStores(); }
+	});
+}

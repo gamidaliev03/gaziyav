@@ -17,6 +17,11 @@ interface PendingSeekSession {
 type Session = { kind: "idle" } | PendingSeekSession;
 
 export interface SeekConfig {
+	/** A pending background click belongs to the timeline where it started. */
+	context?: {
+		getSnapshot: () => { projectId: string | null; sessionRevision: number; sceneId: string | null };
+		subscribe: (listener: () => void) => () => void;
+	};
 	zoomLevel: number;
 	duration: MediaTime;
 	isSelecting: boolean;
@@ -81,6 +86,7 @@ function isClickGesture({
 export class SeekController {
 	private session: Session = { kind: "idle" };
 	private readonly configRef: SeekConfigRef;
+	private unsubscribeContext: (() => void) | null = null;
 
 	constructor(deps: { configRef: SeekConfigRef }) {
 		this.configRef = deps.configRef;
@@ -95,7 +101,13 @@ export class SeekController {
 	}
 
 	destroy(): void {
+		this.clearPendingSeek();
+	}
+
+	private clearPendingSeek(): void {
 		this.session = { kind: "idle" };
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 	}
 
 	onTracksMouseDown(event: ReactMouseEvent): void {
@@ -123,6 +135,7 @@ export class SeekController {
 	}): void {
 		if (event.button !== 0) return;
 
+		this.clearPendingSeek();
 		this.session = {
 			kind: "pending",
 			source,
@@ -130,6 +143,16 @@ export class SeekController {
 			downY: event.clientY,
 			downTime: event.timeStamp,
 		};
+		const context = this.config.context;
+		if (context) {
+			const origin = context.getSnapshot();
+			this.unsubscribeContext = context.subscribe(() => {
+				const next = context.getSnapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) {
+					this.clearPendingSeek();
+				}
+			});
+		}
 	}
 
 	private handleClick({
@@ -139,8 +162,11 @@ export class SeekController {
 		event: ReactMouseEvent;
 		source: SeekSource;
 	}): void {
+		// Track rows forward actual mouseup events here. A secondary release must
+		// neither perform nor consume a still-held primary background click.
+		if (event.button !== 0) return;
 		const shouldProcess = this.shouldProcessClick({ event, source });
-		this.session = { kind: "idle" };
+		this.clearPendingSeek();
 
 		if (!shouldProcess) return;
 

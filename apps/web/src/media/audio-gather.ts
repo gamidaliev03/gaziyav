@@ -1,7 +1,7 @@
 // One piece of a sound track out of its decoded chunks (mediabunny's AudioBufferSink), the same way for both readers in
 // audio.ts: the whole-track decode (audio effects, pitch-kept speed) and the windowed one (the mixdown, a minute at a time).
 // The first chunk lands where its timestamp says, counted from `base` — the source's own zero: the chunk that holds time 0
-// (an AAC lead-in makes it slightly negative), or 0 when the sound starts later — and the rest follow it. So a source whose
+// (an AAC lead-in makes it slightly negative), or 0 when the sound starts later — and the rest retain their timestamps. So a source whose
 // sound starts late keeps its silence in both, as the preview plays it; the whole-track decode used to pile the chunks up
 // from sample 0, and a clip with effects or pitch-kept speed sounded that much early.
 
@@ -35,13 +35,23 @@ export async function gatherChunks(chunks: AsyncIterable<DecodedChunk>, o: { con
 			output = o.context.createBuffer(Math.min(o.maxChannels, buffer.numberOfChannels), Math.ceil((o.to - start + 1) * rate), rate);
 			written = Math.round((first - start) * rate);
 		}
-		const room = Math.min(buffer.length, output.length - written);
+		// A decoder may return a discontinuity (e.g. an audio track with a sparse
+		// edit or missing packets). Appending all chunks closes that gap and moves
+		// the rest of the soundtrack early, producing a false silent tail.
+		// Stay contiguous for a one-sample rounding difference; otherwise use the
+		// chunk's source timestamp. A repeated overlap only contributes new samples.
+		const sampleAt = Math.round((timestamp - o.base - start) * output.sampleRate);
+		const chunkAt = !Number.isFinite(sampleAt) || Math.abs(sampleAt - written) <= 1 ? written : sampleAt;
+		const skip = Math.max(0, written - chunkAt);
+		if (skip >= buffer.length) continue;
+		const dest = Math.max(written, chunkAt);
+		const room = Math.min(buffer.length - skip, output.length - dest);
 		if (room <= 0) break;
 		for (let channel = 0; channel < output.numberOfChannels; channel++) {
 			const data = output.numberOfChannels === 2 && channel < 2 ? stereoChannel(buffer, channel as 0 | 1) : buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1));
-			output.copyToChannel(data.subarray(0, room) as Float32Array<ArrayBuffer>, channel, written);
+			output.copyToChannel(data.subarray(skip, skip + room) as Float32Array<ArrayBuffer>, channel, dest);
 		}
-		written += room;
+		written = dest + room;
 	}
 	return output ? { buffer: output, from: start, written } : null;
 }

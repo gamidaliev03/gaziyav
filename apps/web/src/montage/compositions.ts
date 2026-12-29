@@ -184,6 +184,7 @@ function afterOpen(editor: EditorCore) {
 	editor.playback.pause();
 	editor.selection.clearSelection();
 	editor.playback.seek({ time: 0 as MediaTime });
+	editor.scenes.rememberActivePlayheadForSave();
 }
 
 /** Clips that open the same inner scene (a duplicated/pasted composition clip). */
@@ -655,7 +656,10 @@ export async function closeComposition(editor = EditorCore.getInstance()): Promi
 		// a compound clip takes the length of what is in it now (timeline/compound.ts)
 		const { syncCompoundLength } = await import("@/timeline/compound");
 		syncCompoundLength(editor, owner.element.id, editor.scenes.getScenes().find((scene) => scene.id === active.id) ?? active);
-		if (left === undefined) editor.playback.seek({ time: owner.element.startTime });
+		if (left === undefined) {
+			editor.playback.seek({ time: owner.element.startTime });
+			editor.scenes.rememberActivePlayheadForSave();
+		}
 	}
 }
 

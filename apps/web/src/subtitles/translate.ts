@@ -6,6 +6,7 @@ import type { EditorCore } from "@/core";
 import { AddTrackCommand, BatchCommand, type Command, InsertElementCommand, UpdateElementsCommand } from "@/commands";
 import type { CreateTextElement, TextElement } from "@/timeline";
 import { FONT_SIZE_SCALE_REFERENCE } from "@/text/typography";
+import { t } from "@/i18n";
 import { isCaptionElement } from "./apply-style";
 
 export type TranslateMode = "bilingual" | "only";
@@ -64,14 +65,27 @@ export async function translateCaptionTrack({
 	mode: TranslateMode;
 	signal?: AbortSignal;
 }): Promise<number> {
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const session = editor.project.getSessionRevision();
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	if (!projectId || !sceneId || signal?.aborted) return 0;
 	const captions = trackCaptions(editor, trackId);
 	if (captions.length === 0) return 0;
+	// Translation can take time. Capture the actual source cues and their
+	// timing/style, not just reusable track/element IDs.
+	const source = JSON.stringify(captions);
 	const lines = await translateLines(
 		captions.map((caption) => String(caption.params.content ?? "")),
 		to,
 		signal,
 	);
 	if (signal?.aborted) return 0;
+	if (editor.project.getActiveOrNull()?.metadata.id !== projectId ||
+		editor.project.getSessionRevision() !== session ||
+		editor.scenes.getActiveSceneOrNull()?.id !== sceneId ||
+		JSON.stringify(trackCaptions(editor, trackId)) !== source) {
+		throw new Error(t("The captions changed during translation. Try again."));
+	}
 	const commands: Command[] = [];
 	if (mode === "only") {
 		commands.push(

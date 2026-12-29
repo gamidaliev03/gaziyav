@@ -282,7 +282,7 @@ export function Timeline() {
 
 	const savedViewState = editor.project.getTimelineViewState();
 
-	const { zoomLevel, setZoomLevel, zoomAt, handleWheel, saveScrollPosition, projectScrollLeft } =
+	const { zoomLevel, setZoomLevel, zoomAt, handleWheel, saveScrollPosition, scheduleSceneScroll, projectScrollLeft } =
 		useTimelineZoom({
 			containerRef: timelineRef,
 			minZoom: minZoomLevel,
@@ -376,10 +376,8 @@ export function Timeline() {
 		setZoomLevel(saved?.zoom ?? minZoomLevel);
 		const scrollLeft = saved?.scrollLeft ?? 0;
 		shownScrollLeftRef.current = scrollLeft;
-		requestAnimationFrame(() => {
-			if (tracksScrollRef.current) tracksScrollRef.current.scrollLeft = scrollLeft;
-		});
-	}, [shownSceneId, minZoomLevel, setZoomLevel, zoomLevelRef, editor]);
+		scheduleSceneScroll({ scrollLeft, onApplied: (actual) => { shownScrollLeftRef.current = actual; } });
+	}, [shownSceneId, minZoomLevel, setZoomLevel, scheduleSceneScroll, zoomLevelRef, editor]);
 
 	// Pushes tracks scroll position to the two overflow:hidden followers
 	// (ruler and track labels). Called from the wheel handler (before paint,

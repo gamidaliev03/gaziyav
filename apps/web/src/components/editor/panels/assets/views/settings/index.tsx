@@ -474,10 +474,12 @@ const ProjectBlurPreview = memo(
 );
 ProjectBlurPreview.displayName = "ProjectBlurPreview";
 
-function ProjectBackgroundContent() {
+export function ProjectBackgroundContent() {
 	const t = useT();
 	const editor = useEditor();
 	const activeProject = useEditor((e) => e.project.getActive());
+	const sessionRevision = editor.project.getSessionRevision();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	const liveBackground = useMemo(
 		() =>
 			createLiveSetting<TBackground | null>({
@@ -486,8 +488,9 @@ function ProjectBackgroundContent() {
 					if (value) void editor.project.updateSettings({ settings: { background: value }, pushHistory });
 				},
 				isSame: isSameBackground,
+				isOwnerCurrent: () => editor.project.getSessionRevision() === sessionRevision && editor.project.getActiveOrNull()?.metadata.id === projectId,
 			}),
-		[editor],
+		[editor, sessionRevision, projectId],
 	);
 	const handleBlurSelect = useCallback(
 		(blurIntensity: number) => liveBackground.commit({ type: "blur", blurIntensity }),
@@ -556,6 +559,7 @@ function ProjectBackgroundContent() {
 									<ColorPickerContent
 										value={currentBackgroundColor.replace(/^#/, "").toUpperCase()}
 										onChange={(color) => previewBackgroundColor(`#${color}`)}
+										onDragCancel={liveBackground.cancel}
 										onChangeEnd={(color) => commitBackgroundColor(`#${color}`)}
 									/>
 								</Popover>

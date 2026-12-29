@@ -882,7 +882,7 @@ class StorageService {
 	}
 
 	/** A stored copy: the file itself, or null when it is left out (none, or damaged — its clips say so). */
-	private async storedAsset(metadata: MediaAssetData, stored: File | null, reportDamage = true): Promise<MediaAsset | null> {
+	private async storedAsset(metadata: MediaAssetData, stored: File | null, reportDamage: boolean, projectId: string): Promise<MediaAsset | null> {
 		if (!stored) return null;
 		const file = asNamedFile(stored, metadata.name);
 		// A stored copy that is there but can't be read is left out: its clips say «damaged» by name (relink/damaged.ts).
@@ -890,10 +890,10 @@ class StorageService {
 		const originalOf = metadata.editingOriginalOf;
 		if (await storedFileDamaged({ file, size: metadata.size, type: metadata.type, name: metadata.name })) {
 			console.warn("[storage] the stored media file is damaged", { id: metadata.id, name: metadata.name, size: file.size, stored: metadata.size, originalOf });
-			if (reportDamage) markDamaged(metadata.id, metadata.name, { originalOf });
+			if (reportDamage) markDamaged(metadata.id, metadata.name, { originalOf, projectId });
 			return null;
 		}
-		if (reportDamage) forgetDamaged(metadata.id, { originalOf });
+		if (reportDamage) forgetDamaged(metadata.id, { originalOf, projectId });
 		return this.assetOf(metadata, file);
 	}
 
@@ -963,7 +963,7 @@ class StorageService {
 		for (const { metadata } of entries) {
 			if (!metadata || metadata.editingOriginalOf || metadata.editingOriginalId === undefined) continue;
 			originalOwners.set(metadata.id, metadata.editingOriginalId);
-			forgetDamaged(metadata.id, { originalOf: metadata.id });
+			forgetDamaged(metadata.id, { originalOf: metadata.id, projectId });
 		}
 
 		const wanted = entries
@@ -991,7 +991,7 @@ class StorageService {
 				}
 				const original = fromOriginal.get(index);
 				if (!original) {
-					results[index] = await this.storedAsset(metadata, stored, reportDamage);
+					results[index] = await this.storedAsset(metadata, stored, reportDamage, projectId);
 					return;
 				}
 				const attached = await this.acceptAttachedOriginal(projectId, metadata, original, redo);
@@ -1009,10 +1009,10 @@ class StorageService {
 					if (!original.file && attached.metadata.inPlace) {
 						console.warn("[storage] the original is not where it was", { id: metadata.id, name: metadata.name, status: original.status });
 					}
-					results[index] = attached.metadata.inPlace ? null : await this.storedAsset(attached.metadata, attached.file, reportDamage);
+					results[index] = attached.metadata.inPlace ? null : await this.storedAsset(attached.metadata, attached.file, reportDamage, projectId);
 					return;
 				}
-				if (reportDamage) forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf });
+				if (reportDamage) forgetDamaged(metadata.id, { originalOf: metadata.editingOriginalOf, projectId });
 				results[index] = await this.assetOf(attached.metadata, asNamedFile(attached.file, attached.metadata.name));
 				if (attached.repairing) redone++;
 			} catch (error) {

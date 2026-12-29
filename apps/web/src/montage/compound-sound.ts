@@ -6,7 +6,8 @@
 //           the clip envelope multiplies in (sounds/mix/envelope.ts), over the compound's own place in time.
 //   picture — the compound's effects (its Color and Effects tabs) after the clip's own.
 // Pure: no editor core, no wasm.
-import type { ElementAnimations, ScalarChannel } from "@/animation/types";
+import type { AnimationChannel, ChannelData, ElementAnimations, ScalarChannel } from "@/animation/types";
+import { isLeafChannelData } from "@/animation/channel-data";
 import type { TimelineElement, TimelineTrack } from "@/timeline/types";
 import type { MediaTime } from "@/wasm";
 
@@ -150,6 +151,19 @@ export function hasCompoundPicture(compound: TimelineElement): boolean {
 	return (Array.isArray(fx) && fx.length > 0) || isSet(p["anim.in"]) || isSet(p["anim.out"]) || isSet(p["anim.loop"]) || p["shadow.enabled"] === true;
 }
 
+/** Move the effect's scalar/discrete keys, including every leaf of a composite
+ * parameter such as RGBA. Bezier handles are relative to their key and stay
+ * unchanged; only the key's time origin moves. */
+function shiftEffectChannel(data: ChannelData, delta: number): ChannelData {
+	if (delta === 0) return data;
+	const shift = (channel: AnimationChannel): AnimationChannel => ({
+		...channel,
+		keys: channel.keys.map(key => ({ ...key, time: (key.time + delta) as MediaTime })),
+	}) as AnimationChannel;
+	if (isLeafChannelData(data)) return shift(data);
+	return Object.fromEntries(Object.entries(data).map(([key, channel]) => [key, isLeafChannelData(channel) ? shift(channel) : channel]));
+}
+
 /**
  * The compound's picture on a clip inside it: its effects (Color and Effects tabs) after the clip's own; its In
  * animation on the clips it starts with, its Out on the ones it ends with, its Loop on all (each clip keeps its own);
@@ -166,16 +180,15 @@ export function withCompoundPicture<T extends TimelineElement>(el: T, compound: 
 		out = { ...out, effects: [...own, ...added] } as T;
 		// the compound's effect keyframes (`effects.<id>.params.<key>`, compound time) follow, in the clip's own time
 		const shift = compound.startTime - el.startTime;
-		const moved: Record<string, unknown> = {};
+		const moved: ElementAnimations = {};
 		for (const e of added) {
 			const from = `effects.${e.id?.slice(0, -(compound.id.length + 1))}.`;
 			for (const [pathKey, channel] of Object.entries(compound.animations ?? {})) {
 				if (!pathKey.startsWith(from) || !channel) continue;
-				const keys = (channel as { keys?: { time: number }[] }).keys;
-				moved[`effects.${e.id}.${pathKey.slice(from.length)}`] = Array.isArray(keys) ? { ...channel, keys: keys.map((k) => ({ ...k, time: k.time + shift })) } : channel;
+				moved[`effects.${e.id}.${pathKey.slice(from.length)}`] = shiftEffectChannel(channel, shift);
 			}
 		}
-		if (Object.keys(moved).length > 0) out = { ...out, animations: { ...(out.animations ?? {}), ...moved } as ElementAnimations };
+		if (Object.keys(moved).length > 0) out = { ...out, animations: { ...(out.animations ?? {}), ...moved } };
 	}
 	const c = compound.params as Record<string, unknown>;
 	const params: Record<string, unknown> = { ...(out.params as Record<string, unknown>) };

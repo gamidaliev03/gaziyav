@@ -1543,15 +1543,11 @@ export class ProjectManager {
 						fps: snapshot.settings.fps,
 					})
 				: scene.tracks;
-			const { damagedOriginalsIn, fromCopyNotice, offlineClips, offlineExportError } = await import("@/relink/offline");
+			const { offlineClips, offlineExportError } = await import("@/relink/offline");
 			if (cancelled()) return finish(stopped);
 			const wanted = options.elements ? new Set(options.elements.ids) : null;
 			const offline = offlineClips({ tracks: base, assets: this.editor.media.getAssets(), rendered: true }).filter((clip) => !wanted || wanted.has(clip.elementId));
 			if (offline.length) return finish({ success: false, error: offlineExportError(offline) });
-			// An editing copy still works if the original is damaged, so let the user know which source is rendered.
-			const fromCopy = damagedOriginalsIn(base);
-			if (fromCopy.length) toast.warning(fromCopyNotice(fromCopy), { id: "export-from-copy", duration: 12_000 });
-
 			const { prepareLayerClips } = await import("@/montage/export");
 			if (cancelled()) return finish(stopped);
 			const layerShare = 0.3;

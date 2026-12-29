@@ -241,6 +241,7 @@ function MaskParamsFields({
 	previewParam: PreviewParamHandler;
 	onCommit: () => void;
 }) {
+	const editor = useEditor();
 	const featherParam = getNumberParamDefinition({
 		definition,
 		key: "feather",
@@ -446,6 +447,9 @@ function MaskParamsFields({
 							className="w-full"
 							value={mask.params.strokeColor.replace(/^#/, "").toUpperCase()}
 							onChange={(color) => previewStrokeColor(`#${color}`)}
+							// The mask preview is reversible just like a numeric mask drag.
+							// Escape must discard it before a following shape change commits.
+							onDragCancel={() => editor.timeline.discardPreview()}
 							onChangeEnd={(color) => {
 								previewStrokeColor(`#${color}`);
 								onCommit();

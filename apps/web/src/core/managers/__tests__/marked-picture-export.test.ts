@@ -174,3 +174,75 @@ test("full temporal effects, opacity keyframes and adjustment-layer effect order
   expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
  }finally{exporter.mockRestore();orig.mockRestore();}
 });
+
+test("actual export warns once when its explicitly selected original is absent and renders the usable editing file", async()=>{
+ const scene=twoClipScene(),missing={...makeMedia("a"),editingOriginalId:"selected-camera-lost"},plain={...makeMedia("b"),editingOriginalId:null};
+ const {editor}=setup([scene],scene.id,[missing,plain]);
+ const {SceneExporter}=await import("@/services/renderer/scene-exporter");
+ const plan=await import("@/export/build/plan");
+ const {toast}=await import("sonner");
+ const warning=spyOn(toast,"warning").mockImplementation(()=>0);
+ const cache=spyOn(plan,"planBuild").mockResolvedValue(null);
+ const exporter=spyOn(SceneExporter.prototype,"export").mockResolvedValue(new ArrayBuffer(8));
+ try{
+  const opts:ExportOptions={format:"webm",quality:"high",includeAudio:false};
+  expect((await editor.media.withExportOriginals([missing]))[0].file).toBe(missing.file);
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).toHaveBeenCalledTimes(1);
+  expect(String(warning.mock.calls[0][0])).toContain("a.mp4");
+  expect(String(warning.mock.calls[0][0])).toContain("editing cop");
+  warning.mockClear();
+  // An unrelated selected clip and later range must not get the warning.
+  expect((await editor.project.export({options:{...opts,elements:{ids:["b"]}}})).success).toBe(true);
+  expect(warning).not.toHaveBeenCalled();
+  expect((await editor.project.export({options:{...opts,range:{start:sec(2.75),end:sec(3)}}})).success).toBe(true);
+  expect(warning).not.toHaveBeenCalled();
+  // During the authored fade, the old source is still actually needed.
+  expect((await editor.project.export({options:{...opts,range:{start:sec(2.25),end:sec(2.4)}}})).success).toBe(true);
+  expect(warning).toHaveBeenCalledTimes(1);
+ }finally{warning.mockRestore();cache.mockRestore();exporter.mockRestore();core.EditorCore.reset()}
+});
+
+test("actual export original warning uses only this project's owner and the actual selected input", async()=>{
+ const scene=twoClipScene(),a=makeMedia("a"),b={...makeMedia("b"),editingOriginalId:null};
+ const {editor,project}=setup([scene],scene.id,[a,b]);
+ const {SceneExporter}=await import("@/services/renderer/scene-exporter");
+ const plan=await import("@/export/build/plan");
+ const {toast}=await import("sonner");
+ const damage=await import("@/relink/damaged");
+ const decode=await import("@/media/mediabunny");
+ const warning=spyOn(toast,"warning").mockImplementation(()=>0);
+ const cache=spyOn(plan,"planBuild").mockResolvedValue(null);
+ const exporter=spyOn(SceneExporter.prototype,"export").mockResolvedValue(new ArrayBuffer(8));
+ const canDecode=spyOn(decode,"canDecodeVideoFile").mockResolvedValue(true);
+ try{
+  const opts:ExportOptions={format:"webm",quality:"high",includeAudio:false};
+  // Another duplicate reuses a's ID but not its missing camera diagnostic.
+  damage.markDamaged("other-original","Unrelated camera.mov",{originalOf:a.id,projectId:"other-project"});
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).not.toHaveBeenCalled();
+  // Preserve the existing warning for a known damaged legacy original in this project.
+  damage.markDamaged("legacy-original","Actual legacy camera.mov",{originalOf:a.id,projectId:project.metadata.id});
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).toHaveBeenCalledTimes(1);
+  expect(String(warning.mock.calls[0][0])).toContain("Actual legacy camera.mov");
+  warning.mockClear();
+  editor.media.setAssets({assets:[{...a,editingOriginalId:null},b]});
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).not.toHaveBeenCalled();
+  // Explicit selected full source is available and actually used.
+  const full = new File(["actual-camera"],"Camera.mov",{type:"video/quicktime"});
+  const original=editor.media.rememberEditingOriginal({of:a,file:full});
+  const preview={...a,editingOriginalId:original.id};
+  editor.media.setAssets({assets:[preview,b]});
+  expect((await editor.media.withExportOriginals([preview]))[0].file).toBe(full);
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).not.toHaveBeenCalled();
+  // A present but unreadable camera is a real fallback as well.
+  canDecode.mockResolvedValue(false);
+  expect((await editor.media.withExportOriginals([preview]))[0].file).toBe(preview.file);
+  expect((await editor.project.export({options:opts})).success).toBe(true);
+  expect(warning).toHaveBeenCalledTimes(1);
+  expect(String(warning.mock.calls[0][0])).toContain("Camera.mov");
+ }finally{damage.forgetDamaged("other-original",{originalOf:a.id,projectId:"other-project"});damage.forgetDamaged("legacy-original",{originalOf:a.id,projectId:project.metadata.id});warning.mockRestore();cache.mockRestore();exporter.mockRestore();canDecode.mockRestore();core.EditorCore.reset()}
+});

@@ -220,3 +220,129 @@ test("Copy on a selected mask point must not replace the clipboard with its owni
 		expect(editor.command.depth()).toBe(depth);
 	} finally { f.close(); }
 });
+
+async function maskPasteFixture() {
+	const f = fixture(false);
+	const { editor, A } = f;
+	const { freeformMaskDefinition } = await import("@/masks/freeform/definition");
+	const defaults = freeformMaskDefinition.buildDefault({} as never);
+	const path = ["a", "b", "c", "d"].map((id, i) => ({ id, x: i % 2 ? .2 : -.2, y: i < 2 ? -.2 : .2, inX: 0, inY: 0, outX: 0, outY: 0 }));
+	const mask = { ...defaults, id: "synthetic-paste-mask", params: { ...defaults.params, path, closed: true } };
+	editor.timeline.updateElements({ updates: [{ ...A, patch: { masks: [mask] } as never }] });
+	editor.selection.setSelectedElements({ elements: [f.ref("Picture B")] });
+	expect(editor.clipboard.copy()).toBe(true);
+	const clipboard = () => ({ entry: editor.clipboard.getEntry(), revision: editor.clipboard.getRevision(), marker: editor.clipboard.getMarker() });
+	const oldClipboard = clipboard();
+	const chooseBody = () => editor.selection.setSelectedElements({ elements: [A] });
+	const choosePoint = () => {
+		editor.selection.setSelectedMaskPoints({ selection: { ...A, maskId: mask.id, pointIds: ["b"] } });
+		expect(editor.selection.getActiveSelectionKind()).toBe("mask-points");
+	};
+	chooseBody();
+	return { ...f, clipboard, oldClipboard, chooseBody, choosePoint };
+}
+
+test.each(["insert", "over", "replace-range"] as const)("implicit Timeline %s must not use the previous clip clipboard while a mask point is picked", async (mode) => {
+	const f = await maskPasteFixture();
+	const { editor } = f;
+	try {
+		f.choosePoint();
+		// Copy is unsupported; the previous successful B copy intentionally survives.
+		expect(editor.clipboard.copy()).toBe(false);
+		const before = f.snapshot(), depth = editor.command.depth(), revision = editor.command.getRevision(), picked = editor.selection.getSnapshot();
+		const time = mode === "insert" ? sec(8) : sec(0);
+		const status = editor.clipboard.pasteWithStatus({ mode, time });
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.command.getRevision()).toBe(revision);
+		expect(editor.selection.getSnapshot()).toEqual(picked);
+		expect(f.clipboard()).toEqual(f.oldClipboard);
+		expect(status).not.toBe("committed");
+		// Explicit body selection restores the same normal Timeline operation and Undo.
+		f.chooseBody();
+		expect(editor.clipboard.pasteWithStatus({ mode, time })).toBe("committed");
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(f.snapshot()).toEqual(before);
+	} finally { f.close(); }
+});
+
+test("implicit Paste Over preview must not advertise or replace the mask's owning clip", async () => {
+	const f = await maskPasteFixture();
+	const { editor } = f;
+	try {
+		f.choosePoint();
+		const before = f.snapshot(), depth = editor.command.depth(), selected = editor.selection.getSnapshot();
+		const ranges = editor.clipboard.previewOverwrite({ time: sec(0), notifyLocked: true });
+		const status = editor.clipboard.commitActiveOverwritePreview();
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.selection.getSnapshot()).toEqual(selected);
+		expect(f.clipboard()).toEqual(f.oldClipboard);
+		expect(ranges).toEqual([]);
+		expect(status).not.toBe("committed");
+	} finally { f.close(); }
+});
+
+test("a previously previewed implicit overwrite cannot commit after the selection opens a mask-point scope", async () => {
+	const f = await maskPasteFixture();
+	const { editor } = f;
+	try {
+		expect(editor.clipboard.previewOverwrite({ time: sec(0) })).toHaveLength(1);
+		f.choosePoint(); // same clip/track/scene, but now specific mask selection
+		const before = f.snapshot(), depth = editor.command.depth(), selected = editor.selection.getSnapshot();
+		const status = editor.clipboard.commitActiveOverwritePreview();
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.selection.getSnapshot()).toEqual(selected);
+		expect(f.clipboard()).toEqual(f.oldClipboard);
+		expect(status).not.toBe("committed");
+	} finally { f.close(); }
+});
+
+test("explicit context-lane insertion remains intentional even with a mask point selected", async () => {
+	const f = await maskPasteFixture();
+	const { editor, A } = f;
+	try {
+		f.choosePoint();
+		const before = f.snapshot(), depth = editor.command.depth();
+		expect(editor.clipboard.pasteWithStatus({ mode: "insert", time: sec(8), targetTrackId: A.trackId })).toBe("committed");
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(f.snapshot()).toEqual(before);
+	} finally { f.close(); }
+});
+
+test("global Paste preconditions follow mask-point scope and release on explicit clip body selection", async () => {
+	const f = await maskPasteFixture();
+	try {
+		const { whyNot } = await import("@/actions/preconditions");
+		f.choosePoint();
+		expect(whyNot("paste-copied")).toBe("Paste is unavailable for mask points.");
+		expect(whyNot("paste-over")).toBe("Paste is unavailable for mask points.");
+		f.chooseBody();
+		expect(whyNot("paste-copied")).toBeNull();
+		expect(whyNot("paste-over")).toBeNull();
+	} finally { f.close(); }
+});
+
+test("the Inspector's dedicated effect Paste remains available, while implicit Timeline Paste refuses it in point scope", async () => {
+	const f = await maskPasteFixture();
+	try {
+		const { editor, A } = f, B = f.ref("Picture B");
+		const effectId = editor.timeline.addClipEffect({ ...B, effectType: "studio.sharpen", params: { amount: .3 } });
+		const source = f.items().find(x => x.elementId === B.elementId)!.element;
+		expect(editor.clipboard.copyEffect({ element: source, effectId })).toBe(true);
+		f.chooseBody();f.choosePoint();
+		const before = f.snapshot(), depth = editor.command.depth();
+		expect(editor.clipboard.pasteWithStatus({ mode: "insert" })).toBe("rejected");
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.clipboard.paste()).toBe(true); // dedicated Inspector button, no timeline paste mode
+		expect(editor.command.depth()).toBe(depth + 1);
+		const target = f.items().find(x => x.elementId === A.elementId)!.element;
+		expect("effects" in target ? target.effects : undefined).toHaveLength(1);
+		editor.command.undo();
+		expect(f.snapshot()).toEqual(before);
+	} finally { f.close(); }
+});

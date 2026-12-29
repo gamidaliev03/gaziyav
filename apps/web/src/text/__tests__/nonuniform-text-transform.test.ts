@@ -28,7 +28,7 @@ const { storageService }=await import("@/services/storage/service");
 const { buildScene }=await import("@/services/renderer/scene-builder");
 const { resolveRenderTree }=await import("@/services/renderer/resolve");
 const { TextNode,renderTextToContext }=await import("@/services/renderer/nodes/text-node");
-const { getVisibleElementWithBounds,getCornerPosition,getEdgeHandlePosition,getBoundsPoint,getBoundsAabb }=await import("@/preview/element-bounds");
+const { getVisibleElementWithBounds,getVisibleElementsWithBounds,getCornerPosition,getEdgeHandlePosition,getBoundsPoint,getBoundsAabb }=await import("@/preview/element-bounds");
 const { hitTest }=await import("@/preview/hit-test");
 const { TransformHandleController }=await import("@/preview/controllers/transform-handle-controller");
 const { PreviewInteractionController }=await import("@/preview/controllers/preview-interaction-controller");
@@ -97,3 +97,57 @@ test("actual preview drag snaps mirrored rotated text's true AABB and undone tra
  const f=fixture({content:"TEST TEST",textAlign:"right","highlight.mode":"none","box.width":0,"transform.positionX":50,"transform.positionY":30,"transform.scaleX":-1.25,"transform.scaleY":.8,"transform.rotate":28}),editor=f.editor,base=f.selection(2),aabb=getBoundsAabb(base),start={x:base.cx,y:base.cy};let captured=false;let selection=[f.ref];const target={setPointerCapture(){captured=true;},hasPointerCapture(){return captured;},releasePointerCapture(){captured=false;}};const event=(p:Point)=>({clientX:p.x,clientY:p.y,pointerId:1,button:0,currentTarget:target,altKey:false,metaKey:false,shiftKey:false} as never);
  const c=new PreviewInteractionController({depsRef:{current:{viewport:{screenToCanvas:({clientX,clientY})=>({x:clientX,y:clientY}),screenPixelsToLogicalThreshold:()=>({x:8,y:8})},scene:{getTracks:()=>editor.timeline.getPreviewTracks()??editor.scenes.getActiveScene().tracks,getCurrentTime:()=>tick(4),getMediaAssets:()=>[],getCanvasSize:()=>canvas},selection:{getSelected:()=>selection,setSelected:refs=>{selection=[...refs];},clearSelection:()=>{selection=[];},groupOf:ref=>[ref]},timeline:{getElementsWithTracks:args=>editor.timeline.getElementsWithTracks({elements:[...args.elements]}),previewElements:updates=>editor.timeline.previewElements({updates}),commitPreview:()=>editor.timeline.commitPreview(),discardPreview:()=>editor.timeline.discardPreview(),beginDuplicate:()=>null,commitDuplicate:()=>{},discardDuplicate:()=>{}},playback:{getIsPlaying:()=>false,subscribe:()=>()=>{}},preview:{isMaskMode:()=>false}}}});const old=JSON.stringify(f.read());const dx=canvas.width/2-aabb.left+2,p={x:start.x+dx,y:start.y};c.onPointerDown(event(start));c.onPointerMove(event(p));c.onPointerUp(event(p));const moved=f.selection(2);expect(getBoundsAabb(moved).left).toBeCloseTo(canvas.width/2,6);expect(captured).toBe(false);editor.command.undo();expect(JSON.stringify(f.read())).toBe(old);c.destroy();
 }));
+
+
+// A uniformly scaled (ordinary rectangular) text layer can become carried,
+// turned and scaled by a real tracker at render time. Its measured rectangle
+// must be transformed with the same authored anchor, not the canvas origin.
+function followedUniformFixture(v:{scale:number;turn:number;move?:boolean;linked?:boolean;sx?:number;sy?:number;rotation?:number}){
+ const f=fixture({content:"TEST TEST",textAlign:"right","highlight.mode":"none","box.width":0,"stroke.enabled":false,"transform.positionX":-140,"transform.positionY":95,"transform.scaleX":v.sx??1.25,"transform.scaleY":v.sy??1.25,"transform.rotate":v.rotation??0});
+ const tracks=f.editor.scenes.getActiveScene().tracks,tracker={id:"trk",name:"Synthetic source tracker",kind:"object" as const,samples:[[0,.53,.47,.1*v.scale,.1*v.scale,v.turn,1],[9,.53,.47,.1*v.scale,.1*v.scale,v.turn,1]],frame:[1280,720] as [number,number],smoothing:0};
+ const video={id:"carrier",type:"video" as const,name:"Synthetic tracker metadata",mediaId:"metadata-only",startTime:tick(0),duration:tick(9),trimStart:tick(0),trimEnd:tick(0),params:{},trackers:[tracker]};
+ const link={clipId:"carrier",trackerId:"trk",anchor:[0,0] as [number,number],size0:.1,angle0:0,...(v.move===false?{move:false}:{})};
+ if(v.linked!==false) f.editor.timeline.updateTracks({...tracks,main:{...tracks.main,hidden:true,elements:[video]},overlay:[{...tracks.overlay[0],elements:[{...f.read(),follow:link}]}]} as SceneTracks);
+ return f;
+}
+function geometryAgainstRender(f:ReturnType<typeof fixture>,draw:Awaited<ReturnType<ReturnType<typeof fixture>["draw"]>>,at:number){
+ const bounds=f.selection(at),m=draw.drawn[0].matrix,r=draw.measured;
+ const expected=[[r.left,r.top],[r.left+r.width,r.top],[r.left,r.top+r.height],[r.left+r.width,r.top+r.height]].map(([x,y])=>map(m,x,y)),actual=names.map(corner=>getCornerPosition({bounds,corner}));
+ const error=Math.max(...actual.map((a,i)=>Math.hypot(a.x-expected[i].x,a.y-expected[i].y)));
+ const hit=(p:Point)=>!!hitTest({canvasX:p.x,canvasY:p.y,elementsWithBounds:[{trackId:"text-track",elementId:"caption",element:f.read(),bounds}]});
+ let miss=0,falseHit=0;
+ for(const x of [.02,.1,.5,.9,.98])for(const y of [.02,.1,.5,.9,.98]){
+  if(!hit(map(m,r.left+r.width*x,r.top+r.height*y)))miss++;
+  const p={x:actual[0].x+(actual[1].x-actual[0].x)*x+(actual[2].x-actual[0].x)*y,y:actual[0].y+(actual[1].y-actual[0].y)*x+(actual[2].y-actual[0].y)*y};if(hit(p)&&!within(r,unmap(m,p)))falseHit++;
+ }
+ const all=withDocument(()=>getVisibleElementsWithBounds({tracks:f.editor.scenes.getActiveScene().tracks,currentTime:tick(f.read().startTime/T+at),canvasSize:canvas,mediaAssets:[]}).find(e=>e.elementId===f.ref.elementId)!.bounds);
+ expect(all).toEqual(bounds);
+ return {bounds,error,miss,falseHit};
+}
+for(const v of [
+ {name:"ordinary no follow",scale:1,turn:0,linked:false},
+ {name:"move only",scale:1,turn:0},
+ {name:"scale only",scale:1.3,turn:0},
+ {name:"turn only",scale:1,turn:30},
+ {name:"scale and turn",scale:1.3,turn:30},
+ {name:"scale and turn without following position",scale:1.3,turn:30,move:false},
+ {name:"already affine control",scale:1.3,turn:30,sx:-1.25,sy:.8,rotation:28},
+])test(`actual followed ordinary text selection/draw parity: ${v.name}`,async()=>{
+ const f=followedUniformFixture(v),strict=await f.draw(2,false),preview=await f.draw(2,true);expect(strict).toEqual(preview);
+ const a=geometryAgainstRender(f,strict,2);console.log("UNIFORM FOLLOW",JSON.stringify({scenario:v.name,error:a.error,miss:a.miss,falseHit:a.falseHit}));
+ expect(a.error).toBeLessThan(1e-8);expect(a.miss).toBe(0);expect(a.falseHit).toBe(0);
+ if(v.linked===false)expect(a.bounds.textAffine).toBeUndefined();
+});
+
+for(const move of [true,false])test(`actual followed ordinary text corner/rotation preserves visible center and Undo, move=${move}`,async()=>{
+ const f=followedUniformFixture({scale:1.3,turn:30,move}),initial=await f.draw(2,false),base=geometryAgainstRender(f,initial,2);
+ const center={x:(initial.drawn[0].matrix[0]*(initial.measured.left+initial.measured.width/2)+initial.drawn[0].matrix[2]*(initial.measured.top+initial.measured.height/2)+initial.drawn[0].matrix[4]),y:(initial.drawn[0].matrix[1]*(initial.measured.left+initial.measured.width/2)+initial.drawn[0].matrix[3]*(initial.measured.top+initial.measured.height/2)+initial.drawn[0].matrix[5])};
+ const old=JSON.stringify(f.read());const c=withDocument(()=>controller(f,true));
+ const corner="bottom-right" as const,start=getCornerPosition({bounds:base.bounds,corner}),end={x:base.bounds.cx+(start.x-base.bounds.cx)*1.25,y:base.bounds.cy+(start.y-base.bounds.cy)*1.25};
+ withDocument(()=>{c.instance.onCornerPointerDown({event:c.event(start),corner});c.instance.onPointerMove({event:c.event(end)});c.instance.onPointerUp()});
+ const resized=await f.draw(2,false),rg=geometryAgainstRender(f,resized,2);const actualCenter=map(resized.drawn[0].matrix,resized.measured.left+resized.measured.width/2,resized.measured.top+resized.measured.height/2);console.log("UNIFORM FOLLOW RESIZE",JSON.stringify({move,centerDrift:Math.hypot(actualCenter.x-center.x,actualCenter.y-center.y),cornerError:rg.error}));
+ nearPoint(actualCenter,center);expect(rg.error).toBeLessThan(1e-8);expect(f.read().params["transform.scaleX"]).toBeCloseTo(1.25*1.25,6);f.editor.command.undo();expect(JSON.stringify(f.read())).toBe(old);
+ const bounds=f.selection(2),top=getBoundsPoint(bounds,0,-1),anchor={x:bounds.cx,y:bounds.cy},rad=20*Math.PI/180,dx=top.x-anchor.x,dy=top.y-anchor.y,turned={x:anchor.x+dx*Math.cos(rad)-dy*Math.sin(rad),y:anchor.y+dx*Math.sin(rad)+dy*Math.cos(rad)};
+ withDocument(()=>{c.instance.onRotationPointerDown({event:c.event(top)});c.instance.onPointerMove({event:c.event(turned)});c.instance.onPointerUp()});
+ const rot=await f.draw(2,false),rotg=geometryAgainstRender(f,rot,2);nearPoint(map(rot.drawn[0].matrix,rot.measured.left+rot.measured.width/2,rot.measured.top+rot.measured.height/2),center);expect(rotg.error).toBeLessThan(1e-8);expect(f.read().params["transform.rotate"]).toBeCloseTo(20,6);f.editor.command.undo();expect(JSON.stringify(f.read())).toBe(old);c.instance.destroy();
+});

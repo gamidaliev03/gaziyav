@@ -15,9 +15,9 @@ import { processMediaAssets } from "@/media/processing";
 import type { MediaAsset } from "@/media/types";
 import { replaceBoardsMedia } from "@/nodes/model";
 import { useNodesStore } from "@/nodes/store";
-import { getSourceSpanAtClipTime } from "@/retime";
 import { storageService } from "@/services/storage/service";
-import { isRetimableElement } from "@/timeline";
+import { usedSeconds } from "@/timeline/media-used-range";
+export { usedSeconds } from "@/timeline/media-used-range";
 import type { SceneTracks, TimelineElement, TimelineTrack, TScene } from "@/timeline/types";
 import { type MediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { toast } from "sonner";
@@ -156,17 +156,6 @@ export function renameMedia(editor: EditorCore, id: string, name: string): boole
 		onUndo: () => write(old),
 	});
 	return true;
-}
-
-/**
- * Where the timeline's clips end in the file (seconds): the new file must be at least this long. A clip that never
- * remembered its file's length is measured by what it plays, speed included (a 2× clip of 5 s plays 10 s of the file).
- */
-export function usedSeconds(element: TimelineElement): number {
-	const e = element as TimelineElement & { trimStart: number; trimEnd: number; sourceDuration?: number };
-	const retime = isRetimableElement(element) ? element.retime : undefined;
-	const end = e.sourceDuration != null ? e.sourceDuration - e.trimEnd : e.trimStart + getSourceSpanAtClipTime({ clipTime: e.duration, retime, duration: e.duration });
-	return end / TICKS_PER_SECOND;
 }
 
 /** Picks one file (of the item's kind) with the system's Open window; null when the window was closed. */

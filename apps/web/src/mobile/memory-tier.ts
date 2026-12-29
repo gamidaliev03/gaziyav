@@ -17,6 +17,7 @@ export const PHONE_COLUMN: Record<CacheName, number> = {
 	// no backwards cache: a phone editor plays forwards; scrubbing back decodes from the keyframe
 	"video.back": 0,
 	thumbnails: 16 * MB,
+	"images.decoded": 32 * MB,
 	waveforms: 8 * MB,
 	// a Reel's sound is ~10 MB decoded per minute of stereo 48 kHz float: 64 MB holds ~6 min
 	"audio.decoded": 64 * MB,

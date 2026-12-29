@@ -11,6 +11,7 @@ import {
 	hasChannelKeyframes,
 } from "@/animation/effect-param-channel";
 import { resolveAnimationPathValueAtTime } from "@/animation";
+import type { ElementAnimations } from "@/animation/types";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
 import { keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
@@ -145,6 +146,7 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 						effectId={effect.id}
 						param={param}
 						base={(renderElement as EffectElement).params[param.key] ?? param.default}
+						renderAnimations={renderElement.animations}
 						onPreviewBase={previewParam(param.key)}
 						onCommit={commit}
 					/>
@@ -533,6 +535,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 															effectId={effect.id}
 															param={param}
 															base={renderParamsOf(effect.id)[param.key] ?? param.default}
+															renderAnimations={renderElement.animations}
 															onPreviewBase={previewParamOf(effect.id)(param.key)}
 															onCommit={commit}
 														/>
@@ -566,6 +569,7 @@ function EffectParamRow({
 	effectId,
 	param,
 	base,
+	renderAnimations,
 	onPreviewBase,
 	onCommit,
 }: {
@@ -574,16 +578,22 @@ function EffectParamRow({
 	effectId: string;
 	param: ParamDefinition;
 	base: ParamValues[string];
+	renderAnimations: ElementAnimations | undefined;
 	onPreviewBase: (value: number | string | boolean) => void;
 	onCommit: () => void;
 }) {
 	const numeric = param.type === "number" && param.keyframable !== false;
+	const color = param.type === "color" && param.keyframable !== false;
+	const keyable = numeric || color;
 	const path = buildEffectParamPath({ effectId, paramKey: param.key });
 	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
-		startTime: element.startTime, duration: element.duration, animated: numeric && !!element.animations?.[path],
+		startTime: element.startTime, duration: element.duration, animated: keyable && !!element.animations?.[path],
 	});
-	const resolved = numeric
-		? (resolveAnimationPathValueAtTime({ animations: element.animations, propertyPath: path as never, localTime, fallbackValue: base as number }) as number)
+	// A saved RGBA effect curve is resolved with the same color channels as
+	// rendering. During a color-picker drag, show the tentative key value, but
+	// keep the committed channel as the transaction's starting snapshot.
+	const resolved = keyable
+		? resolveAnimationPathValueAtTime({ animations: color ? renderAnimations : element.animations, propertyPath: path, localTime, fallbackValue: base })
 		: base;
 	const keyed = useKeyframedParamProperty({
 		param,
@@ -601,10 +611,14 @@ function EffectParamRow({
 					effects: (element.effects ?? []).map((existing) => (existing.id === effectId ? { ...existing, params: { ...existing.params, [param.key]: value } } : existing)),
 				},
 	});
-	const animated = numeric && keyed.hasAnimatedKeyframes;
+	const animated = keyable && keyed.hasAnimatedKeyframes;
 	const editor = EditorCore.getInstance();
 	const toggle = () => {
 		if (!isPlayheadWithinElementRange) return;
+		if (color) {
+			keyed.toggleKeyframe();
+			return;
+		}
 		if (keyed.keyframeIdAtTime) {
 			editor.timeline.removeEffectParamKeyframe({ trackId, elementId: element.id, effectId, paramKey: param.key, keyframeId: keyed.keyframeIdAtTime });
 			return;
@@ -615,11 +629,11 @@ function EffectParamRow({
 		<PropertyParamField
 			param={param}
 			value={resolved}
-			onPreview={(value) => (animated && isPlayheadWithinElementRange ? keyed.onPreview(value as number) : onPreviewBase(value as number | string | boolean))}
+			onPreview={(value) => (animated && isPlayheadWithinElementRange ? keyed.onPreview(value as number | string | boolean) : onPreviewBase(value as number | string | boolean))}
 			onCommit={onCommit}
 			onScrubCancel={discardEffectPreview}
 			keyframe={
-				numeric
+				keyable
 					? {
 							isActive: keyed.isKeyframedAtTime,
 							isAnimated: keyed.hasAnimatedKeyframes,

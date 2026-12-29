@@ -149,8 +149,11 @@ export async function transcribeWords({ media, name = "audio.wav", language = "a
 	// Once the upload receipt is known, even Stop before inference starts
 	// must go through the file cleanup below.
 	let job: JobState | null = null;
+	let cancellationRequested = false;
 	const cancel = () => {
-		if (job) void request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
+		if (job?.status !== "running" || cancellationRequested) return;
+		cancellationRequested = true;
+		void request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
 	};
 	signal?.addEventListener("abort", cancel, { once: true });
 	try {
@@ -161,6 +164,12 @@ export async function transcribeWords({ media, name = "audio.wav", language = "a
 			body: JSON.stringify({ fileId, language }),
 			signal,
 		});
+		// Stop may have fired before the buffered acceptance supplied its ID.
+		// Cancel that exact running job now, not another job or the completed result.
+		if (signal?.aborted) {
+			cancel();
+			throwIfAborted();
+		}
 		let misses = 0;
 		while (job.status === "running") {
 			const stage = job.stages.find((s) => s.status === "running");

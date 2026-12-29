@@ -602,3 +602,69 @@ for (const row of [
 		} finally { f.editor.save.stop(); }
 	});
 }
+
+async function singleOpacityRow(f: Awaited<ReturnType<typeof fixture>>, index = 0) {
+	const { ElementParamField } = await import("../components/element-params-tab");
+	const { PropertyParamField } = await import("../components/property-param-field");
+	const { getElementParams } = await import("@/params/registry");
+	const { getElementPlayhead } = await import("../hooks/use-element-playhead");
+	const ref = f.refs()[index];
+	f.editor.selection.setSelectedElements({elements:[ref]});
+	let clipboard!:RowValueClipboard;
+	let shown:unknown;
+	function Harness() {
+		const element=f.clips()[index].element;
+		const param=getElementParams({element}).find(p=>p.key==="opacity")!;
+		const props=ElementParamField({element,trackId:ref.trackId,param,baseValue:element.params.opacity,
+			...getElementPlayhead({playheadTime:f.editor.playback.getCurrentTime(),startTime:element.startTime,duration:element.duration}),
+		}).props;
+		shown=props.value;
+		clipboard=PropertyParamField(props).props.valueClipboard;
+		return null;
+	}
+	renderToString(createElement(Harness));
+	return {clipboard,shown};
+}
+
+test("actual single Opacity row Paste at an unkeyed visible midpoint is a no-op for the same value",async()=>{
+	const f=await fixture({interpolated:true});
+	try {
+		const original=f.clips().map(({element})=>structuredClone(element)),depth=f.editor.command.depth();
+		const row=await singleOpacityRow(f);
+		expect(row.shown).toBe(.5);
+		const copied=row.clipboard.copy()!;
+		expect(copied.values.opacity).toBe(.5);
+		row.clipboard.paste(copied);
+		expect(f.clips().map(({element})=>element)).toEqual(original);
+		expect(f.editor.command.depth()).toBe(depth);
+		const other={label:"Opacity",type:"number" as const,values:{opacity:.6}};
+		row.clipboard.paste(other);
+		expect(f.atPlayhead()).toEqual([.6,.4]);
+		const after=f.clips().map(({element})=>structuredClone(element));
+		expect(after[0].params).toEqual(original[0].params);
+		expect(after[1]).toEqual(original[1]);
+		const keys=after[0].animations?.opacity?.keys,oldKeys=original[0].animations?.opacity?.keys;
+		if(!Array.isArray(keys)||!Array.isArray(oldKeys))throw Error("Expected opacity keys");
+		expect(keys).toHaveLength(3);
+		expect(keys.filter(k=>k.time!==120000)).toEqual(oldKeys);
+		expect(f.editor.command.depth()).toBe(depth+1);
+		(await singleOpacityRow(f)).clipboard.paste(other);
+		expect(f.clips().map(({element})=>element)).toEqual(after);
+		expect(f.editor.command.depth()).toBe(depth+1);
+		f.editor.command.undo();
+		expect(f.clips().map(({element})=>element)).toEqual(original);
+		expect(f.editor.command.depth()).toBe(depth);
+	}finally{f.editor.save.stop();}
+});
+
+test("an old single-row Paste action cannot edit either clip after its selection changes",async()=>{
+	const f=await fixture({interpolated:true});
+	try {
+		const original=f.clips().map(({element})=>structuredClone(element)),depth=f.editor.command.depth();
+		const old=await singleOpacityRow(f,0);
+		await singleOpacityRow(f,1);
+		old.clipboard.paste({label:"Opacity",type:"number",values:{opacity:.6}});
+		expect(f.clips().map(({element})=>element)).toEqual(original);
+		expect(f.editor.command.depth()).toBe(depth);
+	}finally{f.editor.save.stop();}
+});

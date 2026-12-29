@@ -4,6 +4,7 @@ import { resolveAnimationPathValueAtTime } from "@/animation";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
 import { PropertyParamField } from "@/components/editor/panels/properties/components/property-param-field";
+import { applyVisibleRowValues } from "./row-value-menu";
 import { buildParamUpdates, keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
 import { EditorCore } from "@/core";
 import type { ParamValue, ParamValues } from "@/params";
@@ -130,6 +131,16 @@ export function ElementParamField({
 			unit={unit}
 			onPreview={animatedParam.onPreview}
 			onCommit={animatedParam.onCommit}
+			onPasteValue={(value) => {
+				const editor = EditorCore.getInstance();
+				const selected = editor.selection.getSelectedElements();
+				// This popup belongs to the single row's clip. A retained
+				// inspector cannot paste into a new selection.
+				if (selected.length !== 1 || selected[0].trackId !== trackId || selected[0].elementId !== element.id) return;
+				// A pasted value that is already visible is not an explicit
+				// request to insert a key at an interpolated playhead.
+				applyVisibleRowValues(editor, { [param.key]: value }, "selected");
+			}}
 			onScrubCancel={() => EditorCore.getInstance().timeline.discardPreview()}
 			keyframe={
 				param.keyframable === false

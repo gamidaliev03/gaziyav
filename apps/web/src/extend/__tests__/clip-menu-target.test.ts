@@ -200,3 +200,79 @@ test("missing or locked addressed clip cannot start an overwrite preview", () =>
 		expect(editor.command.depth()).toBe(depth);
 	} finally { core.EditorCore.reset(); }
 });
+
+test("captured body Delete cannot target the same IDs once the project is closed and reopened", () => {
+	const { editor, refs } = setup();
+	try {
+		const target = captureClipMenuTarget(editor, refs[0], .5)!;
+		const original = editor.project.getActive()!;
+		const cloned = structuredClone(editor.scenes.getActiveScene());
+		const reopened = { ...structuredClone(original), scenes: [cloned], currentSceneId: cloned.id };
+		const rev = editor.project.getSessionRevision();
+		editor.project.closeProject();
+		expect(editor.project.getSessionRevision()).toBeGreaterThan(rev);
+		editor.project.setActiveProject({ project: reopened });
+		editor.scenes.initializeScenes({ scenes: reopened.scenes, currentSceneId: reopened.currentSceneId });
+		editor.selection.setSelectedElements({ elements: [refs[2]] });
+		const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth(), selected = editor.selection.getSnapshot();
+		// Exact production click sequence: select captured body target, execute only if accepted.
+		if (selectMenuClip(editor, target)) deletion.deleteLiveSelection({ editor });
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.selection.getSnapshot()).toEqual(selected);
+		expect(isClipMenuTargetCurrent(editor, target)).toBe(false);
+		const fresh = captureClipMenuTarget(editor, refs[0], .5)!;
+		expect(selectMenuClip(editor, fresh)).toBe(true);
+		expect(deletion.deleteLiveSelection({ editor })).toBe(1);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	} finally { core.EditorCore.reset(); }
+});
+
+test("captured body Paste Over cannot target an authoritatively replaced same-ID timeline", () => {
+	const { editor, refs, sec } = setup();
+	try {
+		editor.selection.setSelectedElements({ elements: [refs[2]] });
+		expect(editor.clipboard.copy()).toBe(true);
+		const target = captureClipMenuTarget(editor, refs[0], .3)!;
+		const scene = structuredClone(editor.scenes.getActiveScene());
+		const project = editor.project.getActive()!;
+		const revision = editor.project.getSessionRevision();
+		// This is the live publish operation used by restoreVersion/applyRecovery, with the same project-ID session.
+		editor.project.setActiveProject({ project: { ...project, scenes: [scene] } });
+		editor.scenes.initializeScenes({ scenes: [scene], currentSceneId: scene.id });
+		expect(editor.project.getSessionRevision()).toBe(revision);
+		editor.playback.seek({ time: sec(1) });
+		const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+		const ranges = previewClipMenuOverwrite(editor, target, false);
+		editor.clipboard.commitActiveOverwritePreview();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(ranges).toEqual([]);
+		// Explicit fresh menu after restore with the same IDs works; ordinary timeline updates keep it valid.
+		const fresh = captureClipMenuTarget(editor, refs[0], .3)!;
+		editor.scenes.updateSceneTracks({ tracks: { ...before } });
+		expect(isClipMenuTargetCurrent(editor, fresh)).toBe(true);
+		expect(previewClipMenuOverwrite(editor, fresh, false).length).toBeGreaterThan(0);
+		expect(editor.clipboard.commitActiveOverwritePreview()).toBe("committed");
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	} finally { core.EditorCore.reset(); }
+});
+
+test("an old context menu cannot resurrect after switching away and back in the same project", async () => {
+	const { editor, refs } = setup();
+	try {
+		const target = captureClipMenuTarget(editor, refs[0], .5)!;
+		const a = editor.scenes.getActiveScene(), b = { ...structuredClone(a), id: "second-scene", isMain: false, nested: true };
+		editor.scenes.setScenes({ scenes: [a, b], activeSceneId: a.id });
+		expect(isClipMenuTargetCurrent(editor, target)).toBe(true); // metadata/list update, not navigation
+		await editor.scenes.switchToScene({ sceneId: b.id });
+		await editor.scenes.switchToScene({ sceneId: a.id });
+		const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+		if (selectMenuClip(editor, target)) deletion.deleteLiveSelection({ editor });
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(isClipMenuTargetCurrent(editor, target)).toBe(false);
+	} finally { core.EditorCore.reset(); }
+});

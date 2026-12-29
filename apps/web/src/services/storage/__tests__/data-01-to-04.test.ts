@@ -392,6 +392,66 @@ describe("DATA-02: require verified before-restore checkpoint and prevent concur
 		expect(preRestore).toHaveLength(1);
 		expect(preRestore[0].project.metadata.name).toBe("Cut A");
 	});
+	test.each(["version", "journal"] as const)("successful active %s restore releases previous selection and captured same-ID body menu", async (kind) => {
+		const { installOpenCutWasm } = await import("@/commands/__tests__/wasm-setup");
+		await installOpenCutWasm();
+		const { buildTextElement } = await import("@/timeline/element-utils");
+		const { mediaTimeFromSeconds } = await import("@/wasm");
+		const { captureClipMenuTarget, isClipMenuTargetCurrent, selectMenuClip } = await import("@/extend/clip-menu-target");
+		const { deleteLiveSelection } = await import("@/actions/delete-selection");
+		const editor = EditorCore.getInstance();
+		editor.save.stop();
+		const id = "restore-selection-"+crypto.randomUUID();
+		const ref = { trackId: "stable-text-row", elementId: "stable-text-clip" };
+		const snapshot = (name: string, modified: string, text: string) => {
+			const project = storageService.deserializeProject({ serializedProject: makeSerialized(id, name, modified) });
+			const scene = project.scenes[0];
+			const built = buildTextElement({ raw: { name: text, duration: mediaTimeFromSeconds({ seconds: 2 }) }, startTime: mediaTimeFromSeconds({ seconds: 0 }) });
+			if (built.type !== "text") throw new Error("Expected synthetic text clip");
+			const element = { ...built, id: ref.elementId };
+			scene.tracks = { ...scene.tracks, overlay: [{ id: ref.trackId, name: "Text", type: "text", hidden: false, elements: [element] }] };
+			return storageService.serializeProject({ project });
+		};
+		const active = snapshot("Live cut", "2026-01-01T00:00:10.000Z", "Live selection");
+		const restored = snapshot("Restored cut", "2026-01-01T00:00:05.000Z", "Restored text");
+		store.set(id, active);
+		const original = storageService.deserializeProject({ serializedProject: active });
+		editor.project.setActiveProject({ project: original });
+		editor.scenes.initializeScenes({ scenes: original.scenes, currentSceneId: original.currentSceneId });
+		editor.selection.setSelectedElements({ elements: [ref] });
+		const captured = captureClipMenuTarget(editor, ref, .5)!;
+		expect(captured).toBeTruthy();
+		if (kind === "version") {
+			backups.set(id, [{ projectId: id, createdAt: 500, reason: "save", project: restored }]);
+			expect(await editor.project.restoreVersion({ id, createdAt: 500 })).toBe(true);
+		} else {
+			const entry: RecoveryJournalEntry = { projectId: id, savedAt: Date.now() + 1000, reason: "unload", project: restored };
+			(editor.project as unknown as { recoveryEntry: RecoveryJournalEntry | null }).recoveryEntry = entry;
+			expect(await editor.project.applyRecovery()).toBe(true);
+		}
+		const before = editor.scenes.getActiveScene().tracks;
+		expect(editor.project.getActive().metadata.name).toBe("Restored cut");
+		expect(before.overlay[0].elements[0].name).toBe("Restored text");
+		expect(editor.command.depth()).toBe(0);
+		// Generic Delete must not silently operate on the selection from the replaced edit.
+		deleteLiveSelection({ editor });
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(0);
+		expect(editor.selection.getActiveSelectionKind()).toBeNull();
+		// An old context-menu click must not re-select and delete the restored same-ID clip.
+		if (selectMenuClip(editor, captured)) deleteLiveSelection({ editor });
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(0);
+		expect(isClipMenuTargetCurrent(editor, captured)).toBe(false);
+		// A new explicit menu is legitimate and one Undo restores its exact result.
+		const fresh = captureClipMenuTarget(editor, ref, .5)!;
+		expect(selectMenuClip(editor, fresh)).toBe(true);
+		expect(deleteLiveSelection({ editor })).toBe(1);
+		expect(editor.command.depth()).toBe(1);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	});
+
 });
 
 describe("DATA-03: permanently deleted projects never return after restart", () => {

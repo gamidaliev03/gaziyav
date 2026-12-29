@@ -146,11 +146,13 @@ function CustomColorPreview({
 	isSelected,
 	onPreview,
 	onCommit,
+	onCancel,
 }: {
 	currentBackgroundColor: string;
 	isSelected: boolean;
 	onPreview: (color: string) => void;
 	onCommit: (color: string) => void;
+	onCancel: () => void;
 }) {
 	return (
 		<Popover>
@@ -176,6 +178,7 @@ function CustomColorPreview({
 			<ColorPickerContent
 				value={currentBackgroundColor.replace(/^#/, "").toUpperCase()}
 				onChange={(color) => onPreview(`#${color}`)}
+				onDragCancel={onCancel}
 				onChangeEnd={(color) => onCommit(`#${color}`)}
 			/>
 		</Popover>
@@ -195,6 +198,8 @@ export function BackgroundContent() {
 	// The custom colour shows live while it's picked and is saved once on release: one undo step back to the
 	// background before (the live changes had overwritten it, so ⌘Z kept the new colour). Picking what is
 	// already there adds no step.
+	const sessionRevision = editor.project.getSessionRevision();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	const liveBackground = useMemo(
 		() =>
 			createLiveSetting<TBackground | null>({
@@ -203,8 +208,9 @@ export function BackgroundContent() {
 					if (value) void editor.project.updateSettings({ settings: { background: value }, pushHistory });
 				},
 				isSame: isSameBackground,
+				isOwnerCurrent: () => editor.project.getSessionRevision() === sessionRevision && editor.project.getActiveOrNull()?.metadata.id === projectId,
 			}),
-		[editor],
+		[editor, sessionRevision, projectId],
 	);
 
 	const handleBlurSelect = useCallback(
@@ -291,6 +297,7 @@ export function BackgroundContent() {
 									isSelected={isColorBackground && !hasPresetColorMatch}
 									onPreview={previewBackgroundColor}
 									onCommit={commitBackgroundColor}
+									onCancel={liveBackground.cancel}
 								/>
 							) : null}
 							<BackgroundPreviews

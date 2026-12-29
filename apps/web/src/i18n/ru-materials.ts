@@ -211,6 +211,7 @@ export const RU_MATERIALS: Record<string, string> = {
 	"Lyrics": "Текст песни",
 	"Captions from speech": "Субтитры из речи",
 	"Couldn't translate. Try again.": "Не удалось перевести. Попробуйте снова.",
+	"The captions changed during translation. Try again.": "Субтитры изменились во время перевода. Попробуйте снова.",
 	"An unexpected error occurred": "Непредвиденная ошибка",
 	"Spoken language": "Язык речи",
 	"Select a language": "Выберите язык",

@@ -149,7 +149,7 @@ export function Captions() {
 		captionRun = ac;
 		localRun.current = ac;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-		// Cancel can't stop a model download or the in-browser fallback mid-way: their result is dropped instead.
+		// Cancel also drops any result from audio preparation that finishes meanwhile.
 		const cancelled = () => {
 			if (!ac.signal.aborted) return false;
 			dispatch({ type: "succeed", warnings: [] });
@@ -191,6 +191,7 @@ export function Captions() {
 			const result = await transcriptionService.transcribe({
 				audioData: samples,
 				language: selectedLanguage === "auto" ? undefined : selectedLanguage,
+				signal: ac.signal,
 				onProgress: handleProgress,
 			});
 

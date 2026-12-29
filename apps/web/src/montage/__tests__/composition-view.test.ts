@@ -1,6 +1,6 @@
 // tlfix A (13.11): leaving a compound clip puts the parent timeline back exactly as it was — its playhead, zoom and
 // scroll — by every way out (Back, Esc, the breadcrumb all call closeComposition), level by level for a compound
-// inside a compound. View state only: no undo step, the project's tracks and saved view state untouched.
+// inside a compound. View state only: no undo step, the project's tracks and viewport unchanged; the saved playhead matches the shown scene.
 // closeComposition used to seek to the compound clip's start on purpose (one-timeline.mjs: {"t":148000} → {"t":0}).
 import { beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
@@ -69,7 +69,7 @@ describe("leaving a compound clip restores the parent's view", () => {
 		editor.scenes.rememberView(mainId, { zoom: 3.5, scrollLeft: 412 });
 		const depth = editor.command.depth();
 		const tracks = tracksJson(editor);
-		const saved = JSON.stringify(editor.project.getTimelineViewState());
+		const saved = editor.project.getTimelineViewState();
 
 		expect(comps.insideCompound(editor)).toBe(false); // Esc on the main timeline only deselects
 		await comps.openComposition(clip);
@@ -85,7 +85,21 @@ describe("leaving a compound clip restores the parent's view", () => {
 		expect(editor.command.depth()).toBe(depth);
 		expect(editor.command.canRedo()).toBe(false);
 		expect(tracksJson(editor)).toBe(tracks);
-		expect(JSON.stringify(editor.project.getTimelineViewState())).toBe(saved);
+		expect(editor.project.getTimelineViewState()).toEqual({ ...saved, playheadTime: sec(10) });
+	});
+
+	test("re-entering a compound saves its actual start frame, even with a remembered inner playhead", async () => {
+		const { editor, mainId } = setup();
+		const clip = compoundOf(editor, "B");
+		editor.playback.seek({ time: sec(10) });
+		await comps.openComposition(clip);
+		editor.playback.seek({ time: sec(2) });
+		await comps.closeComposition(editor);
+		expect(editor.scenes.getActiveScene().id).toBe(mainId);
+		expect(now(editor)).toBe(sec(10));
+		await comps.openComposition(clip);
+		expect(now(editor)).toBe(0); // openComposition's established start-at-zero policy
+		expect(editor.project.getTimelineViewState().playheadTime).toBe(sec(0));
 	});
 
 	test("nested compounds restore level by level", async () => {
@@ -118,5 +132,6 @@ describe("leaving a compound clip restores the parent's view", () => {
 		await comps.closeComposition(editor);
 		expect(editor.scenes.getActiveScene().id).toBe(mainId);
 		expect(now(editor)).toBe(sec(8));
+		expect(editor.project.getTimelineViewState().playheadTime).toBe(sec(8));
 	});
 });

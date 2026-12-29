@@ -13,9 +13,11 @@ import { probeMedia, type MediaProbe } from "@/media/probe";
 import type { MediaAsset, MediaType } from "@/media/types";
 import { storageService } from "@/services/storage/service";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
+import { usedSourceEndsByMediaId } from "@/timeline/media-used-range";
 import { damagedOriginalOf, isDamaged } from "./damaged";
 import { startRelinkSession } from "./relink-session";
 import { generateUUID } from "@/utils/id";
+import { trackMediaReceipt } from "@/media/store-tracker";
 
 export interface OfflineClip {
 	trackId: string;
@@ -95,12 +97,12 @@ export function offlineExportError(clips: readonly OfflineClip[]): string {
  * The clips on these tracks whose media is an editing copy with a damaged original behind it (relink/damaged.ts): the
  * export renders them from the copy. Unique names of the originals.
  */
-export function damagedOriginalsIn(tracks: SceneTracks): string[] {
+export function damagedOriginalsIn(tracks: SceneTracks, projectId?: string): string[] {
 	const names = new Set<string>();
 	for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
 		for (const element of track.elements as TimelineElement[]) {
 			const mediaId = clipMediaId(element);
-			const name = mediaId ? damagedOriginalOf(mediaId) : null;
+			const name = mediaId ? damagedOriginalOf(mediaId, projectId) : null;
 			if (name) names.add(name);
 		}
 	}
@@ -114,7 +116,7 @@ export function fromCopyNotice(names: readonly string[]): string {
 
 /** Said once when a project with offline clips opens. */
 export function reportOfflineOnOpen(editor: EditorCore): void {
-	const originals = [...new Set(editor.scenes.getScenes().flatMap((scene) => damagedOriginalsIn(scene.tracks)))];
+	const originals = [...new Set(editor.scenes.getScenes().flatMap((scene) => damagedOriginalsIn(scene.tracks, editor.project.getActiveOrNull()?.metadata.id)))];
 	if (originals.length) toast.warning(fromCopyNotice(originals), { id: "media-original-damaged", duration: 15_000 });
 	const clips = projectOfflineClips(editor);
 	if (!clips.length) return;
@@ -547,6 +549,18 @@ function verifyProcessedCompatibility(processed: Omit<MediaAsset, "id">, want: W
 	return null;
 }
 
+/** A manually chosen alternate file may differ in name/format/longer
+ * unused tail, but must cover the existing edit. Apply the same tolerance
+ * as Replace file for a small container-duration rounding difference. */
+function verifyUsedRelinkRange(processed: Omit<MediaAsset, "id">, requiredSeconds: number): string | null {
+	if (processed.type === "image" || !(requiredSeconds > 0)) return null;
+	const duration = processed.duration ?? processed.probe?.duration;
+	if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return t("Selected file could not be read");
+	return duration + 0.05 < requiredSeconds
+		? t("The new file is shorter than the timeline uses: it needs at least {s} s.", { s: requiredSeconds.toFixed(1) })
+		: null;
+}
+
 /**
  * Discovers candidate matches for all missing assets in `wanted` without writing any media records (DATA-07, DATA-08).
  * Shares a single folder scan across all missing clips.
@@ -684,6 +698,17 @@ export async function relinkFromFiles(
 		editor.media.getSessionToken() === sessionToken &&
 		editor.project.getActiveOrNull()?.metadata.id === projectId;
 
+	let rangeScenes = editor.scenes.getScenes();
+	let sourceEnds = usedSourceEndsByMediaId(rangeScenes);
+	const requiredSeconds = (id: string) => {
+		// A scan may wait for decoding. Re-evaluate edits in its still
+		// owning session, never read another project's ranges.
+		if (isOwnSession() && editor.scenes.getScenes() !== rangeScenes) {
+			rangeScenes = editor.scenes.getScenes();
+			sourceEnds = usedSourceEndsByMediaId(rangeScenes);
+		}
+		return sourceEnds.get(id) ?? 0;
+	};
 	const clips = projectOfflineClips(editor);
 	// An audio-only use of the same ID can occur first in a different scene.
 	const visualKinds = new Map(clips.filter((c) => c.visualSourceKind).map((c) => [c.mediaId, c.visualSourceKind]));
@@ -769,7 +794,7 @@ export async function relinkFromFiles(
 				continue;
 			}
 			if (!processed) throw new Error("unreadable");
-			const incompatibility = verifyProcessedCompatibility(processed, want);
+			const incompatibility = verifyProcessedCompatibility(processed, want) ?? verifyUsedRelinkRange(processed, requiredSeconds(want.mediaId));
 			if (incompatibility) {
 				const enrichedCandidate: RelinkCandidateInfo = {
 					...toCandidateInfo(matchResult.match, processed.probe),
@@ -791,12 +816,17 @@ export async function relinkFromFiles(
 			const { editingOriginal, copyBehind, ...rest } = processed;
 			const asset: MediaAsset = { ...rest, id: matchResult.mediaId, origin: want.origin ?? "source",
 				editingOriginalId: editingOriginal ? generateUUID() : null };
-			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
-			// Persisted metadata now owns thumbnailUrl; processed.url is temporary because loadProjectMedia creates fresh active URLs.
-			ownedTempThumbUrl = null;
-			if (editingOriginal) {
-				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
-			}
+			// The accepted replacement and its chosen camera are one close
+			// receipt. Closing between these writes can lose the new original
+			// even though the editing copy already became durable.
+			await trackMediaReceipt((async () => {
+				await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+				// Persisted metadata now owns thumbnailUrl; processed.url remains temporary.
+				ownedTempThumbUrl = null;
+				if (editingOriginal) {
+					await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
+				}
+			})());
 			if (copyBehind) copiesBehind.push(matchResult.mediaId);
 			relinked.push(matchResult.mediaId);
 		} catch (error) {
@@ -940,16 +970,21 @@ export async function relinkCandidateSelection(
 			};
 		}
 
+		const rangeError = verifyUsedRelinkRange(processed, usedSourceEndsByMediaId(editor.scenes.getScenes()).get(mediaId) ?? 0);
+		if (rangeError) return { ok: false, mediaId, error: rangeError };
+
 		const { editingOriginal, copyBehind, ...rest } = processed;
 		const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source",
 			editingOriginalId: editingOriginal ? generateUUID() : null };
 		try {
-			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
-			// Persisted metadata now owns thumbnailUrl if saved; temporary `processed.url` stays owned here.
-			ownedTempThumbUrl = null;
-			if (editingOriginal) {
-				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
-			}
+			await trackMediaReceipt((async () => {
+				await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+				// Persisted metadata now owns thumbnailUrl; processed.url remains temporary.
+				ownedTempThumbUrl = null;
+				if (editingOriginal) {
+					await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken, originalId: asset.editingOriginalId ?? undefined });
+				}
+			})());
 		} catch (error) {
 			return {
 				ok: false,

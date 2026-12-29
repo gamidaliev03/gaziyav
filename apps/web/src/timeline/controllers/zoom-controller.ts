@@ -8,6 +8,7 @@ import type { MediaTime } from "@/wasm";
 type ZoomUpdater = number | ((prev: number) => number);
 
 export interface ZoomConfig {
+	getSceneViewOwner?: () => { projectId: string | null; sessionRevision: number; sceneId: string | null; activationRevision: number };
 	minZoom: number;
 	getContainerEl: () => HTMLDivElement | null;
 	getTracksScrollEl: () => HTMLDivElement | null;
@@ -50,6 +51,7 @@ export class ZoomController {
 	/** Set by zoomAt (wheel / pinch): the time under the pointer and its x in the viewport, kept fixed by the zoom. */
 	private pendingPointerAnchor: { seconds: number; offsetPx: number } | null = null;
 	private scrollSaveTimeout: ReturnType<typeof setTimeout> | null = null;
+	private sceneScrollFrame: number | null = null;
 
 	constructor(deps: { configRef: ZoomConfigRef; initialZoom?: number }) {
 		this.configRef = deps.configRef;
@@ -66,6 +68,7 @@ export class ZoomController {
 		this.zoomAt = this.zoomAt.bind(this);
 		this.handleWheel = this.handleWheel.bind(this);
 		this.saveScrollPosition = this.saveScrollPosition.bind(this);
+		this.scheduleSceneScroll = this.scheduleSceneScroll.bind(this);
 		this.projectScrollLeft = this.projectScrollLeft.bind(this);
 	}
 
@@ -83,6 +86,7 @@ export class ZoomController {
 	}
 
 	destroy(): void {
+		this.cancelSceneScroll();
 		if (this.scrollSaveTimeout) {
 			clearTimeout(this.scrollSaveTimeout);
 			this.scrollSaveTimeout = null;
@@ -291,6 +295,42 @@ export class ZoomController {
 		const viewportOffset = before - this.preZoomScrollLeft;
 		const inView = viewportOffset >= 0 && viewportOffset <= viewportWidth;
 		return Math.max(0, inView ? after - viewportOffset : this.preZoomScrollLeft * (zoomLevel / this.previousZoom));
+	}
+
+	private cancelSceneScroll(): void {
+		if (this.sceneScrollFrame === null) return;
+		cancelAnimationFrame(this.sceneScrollFrame);
+		this.sceneScrollFrame = null;
+	}
+
+	/** Restore the scene's scroll after its new zoom/layout is committed. Save that actual clamped
+	 * viewport immediately: applyZoomLayout may have saved an interim anchor, and Save/close may
+	 * happen before the normal 300ms scroll debounce. */
+	scheduleSceneScroll({ scrollLeft, onApplied }: { scrollLeft: number; onApplied?: (actual: number) => void }): void {
+		this.cancelSceneScroll();
+		const viewport = this.config.getTracksScrollEl();
+		if (!viewport) return;
+		const owner = this.config.getSceneViewOwner?.();
+		this.sceneScrollFrame = requestAnimationFrame(() => {
+			this.sceneScrollFrame = null;
+			const next = this.config.getSceneViewOwner?.();
+			if (owner && (!next || owner.projectId !== next.projectId || owner.sessionRevision !== next.sessionRevision || owner.sceneId !== next.sceneId || owner.activationRevision !== next.activationRevision)) return;
+			if (this.config.getTracksScrollEl() !== viewport) return;
+			viewport.scrollLeft = scrollLeft;
+			const actual = viewport.scrollLeft;
+			const ruler = this.config.getRulerScrollEl();
+			if (ruler) ruler.scrollLeft = actual;
+			if (this.scrollSaveTimeout) {
+				clearTimeout(this.scrollSaveTimeout);
+				this.scrollSaveTimeout = null;
+			}
+			this.config.setTimelineViewState({
+				zoomLevel: this.zoomLevelValue,
+				scrollLeft: actual,
+				playheadTime: this.config.getCurrentPlayheadTime(),
+			});
+			onApplied?.(actual);
+		});
 	}
 
 	saveScrollPosition(): void {

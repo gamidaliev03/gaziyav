@@ -163,7 +163,8 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				this.primingEdit = null;
 				this.report = { ...this.report, rendered: 0, reused: 0, lookedAt: 0, framesRendered: 0, framesReused: 0, renderMs: 0, reuseMs: 0, restarted: true };
 				// (what the first try rendered is kept by now: asked again, so it is not rendered twice)
-				this.params.kept = await this.params.cache.have(this.params.segments.map((segment) => segment.key));
+				this.params.kept = await this.params.cache.have(this.params.segments.map((segment) => segment.key), this.abortController.signal);
+				this.abortController.signal.throwIfAborted();
 				return await this.run(rootNode, true);
 			}
 		} catch (error) {
@@ -367,7 +368,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		const keep = (open: Open) => {
 			if (this.isCancelled) return;
 			const head: EntryHead = { v: KEY_VERSION, kind: "video", key: open.segment.key, codec, description, width: frameSize.width, height: frameSize.height, frames: open.segment.frames, first: toBase64(open.first), last: toBase64(open.last), made: Date.now() };
-			const put = params.cache.put(open.segment.key, encodeEntry(head, open.packets)).catch(() => false);
+			const put = params.cache.put(open.segment.key, encodeEntry(head, open.packets), this.abortController.signal).catch(() => false);
 			puts.add(put);
 			void put.finally(() => puts.delete(put));
 		};
@@ -455,7 +456,8 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			const segment = params.segments[index];
 			const seconds = segment.frames / fpsFloat;
 			const reuseStart = performance.now();
-			let entry = hits.has(index) ? await params.cache.get(segment.key) : null;
+			let entry = hits.has(index) ? await params.cache.get(segment.key, this.abortController.signal) : null;
+			if (this.isCancelled) return cancelled();
 			if (entry && (entry.head.v !== KEY_VERSION || entry.head.key !== segment.key || entry.head.kind !== "video" || entry.packets.length !== segment.frames || !entry.packets[0]?.key || entry.head.description !== description || !entry.head.first)) entry = null;
 			if (entry) {
 				// looked at before it is trusted: the first of a run of kept stretches, then one in every `lookEvery` seconds
@@ -645,7 +647,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 					made: Date.now(),
 				};
 				if (!this.isCancelled) {
-					await params.cache.put(audio.key, encodeEntry(head, made.map(({ packet }) => ({ key: true, data: packet.data, timestamp: packet.timestamp, duration: packet.duration })))).catch(() => false);
+					await params.cache.put(audio.key, encodeEntry(head, made.map(({ packet }) => ({ key: true, data: packet.data, timestamp: packet.timestamp, duration: packet.duration }))), sideAbort.signal).catch(() => false);
 				}
 			} catch (error) {
 				failure = error;

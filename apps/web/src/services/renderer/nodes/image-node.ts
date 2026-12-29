@@ -1,3 +1,4 @@
+import { budgetLimit, joinBudget, noteUse, type BudgetMember } from "@/platform/memory-budget";
 import {
 	VisualNode,
 	type ResolvedVisualSourceNodeState,
@@ -16,12 +17,35 @@ export interface CachedImageSource {
 }
 
 const MAX_IMAGE_SOURCE_CACHE = 96;
-const imageSourceCache = new Map<string, Promise<CachedImageSource>>();
+type Entry = { promise: Promise<CachedImageSource>; bytes: number };
+const imageSourceCache = new Map<string, Entry>();
+let cachedBytes = 0;
+
+function removeImageSource(key: string): void {
+	const entry = imageSourceCache.get(key);
+	if (!entry) return;
+	cachedBytes -= entry.bytes;
+	imageSourceCache.delete(key);
+}
+
+// The estimate covers the retained RGBA source, not all browser/GPU allocations.
+// Releasing our reference never invalidates a source still being drawn by a frame.
+const imageBudget: BudgetMember = {
+	name: "images.decoded",
+	used: () => cachedBytes,
+	shrink(limit) {
+		for (const [key, entry] of imageSourceCache) {
+			if (limit > 0 && cachedBytes <= limit) break;
+			if (limit === 0 || entry.bytes > 0) removeImageSource(key);
+		}
+	},
+};
+joinBudget(imageBudget);
 
 /** An object URL used for one exported still does not belong in the shared preview cache. */
 export function releaseImageSource(url: string): void {
 	for (const key of imageSourceCache.keys()) {
-		if (key.startsWith(`${url}::`)) imageSourceCache.delete(key);
+		if (key.startsWith(`${url}::`)) removeImageSource(key);
 	}
 }
 
@@ -38,7 +62,7 @@ export function loadImageSource({
 	if (cached) {
 		imageSourceCache.delete(cacheKey);
 		imageSourceCache.set(cacheKey, cached);
-		return cached;
+		return cached.promise;
 	}
 
 	const promise = (async (): Promise<CachedImageSource> => {
@@ -76,13 +100,26 @@ export function loadImageSource({
 		return { source: image, width: naturalWidth, height: naturalHeight };
 	})();
 
-	imageSourceCache.set(cacheKey, promise);
-	promise.catch(() => {
-		if (imageSourceCache.get(cacheKey) === promise) imageSourceCache.delete(cacheKey);
+	const entry: Entry = { promise, bytes: 0 };
+	imageSourceCache.set(cacheKey, entry);
+	void promise.then((decoded) => {
+		if (imageSourceCache.get(cacheKey) !== entry) return;
+		const bytes = decoded.width * decoded.height * 4;
+		// A single huge image remains available to this draw, but does not evict
+		// all smaller cached assets just to be immediately evicted itself.
+		if (bytes > budgetLimit(imageBudget.name)) {
+			removeImageSource(cacheKey);
+			return;
+		}
+		entry.bytes = bytes;
+		cachedBytes += bytes;
+		noteUse(imageBudget);
+	}, () => {
+		if (imageSourceCache.get(cacheKey) === entry) removeImageSource(cacheKey);
 	});
 	if (imageSourceCache.size > MAX_IMAGE_SOURCE_CACHE) {
 		const oldest = imageSourceCache.keys().next().value;
-		if (oldest !== undefined) imageSourceCache.delete(oldest);
+		if (oldest !== undefined) removeImageSource(oldest);
 	}
 	return promise;
 }

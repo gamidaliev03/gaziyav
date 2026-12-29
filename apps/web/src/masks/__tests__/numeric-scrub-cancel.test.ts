@@ -25,7 +25,7 @@ function component(node: ReactElement | undefined): ReactNode {
 	return (node.type as (props: unknown) => ReactNode)(node.props);
 }
 
-async function fixture() {
+async function fixture(strokeColor?: string) {
 	const { EditorCore } = await import("@/core");
 	const { buildDefaultScene } = await import("@/timeline/scenes");
 	const { buildElementFromMedia } = await import("@/timeline/element-utils");
@@ -47,7 +47,7 @@ async function fixture() {
 	const rectangle = buildDefaultMaskInstance({ maskType: "rectangle", elementSize: { width: 1920, height: 1080 } });
 	if (rectangle.type !== "rectangle") throw Error("Rectangle fixture");
 	// Canvas geometry is sub-percent: displayed 61% and -17 do not contain the exact saved width / position.
-	const mask = { ...rectangle, params: { ...rectangle.params, width: 0.6138, centerX: -0.1747, height: 0.5171 } };
+	const mask = { ...rectangle, params: { ...rectangle.params, width: 0.6138, centerX: -0.1747, height: 0.5171, ...(strokeColor ? { strokeColor } : {}) } };
 	const video = buildElementFromMedia({ mediaId: "qa", mediaType: "video", name: "Mask", duration: mediaTime({ ticks: 120000 }), startTime: mediaTime({ ticks: 0 }) });
 	if (video.type !== "video") throw Error("Video fixture");
 	ed.timeline.insertElement({ element: { ...video, masks: [mask] }, placement: { mode: "explicit", trackId: scene.tracks.main.id } });
@@ -74,7 +74,39 @@ async function fixture() {
 		renderToString(createElement(Harness));
 		return props;
 	};
-	return { ed, UI, get, control };
+	const { ColorPicker, ColorPickerContent }=await import("@/components/ui/color-picker");
+	const { Input }=await import("@/components/ui/input");
+	const colorControl = (which:"hue"|"alpha") => {
+		let press!:()=>void, dismiss!:()=>void, remove!:()=>void, paste!:(value:string)=>void;
+		function Harness(){
+			const el=ed.timeline.getElementsWithTracks({elements:[ref]})[0].element as MaskableElement;
+			const tab=MasksTab({element:el,trackId:ref.trackId});
+			const none=find(tab,n=>n.type==="button"&&(n.props as {"data-mask-shape"?:string})["data-mask-shape"]==="none");
+			if(!none)throw Error("Actual None shape tile missing");
+			remove=(none.props as {onClick:()=>void}).onClick;
+			const rows=component(find(component(find(tab,named("MaskItem"))),named("MaskParamsFields")));
+			const picker=find(rows,n=>n.type===ColorPicker);
+			if(!picker)throw Error("Actual mask stroke picker missing");
+			const tree=(ColorPicker as unknown as {render:(props:unknown,ref:null)=>ReactNode}).render(picker.props,null);
+			const popup=ColorPickerContent(find(tree,n=>n.type===ColorPickerContent)!.props as ComponentProps<typeof ColorPickerContent>);
+			if(!isValidElement(popup))throw Error("Actual color popover missing");
+			dismiss=()=> (popup.props as {onEscapeKeyDown:(event:unknown)=>void}).onEscapeKeyDown({key:"Escape"});
+			const bar=find(popup,n=>n.type==="button"&&typeof (n.props as {onMouseDown?:unknown}).onMouseDown==="function"&&(
+				which==="hue"?String((n.props as {style?:{background?:string}}).style?.background).includes("#f00 0%"):String((n.props as {className?:string}).className).includes("overflow-hidden")
+			));
+			if(!bar)throw Error("Actual mask color bar missing");
+			const props=bar.props as {ref:{current:unknown};onMouseDown:(event:unknown)=>void};
+			props.ref.current={getBoundingClientRect:()=>({left:0,top:0,width:240,height:16})};
+			press=()=>props.onMouseDown({clientX:which==="hue"?120:8,clientY:8,preventDefault(){}});
+			const input=find(popup,n=>n.type===Input);
+			if(!input)throw Error("Actual mask color value field missing");
+			paste=value=>(input.props as ComponentProps<typeof Input>).onPaste?.({clipboardData:{getData:()=>value},preventDefault(){}} as never);
+			return null;
+		}
+		renderToString(createElement(Harness));
+		return {press,dismiss,remove,paste};
+	};
+	return { ed, UI, get, control, colorControl };
 }
 
 for (const key of ["width", "centerX"] as const) for (const cancel of ["Escape", "pointercancel"] as const) {
@@ -164,5 +196,33 @@ for (const key of ["width", "centerX"] as const) {
 			cancelInteraction();
 			if(prior)Object.defineProperty(globalThis,"document",prior);else Reflect.deleteProperty(globalThis,"document");
 		}
+	});
+}
+
+for(const [which,expected] of [["hue","#00ffff"],["alpha","#ff000000"]] as const) {
+	test(`actual mask stroke ${which} Escape discards active preview before None/Undo, next deliberate color still commits once`,async()=>{
+		const f=await fixture("#ff0000");
+		try {
+			const original=structuredClone(f.get()),depth=f.ed.command.depth(),picker=f.colorControl(which);
+			picker.press();
+			expect(f.get(true).strokeColor.toLowerCase()).toBe(expected);
+			expect(f.get()).toEqual(original);
+			expect(f.ed.timeline.isPreviewActive()).toBe(true);
+			picker.dismiss();
+			expect(f.ed.timeline.isPreviewActive()).toBe(false);
+			expect(f.get()).toEqual(original);
+			expect(f.ed.command.depth()).toBe(depth);
+			// An actual None tile used to commit the abandoned color first.
+			picker.remove();
+			expect(f.ed.command.depth()).toBe(depth+1);
+			f.ed.command.undo();
+			expect(f.get()).toEqual(original);
+			expect(f.ed.command.depth()).toBe(depth);
+			f.colorControl(which).paste("#00ff00");
+			expect(f.get().strokeColor.toLowerCase()).toBe("#00ff00");
+			expect(f.ed.command.depth()).toBe(depth+1);
+			f.ed.command.undo();
+			expect(f.get()).toEqual(original);
+		} finally { f.ed.timeline.discardPreview(); f.ed.save.stop(); }
 	});
 }

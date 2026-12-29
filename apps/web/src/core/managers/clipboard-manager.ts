@@ -156,6 +156,10 @@ export class ClipboardManager {
 		});
 	}
 
+	private notifyMaskPaste(): void {
+		toast.info(translate("Paste is unavailable for mask points."), { id: "clipboard-mask-paste" });
+	}
+
 	/** The ⧉ button of an effect in the Adjust tab: ⌘V then adds it (with its keys) to the selected clips. */
 	copyEffect({ element, effectId }: { element: TimelineElement; effectId: string }): boolean {
 		const entry = buildEffectEntry({ element, effectId });
@@ -239,6 +243,13 @@ export class ClipboardManager {
 	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
 		if (!this.entry || this.entry.type !== "elements" || this.entry.items.length === 0) {
 			setActivePasteOverwritePreview(null);
+			return [];
+		}
+		// Mask points have no clipboard format. An implicit timeline overwrite
+		// must not target their owning clip using an unrelated earlier copy.
+		if (explicitTarget === undefined && this.editor.selection.getActiveSelectionKind() === "mask-points") {
+			setActivePasteOverwritePreview(null);
+			if (notifyLocked) this.notifyMaskPaste();
 			return [];
 		}
 		// Do not advertise a destructive range if the copied source cannot be resolved in this project.
@@ -344,6 +355,16 @@ export class ClipboardManager {
 		setActivePasteOverwritePreview(null);
 		if (!this.entry) {
 			return "unchanged";
+		}
+
+		// Keyboard/global timeline Paste must respect the active mask-point scope
+		// just like Copy/Cut. Keep intentional explicit context-lane operations,
+		// and the Inspector's dedicated effect Paste button (which has no mode).
+		if (explicitTarget === undefined &&
+			(mode !== undefined || this.entry.type !== "effect") &&
+			this.editor.selection.getActiveSelectionKind() === "mask-points") {
+			this.notifyMaskPaste();
+			return "rejected";
 		}
 
 		const activeScene = this.editor.scenes.getActiveSceneOrNull();

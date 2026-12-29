@@ -35,6 +35,7 @@ function makeMockEditor(overrides?: {
 				return id ? { metadata: { id } } : null;
 			},
 		},
+		scenes: { getScenes: () => [] },
 		media: {
 			getSessionToken: overrides?.getSessionToken ?? (() => 1),
 			loadProjectMedia: overrides?.loadProjectMedia ?? (async () => {}),
@@ -120,7 +121,7 @@ describe("DATA111-RELINK-02: deterministic cleanup of temporary object URLs in r
 		} as never);
 		const tempUrl = URL.createObjectURL(file);
 		spyOn(processing, "processMediaAssets").mockResolvedValue([
-			{ file, url: tempUrl, type: "video", name: file.name },
+			{ file, url: tempUrl, type: "video", name: file.name, duration: 5 },
 		] as never);
 		spyOn(storageService, "saveMediaAsset").mockRejectedValue(new Error("injected disk full"));
 
@@ -268,7 +269,7 @@ describe("DATA111-RELINK-02: deterministic cleanup of temporary object URLs in r
 		const tempUrl = URL.createObjectURL(file);
 		const liveUrl = URL.createObjectURL(file);
 		spyOn(processing, "processMediaAssets").mockResolvedValue([
-			{ file, url: tempUrl, type: "video", name: file.name },
+			{ file, url: tempUrl, type: "video", name: file.name, duration: 5 },
 		] as never);
 		spyOn(storageService, "loadAllMediaAssets").mockResolvedValue([
 			{ id: "missing-clip", name: file.name, type: "video", file, url: liveUrl } as MediaAsset,
@@ -330,7 +331,7 @@ describe("DATA111-RELINK-02: deterministic cleanup of temporary object URLs in r
 		});
 		const batchTempUrl = URL.createObjectURL(file);
 		spyOn(processing, "processMediaAssets").mockResolvedValueOnce([
-			{ file, url: batchTempUrl, type: "video", name: file.name },
+			{ file, url: batchTempUrl, type: "video", name: file.name, duration: 5 },
 		] as never);
 		spyOn(storageService, "saveMediaAsset").mockRejectedValueOnce(new Error("batch disk full"));
 		const batchRes = await relinkFromFiles(editor, [file]);

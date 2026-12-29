@@ -32,6 +32,8 @@ function CanvasRows() {
 	const editor = useEditor();
 	const background = useEditor((e) => e.project.getActiveOrNull()?.settings.background ?? null, ["project"]);
 	// The colour picker shows its colour live and saves it on release: one undo step back to the colour before.
+	const sessionRevision = editor.project.getSessionRevision();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	const liveBackground = useMemo(
 		() =>
 			createLiveSetting<Background | null>({
@@ -40,8 +42,9 @@ function CanvasRows() {
 					if (value) void editor.project.updateSettings({ settings: { background: value }, pushHistory });
 				},
 				isSame: isSameBackground,
+				isOwnerCurrent: () => editor.project.getSessionRevision() === sessionRevision && editor.project.getActiveOrNull()?.metadata.id === projectId,
 			}),
-		[editor],
+		[editor, sessionRevision, projectId],
 	);
 	if (!background) return null;
 
@@ -90,6 +93,7 @@ function CanvasRows() {
 						className="w-full"
 						value={color.replace(/^#/, "").toUpperCase()}
 						onChange={(hex) => liveBackground.preview({ type: "color", color: `#${hex}` })}
+						onDragCancel={liveBackground.cancel}
 						onChangeEnd={(hex) => liveBackground.commit({ type: "color", color: `#${hex}` })}
 					/>
 				</InspectorRow>

@@ -38,6 +38,8 @@ export class ScenesManager {
 	private active: TScene | null = null;
 	private list: TScene[] = [];
 	private listeners = new Set<() => void>();
+	/** Transient menu targets belong to one activation of the timeline, not its persisted IDs. */
+	private activationRevision = 0;
 	/** CapCut: each timeline keeps its own playhead — back on a timeline, the playhead is where it was left. */
 	private playheads = new Map<string, MediaTime>();
 	/** …and its own zoom and scroll (written by the timeline as it leaves a timeline, read as it shows one again).
@@ -45,6 +47,11 @@ export class ScenesManager {
 	private views = new Map<string, { zoom: number; scrollLeft: number }>();
 
 	constructor(private editor: EditorCore) {}
+
+	/** Changes on navigation or authoritative replacement, not ordinary edits of this timeline. */
+	getActivationRevision(): number {
+		return this.activationRevision;
+	}
 
 	/** Where the playhead was left on that timeline, if it was ever left. */
 	playheadOf(sceneId: string): MediaTime | undefined {
@@ -155,6 +162,7 @@ export class ScenesManager {
 		// shown or committed on the next one it would put that timeline's tracks there.
 		this.editor.timeline.discardPreview();
 		const leaving = this.active;
+		if (leaving?.id !== sceneId) this.activationRevision++;
 		if (leaving && leaving.id !== sceneId) this.playheads.set(leaving.id, this.editor.playback.getCurrentTime());
 
 		const activeProject = this.editor.project.getActive();
@@ -180,7 +188,21 @@ export class ScenesManager {
 		// the timeline left behind keeps its clips: nothing of it stays selected on this one
 		this.editor.selection.keepPresent({ tracks: targetScene.tracks });
 		this.notify();
-		if (leaving && leaving.id !== sceneId) this.editor.playback.seek({ time: this.playheads.get(sceneId) ?? ZERO_MEDIA_TIME });
+		if (leaving && leaving.id !== sceneId) {
+			this.editor.playback.seek({ time: this.playheads.get(sceneId) ?? ZERO_MEDIA_TIME });
+			this.rememberActivePlayheadForSave();
+		}
+	}
+
+	/** A save also remembers the visible scene's restored playhead, not the previous scene's.
+	 * Keep zoom/scroll under the timeline's existing viewport restoration policy. */
+	rememberActivePlayheadForSave(): void {
+		this.editor.project.setTimelineViewState({
+			viewState: {
+				...this.editor.project.getTimelineViewState(),
+				playheadTime: this.editor.playback.getCurrentTime(),
+			},
+		});
 	}
 
 	/**
@@ -267,6 +289,7 @@ export class ScenesManager {
 				});
 
 				useInOutStore.getState().resetForTimeline(projectId);
+				this.activationRevision++;
 				this.list = ensuredScenes;
 				this.active = currentScene;
 				this.notify();
@@ -274,6 +297,7 @@ export class ScenesManager {
 		} catch (error) {
 			console.error("Failed to load project scenes:", error);
 			useInOutStore.getState().resetForTimeline(null);
+			this.activationRevision++;
 			this.list = [];
 			this.active = null;
 			this.notify();
@@ -298,8 +322,12 @@ export class ScenesManager {
 		this.playheads.clear();
 		this.views.clear();
 		useInOutStore.getState().resetForTimeline(this.editor.project.getActiveOrNull()?.metadata.id ?? null);
+		this.activationRevision++;
 		this.list = ensuredScenes;
 		this.active = currentScene || fallbackScene;
+		// Creating/opening/restoring an edit replaces its whole timeline. A saved
+		// version may reuse every ID, but old selection must not authorize Delete.
+		this.editor.selection.clearSelection();
 		this.notify();
 
 		const hasAddedMainScene = withMain.length > scenes.length;
@@ -323,6 +351,7 @@ export class ScenesManager {
 	}
 
 	clearScenes(): void {
+		this.activationRevision++;
 		useInOutStore.getState().resetForTimeline(null);
 		this.playheads.clear();
 		this.views.clear();
@@ -358,6 +387,7 @@ export class ScenesManager {
 			? (scenes.find((scene) => scene.id === nextActiveSceneId) ?? null)
 			: null;
 		const projectId = this.editor.project.getActiveOrNull()?.metadata.id ?? null;
+		if (nextActive?.id !== this.active?.id) this.activationRevision++;
 		if (nextActive?.id !== this.active?.id || useInOutStore.getState().projectId !== projectId) {
 			useInOutStore.getState().resetForTimeline(projectId);
 		}

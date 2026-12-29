@@ -50,7 +50,7 @@ export const timelineShellFixture119 = {
     "@/timeline/hooks/use-toasts-above-timeline": `export const useToastsAboveTimeline=()=>{};`,
     "@/timeline/hooks/use-timeline-zoom": `
       import {useState} from "react";
-      export const useTimelineZoom=()=>{const [zoomLevel,setZoomLevel]=useState(1);window.__zoom=zoomLevel;return {zoomLevel,setZoomLevel,zoomAt:()=>{},handleWheel:()=>{},saveScrollPosition:()=>{},projectScrollLeft:()=>0};};
+      export const useTimelineZoom=()=>{const [zoomLevel,setZoomLevel]=useState(1);window.__zoom=zoomLevel;return {zoomLevel,setZoomLevel,zoomAt:()=>{},handleWheel:()=>{},saveScrollPosition:()=>{},scheduleSceneScroll:()=>{},projectScrollLeft:()=>0};};
     `,
     "@/actions/use-timeline-zoom-actions": `export const useTimelineZoomActions=()=>{},fitZoomFor=()=>1;`,
     "@/timeline/hooks/use-timeline-resize": `export const useTimelineResize=()=>({isResizing:false,handleResizeStart:()=>{},getResizePointerX:()=>0});`,

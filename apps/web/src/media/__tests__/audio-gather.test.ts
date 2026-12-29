@@ -101,3 +101,22 @@ describe("stereoSources (the mixdown reads a 5.1 buffer from any decoder)", () =
 		expect(stereoSources(chunk([[0.7]]), 1)[0][0][0]).toBeCloseTo(0.7, 6);
 	});
 });
+
+describe("timestamp discontinuities in a decoded source", () => {
+ test("a mute gap inside a track stays silent and later sound stays at its real position", async()=>{
+  const g=await gatherChunks(chunks([{at:0,samples:[1,1,1,1,1]},{at:1.0,samples:[2,2,2,2,2]}]),{context,base:0,from:0,to:1.5,maxChannels:2});
+  expect(g?.written).toBe(15);expect(read(g!,15)).toEqual([1,1,1,1,1,0,0,0,0,0,2,2,2,2,2]);
+ });
+ test("a repeated overlapping decoded block does not duplicate or shift its covered samples",async()=>{
+  const g=await gatherChunks(chunks([{at:0,samples:[1,1,1,1]},{at:0.1,samples:[8,8]},{at:0.2,samples:[7,7,2,2]},{at:0.6,samples:[3,3]}]),{context,base:0,from:0,to:0.8,maxChannels:2});
+  expect(g?.written).toBe(8);expect(read(g!,8)).toEqual([1,1,1,1,2,2,3,3]);
+ });
+ test("one sample timestamp rounding does not add a gap or duplicate a sample",async()=>{
+  const g=await gatherChunks(chunks([{at:0,samples:[1,1,1]},{at:0.4,samples:[2,2,2]},{at:0.5,samples:[3,3]}]),{context,base:0,from:0,to:1,maxChannels:2});
+  expect(g?.written).toBe(8);expect(read(g!,8)).toEqual([1,1,1,2,2,2,3,3]);
+ });
+ test("window beginning before from preserves a later gap relative to its actual origin",async()=>{
+  const g=await gatherChunks(chunks([{at:59.8,samples:[1,1,1,1]},{at:60.6,samples:[2,2]}]),{context,base:0,from:60,to:61,maxChannels:2});
+  expect(g?.from).toBeCloseTo(59.8);expect(g?.written).toBe(10);expect(read(g!,10)).toEqual([1,1,1,1,0,0,0,0,2,2]);
+ });
+});

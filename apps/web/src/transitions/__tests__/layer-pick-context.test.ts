@@ -194,3 +194,30 @@ test("live keyboard Delete consumes a locked layer transition safely, retains it
 	expect(editor.selection.getSelectedElements()).toHaveLength(1);
 	expect(editor.scenes.getActiveScene().tracks).toBe(before);
 });
+
+test("authoritative same-ID restore releases adjustment-layer pick before the next actual inspector Delete", () => {
+	const { editor } = fixture();
+	expect(picks.selectLayerTransition(ref.elementId)).toBe(true);
+	const session = editor.project.getSessionRevision(), generation = editor.scenes.getActivationRevision();
+	const restored = project("project-A", [scene("A", "restored-layer-transition", true)]);
+	editor.command.clear();
+	editor.project.setActiveProject({ project: restored });
+	editor.scenes.initializeScenes({ scenes: restored.scenes, currentSceneId: restored.currentSceneId });
+	expect(editor.project.getSessionRevision()).toBe(session);
+	expect(editor.scenes.getActivationRevision()).toBeGreaterThan(generation);
+	const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+	const handled = picks.deleteSelectedLayerTransition();
+	expect(transition(editor)).toBe("restored-layer-transition");
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	expect(editor.command.depth()).toBe(depth);
+	expect(handled).toBe(false);
+	expect(picks.useSelectedLayerTransition.getState().layer).toBeNull();
+	// The fresh pick is valid and its Delete/Undo still only touches the transition.
+	expect(picks.selectLayerTransition(ref.elementId)).toBe(true);
+	expect(picks.deleteSelectedLayerTransition()).toBe(true);
+	expect(transition(editor)).toBeNull();
+	expect(commands.findLayer(editor.scenes.getActiveScene().tracks, ref)).not.toBeNull();
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+});

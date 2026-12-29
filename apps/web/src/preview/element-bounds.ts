@@ -33,7 +33,7 @@ export interface ElementBounds {
 	width: number;
 	height: number;
 	rotation: number;
-	/** Rotated or nonuniform text uses the actual scale-before-rotation basis, including the next resize. */
+	/** Nonuniform, rotated or tracker-carried text uses its actual basis, including the next resize. */
 	textAffine?: TextAffineBounds;
 }
 
@@ -85,10 +85,12 @@ function getTransformedRectBounds({
 	canvasHeight,
 	rect,
 	transform,
+	follow,
 }: {
 	canvasWidth: number;
 	canvasHeight: number;
 	rect: { left: number; top: number; width: number; height: number };
+	follow?: FollowOffset | null;
 	transform: {
 		scaleX: number;
 		scaleY: number;
@@ -103,7 +105,7 @@ function getTransformedRectBounds({
 	const rotationRad = (transform.rotate * Math.PI) / 180;
 	const cos = Math.cos(rotationRad);
 	const sin = Math.sin(rotationRad);
-	if (Math.abs(transform.scaleX - transform.scaleY) > 1e-9 || Math.abs(sin) > 1e-9) {
+	if (follow || Math.abs(transform.scaleX - transform.scaleY) > 1e-9 || Math.abs(sin) > 1e-9) {
 		const anchor = { x: canvasWidth / 2 + transform.position.x, y: canvasHeight / 2 + transform.position.y };
 		const halfX = { x: transform.scaleX * cos * rect.width / 2, y: transform.scaleY * sin * rect.width / 2 };
 		const halfY = { x: -transform.scaleX * sin * rect.height / 2, y: transform.scaleY * cos * rect.height / 2 };
@@ -113,7 +115,7 @@ function getTransformedRectBounds({
 			width: rect.width * transform.scaleX,
 			height: rect.height * transform.scaleY,
 			rotation: transform.rotate,
-			textAffine: { anchor, halfX, halfY, rect, scaleX: transform.scaleX, scaleY: transform.scaleY, canvas: { width: canvasWidth, height: canvasHeight } },
+			textAffine: { anchor, halfX, halfY, rect, scaleX: transform.scaleX, scaleY: transform.scaleY, canvas: { width: canvasWidth, height: canvasHeight }, ...(follow ? { follow } : {}) },
 		};
 	}
 	return {
@@ -181,11 +183,13 @@ function getElementBounds({
 	canvasSize,
 	mediaAsset,
 	localTime,
+	textFollow,
 }: {
 	element: TimelineElement;
 	canvasSize: { width: number; height: number };
 	mediaAsset?: MediaAsset | null;
 	localTime: number;
+	textFollow?: FollowOffset | null;
 }): ElementBounds | null {
 	if (element.type === "audio" || element.type === "effect") return null;
 	if ("hidden" in element && element.hidden) return null;
@@ -252,11 +256,20 @@ function getElementBounds({
 	}
 
 	if (element.type === "text") {
-		const transform = resolveTransformAtTime({
+		const authored = resolveTransformAtTime({
 			baseTransform: buildTransformFromParams({ params: element.params }),
 			animations: element.animations,
 			localTime,
 		});
+		// The renderer applies a tracker to the authored anchor, before drawing
+		// text in T·S·R order. Even an ordinary uniform box needs that basis
+		// when following; applying the tracker to its absolute canvas center
+		// would scale/rotate around the wrong origin.
+		let transform = authored;
+		if (textFollow) {
+			const p = followPlace({ x: authored.position.x, y: authored.position.y, scaleX: authored.scaleX, scaleY: authored.scaleY, rotate: authored.rotate }, textFollow);
+			transform = { ...authored, position: { x: p.x, y: p.y }, scaleX: p.scaleX, scaleY: p.scaleY, rotate: p.rotate };
+		}
 
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
@@ -276,6 +289,7 @@ function getElementBounds({
 			canvasHeight,
 			rect: measured.visualRect,
 			transform,
+			follow: textFollow,
 		});
 	}
 
@@ -340,10 +354,10 @@ export function getVisibleElementWithBounds({
 		timelineTime: currentTime, elementStartTime: element.startTime, elementDuration: element.duration,
 	});
 	const mediaAsset = element.type === "video" || element.type === "image" ? mediaAssets.find((asset) => asset.id === element.mediaId) : undefined;
-	const bounds = getElementBounds({ element, canvasSize, mediaAsset, localTime });
-	if (!bounds) return null;
 	const offset = element.follow && makeFollowResolver(tracks, canvasSize)(element.follow, currentTime);
-	return { trackId: track.id, elementId: element.id, element, bounds: offset ? followBounds(bounds, offset) : bounds };
+	const bounds = getElementBounds({ element, canvasSize, mediaAsset, localTime, textFollow: element.type === "text" ? offset : undefined });
+	if (!bounds) return null;
+	return { trackId: track.id, elementId: element.id, element, bounds: offset && element.type !== "text" ? followBounds(bounds, offset) : bounds };
 }
 
 export function getVisibleElementsWithBounds({
@@ -390,20 +404,21 @@ export function getVisibleElementsWithBounds({
 				element.type === "video" || element.type === "image"
 					? mediaMap.get(element.mediaId)
 					: undefined;
+			const off = element.follow ? follow(element.follow, currentTime) : null;
 			const bounds = getElementBounds({
 				element,
 				canvasSize,
 				mediaAsset,
 				localTime,
+				textFollow: element.type === "text" ? off : undefined,
 			});
 			if (bounds) {
 				// A layer that follows a tracker is drawn (and grabbed) where the tracker puts it.
-				const off = element.follow ? follow(element.follow, currentTime) : null;
 				result.push({
 					trackId: track.id,
 					elementId: element.id,
 					element,
-					bounds: off ? followBounds(bounds, off) : bounds,
+					bounds: off && element.type !== "text" ? followBounds(bounds, off) : bounds,
 				});
 			}
 		}
@@ -412,13 +427,8 @@ export function getVisibleElementsWithBounds({
 	return result;
 }
 
-/** A following layer's box where the tracker carries it (moved, scaled, turned with the object). */
+/** The existing non-text following layer box policy (text uses its authored basis above). */
 function followBounds(bounds: ElementBounds, off: FollowOffset): ElementBounds {
-	if (bounds.textAffine) {
-		const a = bounds.textAffine, p = followPlace({ x: a.anchor.x - a.canvas.width / 2, y: a.anchor.y - a.canvas.height / 2, scaleX: a.scaleX, scaleY: a.scaleY, rotate: bounds.rotation }, off);
-		const next = getTransformedRectBounds({ canvasWidth: a.canvas.width, canvasHeight: a.canvas.height, rect: a.rect, transform: { position: { x: p.x, y: p.y }, scaleX: p.scaleX, scaleY: p.scaleY, rotate: p.rotate } });
-		return next.textAffine ? { ...next, textAffine: { ...next.textAffine, follow: off } } : next;
-	}
 	const p = followPlace({ x: bounds.cx, y: bounds.cy, scaleX: 1, scaleY: 1, rotate: bounds.rotation }, off);
 	return { ...bounds, cx: p.x, cy: p.y, width: bounds.width * p.scaleX, height: bounds.height * p.scaleY, rotation: p.rotate };
 }

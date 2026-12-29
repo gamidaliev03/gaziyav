@@ -53,7 +53,7 @@ export async function planBuild({
 	if (signal?.aborted || !options.toFile?.reset || (options.format !== "mp4" && options.format !== "mov") || !buildExportOn()) return null;
 	const fpsFloat = frameRateToFloat(fps);
 	if (!(Number.isFinite(fpsFloat) && fpsFloat > 0)) return null;
-	const cache = await openBuildCache();
+	const cache = await openBuildCache(signal);
 	if (!cache || signal?.aborted) return null;
 	const ticksPerFrame = Math.max(1, Math.round(TICKS_PER_SECOND / fpsFloat));
 	const frameCount = exportedFrameCount({ durationTicks: duration, ticksPerFrame });
@@ -113,7 +113,7 @@ export async function planBuild({
 		});
 		if (signal?.aborted) return null;
 	}
-	const kept = await cache.have(mix ? [...keys, mix] : keys);
+	const kept = await cache.have(mix ? [...keys, mix] : keys, signal);
 	if (signal?.aborted) return null;
 	return { cache, segments, audioKey: mix, kept };
 }

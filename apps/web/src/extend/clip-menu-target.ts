@@ -9,6 +9,8 @@ export type ClipMenuTarget = {
 	elements: ElementRef[];
 	projectId: string;
 	sceneId: string;
+	sessionRevision: number;
+	activationRevision: number;
 	clickFraction: number;
 };
 
@@ -23,12 +25,21 @@ export function captureClipMenuTarget(editor: EditorCore, clip: ElementRef, clic
 	const elements = selected.some(ref => sameRef(ref, clip))
 		? selected
 		: expandToGroups({ tracks: scene.tracks, elements: [clip] });
-	return { clip: { ...clip }, elements: elements.map(ref => ({ ...ref })), projectId, sceneId: scene.id, clickFraction };
+	return {
+		clip: { ...clip }, elements: elements.map(ref => ({ ...ref })),
+		projectId, sceneId: scene.id, sessionRevision: editor.project.getSessionRevision(),
+		activationRevision: editor.scenes.getActivationRevision(), clickFraction,
+	};
 }
 
 /** Do not redirect a stale menu to another sequence or to a different selection. */
 export function isClipMenuTargetCurrent(editor: EditorCore, target: ClipMenuTarget): boolean {
-	if (editor.project.getActiveOrNull()?.metadata.id !== target.projectId || editor.scenes.getActiveSceneOrNull()?.id !== target.sceneId) return false;
+	if (
+		editor.project.getActiveOrNull()?.metadata.id !== target.projectId ||
+		editor.project.getSessionRevision() !== target.sessionRevision ||
+		editor.scenes.getActiveSceneOrNull()?.id !== target.sceneId ||
+		editor.scenes.getActivationRevision() !== target.activationRevision
+	) return false;
 	// getElementsWithTracks resolves exact track+clip pairs, preserving their order and omitting missing refs.
 	return editor.timeline.getElementsWithTracks({ elements: target.elements }).length === target.elements.length;
 }

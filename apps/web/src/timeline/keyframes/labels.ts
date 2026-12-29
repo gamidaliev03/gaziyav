@@ -53,7 +53,7 @@ export function addableLanes(element: TimelineElement, shown: ReadonlySet<Animat
 			if (!effectsRegistry.has(effect.type)) continue;
 			const definition = effectsRegistry.get(effect.type);
 			const items = definition.params
-				.filter((param) => param.type === "number" && param.keyframable !== false)
+				.filter((param) => (param.type === "number" || param.type === "color") && param.keyframable !== false)
 				.map((param) => ({ path: buildEffectParamPath({ effectId: effect.id, paramKey: param.key }), label: param.label }))
 				.filter((item) => !shown.has(item.path) && resolveAnimationTarget({ element, path: item.path }) !== null);
 			if (items.length) groups.push({ name: definition.name, items });

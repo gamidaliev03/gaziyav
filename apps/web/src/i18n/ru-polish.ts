@@ -37,6 +37,8 @@ export const RU_POLISH: Record<string, string> = {
 		"Копия файла в проекте не читается. Остальное играет; «Найти файлы»: выберите папку с целой копией.",
 	"The project's copy of this clip's file is damaged: it can't be read": "Копия файла этого клипа в проекте повреждена: она не читается",
 	"⚠ Damaged file · {name}": "⚠ Файл повреждён · {name}",
+	"Original unavailable: {names}. Export uses editing copies.": "Оригинал недоступен: {names}. Экспорт из монтажных копий.",
+	"Relink a readable original for full export quality.": "Перепривяжите читаемый оригинал для полного качества экспорта.",
 	"The original of {names} is damaged: the video is made from its editing copy.": "Оригинал {names} повреждён: видео собирается из его копии для монтажа.",
 	// components/editor/native-bridge.tsx — the menu's Import (File → Import…)
 	"Importing {name}": "Импортируем {name}",

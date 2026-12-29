@@ -12,9 +12,9 @@ export interface KeptInfo {
 export interface BuildCache {
 	/** what this app build is: part of every key */
 	salt: string;
-	have: (keys: readonly string[]) => Promise<Map<string, KeptInfo>>;
-	get: (key: string) => Promise<{ head: EntryHead; packets: EntryPacket[]; bytes: number } | null>;
-	put: (key: string, entry: Uint8Array) => Promise<boolean>;
+	have: (keys: readonly string[], signal?: AbortSignal) => Promise<Map<string, KeptInfo>>;
+	get: (key: string, signal?: AbortSignal) => Promise<{ head: EntryHead; packets: EntryPacket[]; bytes: number } | null>;
+	put: (key: string, entry: Uint8Array, signal?: AbortSignal) => Promise<boolean>;
 }
 
 export interface BuildCacheInfo {
@@ -82,9 +82,10 @@ let pendingExportClear: Promise<CacheClearResult<BuildCacheInfo>> | null = null;
 let pendingContentClear: Promise<CacheClearResult<ContentCacheInfo>> | null = null;
 
 /** Read export build cache info with explicit status/shape validation (DATA-11). */
-export async function readExportCacheInfo(): Promise<CacheInfoResult<BuildCacheInfo>> {
+export async function readExportCacheInfo(signal?: AbortSignal): Promise<CacheInfoResult<BuildCacheInfo>> {
 	try {
-		const response = await fetch("/api/export/cache", { method: "GET", headers: HEADERS });
+		signal?.throwIfAborted();
+		const response = await fetch("/api/export/cache", { method: "GET", headers: HEADERS, signal });
 		if (!response.ok) {
 			return { ok: false, info: null, status: response.status, error: `HTTP ${response.status}` };
 		}
@@ -381,39 +382,46 @@ export async function buildCacheInfo(clear?: { days?: number }): Promise<BuildCa
 }
 
 /** The cache, or null where there is none (a browser without the app's server, an older app). */
-export async function openBuildCache(): Promise<BuildCache | null> {
-	const info = await buildCacheInfo();
+export async function openBuildCache(signal?: AbortSignal): Promise<BuildCache | null> {
+	const status = await readExportCacheInfo(signal);
+	const info = status.ok && !signal?.aborted ? status.info : null;
 	if (!info) return null;
 	return {
 		salt: info.salt,
-		have: async (keys) => {
+		have: async (keys, signal) => {
 			const out = new Map<string, KeptInfo>();
 			try {
 				// (asked in parts: a two-hour film has a few thousand stretches)
 				for (let at = 0; at < keys.length; at += 2000) {
-					const response = await fetch("/api/export/cache", { method: "POST", headers: { ...HEADERS, "content-type": "application/json" }, body: JSON.stringify({ keys: keys.slice(at, at + 2000) }) });
+					signal?.throwIfAborted();
+					const response = await fetch("/api/export/cache", { method: "POST", headers: { ...HEADERS, "content-type": "application/json" }, body: JSON.stringify({ keys: keys.slice(at, at + 2000) }), signal });
 					if (!response.ok) break;
 					const { have } = (await response.json()) as { have?: Record<string, KeptInfo> };
+					signal?.throwIfAborted();
 					for (const [key, value] of Object.entries(have ?? {})) out.set(key, value);
 				}
 			} catch {}
 			return out;
 		},
-		get: async (key) => {
+		get: async (key, signal) => {
 			try {
-				const response = await fetch(`/api/export/cache?key=${key}`, { headers: HEADERS });
+				signal?.throwIfAborted();
+				const response = await fetch(`/api/export/cache?key=${key}`, { headers: HEADERS, signal });
 				if (!response.ok) return null;
 				const bytes = new Uint8Array(await response.arrayBuffer());
+				signal?.throwIfAborted();
 				const entry = decodeEntry(bytes);
 				return entry && entry.head.key === key ? { ...entry, bytes: bytes.length } : null;
 			} catch {
 				return null;
 			}
 		},
-		put: async (key, entry) => {
+		put: async (key, entry, signal) => {
 			try {
-				const response = await fetch(`/api/export/cache?key=${key}`, { method: "PUT", headers: HEADERS, body: entry as unknown as BodyInit });
-				return response.ok && ((await response.json()) as { kept?: boolean }).kept === true;
+				signal?.throwIfAborted();
+				const response = await fetch(`/api/export/cache?key=${key}`, { method: "PUT", headers: HEADERS, body: entry as unknown as BodyInit, signal });
+				const kept = response.ok && ((await response.json()) as { kept?: boolean }).kept === true;
+				return !signal?.aborted && kept;
 			} catch {
 				return false;
 			}

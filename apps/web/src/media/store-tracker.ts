@@ -15,11 +15,24 @@ const writes = new Map<string, Map<string | undefined, Write>>();
 const pendingReceipts = new Set<Promise<boolean>>();
 const listeners = new Set<(id: string) => void>();
 
-/** A projectless consumer may wait for IO, but cannot borrow a different project's bytes. */
-export function trackStore(id: string, store: Promise<unknown>, file?: File, projectId?: string): void {
+function registerReceipt(store: Promise<unknown>): Promise<boolean> {
 	const done = store.then(() => true, () => false);
 	pendingReceipts.add(done);
 	void done.then(() => { pendingReceipts.delete(done); });
+	return done;
+}
+
+/** For an accepted durable write that must finish before native close but is
+ * not an import. Do not expose its staging File, overwrite its import lookup,
+ * or notify import listeners. The caller still owns the original result. */
+export function trackMediaReceipt<T>(store: Promise<T>): Promise<T> {
+	registerReceipt(store);
+	return store;
+}
+
+/** A projectless consumer may wait for IO, but cannot borrow a different project's bytes. */
+export function trackStore(id: string, store: Promise<unknown>, file?: File, projectId?: string): void {
+	const done = registerReceipt(store);
 	const entry: Write = { settled: done.then(() => {}), file };
 	let group = writes.get(id);
 	if (!group) { group = new Map(); writes.set(id, group); }

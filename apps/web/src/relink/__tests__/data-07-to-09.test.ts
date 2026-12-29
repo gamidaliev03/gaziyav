@@ -411,3 +411,60 @@ test("folder scan forwards cancellation to the actual media probe and discards l
 	expect(cache.has(file)).toBe(false);
 	expect(result?.probed).toEqual([]);
 });
+
+test.each(["manual", "folder"] as const)("%s Relink refuses a shorter decoded source that cannot cover the existing trimmed cut", async method => {
+ const editor = openProjectWithOfflineClip("project-used-range-" + method, "lost", "take.mov");
+ // The second cut uses seconds 5 through 9. No metadata is available to
+ // perform the previous full-file duration check; the edit itself is proof.
+ spyOn(storageService, "loadMediaMetadata").mockResolvedValue(null);
+ const save = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+ spyOn(editor.media, "loadProjectMedia").mockResolvedValue(undefined);
+ const file = f("take.mov", 500, "video/quicktime");
+ const decode = spyOn(processing, "processMediaAssets").mockResolvedValue([
+  { file, name: file.name, type: "video", duration: 4 },
+ ] as never);
+ if (method === "manual") {
+  const result = await offline.relinkCandidateSelection(editor, { mediaId: "lost", file });
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("9.0");
+ } else {
+  const result = await offline.relinkFromFiles(editor, [file]);
+  expect(result.relinked).toEqual([]);
+  expect(result.ambiguous[0]?.reason).toContain("9.0");
+ }
+ expect(save).not.toHaveBeenCalled();
+ // Exact source endpoint is legal, even if old file was longer.
+ decode.mockResolvedValue([{ file, name: file.name, type: "video", duration: 9 }] as never);
+ if (method === "manual") expect((await offline.relinkCandidateSelection(editor, { mediaId: "lost", file })).ok).toBe(true);
+ else expect((await offline.relinkFromFiles(editor, [file])).relinked).toEqual(["lost"]);
+ expect(save).toHaveBeenCalledTimes(1);
+});
+
+test("manual Relink preserves a reversed derivative's speed ramp and actual exact source range, allowing a safe shorter unused tail", async () => {
+ const editor = openProjectWithOfflineClip("project-ramp-range", "reverse-copy", "take.mov");
+ const scene = editor.scenes.getActiveScene();
+ const second = scene.tracks.main.elements[1];
+ if (second.type !== "video") throw Error("expected video");
+ const curve = { preset: "custom" as const, points: [{ x: 0, y: 1.25 }, { x: 1, y: 3 }] };
+ const { getCurveTable } = await import("@/retime/curve");
+ const speed = getCurveTable(curve).rate;
+ second.retime = { rate: speed, mode: "curve", curve };
+ second.duration = mediaTime({ ticks: Math.round(8 * TICKS_PER_SECOND / speed) });
+ second.reversed = { mediaId: "camera-original", a: 10, b: 30 };
+ // 5s source trim + 8s covered by the varying-speed ramp = 13s of the reversed file.
+ // Old metadata refers to 20s, but the unused final 7 seconds need not be present.
+ spyOn(storageService, "loadMediaMetadata").mockResolvedValue({ id:"reverse-copy", name:"take.mov", type:"video", size:500, lastModified:1, duration:20 });
+ const save = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace:false });
+ spyOn(editor.media, "loadProjectMedia").mockResolvedValue(undefined);
+ const file = f("alternate.mov", 601, "video/quicktime");
+ const decode = spyOn(processing,"processMediaAssets").mockResolvedValue([{file,name:file.name,type:"video",duration:12.8}] as never);
+ const short = await offline.relinkCandidateSelection(editor,{mediaId:"reverse-copy",file});
+ expect(short.ok).toBe(false);
+ expect(short.error).toContain("13.0");
+ expect(save).not.toHaveBeenCalled();
+ decode.mockResolvedValue([{file,name:file.name,type:"video",duration:13}] as never);
+ expect((await offline.relinkCandidateSelection(editor,{mediaId:"reverse-copy",file})).ok).toBe(true);
+ expect(save).toHaveBeenCalledTimes(1);
+ expect(second.reversed).toEqual({mediaId:"camera-original",a:10,b:30});
+ expect(second.retime?.curve?.points).toEqual([{x:0,y:1.25},{x:1,y:3}]);
+});

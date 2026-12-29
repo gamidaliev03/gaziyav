@@ -11,6 +11,9 @@ import { buildScene } from "@/services/renderer/scene-builder";
 import { unavailableVisualMediaForExport } from "@/services/renderer/visual-media";
 import { pictureRangeDependencies, type PictureRange } from "@/services/renderer/picture-range";
 import { offlineExportError } from "@/relink/offline";
+import { originalFallbackCandidates, usedOriginalFallbackNames } from "@/media/export-original-warning";
+import { t } from "@/i18n";
+import { toast } from "sonner";
 import { waitForNeuralExportQuality } from "@/neural/pending";
 import { cloudPause } from "@/content/client/pause";
 import { waitForLibraryFiles } from "@/library/export-wait";
@@ -176,7 +179,12 @@ export class RendererManager {
 			// An editing copy (a smooth H.264 for the preview) gives way to the user's own file: the export renders the
 			// original picture and sound, not another generation of compression (or 10 → 8 bits).
 			if (onCancel?.()) return stopped;
-			const mediaAssets = await this.editor.media.withExportOriginals(this.editor.media.getAssets());
+			const sourceProjectId = this.editor.project.getActiveOrNull()?.metadata.id;
+			const sourceSession = this.editor.media.getSessionToken();
+			const previewAssets = this.editor.media.getAssets();
+			const previewFiles = new Map(previewAssets.map(asset => [asset.id, asset.file]));
+			const fallbackCandidates = originalFallbackCandidates(previewAssets, id => this.editor.media.getEditingOriginal(id), sourceProjectId);
+			const mediaAssets = await this.editor.media.withExportOriginals(previewAssets);
 			if (onCancel?.()) return stopped;
 			const expectedAudio = !!includeAudio && (await timelineExpectsExportAudio({ tracks, mediaAssets }));
 			if (onCancel?.()) return stopped;
@@ -196,6 +204,16 @@ export class RendererManager {
 			}
 			const missingVisual = unavailableVisualMediaForExport({ tracks: pictureTracks, mediaAssets, duration, pictureRange: picture?.range });
 			if (missingVisual.length) return { success: false, error: offlineExportError(missingVisual) };
+			const fromCopy = usedOriginalFallbackNames({ candidates: fallbackCandidates, previewFiles, mediaAssets,
+				visualTracks: fontTracks, audioTracks: tracks, includeAudio: expectedAudio, duration, authoredPicture: !!picture });
+			if (fromCopy.length && !onCancel?.() && this.editor.project.getActiveOrNull()?.metadata.id === sourceProjectId &&
+				this.editor.media.getSessionToken() === sourceSession) {
+				const names = fromCopy.slice(0, 3).join(", ") + (fromCopy.length > 3 ? ` +${fromCopy.length - 3}` : "");
+				toast.warning(t("Original unavailable: {names}. Export uses editing copies.", { names }), {
+					id: "export-from-copy", duration: 12_000,
+					description: t("Relink a readable original for full export quality."),
+				});
+			}
 
 			const exportFps = fps ?? settings.fps;
 			// H.264 takes even sizes only (a project saved with an odd custom size failed at Export).
@@ -285,7 +303,15 @@ export class RendererManager {
 			// Do not mix/carry a phantom silent track that the final verifier rejects.
 			if (expectedAudio) {
 				if (plan?.audioKey && plan.kept.has(plan.audioKey)) {
-					const entry = await plan.cache.get(plan.audioKey);
+					const cacheReadAbort = new AbortController();
+					const cacheReadWatch = onCancel ? setInterval(() => { if (onCancel()) cacheReadAbort.abort(); }, 100) : undefined;
+					const entry = await (async () => {
+						try {
+							if (onCancel?.()) cacheReadAbort.abort();
+							return await plan.cache.get(plan.audioKey!, cacheReadAbort.signal);
+						} finally { clearInterval(cacheReadWatch); }
+					})();
+					if (onCancel?.()) return stopped;
 					if (entry?.head.v === KEY_VERSION && entry.head.kind === "audio" && entry.head.key === plan.audioKey && entry.packets.length > 0) {
 						keptSound = { key: plan.audioKey, head: entry.head, packets: entry.packets };
 					}

@@ -162,3 +162,53 @@ test("a clip pick still clears the cut in the current EditorCore instance", () =
 	expect(transitions.useSelectedCut.getState().cut).toBeNull();
 	expect(editor.selection.getSelectedElements()).toEqual([{ trackId: ref.trackId, elementId: ref.fromElementId }]);
 });
+
+test("authoritative same-ID restore releases selected cut before the next real ripple Delete", async () => {
+	const { editor } = fixture();
+	const { deleteSelectionWithNotice } = await import("@/actions/delete-notice");
+	transitions.useSelectedCut.getState().setCut(ref);
+	expect(transitions.findCut(ref)?.transition?.id).toBe("A-transition");
+	const session = editor.project.getSessionRevision(), activation = editor.scenes.getActivationRevision();
+	const restored = project("project-A", [scene("A", "restored-cut-transition", true)]);
+	// Exact active timeline publication methods used by version/recovery restore.
+	// Unlike normal project switch, the project session ID is intentionally unchanged.
+	editor.command.clear();
+	editor.project.setActiveProject({ project: restored });
+	editor.scenes.initializeScenes({ scenes: restored.scenes, currentSceneId: restored.currentSceneId });
+	expect(editor.project.getSessionRevision()).toBe(session);
+	expect(editor.scenes.getActivationRevision()).toBeGreaterThan(activation);
+	const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+	deleteSelectionWithNotice(editor, true);
+	expectedTransition(editor, "restored-cut-transition");
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	expect(editor.command.depth()).toBe(depth);
+	expect(transitions.useSelectedCut.getState().cut).toBeNull();
+	// Fresh explicit transition pick does remove the intended restored transition; Undo exact.
+	transitions.useSelectedCut.getState().setCut(ref);
+	deleteSelectionWithNotice(editor, true);
+	expect(transitions.getTransitions(editor.scenes.getActiveScene().tracks.main)).toEqual([]);
+	expect(editor.command.depth()).toBe(depth + 1);
+	editor.command.undo();
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+});
+
+test("Copy after authoritative replacement of a same-ID timeline does not capture the restored transition implicitly", () => {
+	const { editor } = fixture();
+	editor.selection.setSelectedElements({ elements: [{ trackId: ref.trackId, elementId: ref.fromElementId }] });
+	expect(editor.clipboard.copy()).toBe(true);
+	const clipboard = () => ({ entry: editor.clipboard.getEntry(), rev: editor.clipboard.getRevision(), marker: editor.clipboard.getMarker() });
+	const old = clipboard();
+	editor.selection.clearSelection();
+	transitions.useSelectedCut.getState().setCut(ref);
+	const restored = project("project-A", [scene("A", "restored-copy-transition", true)]);
+	editor.project.setActiveProject({ project: restored });
+	editor.scenes.initializeScenes({ scenes: restored.scenes, currentSceneId: restored.currentSceneId });
+	const prior = editor.scenes.getActiveScene().tracks;
+	expect(editor.clipboard.copy()).toBe(false);
+	expect(clipboard()).toEqual(old);
+	expect(editor.scenes.getActiveScene().tracks).toBe(prior);
+	transitions.useSelectedCut.getState().setCut(ref);
+	expect(editor.clipboard.copy()).toBe(true);
+	expect(editor.clipboard.getEntry()?.type).toBe("transition");
+	expect(editor.clipboard.getRevision()).toBe(old.rev + 1);
+});
