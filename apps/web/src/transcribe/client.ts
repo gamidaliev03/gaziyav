@@ -62,11 +62,13 @@ export function engineStatus(): Promise<EngineStatus> {
 /** The upload, tried again when the connection drops (as request() does). */
 async function upload(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (p: number) => void): Promise<string> {
 	for (let attempt = 0; ; attempt++) {
+		signal?.throwIfAborted();
 		try {
 			return await sendOnce(blob, name, signal, onProgress);
 		} catch (error) {
+			signal?.throwIfAborted();
 			if ((error as Error)?.name === "AbortError" || (error as Error)?.message !== OFFLINE || attempt >= 4) throw error;
-			await new Promise((r) => setTimeout(r, 1500));
+			await sleep(1500, signal);
 		}
 	}
 }
@@ -128,12 +130,14 @@ export interface TranscribeOptions {
  * (karaoke-ready), plus the stretches where there is speech. Cancel with `signal` (kills whisper-cli).
  */
 export async function transcribeWords({ media, name = "audio.wav", language = "auto", signal, onProgress }: TranscribeOptions): Promise<Transcript> {
-	if (DEMO) return (await import("./in-page")).transcribeInPage({ media, name, language, signal, onProgress });
 	const throwIfAborted = () => {
 		if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	};
+	throwIfAborted();
+	if (DEMO) return (await import("./in-page")).transcribeInPage({ media, name, language, signal, onProgress });
 	// First use: the speech model is downloaded once (one click, with progress) before anything is sent.
 	const engine = await engineStatus();
+	throwIfAborted();
 	if (!engine.available) {
 		if (!engine.needsDownload) throw new Error(engine.reason || "Speech recognition is unavailable");
 		onProgress?.("Downloading the speech model", 0);
@@ -142,13 +146,15 @@ export async function transcribeWords({ media, name = "audio.wav", language = "a
 	}
 	onProgress?.("Sending audio", 0);
 	const fileId = await upload(media, name, signal, (p) => onProgress?.("Sending audio", p));
-	throwIfAborted();
+	// Once the upload receipt is known, even Stop before inference starts
+	// must go through the file cleanup below.
 	let job: JobState | null = null;
 	const cancel = () => {
 		if (job) void request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
 	};
 	signal?.addEventListener("abort", cancel, { once: true });
 	try {
+		throwIfAborted();
 		job = await request<JobState>("jobs", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -184,6 +190,7 @@ export async function transcribeTracked(
 ): Promise<Transcript> {
 	const controller = new AbortController();
 	const outer = options.signal;
+	if (outer?.aborted) throw new DOMException("Cancelled", "AbortError");
 	const relay = () => controller.abort();
 	outer?.addEventListener("abort", relay, { once: true });
 	const run = speechRuns.start({ title: options.title ?? "Transcribing speech", cancel: () => controller.abort(), elements: options.elements });

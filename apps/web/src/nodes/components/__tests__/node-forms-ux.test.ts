@@ -174,7 +174,10 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 		const emptyPic = s.addNode("picture", { x: 0, y: 0 }, { mode: "media" });
 		const emptyAud = s.addNode("audio", { x: 350, y: 0 }, { mode: "file" });
 		const popPic = s.addNode("picture", { x: 0, y: 300 }, { mode: "file", source: { from: "media", id: "m-photo" } });
-		const popVid = s.addNode("video", { x: 350, y: 300 }, {
+		// Deliberately contain "6s" in a non-visible card ID to exercise
+		// the duration-localization assertion independently of random IDs.
+		const popVid = "fixture-duration-6s";
+		s.addGraph([{ ...makeNode("video", { x: 350, y: 300 }, {
 			mode: "timeline",
 			source: {
 				from: "clip",
@@ -185,7 +188,7 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 				type: "video",
 				trim: { from: 2, length: 6 },
 			},
-		});
+		}), id: popVid }], []);
 		const popAudFromVideo = s.addNode("audio", { x: 700, y: 300 }, { mode: "media", source: { from: "media", id: "m-clip" } });
 
 		// Empty picture(media): clean 2-way Source|AI toggle + ONE unified dropzone trigger (no legacy <Select> boilerplate)
@@ -254,8 +257,9 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 		expect(ruPicHtml).toContain(`aria-label="${ru("Clear")}"`);
 
 		const ruVidHtml = renderCardHtml(popVid);
-		expect(ruVidHtml).toContain("0:02–0:08 · 6\u00a0с");
-		expect(ruVidHtml).not.toContain("6s");
+		expect(ruVidHtml).toContain(`data-node-card="${popVid}"`);
+		const ruRange = ruVidHtml.match(/<span\b[^>]*\bdata-node-source-range\b[^>]*>([^<]*)<\/span>/)?.[1];
+		expect(ruRange).toBe("0:02–0:08 · 6\u00a0с");
 		const ruT = (key: string, vars?: Record<string, string | number>) => {
 			const translated = ru(key);
 			return vars ? translated.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : translated;

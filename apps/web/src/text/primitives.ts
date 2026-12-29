@@ -587,6 +587,52 @@ function getLineY({
 	return line * layout.lineHeightPx - layout.block.visualCenterOffset;
 }
 
+/**
+ * Extent of the enlarged Pop word and its displaced neighbors. Only the
+ * selection asks for this; the renderer's measured layout and draw stay intact.
+ * Match buildRuns/withRunTransform, including the centered scale pivot and stroke.
+ */
+export function getPopHighlightRect({
+	ctx,
+	layout,
+	style,
+}: {
+	ctx: TextCanvasContext;
+	layout: MeasuredTextLayout;
+	style: TextPaintStyle;
+}): { left: number; top: number; width: number; height: number } | null {
+	// A separate per-glyph animator does not use the ordinary Pop run scales.
+	if (style.highlight?.mode !== "pop" || !(style.highlight.scale > 1) || glyphsActive(style.glyphs)) return null;
+	const runs = buildRuns({ layout, style, baseFill: style.textColor });
+	let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+	ctx.save();
+	try {
+		ctx.font = layout.fontString;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "middle";
+		setCanvasLetterSpacing({ ctx, letterSpacingPx: layout.letterSpacing });
+		for (const run of runs) {
+			const metrics = ctx.measureText(run.text);
+			const a = metrics.actualBoundingBoxLeft ?? 0;
+			const b = metrics.actualBoundingBoxRight ?? run.width;
+			const ascent = metrics.actualBoundingBoxAscent ?? layout.scaledFontSize * 0.8;
+			const descent = metrics.actualBoundingBoxDescent ?? layout.scaledFontSize * 0.2;
+			const centerX = run.x + run.width / 2;
+			const lineY = getLineY({ layout, line: run.line });
+			const stroke = Math.max(0, style.stroke?.widthPercent ?? 0) / 100 * layout.scaledFontSize * run.scale;
+			left = Math.min(left, centerX + (run.x - a - centerX) * run.scale - stroke);
+			right = Math.max(right, centerX + (run.x + b - centerX) * run.scale + stroke);
+			top = Math.min(top, lineY - ascent * run.scale - stroke);
+			bottom = Math.max(bottom, lineY + descent * run.scale + stroke);
+		}
+	} finally {
+		ctx.restore();
+	}
+	return [left, top, right, bottom].every(Number.isFinite)
+		? { left, top, width: right - left, height: bottom - top }
+		: null;
+}
+
 function withRunTransform({
 	ctx,
 	run,

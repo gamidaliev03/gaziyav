@@ -236,6 +236,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				avc: { format: "avc" },
 			},
 			fps: fpsFloat,
+			signal: this.abortController.signal,
 		});
 
 		// Which kept stretches can be used: current key schema version, this encoder's own (same decoder config), exact length.
@@ -288,8 +289,8 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			return await this.write({ rootNode, lookAtAll, output, video, sound, encoder, hits, description, decoderConfig, codec, frameSize, frameCount, coverFrames, lead, fpsFloat, ticksPerFrame, picture, scaled, scaledContext });
 		} catch (error) {
 			// whatever went wrong, the muxer and the encoder are let go of before the caller starts the file again
-			await output.cancel().catch(() => {});
 			encoder.close();
+			await output.cancel().catch(() => {});
 			throw error;
 		}
 	}
@@ -430,8 +431,8 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		};
 
 		const cancelled = async () => {
-			await output.cancel().catch(() => {});
 			encoder.close();
+			await output.cancel().catch(() => {});
 			this.emit("cancelled");
 			return null;
 		};

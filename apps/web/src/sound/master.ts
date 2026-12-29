@@ -74,9 +74,23 @@ export function withMaster(tracks: SceneTracks, master: MasterMix): SceneTracks 
 }
 
 /** The export's side: the master's fader and limiter on the finished mix, in place. Nothing to do without them. */
-export async function applyMasterToBuffer({ buffer, tracks }: { buffer: AudioBuffer; tracks: SceneTracks }): Promise<void> {
+export async function applyMasterToBuffer({ buffer, tracks, signal }: { buffer: AudioBuffer; tracks: SceneTracks; signal?: AbortSignal }): Promise<void> {
+	const checkAbort = () => {
+		if (!signal?.aborted) return;
+		if (signal.reason instanceof Error && signal.reason.name === "AbortError") throw signal.reason;
+		throw new DOMException("Audio mix cancelled", "AbortError");
+	};
+	checkAbort();
 	const master = masterOf(tracks);
 	if (isPlainMaster(master)) return;
 	const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
-	await applyMasterInPlace({ channels, sampleRate: buffer.sampleRate, gainDb: master.gainDb, limiterCeilingDb: master.ceilingDb ?? null });
+	try {
+		// Offline DSP already cooperatively checks cancellation between its processing blocks.
+		await applyMasterInPlace({ channels, sampleRate: buffer.sampleRate, gainDb: master.gainDb, limiterCeilingDb: master.ceilingDb ?? null, signal });
+	} catch (error) {
+		// Translate the measurement layer's cancellation to the export audio contract.
+		checkAbort();
+		throw error;
+	}
+	checkAbort();
 }

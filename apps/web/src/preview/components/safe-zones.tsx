@@ -4,7 +4,8 @@
 // shows (markup.tsx draws the frame; the numbers are in markup-zones.ts). DOM only — never part of the render or the export.
 import { useEffect } from "react";
 import { useEditor } from "@/editor/use-editor";
-import { getVisibleElementsWithBounds } from "@/preview/element-bounds";
+import { getVisibleElementsWithBounds, getBoundsAabb } from "@/preview/element-bounds";
+import { affineAuthoredDelta } from "@/preview/affine-text-gestures";
 import type { PreviewOverlaySourceResult } from "@/preview/overlays";
 import { useT } from "@/i18n";
 import { MarkupGuides } from "./markup";
@@ -82,7 +83,7 @@ function SafeZonesWarnings({ sceneWidth, sceneHeight }: { sceneWidth: number; sc
 					.filter(({ element }) => CHECKED_TYPES.has(element.type))
 					.map((item) => {
 						const { cx, cy, width, height } = item.bounds;
-						const box = { left: cx - width / 2, top: cy - height / 2, right: cx + width / 2, bottom: cy + height / 2 };
+						const box = item.bounds.textAffine ? getBoundsAabb(item.bounds) : { left: cx - width / 2, top: cy - height / 2, right: cx + width / 2, bottom: cy + height / 2 };
 						return { ...item, box, shift: moveInto(box, rect) };
 					})
 					.filter(({ shift }) => Math.abs(shift.dx) > 0.5 || Math.abs(shift.dy) > 0.5)
@@ -111,7 +112,7 @@ function SafeZonesWarnings({ sceneWidth, sceneHeight }: { sceneWidth: number; sc
 		});
 	return (
 		<div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ width: sceneWidth, height: sceneHeight }} data-look-hide="">
-			{offenders.map(({ trackId, elementId, element, box, shift }) => (
+			{offenders.map(({ trackId, elementId, element, box, shift, bounds }) => (
 				<div
 					key={elementId}
 					data-safe-warning={elementId}
@@ -123,7 +124,7 @@ function SafeZonesWarnings({ sceneWidth, sceneHeight }: { sceneWidth: number; sc
 						type="button"
 						className="text-caution hover:bg-caution/15 focus-visible:ring-ring h-5 rounded-full px-1.5 font-medium focus-visible:ring-2 focus-visible:outline-hidden"
 						data-safe-move-in
-						onClick={() => moveIn(trackId, elementId, ("params" in element ? element.params : {}) as Record<string, unknown>, shift.dx, shift.dy)}
+						onClick={() => { const delta = affineAuthoredDelta(bounds, { x: shift.dx, y: shift.dy }); moveIn(trackId, elementId, ("params" in element ? element.params : {}) as Record<string, unknown>, delta.x, delta.y); }}
 					>
 						Move in
 					</button>

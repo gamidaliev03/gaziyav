@@ -397,6 +397,9 @@ export class ClipboardManager {
 			context: { ...baseContext, targetTrackId: explicitTarget, mode: contextMode },
 		});
 		if (!command) {
+			if (this.entry.type === "keyframes" && this.entry.items.length > 0) {
+				toast.info(translate("Select one clip"), { id: "keyframe-paste-target" });
+			}
 			return "unchanged";
 		}
 

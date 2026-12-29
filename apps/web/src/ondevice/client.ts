@@ -4,6 +4,7 @@
 // Cancel stops it. The one question left: not enough free disk space for it.
 import { create } from "zustand";
 import { openSettings } from "@/settings/settings-store";
+import { generateUUID } from "@/utils/id";
 import type { JobState } from "@/studio/server/jobs";
 
 export type ModelId = "whisper" | "lipsync" | "voice" | "cleanup" | "denoise" | "separate" | "voicechange" | "retouch" | "hear";
@@ -175,6 +176,15 @@ interface ModelFlight {
 }
 const modelFlights = new Map<ModelId, ModelFlight>();
 
+/** Settings cancels the whole model download, unlike one feature detaching
+ * from a shared flight. A download started elsewhere still uses the server. */
+export async function cancelModel(id: ModelId): Promise<void> {
+	const flight = modelFlights.get(id);
+	if (!flight) { await ondeviceApi.cancel(id); return; }
+	flight.controller.abort();
+	await flight.done.catch(() => {});
+}
+
 export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<void> {
 	wait.signal?.throwIfAborted();
 	let flight = modelFlights.get(id);
@@ -191,7 +201,7 @@ export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<v
 		created.done = Promise.resolve().then(() => installAndWait(id, {
 			signal: controller.signal,
 			onProgress: (fraction, label) => { for (const w of consumers) w.onProgress?.(fraction, label); },
-		})).finally(() => {
+		}, () => controller.abort())).finally(() => {
 			if (modelFlights.get(id) === created) modelFlights.delete(id);
 		});
 		modelFlights.set(id, created);
@@ -204,6 +214,7 @@ export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<v
 	return new Promise<void>((resolve, reject) => {
 		const detach = () => {
 			wait.signal?.removeEventListener("abort", onAbort);
+			shared.controller.signal.removeEventListener("abort", onSharedAbort);
 			shared.consumers.delete(consumer);
 		};
 		const onAbort = () => {
@@ -211,12 +222,20 @@ export async function requireModel(id: ModelId, wait: ModelWait = {}): Promise<v
 			if (!shared.consumers.size) shared.controller.abort();
 			reject(new DOMException("Cancelled", "AbortError"));
 		};
+		// Global model Cancel (Activity/Settings) stops every waiting feature
+		// immediately, while the shared flight keeps its server slot until settled.
+		const onSharedAbort = () => {
+			detach();
+			reject(new DOMException("Cancelled", "AbortError"));
+		};
 		wait.signal?.addEventListener("abort", onAbort, { once: true });
+		shared.controller.signal.addEventListener("abort", onSharedAbort, { once: true });
+		if (shared.controller.signal.aborted) onSharedAbort();
 		shared.done.then(() => { detach(); resolve(); }, (error) => { detach(); reject(error); });
 	});
 }
 
-async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
+async function installAndWait(id: ModelId, wait: ModelWait, stop: () => void): Promise<void> {
 	wait.signal?.throwIfAborted();
 	const state = await useOndeviceStore.getState().refresh();
 	wait.signal?.throwIfAborted();
@@ -234,14 +253,18 @@ async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
 	const { jobCenter } = await import("@/jobs/store");
 	wait.signal?.throwIfAborted();
 	const jobId = modelJobId(id);
+	const runId = generateUUID();
 	const retry = () => void requireModel(id).catch(() => {});
 	jobCenter.start({
 		id: jobId,
+		runId,
 		kind: "other",
 		title: model.title,
 		stage: waitLabel(model, undefined, 0),
 		progress: 0,
-		cancel: () => void ondeviceApi.cancel(id).catch(() => {}),
+		// Bind the row to this specific flight. The install may not yet have
+		// been accepted; onAbort below cancels exactly once after acceptance.
+		cancel: stop,
 		resume: { type: "ondevice-model", model: id },
 	});
 	// Asked even when it is already downloading: a download the background queue started then goes at full speed and
@@ -269,7 +292,12 @@ async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
 			} else jobCenter.cancelled(jobId);
 			if (outcome === "done") {
 				// One quiet moment, then the row leaves (the feature carries on with its own job).
-				setTimeout(() => jobCenter.remove(jobId), 1500);
+				setTimeout(() => {
+					// The same model slot can already belong to a fresh install
+					// (or a newer completion). Never remove that replacement.
+					const own = jobCenter.findByRunId(runId);
+					if (own?.id === jobId && own.status === "done") jobCenter.remove(jobId);
+				}, 1500);
 				resolve();
 			} else reject(outcome === "cancelled" ? new DOMException("Cancelled", "AbortError") : new Error(calm));
 		};
@@ -283,6 +311,7 @@ async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
 		if (wait.signal?.aborted) return onAbort();
 		wait.signal?.addEventListener("abort", onAbort, { once: true });
 		let checking = false;
+		let missingInstallSnapshots = 0;
 		const tick = async () => {
 			if (checking) return;
 			checking = true;
@@ -295,6 +324,13 @@ async function installAndWait(id: ModelId, wait: ModelWait): Promise<void> {
 			const status = m.job?.status;
 			if (status === "failed") return void end("failed", m.job?.error);
 			if (status === "cancelled") return void end("cancelled");
+			// The server publishes the accepted job before returning install().
+			// Allow brief stale snapshots but don't wait forever after a restart
+			// lost the job, or reported completion without installed files.
+			// A failed status request above is not proof that the job is gone.
+			if (!status || status === "done") {
+				if (++missingInstallSnapshots >= 3) return void end("failed", "The model download was interrupted. Retry to resume it.");
+			} else missingInstallSnapshots = 0;
 			// The bar never goes back (a resumed file starts its reading again from what is on disk).
 			shown = Math.max(shown, jobProgress(m.job));
 			const label = waitLabel(m, m.job, shown);

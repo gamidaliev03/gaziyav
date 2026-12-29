@@ -109,6 +109,8 @@ function pixelToTime({
 
 export class PlayheadController {
 	private lastMouseClientX = 0;
+	private lastScrubScrollLeft = 0;
+	private scrubScroller: HTMLDivElement | null = null;
 
 	private session: Session = { kind: "idle" };
 	private readonly configRef: PlayheadConfigRef;
@@ -141,6 +143,13 @@ export class PlayheadController {
 		const { startTime } = this.session;
 		this.abandonScrub();
 		seekFromPointer(() => this.config.seek(startTime));
+		// A held scroll can already have persisted the intermediate scrub position.
+		// Keep the viewport the user scrolled to, but remember the restored time.
+		this.config.setTimelineViewState({
+			zoomLevel: this.config.zoomLevel,
+			scrollLeft: this.config.getTracksScrollEl()?.scrollLeft ?? 0,
+			playheadTime: this.config.getCurrentTime(),
+		});
 	}
 
 	destroy(): void {
@@ -273,12 +282,24 @@ export class PlayheadController {
 			window.addEventListener("blur", this.handleWindowBlur);
 			window.addEventListener("pointercancel", this.handleWindowBlur);
 		}
+		this.scrubScroller?.removeEventListener("scroll", this.handleScroll);
+		this.scrubScroller = this.config.getRulerScrollEl();
+		this.scrubScroller?.addEventListener("scroll", this.handleScroll, { passive: true });
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = registerCanceller({ fn: () => this.cancel() });
 	}
 
 	private handleWindowBlur = (): void => {
 		this.cancel();
+	};
+
+	private handleScroll = (): void => {
+		if (this.session.kind !== "scrubbing" || !this.scrubScroller ||
+			this.scrubScroller.scrollLeft === this.lastScrubScrollLeft) return;
+		// The ruler's content moves underneath a stationary mouse on a horizontal wheel.
+		// An auto-scroll synthetic mousemove may have already sampled it; do not seek twice.
+		this.session.hasMoved = true;
+		this.scrub({ event: { clientX: this.lastMouseClientX }, isElementSnappingEnabled: true });
 	};
 
 	private deactivate(): void {
@@ -290,6 +311,8 @@ export class PlayheadController {
 			window.removeEventListener("blur", this.handleWindowBlur);
 			window.removeEventListener("pointercancel", this.handleWindowBlur);
 		}
+		this.scrubScroller?.removeEventListener("scroll", this.handleScroll);
+		this.scrubScroller = null;
 		this.unregisterCanceller?.();
 		this.unregisterCanceller = null;
 	}
@@ -303,7 +326,7 @@ export class PlayheadController {
 		event,
 		isElementSnappingEnabled,
 	}: {
-		event: MouseEvent | ReactMouseEvent;
+		event: Pick<MouseEvent, "clientX">;
 		isElementSnappingEnabled: boolean;
 	}): void {
 		const ruler = this.config.getRulerEl();
@@ -355,8 +378,9 @@ export class PlayheadController {
 		if (this.session.kind === "scrubbing") {
 			this.session.currentTime = time;
 		}
-		seekFromPointer(() => this.config.seek(time));
 		this.lastMouseClientX = event.clientX;
+		this.lastScrubScrollLeft = (this.scrubScroller ?? this.config.getRulerScrollEl())?.scrollLeft ?? 0;
+		seekFromPointer(() => this.config.seek(time));
 	}
 
 	private handleMouseMove(event: MouseEvent): void {
@@ -382,11 +406,13 @@ export class PlayheadController {
 		const session = this.session;
 		this.config.setScrubbing(false);
 
-		// The release owns the final position, even when no move event reported it. A simple ruler click keeps its
-		// press-time rule (no element-edge snap); a scrub keeps the snapping used by its moves.
+		// The release owns the final position, even when no move/scroll event reported it.
+		// A simple ruler click keeps its press-time rule (no element-edge snap).
+		const scrolled = (this.scrubScroller?.scrollLeft ?? this.lastScrubScrollLeft) !== this.lastScrubScrollLeft;
+		if (scrolled) session.hasMoved = true;
 		if (session.didStartFromRuler && !session.hasMoved) {
 			this.scrub({ event, isElementSnappingEnabled: false });
-		} else if (event.clientX !== this.lastMouseClientX) {
+		} else if (scrolled || event.clientX !== this.lastMouseClientX) {
 			this.scrub({ event, isElementSnappingEnabled: true });
 		}
 

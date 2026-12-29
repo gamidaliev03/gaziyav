@@ -225,6 +225,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"The selected lipsync model is unavailable. Choose a supported model and check the price again.": "Выбранная модель синхронизации губ недоступна. Выберите поддерживаемую модель и уточните стоимость.",
 	"The previous voice request cannot be matched to its approved text, voice, model and price. Check the price before starting a new voiceover.": "Не удалось подтвердить исходный текст, голос, модель и согласованную стоимость озвучки. Перед новой озвучкой уточните цену.",
 	"Waiting stopped. The accepted job may still finish; Retry checks the same job without creating a new generation.": "Ожидание остановлено. Принятая задача ещё может завершиться; «Повторить» проверит ту же задачу без запуска новой генерации.",
+	"The model download was interrupted. Retry to resume it.": "Загрузка модели прервалась. Нажмите «Повторить», чтобы продолжить.",
 	"The accepted job cannot be read. Its receipt is kept; Retry checks the same job without creating a new generation.": "Не удалось прочитать принятую задачу. Квитанция сохранена; «Повторить» проверит ту же задачу, не запуская новую генерацию.",
 	"Restore the original dub inputs to Retry. The voice receipt is kept.": "Верните исходное видео и настройки для повтора. Квитанция сохранена.",
 	"The approved dub budget cannot be restored. No new lipsync was started. The earlier receipt is kept.": "Не удалось восстановить согласованный лимит дубляжа. Новая задача синхронизации губ не запущена. Предыдущая квитанция сохранена.",

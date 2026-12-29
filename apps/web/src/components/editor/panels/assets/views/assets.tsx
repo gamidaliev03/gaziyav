@@ -117,7 +117,9 @@ export function MediaView() {
 	const editor = useEditor();
 	// a file's kept subtitles come with each new placement of it (subtitles/media-captions.ts)
 	useEffect(() => void import("@/subtitles/media-captions").then((m) => m.watch()), []);
-	const mediaFiles = useEditor((e) => e.media.getAssets(), ["media"]);
+	// A direct import already has a progress placeholder. Its in-memory
+	// working File is not a selectable tile until the storage receipt lands.
+	const mediaFiles = useEditor((e) => e.media.getAssetsForMediaPool(), ["media"]);
 	// Only the id: the project object changes on every timeline edit.
 	const activeProjectId = useEditor((e) => e.project.getActive()?.metadata.id);
 

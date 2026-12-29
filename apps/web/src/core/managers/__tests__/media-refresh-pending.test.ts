@@ -251,3 +251,34 @@ test("next file of a batch finishing during reopened project's snapshot is not o
 		expect(f.manager.getEditingOriginal(second!.id)?.file).toBe(secondOriginal);
 	} finally { f.write.resolve(); finishLoad.resolve(); f.manager.clearAllAssets(); }
 });
+
+test("direct unfinished imports stay out of selectable Media Pool until storage confirms them", async () => {
+ const f = fixture();
+ await f.started;
+ try {
+  // The working file can remain in the internal live list for controlled
+  // export/refresh. It is not yet a safely selectable imported media tile.
+  expect(f.manager.getAssets()).toHaveLength(1);
+  expect(f.manager.getAssetsForMediaPool()).toEqual([]);
+  const shown: string[][] = [];
+  const off = f.manager.subscribe(() => shown.push(f.manager.getAssetsForMediaPool().map(asset => asset.id)));
+  try {
+   f.write.resolve();
+   expect((await f.importing)?.file).toBe(f.savedFile);
+   expect(f.manager.getAssetsForMediaPool().map(asset => asset.id)).toEqual([f.id]);
+   expect(shown.at(-1)).toEqual([f.id]);
+  } finally { off(); }
+ } finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});
+test("a direct import failure never exposes a selectable Media Pool tile, while command-style assets stay available", async () => {
+ const f = fixture();
+ await f.started;
+ try {
+  const commandAsset = { id: "already-ready", type: "image" as const, name: "Ready.png", file: f.sourceFile };
+  f.manager.setAssets({ assets: [...f.manager.getAssets(), commandAsset] });
+  expect(f.manager.getAssetsForMediaPool()).toEqual([commandAsset]);
+  f.write.reject(new Error("synthetic import I/O refusal"));
+  expect(await f.importing).toBeNull();
+  expect(f.manager.getAssetsForMediaPool()).toEqual([commandAsset]);
+ } finally { f.write.resolve(); f.manager.clearAllAssets(); }
+});

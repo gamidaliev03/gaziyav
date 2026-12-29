@@ -56,17 +56,21 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 				const values = readParamValues(element, keys);
 				if (!values) continue;
 				if (grouped || singleScaleAxis) {
-					const { localTime } = getElementPlayhead({
+					const place = getElementPlayhead({
 						playheadTime: EditorCore.getInstance().playback.getCurrentTime(),
 						startTime: element.startTime,
 						duration: element.duration,
 					});
-					for (const key of keys) values[key] = resolveAnimationPathValueAtTime({
-						animations: element.animations,
-						propertyPath: key,
-						localTime,
-						fallbackValue: values[key],
-					});
+					// The Inspector shows editable base axes outside the clip.
+					// Copy the displayed animation only while it is in range.
+					if (place.isPlayheadWithinElementRange) {
+						for (const key of keys) values[key] = resolveAnimationPathValueAtTime({
+							animations: element.animations,
+							propertyPath: key,
+							localTime: place.localTime,
+							fallbackValue: values[key],
+						});
+					}
 				}
 				return { values, label };
 			}
@@ -80,31 +84,14 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 			const values = mapped(copied);
 			if (!values) return;
 			const editor = EditorCore.getInstance();
-			if (singleScaleAxis) {
+			// Grouped transforms and separate signed scale axes edit visible
+			// values at the playhead. Skip each already-matching channel so
+			// copying an interpolated X/Y or rotation cannot add a hidden key.
+			if (grouped || singleScaleAxis) {
 				applyVisibleRowValues(editor, values, "selected");
 				return;
 			}
-			if (!grouped) {
-				applyParamValues(editor, values, "selected");
-				return;
-			}
-			const playheadTime = editor.playback.getCurrentTime();
-			// Position and Scale represent two axes. Use the same key-aware update
-			// as typing in their fields, with one Undo for all selected clips.
-			const updates = selectedClips().flatMap(({ track, element }) => {
-				const params = getElementParams({ element });
-				const entries = Object.entries(values).flatMap(([key, value]) => {
-					const param = params.find((p) => p.key === key);
-					return param ? [{ param, value }] : [];
-				});
-				if (entries.length !== keys.length) return [];
-				const patch = buildParamUpdates({
-					element, entries,
-					...getElementPlayhead({ playheadTime, startTime: element.startTime, duration: element.duration }),
-				});
-				return Object.keys(patch).length > 0 ? [{ trackId: track.id, elementId: element.id, patch }] : [];
-			});
-			editor.timeline.updateElements({ updates });
+			applyParamValues(editor, values, "selected");
 		},
 	};
 }
@@ -147,7 +134,7 @@ export function RowValueMenu({
 
 /** Apply the displayed row values the same way its fields do: key animated targets at the
  * current playhead, keep base edits outside a clip, and leave a source already showing the value alone. */
-function applyVisibleRowValues(editor: EditorCore, values: Record<string, ParamValue>, scope: ClipScope): number {
+export function applyVisibleRowValues(editor: EditorCore, values: Record<string, ParamValue>, scope: ClipScope): number {
 	const playheadTime = editor.playback.getCurrentTime();
 	const updates = clipsInScope(editor, scope).flatMap(({ track, element }) => {
 		const params = getElementParams({ element });

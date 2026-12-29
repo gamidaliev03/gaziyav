@@ -10,11 +10,16 @@
 // therefore belong to (project, asset), never to the asset ID alone.
 type Write = { settled: Promise<void>; file?: File };
 const writes = new Map<string, Map<string | undefined, Write>>();
+// Native process exit must drain every accepted store, even an older
+// receipt superseded in the live per-asset lookup or one in another project.
+const pendingReceipts = new Set<Promise<boolean>>();
 const listeners = new Set<(id: string) => void>();
 
 /** A projectless consumer may wait for IO, but cannot borrow a different project's bytes. */
 export function trackStore(id: string, store: Promise<unknown>, file?: File, projectId?: string): void {
 	const done = store.then(() => true, () => false);
+	pendingReceipts.add(done);
+	void done.then(() => { pendingReceipts.delete(done); });
 	const entry: Write = { settled: done.then(() => {}), file };
 	let group = writes.get(id);
 	if (!group) { group = new Map(); writes.set(id, group); }
@@ -47,6 +52,30 @@ export function whenStored(id: string, projectId?: string): Promise<void> {
 	if (!group) return Promise.resolve();
 	if (projectId !== undefined) return group.get(projectId)?.settled ?? Promise.resolve();
 	return Promise.all([...group.values()].map(entry => entry.settled)).then(() => {});
+}
+
+/** A native close must not unload any project's accepted media write. */
+export function hasPendingMediaStores(): boolean {
+	return pendingReceipts.size > 0;
+}
+
+/** Keep native-close waiting bounded, so the shell can offer Keep Open or
+ * Retry rather than silently approve a timed-out or failed media write. */
+export async function flushPendingMediaStores(waitMs = 1200): Promise<boolean> {
+	const deadline = Date.now() + Math.max(0, waitMs);
+	while (pendingReceipts.size) {
+		const left = deadline - Date.now();
+		if (left <= 0) return false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const receipts = await Promise.race([
+				Promise.all([...pendingReceipts]),
+				new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), left); }),
+			]);
+			if (!receipts || receipts.some(ok => !ok)) return false;
+		} finally { clearTimeout(timer); }
+	}
+	return true;
 }
 
 /** `listener(id)` each time an asset's copy has been written. Returns the unsubscribe function. */

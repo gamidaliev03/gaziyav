@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Progress } from "@/components/ui/progress";
 import {
 	type BackgroundStatus,
+	cancelModel,
 	formatBytes,
 	type ModelId,
 	type ModelStatus,
@@ -74,7 +75,7 @@ function ModelRow({ model }: { model: ModelStatus }) {
 				</div>
 				<div className="shrink-0">
 					{model.unsupported ? null : running ? (
-						<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => ondeviceApi.cancel(model.id))}>
+						<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => cancelModel(model.id))}>
 							Cancel
 						</Button>
 					) : model.sharedWith ? null : model.installed || model.needsRepair ? (

@@ -177,13 +177,16 @@ export function Captions() {
 				tracks: editor.scenes.getActiveScene().tracks,
 				mediaAssets: editor.media.getAssets(),
 				totalDuration: editor.timeline.getTotalDuration(),
+				signal: ac.signal,
 			});
+			if (cancelled()) return;
 
 			dispatch({ type: "update_step", step: "Preparing audio..." });
 			const { samples } = await decodeAudioToFloat32({
 				audioBlob,
 				sampleRate: DEFAULT_TRANSCRIPTION_SAMPLE_RATE,
 			});
+			if (cancelled()) return;
 
 			const result = await transcriptionService.transcribe({
 				audioData: samples,

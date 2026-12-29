@@ -5,11 +5,13 @@ import { useTransformHandles } from "@/preview/hooks/use-transform-handles";
 import { isVisualElement } from "@/timeline/element-utils";
 import {
 	getCornerPosition,
+	getBoundsPoint,
 	getEdgeHandlePosition,
 	type Corner,
 	type Edge,
 } from "@/preview/element-bounds";
 import { placeRotationHandle } from "@/preview/rotation-handle";
+import { affineEdgeAxis } from "@/preview/affine-text-gestures";
 import type { OnSnapLinesChange } from "@/preview/hooks/use-preview-interaction";
 import {
 	BoundingBoxOutline,
@@ -74,22 +76,22 @@ export function TransformHandles({
 	const outlineWidth = Math.abs(bounds.width) * displayScale.x;
 	const outlineHeight = Math.abs(bounds.height) * displayScale.y;
 
-	const rotationAngleRad = (bounds.rotation * Math.PI) / 180;
-	const topCenterLocalY = -bounds.height / 2;
-	const topCenterScreen = toOverlay({
-		canvasX: bounds.cx - topCenterLocalY * Math.sin(rotationAngleRad),
-		canvasY: bounds.cy + topCenterLocalY * Math.cos(rotationAngleRad),
-	});
-	const bottomCenterScreen = toOverlay({
-		canvasX: bounds.cx + topCenterLocalY * Math.sin(rotationAngleRad),
-		canvasY: bounds.cy - topCenterLocalY * Math.cos(rotationAngleRad),
-	});
+	const topPoint = getBoundsPoint(bounds, 0, -1), bottomPoint = getBoundsPoint(bounds, 0, 1);
+	const topCenterScreen = toOverlay({ canvasX: topPoint.x, canvasY: topPoint.y });
+	const bottomCenterScreen = toOverlay({ canvasX: bottomPoint.x, canvasY: bottomPoint.y });
+	const rotationAngleRad = bounds.textAffine
+		? Math.atan2(topCenterScreen.x - bottomCenterScreen.x, bottomCenterScreen.y - topCenterScreen.y)
+		: (bounds.rotation * Math.PI) / 180;
 	const rotationHandleScreen = placeRotationHandle({
 		up: topCenterScreen,
 		down: bottomCenterScreen,
 		angleRad: rotationAngleRad,
 		viewportHeight: viewport.viewportHeight,
 	});
+	const outlinePoints = bounds.textAffine ? ([[-1,-1],[1,-1],[1,1],[-1,1]] as const).map(([x,y]) => {
+		const p = getBoundsPoint(bounds, x, y), q = toOverlay({ canvasX: p.x, canvasY: p.y });
+		return `${q.x},${q.y}`;
+	}).join(" ") : null;
 
 	const onPointerMove = (event: React.PointerEvent) =>
 		handlePointerMove({ event });
@@ -100,12 +102,12 @@ export function TransformHandles({
 			className="pointer-events-none absolute inset-0 overflow-hidden"
 			aria-hidden
 		>
-			<BoundingBoxOutline
+			{outlinePoints ? <svg className="absolute inset-0 overflow-visible pointer-events-none" width="100%" height="100%" aria-hidden="true" focusable="false"><polygon data-affine-text-outline points={outlinePoints} fill="transparent" stroke="white" strokeOpacity={0.75} vectorEffect="non-scaling-stroke" /></svg> : <BoundingBoxOutline
 				center={center}
 				outlineWidth={outlineWidth}
 				outlineHeight={outlineHeight}
 				rotation={bounds.rotation}
-			/>
+			/>}
 			{CORNERS.map((corner) => {
 				const cornerPosition = getCornerPosition({ bounds, corner });
 				const screen = toOverlay({
@@ -130,6 +132,11 @@ export function TransformHandles({
 				);
 			})}
 			{EDGES.map((edge) => {
+				const a = bounds.textAffine;
+				const resize = a ? affineEdgeAxis(bounds, edge, a.scaleX, a.scaleY) : null;
+				if (a && !resize) return null;
+				const tangent = a ? (edge === "bottom" ? a.halfX : a.halfY) : null;
+				const edgeRotation = tangent ? Math.atan2(tangent.y * displayScale.y, tangent.x * displayScale.x) * 180 / Math.PI - (edge === "bottom" ? 0 : 90) : bounds.rotation;
 				const edgePosition = getEdgeHandlePosition({ bounds, edge });
 				const screen = toOverlay({
 					canvasX: edgePosition.x,
@@ -140,7 +147,8 @@ export function TransformHandles({
 						key={edge}
 						edge={edge}
 						screen={screen}
-						rotation={bounds.rotation}
+						rotation={edgeRotation}
+						cursorAngle={resize ? (resize.axis === "x" ? 0 : 90) : undefined}
 						onPointerDown={(event) => handleEdgePointerDown({ event, edge })}
 						onPointerMove={onPointerMove}
 						onPointerUp={onPointerUp}

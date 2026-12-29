@@ -130,11 +130,23 @@ function runSync<T>(steps: Generator<void, T, void>): T {
 
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-async function runAsync<T>(steps: Generator<void, T, void>): Promise<T> {
+function checkAbort(signal?: AbortSignal): void {
+	if (!signal?.aborted) return;
+	if (signal.reason instanceof Error && signal.reason.name === "AbortError") throw signal.reason;
+	throw new DOMException("Audio mix cancelled", "AbortError");
+}
+
+async function runAsync<T>(steps: Generator<void, T, void>, signal?: AbortSignal, adaptive = false): Promise<T> {
+	let lastYield = performance.now(), yielded = false;
 	for (;;) {
+		checkAbort(signal);
 		const r = steps.next();
-		if (r.done) return r.value;
-		await yieldToUi();
+		if (r.done) { checkAbort(signal); return r.value; }
+		if (!adaptive || !yielded || performance.now() - lastYield >= 8) {
+			await yieldToUi();
+			lastYield = performance.now();
+			yielded = true;
+		}
 	}
 }
 
@@ -151,16 +163,25 @@ export function measureLoudness({
 export function measureLoudnessAsync({
 	channels,
 	sampleRate,
+	signal,
 }: {
 	channels: Float32Array[];
 	sampleRate: number;
+	signal?: AbortSignal;
 }): Promise<LoudnessResult> {
-	return runAsync(measureSteps(channels, sampleRate));
+	return runAsync(measureSteps(channels, sampleRate), signal);
 }
 
-function applyGain(channels: Float32Array[], gain: number) {
+const NORMALIZE_BLOCK = 65536;
+function* applyGainSteps(channels: Float32Array[], gain: number): Generator<void, void, void> {
 	if (gain === 1) return;
-	for (const data of channels) for (let i = 0; i < data.length; i++) data[i] *= gain;
+	for (const data of channels) {
+		for (let start = 0; start < data.length; start += NORMALIZE_BLOCK) {
+			const end = Math.min(data.length, start + NORMALIZE_BLOCK);
+			for (let i = start; i < end; i++) data[i] *= gain;
+			yield;
+		}
+	}
 }
 
 /**
@@ -168,19 +189,25 @@ function applyGain(channels: Float32Array[], gain: number) {
  * exactly at each over-ceiling sample (sliding minimum + box smoothing over the look-ahead),
  * then recovers with a one-pole release, so it never clips and never pumps abruptly.
  */
-export function limitPeaks({
-	channels,
-	sampleRate,
-	ceilingDb = SAMPLE_PEAK_CEILING_DB,
-	lookaheadMs = 3,
-	releaseMs = 80,
-}: {
+interface LimitOptions {
 	channels: Float32Array[];
 	sampleRate: number;
 	ceilingDb?: number;
 	lookaheadMs?: number;
 	releaseMs?: number;
-}): number {
+}
+
+export function limitPeaks(options: LimitOptions): number {
+	return runSync(limitPeakSteps(options));
+}
+
+function* limitPeakSteps({
+	channels,
+	sampleRate,
+	ceilingDb = SAMPLE_PEAK_CEILING_DB,
+	lookaheadMs = 3,
+	releaseMs = 80,
+}: LimitOptions): Generator<void, number, void> {
 	const length = channels[0]?.length ?? 0;
 	const ceiling = 10 ** (ceilingDb / 20);
 	const needAt = (i: number) => {
@@ -192,7 +219,10 @@ export function limitPeaks({
 		return m > ceiling ? ceiling / m : 1;
 	};
 	let overs = 0;
-	for (let i = 0; i < length; i++) if (needAt(i) < 1) overs++;
+	for (let i = 0; i < length; i++) {
+		if (needAt(i) < 1) overs++;
+		if ((i + 1) % NORMALIZE_BLOCK === 0) yield;
+	}
 	if (overs === 0) return 0;
 
 	const la = Math.max(1, Math.round((lookaheadMs / 1000) * sampleRate));
@@ -231,12 +261,14 @@ export function limitPeaks({
 		const target = Math.min(env, needAt(i));
 		g = target < g ? target : g + (target - g) * release;
 		for (const data of channels) data[i] *= g;
+		if ((i + 1) % NORMALIZE_BLOCK === 0) yield;
 	}
 	// Safety net for rounding: nothing may exceed the ceiling.
 	for (const data of channels) {
 		for (let i = 0; i < length; i++) {
 			if (data[i] > ceiling) data[i] = ceiling;
 			else if (data[i] < -ceiling) data[i] = -ceiling;
+			if ((i + 1) % NORMALIZE_BLOCK === 0) yield;
 		}
 	}
 	return overs;
@@ -259,13 +291,15 @@ export async function normalizeLoudness({
 	sampleRate,
 	targetLufs = TARGET_LUFS,
 	ceilingDb = SAMPLE_PEAK_CEILING_DB,
+	signal,
 }: {
 	channels: Float32Array[];
 	sampleRate: number;
 	targetLufs?: number;
 	ceilingDb?: number;
+	signal?: AbortSignal;
 }): Promise<NormalizeResult> {
-	const before = await measureLoudnessAsync({ channels, sampleRate });
+	const before = await measureLoudnessAsync({ channels, sampleRate, signal });
 	if (before.lufs <= -60) return { before, after: before, gainDb: 0 };
 
 	let current = before;
@@ -273,11 +307,10 @@ export async function normalizeLoudness({
 	for (let pass = 0; pass < 3; pass++) {
 		const delta = Math.max(-40, Math.min(30 - total, targetLufs - current.lufs));
 		if (Math.abs(delta) < 0.1) break;
-		applyGain(channels, 10 ** (delta / 20));
+		await runAsync(applyGainSteps(channels, 10 ** (delta / 20)), signal, true);
 		total += delta;
-		limitPeaks({ channels, sampleRate, ceilingDb });
-		await yieldToUi();
-		current = await measureLoudnessAsync({ channels, sampleRate });
+		await runAsync(limitPeakSteps({ channels, sampleRate, ceilingDb }), signal, true);
+		current = await measureLoudnessAsync({ channels, sampleRate, signal });
 	}
 	return { before, after: current, gainDb: total };
 }

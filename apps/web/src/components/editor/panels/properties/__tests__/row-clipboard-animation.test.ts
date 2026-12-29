@@ -8,7 +8,7 @@ beforeAll(async () => {
 	await installOpenCutWasm();
 });
 
-async function fixture() {
+async function fixture({ interpolated = false, targetAnimated = false } = {}) {
 	const { EditorCore } = await import("@/core");
 	const { buildDefaultScene } = await import("@/timeline/scenes");
 	const { buildElementFromMedia } = await import("@/timeline/element-utils");
@@ -69,10 +69,17 @@ async function fixture() {
 	};
 	const clips = () =>
 		editor.timeline.getElementsWithTracks({ elements: refs() });
-	const [animated] = refs();
+	const [animated, target] = refs();
 	editor.timeline.upsertKeyframes({
 		keyframes: [
-			{ ...animated, propertyPath: "opacity", time: sec(1), value: 0.7 },
+			...(interpolated ? [
+				{ ...animated, propertyPath: "opacity", time: sec(0), value: 0.2 },
+				{ ...animated, propertyPath: "opacity", time: sec(2), value: 0.8 },
+			] : [{ ...animated, propertyPath: "opacity", time: sec(1), value: 0.7 }]),
+			...(targetAnimated ? [
+				{ ...target, propertyPath: "opacity", time: sec(0), value: 0.2 },
+				{ ...target, propertyPath: "opacity", time: sec(2), value: 0.6 },
+			] : []),
 		],
 	});
 	editor.playback.seek({ time: sec(1) });
@@ -203,13 +210,15 @@ async function groupedClipboardFixture({
 	paths = ["transform.positionX", "transform.positionY"],
 	base = [10, 20],
 	key = [100, 200],
+	interpolated = false,
+	equalTargetLastAxis = false,
 } = {}) {
 	const f = await fixture();
 	const { RowValueMenu } = await import("../components/row-value-menu");
 	const { mediaTime } = await import("@/wasm");
 	const { resolveAnimationPathValueAtTime } = await import("@/animation");
 	const time = mediaTime({ ticks: 120000 });
-	const [animated] = f.refs();
+	const [animated, target] = f.refs();
 	const element = f.clips()[0].element;
 	f.editor.timeline.updateElements({
 		updates: [
@@ -224,13 +233,18 @@ async function groupedClipboardFixture({
 			},
 		],
 	});
+	const delta = rowId === "scale" ? .25 : 20;
+	const endpoints = (ref: typeof animated, propertyPath: string, value: number) => [
+		{ ...ref, propertyPath, value: value - delta, time: mediaTime({ ticks: 0 }) },
+		{ ...ref, propertyPath, value: value + delta, time: mediaTime({ ticks: 240000 }) },
+	];
 	f.editor.timeline.upsertKeyframes({
-		keyframes: paths.map((propertyPath, i) => ({
-			...animated,
-			propertyPath,
-			value: key[i],
-			time,
-		})),
+		keyframes: [
+			...paths.flatMap((propertyPath, i) => interpolated ? endpoints(animated, propertyPath, key[i]) : [{
+				...animated, propertyPath, value: key[i], time,
+			}]),
+			...(equalTargetLastAxis ? endpoints(target, paths[paths.length-1], key[key.length-1]) : []),
+		],
 	});
 	// The fallback clipboard callback used by the actual rendered Position row.
 	// RowValueMenu itself has no hooks; the menu's content retains its real actions.
@@ -519,5 +533,72 @@ for(const axis of ["X","Y"] as const){
 			expect(f.clips().map(({element})=>element)).toEqual(before);
 			expect(f.editor.command.depth()).toBe(depth);
 		}finally{f.editor.save.stop();}
+	});
+}
+
+for (const targetAnimated of [false, true]) {
+	test(`actual direct Mixed row Copy/Paste updates ${targetAnimated ? "the other animation" : "the other static clip"} without adding a key to an already-visible source`, async () => {
+		const f = await fixture({ interpolated: true, targetAnimated });
+		try {
+			const before = f.clips().map(({ element }) => structuredClone(element));
+			const depth = f.editor.command.depth();
+			expect(f.atPlayhead()).toEqual([.5,.4]);
+			const { clipboard, shown } = f.row();
+			expect(shown).toEqual({ value: .5, mixed: true });
+			const copied = clipboard.copy()!;
+			expect(copied.values.opacity).toBe(.5);
+			clipboard.paste(copied);
+			expect(f.atPlayhead()).toEqual([.5,.5]);
+			expect(f.clips()[0].element).toEqual(before[0]);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			const target = f.clips()[1].element;
+			if (targetAnimated) {
+				expect(target.params).toEqual(before[1].params);
+				const keys = target.animations?.opacity?.keys;
+				const originalKeys = before[1].animations?.opacity?.keys;
+				if (!Array.isArray(keys) || !Array.isArray(originalKeys)) throw Error("Expected scalar opacity animation keys");
+				expect(keys).toHaveLength(3);
+				expect(keys.filter(key=>key.time!==120000)).toEqual(originalKeys);
+			} else expect(target.params.opacity).toBe(.5);
+			const after = f.clips().map(({ element }) => structuredClone(element));
+			f.row().clipboard.paste(copied);
+			expect(f.clips().map(({ element }) => element)).toEqual(after);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			f.editor.command.undo();
+			expect(f.clips().map(({ element }) => element)).toEqual(before);
+			expect(f.editor.command.depth()).toBe(depth);
+		} finally { f.editor.timeline.discardPreview(); f.editor.save.stop(); }
+	});
+}
+
+for (const row of [
+	{ rowId:"position", label:"Position", paths:["transform.positionX","transform.positionY"], base:[10,20], key:[100,200], equalTargetLastAxis:true },
+	{ rowId:"scale", label:"Scale", paths:["transform.scaleX","transform.scaleY"], base:[-1,1], key:[-1.25,1.5], equalTargetLastAxis:false },
+	{ rowId:"rotation", label:"Rotate", paths:["transform.rotate"], base:[15], key:[45], equalTargetLastAxis:false },
+]) {
+	test(`actual grouped ${row.label} Copy/Paste skips already-visible source and matching axes at an unkeyed frame`, async () => {
+		const f = await groupedClipboardFixture({ ...row, interpolated:true });
+		try {
+			const depth = f.editor.command.depth();
+			const before = f.clips().map(({element})=>structuredClone(element));
+			expect(f.current()[0]).toEqual(row.key);
+			const copied = f.actions.copy()!;
+			expect(copied.values).toEqual(Object.fromEntries(row.paths.map((key,i)=>[key,row.key[i]])));
+			f.actions.paste(copied);
+			expect(f.current()).toEqual([row.key,row.key]);
+			expect(f.clips()[0].element).toEqual(before[0]);
+			if(row.equalTargetLastAxis) {
+				const last = row.paths[row.paths.length-1];
+				expect(f.clips()[1].element.animations?.[last]).toEqual(before[1].animations?.[last]);
+			}
+			expect(f.editor.command.depth()).toBe(depth+1);
+			const once = f.clips().map(({element})=>structuredClone(element));
+			f.actions.paste(copied);
+			expect(f.clips().map(({element})=>element)).toEqual(once);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			f.editor.command.undo();
+			expect(f.clips().map(({element})=>element)).toEqual(before);
+			expect(f.editor.command.depth()).toBe(depth);
+		} finally { f.editor.save.stop(); }
 	});
 }

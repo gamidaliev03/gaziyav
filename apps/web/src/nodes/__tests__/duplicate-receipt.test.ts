@@ -46,6 +46,7 @@ test("duplicating a project never copies running node receipts, even when the or
 	const load = spyOn(storageService, "loadProject").mockImplementation(async ({ id }) => saved.has(id) ? { project: saved.get(id)! } : null);
 	const write = spyOn(storageService, "saveProject").mockImplementation(async ({ project }) => { saved.set(project.metadata.id, project); });
 	const loadMedia = spyOn(storageService, "loadAllMediaAssets").mockImplementation(async ({ projectId }) => { expect(projectId).toBe(A); return assets; });
+	const inventory = spyOn(storageService, "listProjectMediaMetadata").mockImplementation(async ({ projectId }) => { expect(projectId).toBe(A); return assets.map(({ file, ...meta }) => ({ ...meta, size: file.size, lastModified: file.lastModified })); });
 	const writeMedia = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
 	const deleteMock = spyOn(storageService, "deleteProjectWithResult").mockImplementation(async ({ id }) => { saved.delete(id); return { mirrorRemoved: true }; });
 	const deleteMedia = spyOn(storageService, "deleteProjectMedia").mockResolvedValue();
@@ -88,7 +89,7 @@ test("duplicating a project never copies running node receipts, even when the or
 		expect(shownBoard(S())?.nodes.find(n => n.id === picture.id)?.job).toBeUndefined();
 	} finally {
 		S().unload(); off();
-		for (const m of [load, write, loadMedia, writeMedia, deleteMock, deleteMedia]) m.mockRestore();
+		for (const m of [load, write, loadMedia, inventory, writeMedia, deleteMock, deleteMedia]) m.mockRestore();
 		editor.save.stop(); EditorCore.reset();
 	}
 });

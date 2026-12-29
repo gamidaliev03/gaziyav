@@ -116,6 +116,7 @@ export async function transcribeTimeline({
 		tracks: voices,
 		mediaAssets: editor.media.getAssets(),
 		totalDuration,
+		signal,
 	});
 	if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	const result = await transcribeTracked({ media: audio, name: "timeline.wav", language, signal, onProgress, title, elements: heard });

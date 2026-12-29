@@ -13,12 +13,28 @@ import { resolveTransformAtTime } from "@/rendering/animation-values";
 import { buildTransformFromParams } from "@/rendering";
 import { type FollowOffset, followPlace, makeFollowResolver } from "@/motion/follow";
 
+export type BoundsPoint = { x: number; y: number };
+
+/** Text is drawn in Canvas as T·S·R, so nonuniform/mirrored rotation can shear the box. */
+export interface TextAffineBounds {
+	anchor: BoundsPoint;
+	halfX: BoundsPoint;
+	halfY: BoundsPoint;
+	rect: { left: number; top: number; width: number; height: number };
+	scaleX: number;
+	scaleY: number;
+	canvas: { width: number; height: number };
+	follow?: FollowOffset;
+}
+
 export interface ElementBounds {
 	cx: number;
 	cy: number;
 	width: number;
 	height: number;
 	rotation: number;
+	/** Rotated or nonuniform text uses the actual scale-before-rotation basis, including the next resize. */
+	textAffine?: TextAffineBounds;
 }
 
 export interface ElementWithBounds {
@@ -87,6 +103,19 @@ function getTransformedRectBounds({
 	const rotationRad = (transform.rotate * Math.PI) / 180;
 	const cos = Math.cos(rotationRad);
 	const sin = Math.sin(rotationRad);
+	if (Math.abs(transform.scaleX - transform.scaleY) > 1e-9 || Math.abs(sin) > 1e-9) {
+		const anchor = { x: canvasWidth / 2 + transform.position.x, y: canvasHeight / 2 + transform.position.y };
+		const halfX = { x: transform.scaleX * cos * rect.width / 2, y: transform.scaleY * sin * rect.width / 2 };
+		const halfY = { x: -transform.scaleX * sin * rect.height / 2, y: transform.scaleY * cos * rect.height / 2 };
+		return {
+			cx: anchor.x + transform.scaleX * (localCenterX * cos - localCenterY * sin),
+			cy: anchor.y + transform.scaleY * (localCenterX * sin + localCenterY * cos),
+			width: rect.width * transform.scaleX,
+			height: rect.height * transform.scaleY,
+			rotation: transform.rotate,
+			textAffine: { anchor, halfX, halfY, rect, scaleX: transform.scaleX, scaleY: transform.scaleY, canvas: { width: canvasWidth, height: canvasHeight } },
+		};
+	}
 	return {
 		cx:
 			canvasWidth / 2 +
@@ -239,6 +268,7 @@ function getElementBounds({
 			canvasWidth,
 			localTime,
 			ctx,
+			includePopSelectionBounds: true,
 		});
 
 		return getTransformedRectBounds({
@@ -257,46 +287,39 @@ export const ROTATION_HANDLE_OFFSET = 18;
 export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type Edge = "right" | "left" | "bottom";
 
-export function getCornerPosition({
-	bounds,
-	corner,
-}: {
-	bounds: ElementBounds;
-	corner: Corner;
-}): { x: number; y: number } {
-	const halfW = bounds.width / 2;
-	const halfH = bounds.height / 2;
-	const angleRad = (bounds.rotation * Math.PI) / 180;
-	const cos = Math.cos(angleRad);
-	const sin = Math.sin(angleRad);
-	const localX =
-		corner === "top-left" || corner === "bottom-left" ? -halfW : halfW;
-	const localY =
-		corner === "top-left" || corner === "top-right" ? -halfH : halfH;
-	return {
-		x: bounds.cx + (localX * cos - localY * sin),
-		y: bounds.cy + (localX * sin + localY * cos),
-	};
+/** Map normalized coordinates in the element's canonical box to the visible canvas. */
+export function getBoundsPoint(bounds: ElementBounds, x: number, y: number): BoundsPoint {
+	if (bounds.textAffine) {
+		const { halfX, halfY } = bounds.textAffine;
+		return { x: bounds.cx + x * halfX.x + y * halfY.x, y: bounds.cy + x * halfX.y + y * halfY.y };
+	}
+	const rad = bounds.rotation * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad), w = x * bounds.width / 2, h = y * bounds.height / 2;
+	return { x: bounds.cx + w * cos - h * sin, y: bounds.cy + w * sin + h * cos };
 }
 
-export function getEdgeHandlePosition({
-	bounds,
-	edge,
-}: {
-	bounds: ElementBounds;
-	edge: Edge;
-}): { x: number; y: number } {
-	const halfWidth = bounds.width / 2;
-	const halfHeight = bounds.height / 2;
-	const angleRad = (bounds.rotation * Math.PI) / 180;
-	const cos = Math.cos(angleRad);
-	const sin = Math.sin(angleRad);
-	const localX = edge === "right" ? halfWidth : edge === "left" ? -halfWidth : 0;
-	const localY = edge === "bottom" ? halfHeight : 0;
-	return {
-		x: bounds.cx + (localX * cos - localY * sin),
-		y: bounds.cy + (localX * sin + localY * cos),
-	};
+export function getCornerPosition({ bounds, corner }: { bounds: ElementBounds; corner: Corner }): BoundsPoint {
+	return getBoundsPoint(bounds, corner.endsWith("left") ? -1 : 1, corner.startsWith("top") ? -1 : 1);
+}
+
+export function getEdgeHandlePosition({ bounds, edge }: { bounds: ElementBounds; edge: Edge }): BoundsPoint {
+	return getBoundsPoint(bounds, edge === "right" ? 1 : edge === "left" ? -1 : 0, edge === "bottom" ? 1 : 0);
+}
+
+/** True extents on canvas axes, useful for snapping and safe zones without assuming a rectangle. */
+export function getBoundsAabb(bounds: ElementBounds): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+	const p = [-1, 1].flatMap(x => [-1, 1].map(y => getBoundsPoint(bounds, x, y)));
+	const left = Math.min(...p.map(a => a.x)), right = Math.max(...p.map(a => a.x)), top = Math.min(...p.map(a => a.y)), bottom = Math.max(...p.map(a => a.y));
+	return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+/** Inverse of the actual two text basis vectors. Forward and inverse use the same box. */
+export function affineBoundsContains(bounds: ElementBounds, x: number, y: number): boolean {
+	const a = bounds.textAffine;
+	if (!a) return false;
+	const dx = x - bounds.cx, dy = y - bounds.cy, det = a.halfX.x * a.halfY.y - a.halfY.x * a.halfX.y;
+	if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;
+	const u = (dx * a.halfY.y - dy * a.halfY.x) / det, v = (a.halfX.x * dy - a.halfX.y * dx) / det;
+	return Math.abs(u) <= 1 + 1e-9 && Math.abs(v) <= 1 + 1e-9;
 }
 
 /** The handles of a single selection only need its own geometry, even in a densely layered scene. */
@@ -391,6 +414,11 @@ export function getVisibleElementsWithBounds({
 
 /** A following layer's box where the tracker carries it (moved, scaled, turned with the object). */
 function followBounds(bounds: ElementBounds, off: FollowOffset): ElementBounds {
+	if (bounds.textAffine) {
+		const a = bounds.textAffine, p = followPlace({ x: a.anchor.x - a.canvas.width / 2, y: a.anchor.y - a.canvas.height / 2, scaleX: a.scaleX, scaleY: a.scaleY, rotate: bounds.rotation }, off);
+		const next = getTransformedRectBounds({ canvasWidth: a.canvas.width, canvasHeight: a.canvas.height, rect: a.rect, transform: { position: { x: p.x, y: p.y }, scaleX: p.scaleX, scaleY: p.scaleY, rotate: p.rotate } });
+		return next.textAffine ? { ...next, textAffine: { ...next.textAffine, follow: off } } : next;
+	}
 	const p = followPlace({ x: bounds.cx, y: bounds.cy, scaleX: 1, scaleY: 1, rotate: bounds.rotation }, off);
 	return { ...bounds, cx: p.x, cy: p.y, width: bounds.width * p.scaleX, height: bounds.height * p.scaleY, rotation: p.rotate };
 }

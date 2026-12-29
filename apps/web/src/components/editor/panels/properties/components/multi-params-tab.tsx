@@ -18,6 +18,7 @@ import { labelScrub } from "../hooks/label-scrub";
 import { getElementPlayhead } from "../hooks/use-element-playhead";
 import { InspectorGroup, InspectorMore, InspectorRow, InspectorSlider, Split } from "./inspector-ui";
 import { NumberParamField, PropertyParamField } from "./property-param-field";
+import { applyVisibleRowValues } from "./row-value-menu";
 
 type Item = { trackId: string; element: TimelineElement };
 type NumberParam = ElementParamDefinition & NumberParamDefinition;
@@ -59,12 +60,17 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	const valueAt = ({ element, param }: { element: TimelineElement; param: ElementParamDefinition }): ParamValue => {
 		const own = getElementParams({ element }).find((p) => p.key === param.key) ?? param;
 		const base = readElementParamValue({ element, param: own }) ?? param.default;
-		return resolveAnimationPathValueAtTime({
-			animations: element.animations,
-			propertyPath: own.key,
-			localTime: playheadOf(element).localTime,
-			fallbackValue: base,
-		});
+		const place = playheadOf(element);
+		// Outside this particular clip, a multi-row edit writes its base.
+		// Use that value for display, Mixed detection and copying as well.
+		return place.isPlayheadWithinElementRange
+			? resolveAnimationPathValueAtTime({
+				animations: element.animations,
+				propertyPath: own.key,
+				localTime: place.localTime,
+				fallbackValue: base,
+			})
+			: base;
 	};
 	const valuesOf = (param: ElementParamDefinition) => items.map(({ element }) => valueAt({ element, param }));
 	const isMixed = (values: ParamValue[]) => values.some((v) => v !== values[0]);
@@ -110,6 +116,10 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				mixed={isMixed(values)}
 				mixedHasAnimation={items.some(({ element }) => hasKeyframesForPath({ animations: element.animations, propertyPath: key }))}
 				onPreview={(value) => setAll(key, value)}
+				// Pasting an already-visible value on an animated source is
+				// not a request to insert another key. Use the same skip policy
+				// as the row's Apply to selection action.
+				onPasteValue={(value) => { applyVisibleRowValues(editor, { [key]: value }, "selected"); }}
 				onCommit={commit}
 				onScrubCancel={cancel}
 				// The row's ↺: the parameter's keys go and its default comes back, in every chosen clip (as for one clip).
@@ -129,10 +139,18 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	const hasAudio = Boolean(common("volume"));
 
 	const scaleValues = scaleX ? valuesOf(scaleX).map((v) => Math.abs(Number(v)) * 100) : [];
-	const setScale = (percent: number) =>
+	const setScale = (percent: number) => {
+		// Inspector items contain live preview values. Repeatedly deriving
+		// the aspect ratio from those rounded/clamped values distorts it,
+		// especially when the drag passes through the 1% minimum. Each
+		// selected clip's committed axes at this playhead own the ratio.
+		const origins = new Map(editor.timeline.getElementsWithTracks({
+			elements: items.map(({ trackId, element }) => ({ trackId, elementId: element.id })),
+		}).map(({ element }) => [element.id, element]));
 		preview((element) => {
-			const sx = scaleX ? Number(valueAt({ element, param: scaleX })) : 1;
-			const sy = scaleY ? Number(valueAt({ element, param: scaleY })) : 1;
+			const origin = origins.get(element.id) ?? element;
+			const sx = scaleX ? Number(valueAt({ element: origin, param: scaleX })) : 1;
+			const sy = scaleY ? Number(valueAt({ element: origin, param: scaleY })) : 1;
 			const magnitude = Math.max(MIN_TRANSFORM_SCALE, percent / 100);
 			const ratio = Math.abs(sx) > 0 ? Math.abs(sy) / Math.abs(sx) : 1;
 			return [
@@ -140,6 +158,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				{ key: "transform.scaleY", value: Math.sign(sy || 1) * Math.max(MIN_TRANSFORM_SCALE, magnitude * ratio) },
 			];
 		});
+	};
 	/**
 	 * The reset of a row with several clips chosen: the same as for one clip (../hooks/reset-params) — the parameter's
 	 * keys go and its default comes back — for every chosen clip in one step (one ⌘Z). Writing the default as a

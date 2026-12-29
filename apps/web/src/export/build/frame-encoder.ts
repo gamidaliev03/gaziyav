@@ -54,15 +54,17 @@ export class FrameEncoder {
 	/** The decoder configuration (avcC) this encoder writes for. */
 	private description: Uint8Array | null = null;
 	private readonly frameMicros: number;
+	private readonly interruptWaiters = new Set<(error: Error) => void>();
 
-	constructor(private readonly options: { config: VideoEncoderConfig; fps: number }) {
+	constructor(private readonly options: { config: VideoEncoderConfig; fps: number; signal?: AbortSignal }) {
 		this.frameMicros = 1e6 / options.fps;
 	}
 
 	private async open(): Promise<VideoEncoder> {
 		if (this.encoder) return this.encoder;
 		if (typeof VideoEncoder === "undefined") throw new BuildFallback("no video encoder in this browser");
-		const support = await VideoEncoder.isConfigSupported(this.options.config).catch(() => null);
+		const support = await this.wait(VideoEncoder.isConfigSupported(this.options.config).catch(() => null));
+		this.check();
 		if (!support?.supported) throw new BuildFallback(`the encoder does not take ${this.options.config.codec} at ${this.options.config.width}×${this.options.config.height}`);
 		const encoder = new VideoEncoder({
 			output: (chunk, meta) => {
@@ -82,11 +84,11 @@ export class FrameEncoder {
 					chunk.copyTo(data);
 					this.onPacket({ tag: expected.tag, data, key: chunk.type === "key" });
 				} catch (error) {
-					this.error ??= error instanceof Error ? error : new Error(String(error));
+					this.fail(error instanceof Error ? error : new Error(String(error)));
 				}
 			},
 			error: (error) => {
-				this.error ??= new BuildFallback(`the encoder stopped: ${error.message}`);
+				this.fail(new BuildFallback(`the encoder stopped: ${error.message}`));
 			},
 		});
 		encoder.configure(this.options.config);
@@ -95,7 +97,55 @@ export class FrameEncoder {
 	}
 
 	private check() {
+		if (this.options.signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 		if (this.error) throw this.error;
+	}
+
+	private fail(error: Error) {
+		this.error ??= error;
+		for (const reject of [...this.interruptWaiters]) reject(this.error);
+	}
+
+	/** A hardware queue/flush can stop reporting events after a device error;
+	 * an explicit Stop must still unwind its encoder and muxer immediately. */
+	private wait<T>(promise: Promise<T>, cleanup?: () => void): Promise<T> {
+		const signal = this.options.signal;
+		return new Promise<T>((resolve, reject) => {
+			let done = false;
+			const detach = () => {
+				this.interruptWaiters.delete(fail);
+				signal?.removeEventListener("abort", onAbort);
+				cleanup?.();
+			};
+			const fail = (error: Error) => {
+				if (done) return;
+				done = true;
+				detach();
+				reject(error);
+			};
+			const finish = (value: T) => {
+				if (done) return;
+				done = true;
+				detach();
+				resolve(value);
+			};
+			const onAbort = () => fail(new DOMException("Export cancelled", "AbortError"));
+			this.interruptWaiters.add(fail);
+			signal?.addEventListener("abort", onAbort, { once: true });
+			promise.then(finish, error => fail(error instanceof Error ? error : new Error(String(error))));
+			if (signal?.aborted) onAbort();
+			else if (this.error) fail(this.error);
+		});
+	}
+
+	private async waitForDequeue(encoder: VideoEncoder): Promise<void> {
+		let onDequeue: () => void = () => {};
+		const ready = new Promise<void>(resolve => {
+			onDequeue = resolve;
+			encoder.addEventListener("dequeue", onDequeue, { once: true });
+			if (encoder.encodeQueueSize < 4) resolve();
+		});
+		await this.wait(ready, () => encoder.removeEventListener("dequeue", onDequeue));
 	}
 
 	/** Hands the canvas's picture, as it is now, to the encoder. `key`: the first frame of a stretch. */
@@ -109,12 +159,13 @@ export class FrameEncoder {
 		let encoder: VideoEncoder;
 		try {
 			encoder = this.encoder ?? (await this.open());
+			this.check();
 			this.waiting.push({ timestamp, key, tag });
 			encoder.encode(frame, { keyFrame: key });
 		} finally {
 			frame.close();
 		}
-		if (encoder.encodeQueueSize >= 4) await new Promise((resolve) => encoder.addEventListener("dequeue", resolve, { once: true }));
+		if (encoder.encodeQueueSize >= 4) await this.waitForDequeue(encoder);
 		this.check();
 	}
 
@@ -122,7 +173,7 @@ export class FrameEncoder {
 	async flush(): Promise<void> {
 		this.check();
 		if (!this.encoder || this.waiting.length === 0) return;
-		await this.encoder.flush();
+		await this.wait(this.encoder.flush());
 		this.check();
 		if (this.waiting.length > 0) throw new BuildFallback("the encoder kept frames back");
 	}
@@ -148,6 +199,7 @@ export class FrameEncoder {
 	}
 
 	close(): void {
+		for (const reject of [...this.interruptWaiters]) reject(new DOMException("Encoder closed", "AbortError"));
 		try {
 			if (this.encoder && this.encoder.state !== "closed") this.encoder.close();
 		} catch {}

@@ -26,6 +26,7 @@ import { isEmptyMix, mixOf, mixStateKey } from "@/sound/console/model";
 import { isTrackSilent, ownTrackOf, silencedBySolo } from "@/sound/solo";
 import type { SceneTracks, TimelineTrack } from "@/timeline/types";
 import { sha256 } from "./sha256";
+import { makeLiteralIdMatcher } from "./id-match";
 
 type Plain = Record<string, unknown>;
 
@@ -77,6 +78,22 @@ const DEFAULT_HASH_CONCURRENCY = 4;
 function throwIfAborted(signal?: AbortSignal): void {
 	if (!signal?.aborted) return;
 	throw new DOMException("Cache identity hashing cancelled", "AbortError");
+}
+
+// Dependency discovery scans conservative canonical text against the media IDs. On large
+// projects this can dominate before content hashing starts. Yield at bounded work units,
+// leaving literal matching, ordering and hash inputs exactly unchanged.
+function preparationPacer(signal?: AbortSignal) {
+	let since = performance.now(), yielded = false;
+	return (): Promise<void> | undefined => {
+		throwIfAborted(signal);
+		if (yielded && performance.now() - since < 8) return;
+		return new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+			throwIfAborted(signal);
+			since = performance.now();
+			yielded = true;
+		});
+	};
 }
 
 async function digestChunk(chunk: ArrayBuffer): Promise<string> {
@@ -269,34 +286,47 @@ export function transitionReach(tracks: TracksLike, ticksPerSecond: number): num
 /** One key per stretch (hex). */
 export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPerSecond, global, signal }: VideoKeyInput): Promise<string[]> {
 	throwIfAborted(signal);
+	const pace = preparationPacer(signal);
 	const assetIds = [...new Set(assets.map(asset => asset.id))];
+	const matchIds = makeLiteralIdMatcher(assetIds, pace);
 	// media made from other media (smooth-motion pictures, an editing copy's original, AI results) go with what they are made from
-	const assetText = new Map(assets.map((asset) => [asset.id, canonical(asset, ASSET_DROP)]));
+	const assetText = new Map<string, string>();
+	for (let i = 0; i < assets.length; i++) {
+		const asset = assets[i];
+		assetText.set(asset.id, canonical(asset, ASSET_DROP));
+		if ((i & 63) === 63) { const wait = pace(); if (wait) await wait; }
+	}
 	const madeFrom = new Map<string, string[]>();
+	let scanned = 0;
 	for (const [id, text] of assetText) {
-		for (const other of assetIds) {
-			if (other !== id && text.includes(other)) madeFrom.set(other, [...(madeFrom.get(other) ?? []), id]);
+		for (const other of await matchIds(text)) {
+			if (other !== id) madeFrom.set(other, [...(madeFrom.get(other) ?? []), id]);
 		}
 	}
 	const visual = [...tracks.overlay, tracks.main];
-	const prepared = visual.map((track, index) => {
-		const elements = [...track.elements]
-			.sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))
-			.map((element) => {
-				const body = canonical(pictureOf(element), ELEMENT_DROP);
-				const names = new Set<string>();
-				for (const id of assetIds) {
-					if (!body.includes(id)) continue;
-					names.add(id);
-					for (const made of madeFrom.get(id) ?? []) names.add(made);
-				}
-				return { element, end: element.startTime + element.duration, hash: sha256(body), assets: [...names] };
-			});
+	const prepared = [];
+	for (const [index, track] of visual.entries()) {
+		const elements = [];
+		for (const element of [...track.elements].sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))) {
+			const body = canonical(pictureOf(element), ELEMENT_DROP);
+			const names = new Set<string>();
+			for (const id of await matchIds(body)) {
+				names.add(id);
+				for (const made of madeFrom.get(id) ?? []) names.add(made);
+			}
+			elements.push({ element, end: element.startTime + element.duration, hash: sha256(body), assets: [...names] });
+			if ((elements.length & 63) === 0) { const wait = pace(); if (wait) await wait; }
+		}
 		// (sorted by start; the longest element bounds how far back a stretch has to look)
 		const longest = elements.reduce((max, { element }) => Math.max(max, element.duration), 0);
-		const transitions = (track.transitions ?? []).map((transition) => ({ text: canonical(transition), hash: sha256(canonical(transition)) }));
-		return { index, head: sha256(canonical(track, TRACK_DROP)), elements, longest, transitions };
-	});
+		const transitions = [];
+		for (const transition of track.transitions ?? []) {
+			const text = canonical(transition);
+			transitions.push({ text, hash: sha256(text) });
+			if ((transitions.length & 63) === 0) { const wait = pace(); if (wait) await wait; }
+		}
+		prepared.push({ index, head: sha256(canonical(track, TRACK_DROP)), elements, longest, transitions });
+	}
 	// Only files named by picture elements (including derived media) can contribute to a stretch.
 	const needed = new Set(prepared.flatMap(track => track.elements.flatMap(element => element.assets)));
 	const identities = new Map([...(await assetIdentities(assets.filter(asset => needed.has(asset.id)), { signal }))].map(([id, text]) => [id, sha256(text)]));
@@ -305,6 +335,7 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 	const globalText = sha256(canonical({ v: KEY_VERSION, global, ticksPerFrame, ticksPerSecond }));
 	const keys: string[] = [];
 	for (const range of ranges) {
+		if ((keys.length & 63) === 63) { const wait = pace(); if (wait) await wait; }
 		const t0 = range.start * ticksPerFrame;
 		const t1 = (range.start + range.frames) * ticksPerFrame;
 		const lines: string[] = [globalText, `F${range.frames}`];
@@ -323,6 +354,7 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 			}
 			const ids: string[] = [];
 			for (let i = low; i < list.length && list[i].element.startTime < t1 + reach; i++) {
+				if ((++scanned & 255) === 0) { const wait = pace(); if (wait) await wait; }
 				const { element, end, hash, assets: names } = list[i];
 				if (end <= t0 - reach) continue;
 				lines.push(`E${track.index}:${hash}@${element.startTime - t0}`);
@@ -330,12 +362,14 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 				for (const id of names) named.add(id);
 			}
 			for (const transition of track.transitions) {
+				if ((++scanned & 255) === 0) { const wait = pace(); if (wait) await wait; }
 				if (ids.some((id) => transition.text.includes(id))) lines.push(`X${track.index}:${transition.hash}`);
 			}
 		}
 		for (const id of [...named].sort()) lines.push(`A:${identities.get(id) ?? id}`);
 		keys.push(sha256(lines.join("\n")));
 	}
+	throwIfAborted(signal);
 	return keys;
 }
 
@@ -345,7 +379,10 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
  */
 export async function audioKey({ elements, tracks, assets, global, signal }: { elements: readonly ElementLike[]; tracks: TracksLike; assets: readonly AssetLike[]; global: unknown; signal?: AbortSignal }): Promise<string> {
 	throwIfAborted(signal);
+	const pace = preparationPacer(signal);
+	let scanned = 0;
 	const ids = [...new Set(assets.map(asset => asset.id))];
+	const matchIds = makeLiteralIdMatcher(ids, pace);
 	const lines: string[] = [canonical({ v: KEY_VERSION, global })];
 	const named = new Set<string>();
 	const all = [...tracks.overlay, tracks.main, ...tracks.audio];
@@ -357,12 +394,16 @@ export async function audioKey({ elements, tracks, assets, global, signal }: { e
 		const owner = byId.get(ownTrackOf(track.id)) ?? track;
 		const strip = isEmptyMix(mixOf(owner as unknown as TimelineTrack)) ? undefined : owner.id;
 		const text = canonical({ type: track.type, muted: track.muted, strip });
-		for (const element of track.elements) trackOf.set(element.id, text);
+		for (const element of track.elements) {
+			trackOf.set(element.id, text);
+			if ((++scanned & 255) === 0) { const wait = pace(); if (wait) await wait; }
+		}
 	}
 	for (const element of [...elements].sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))) {
 		const body = canonical(soundOf(element), new Set(["name", "groupId", "beats", "buffer"]));
 		lines.push(`E:${trackOf.get(element.id) ?? ""}:${body}`);
-		for (const id of ids) if (body.includes(id)) named.add(id);
+		for (const id of await matchIds(body)) named.add(id);
+		if ((lines.length & 63) === 0) { const wait = pace(); if (wait) await wait; }
 	}
 	// the mixer: the strips of the tracks that sound, the buses they reach, the master's inserts ("" when none of it is used)
 	const played = tracks as unknown as SceneTracks;

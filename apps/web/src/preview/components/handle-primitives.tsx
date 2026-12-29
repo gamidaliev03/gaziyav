@@ -147,6 +147,7 @@ export function EdgeHandle({
 	edge,
 	screen,
 	rotation,
+	cursorAngle,
 	onPointerDown,
 	onPointerMove,
 	onPointerUp,
@@ -154,6 +155,7 @@ export function EdgeHandle({
 	edge: "right" | "left" | "bottom";
 	screen: { x: number; y: number };
 	rotation: number;
+	cursorAngle?: number;
 	onPointerDown: (event: React.PointerEvent) => void;
 	onPointerMove: (event: React.PointerEvent) => void;
 	onPointerUp: (event: React.PointerEvent) => void;
@@ -166,7 +168,7 @@ export function EdgeHandle({
 		? EDGE_HANDLE_THICK_SIZE
 		: EDGE_HANDLE_THIN_SIZE;
 	const cursor = getResizeCursor({
-		angleDeg: isHorizontalEdge ? rotation : rotation + 90,
+		angleDeg: cursorAngle ?? (isHorizontalEdge ? rotation : rotation + 90),
 	});
 
 	return (

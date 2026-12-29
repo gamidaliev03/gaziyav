@@ -143,6 +143,8 @@ export const KeyframeLanes = memo(function KeyframeLanes({
 			pointerId: event.pointerId,
 			startX: event.clientX,
 			startY: event.clientY,
+			scrollContainer: event.currentTarget.closest<HTMLElement>("[data-timeline-tracks-scroll]"),
+			initialFine: event.shiftKey,
 			pps,
 			copy: event.altKey,
 			scaleOf,

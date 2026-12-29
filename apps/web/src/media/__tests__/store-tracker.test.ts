@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fileBeingStored, isStoring, onStored, trackStore, whenStored } from "@/media/store-tracker";
+import { fileBeingStored, isStoring, onStored, trackStore, whenStored, flushPendingMediaStores, hasPendingMediaStores } from "@/media/store-tracker";
 
 const deferred = () => {
 	let resolve!: () => void;
@@ -90,4 +90,48 @@ test("a store settling in one project does not unblock a write in its duplicate"
 	a.resolve(); await all;
 	expect(allDone).toBe(true);
 	expect(isStoring(id)).toBe(false);
+});
+
+
+test("native close refuses a still-pending write even after the live store was superseded", async () => {
+	const old = deferred(), newest = deferred(), other = deferred();
+	trackStore("close-id", old.promise, undefined, "project-A");
+	trackStore("close-id", newest.promise, undefined, "project-A");
+	trackStore("close-id", other.promise, undefined, "project-B");
+	try {
+		newest.resolve();
+		other.resolve();
+		await whenStored("close-id");
+		expect(isStoring("close-id")).toBe(false); // visible lookup unchanged
+		expect(hasPendingMediaStores()).toBe(true);
+		expect(await flushPendingMediaStores(10)).toBe(false);
+		old.resolve();
+		expect(await flushPendingMediaStores()).toBe(true);
+		expect(hasPendingMediaStores()).toBe(false);
+	} finally { old.resolve(); newest.resolve(); other.resolve(); await flushPendingMediaStores(); }
+});
+
+test("native close waits for a newly accepted store in a different project before acknowledging", async () => {
+	const a = deferred(), b = deferred();
+	trackStore("first-close", a.promise, undefined, "project-A");
+	let settled = false;
+	const closing = flushPendingMediaStores().then(ok => { settled = true; return ok; });
+	try {
+		trackStore("second-close", b.promise, undefined, "project-B");
+		a.resolve();
+		await tick();
+		expect(settled).toBe(false);
+		b.resolve();
+		expect(await closing).toBe(true);
+	} finally { a.resolve(); b.resolve(); await closing; }
+});
+
+test("a failed media receipt during native close is not a durable acknowledgement; a later retry can succeed", async () => {
+	const a = deferred();
+	trackStore("failed-close", a.promise, undefined, "project-A");
+	const closing = flushPendingMediaStores();
+	a.reject(new Error("synthetic media write failure"));
+	expect(await closing).toBe(false);
+	expect(hasPendingMediaStores()).toBe(false);
+	expect(await flushPendingMediaStores()).toBe(true);
 });

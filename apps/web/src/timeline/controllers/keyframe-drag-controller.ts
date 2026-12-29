@@ -141,6 +141,9 @@ export class KeyframeDragController {
 	private readonly subscribers = new Set<() => void>();
 	private readonly configRef: KeyframeDragConfigRef;
 	private unsubscribeContext: (() => void) | null = null;
+	private scrollContainer: HTMLElement | null = null;
+	private startScrollLeft = 0;
+	private lastMouseX = 0;
 
 	constructor(deps: { configRef: KeyframeDragConfigRef }) {
 		this.configRef = deps.configRef;
@@ -149,6 +152,7 @@ export class KeyframeDragController {
 		this.getVisualOffsetPx = this.getVisualOffsetPx.bind(this);
 		this.handleMouseMove = this.handleMouseMove.bind(this);
 		this.handleMouseUp = this.handleMouseUp.bind(this);
+		this.handleScroll = this.handleScroll.bind(this);
 		this.cancel = this.cancel.bind(this);
 	}
 
@@ -203,6 +207,12 @@ export class KeyframeDragController {
 		event.stopPropagation();
 
 		this.didDrag = false;
+		// The compact diamond belongs to its own timeline viewport. Horizontal
+		// trackpad/wheel movement changes the content position even at fixed clientX.
+		this.scrollContainer?.removeEventListener("scroll", this.handleScroll);
+		this.scrollContainer = event.currentTarget?.closest<HTMLElement>("[data-timeline-tracks-scroll]") ?? null;
+		this.startScrollLeft = this.scrollContainer?.scrollLeft ?? 0;
+		this.lastMouseX = event.clientX;
 
 		const anySelected = keyframes.some((kf) =>
 			this.config.isKeyframeSelected({ keyframe: kf }),
@@ -316,6 +326,7 @@ export class KeyframeDragController {
 		document.addEventListener("mouseup", this.handleMouseUp);
 		document.addEventListener("pointercancel", this.cancel);
 		window.addEventListener("blur", this.cancel);
+		this.scrollContainer?.addEventListener("scroll", this.handleScroll, { passive: true });
 	}
 
 	private deactivate(): void {
@@ -325,6 +336,8 @@ export class KeyframeDragController {
 		document.removeEventListener("mouseup", this.handleMouseUp);
 		document.removeEventListener("pointercancel", this.cancel);
 		window.removeEventListener("blur", this.cancel);
+		this.scrollContainer?.removeEventListener("scroll", this.handleScroll);
+		this.scrollContainer = null;
 	}
 
 	private notify(): void {
@@ -388,10 +401,12 @@ export class KeyframeDragController {
 	}
 
 	private updateDrag(clientX: number): boolean {
+		this.lastMouseX = clientX;
+		const contentX = clientX + (this.scrollContainer?.scrollLeft ?? this.startScrollLeft) - this.startScrollLeft;
 		let activated = false;
 		if (this.session.kind === "pending") {
 			const { keyframeRefs, startMouseX, selectOnDrag } = this.session;
-			if (Math.abs(clientX - startMouseX) <= TIMELINE_DRAG_THRESHOLD_PX) return false;
+			if (Math.abs(contentX - startMouseX) <= TIMELINE_DRAG_THRESHOLD_PX) return false;
 
 			activated = true;
 			this.didDrag = true;
@@ -411,7 +426,7 @@ export class KeyframeDragController {
 		const pixelsPerSecond =
 			BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel;
 		const rawDeltaTicks = Math.round(
-			((clientX - this.session.startMouseX) / pixelsPerSecond) *
+			((contentX - this.session.startMouseX) / pixelsPerSecond) *
 				TICKS_PER_SECOND,
 		);
 		const deltaTicks = clampKeyGroupDelta({
@@ -422,6 +437,10 @@ export class KeyframeDragController {
 		const changed = deltaTicks !== this.session.deltaTicks;
 		this.session.deltaTicks = deltaTicks;
 		return activated || changed;
+	}
+
+	private handleScroll(): void {
+		if (this.session.kind !== "idle" && this.updateDrag(this.lastMouseX)) this.notify();
 	}
 
 	private handleMouseMove(event: MouseEvent): void {

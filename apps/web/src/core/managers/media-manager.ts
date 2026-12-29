@@ -134,8 +134,9 @@ export class MediaManager {
 		};
 
 		if (visible) this.assets = [...this.assets, newAsset];
-		// The tile shows now and the project's copy is written behind it: whatever else would read the whole file
-		// (the background brief's upload) waits until the copy is written (media/store-tracker.ts).
+		// The internal working file exists now while the project's copy is written.
+		// The Media Pool keeps its progress placeholder until the receipt; other
+		// whole-file readers wait for storage (media/store-tracker.ts).
 		const stored = (async () => {
 			const saved = await storageService.saveMediaAsset({ projectId, mediaAsset: newAsset });
 			if (useStoredFile) {
@@ -186,11 +187,20 @@ export class MediaManager {
 				toast.error("Not enough browser storage", {
 					description: error instanceof Error ? error.message : undefined,
 				});
+			} else if (current()) {
+				// A direct import has no command-level Retry receipt. Tell the
+				// user which file failed so a normal re-import is actionable.
+				toast.error(t("Couldn't store the new file."), { description: newAsset.name });
 			}
 
 			return null;
 		} finally {
-			if (imports.get(newAsset.id) === pending) imports.delete(newAsset.id);
+			if (imports.get(newAsset.id) === pending) {
+				imports.delete(newAsset.id);
+				// The pool may now replace its existing progress placeholder
+				// with a selectable tile. The internal live File did not change.
+				if (current() && this.assets.some(asset => asset.id === newAsset.id)) this.notify();
+			}
 			if (!imports.size && this.pendingImports.get(projectId) === imports) this.pendingImports.delete(projectId);
 		}
 	}
@@ -1011,6 +1021,17 @@ export class MediaManager {
 		asset.inPlace = undefined;
 		asset.url = url;
 		if (oldUrl?.startsWith("blob:") && oldUrl !== url) URL.revokeObjectURL(oldUrl);
+	}
+
+	/** A direct import can play from its working File internally before its
+	 * durable receipt, but the pool must not offer it for placement, removal
+	 * or other user actions until that receipt. Command-owned timeline
+	 * imports (with their own Undo/Retry) are deliberately unchanged. */
+	getAssetsForMediaPool(): MediaAsset[] {
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id;
+		const imports = projectId ? this.pendingImports.get(projectId) : undefined;
+		const assets = this.getAssets();
+		return imports?.size ? assets.filter(asset => !imports.has(asset.id)) : assets;
 	}
 
 	getAssets(): MediaAsset[] {

@@ -110,6 +110,8 @@ export function VolumeKeyLine({
 			pointerId: event.pointerId,
 			startX: event.clientX,
 			startY: event.clientY,
+			scrollContainer: event.currentTarget.closest<HTMLElement>("[data-timeline-tracks-scroll]"),
+			initialFine: event.shiftKey,
 			pps,
 			copy: event.altKey && axis === undefined,
 			scaleOf: (path) => (path === "volume" ? VOLUME_SCALE : null),

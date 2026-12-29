@@ -55,7 +55,7 @@ const BASIC_KEYFRAME_PATHS = [
 	"transform.rotate",
 ] as AnimationPath[];
 
-function toggleKeyframesAtPlayhead(editor: EditorCore): void {
+export function toggleKeyframesAtPlayhead(editor: EditorCore): void {
 	const now = editor.playback.getCurrentTime();
 	const missing: Parameters<EditorCore["timeline"]["upsertKeyframes"]>[0]["keyframes"] = [];
 	const present: Parameters<EditorCore["timeline"]["removeKeyframes"]>[0]["keyframes"] = [];

@@ -82,11 +82,20 @@ export async function previewObject(elementId: string, marks: CleanupMarks, onSt
 	const editor = EditorCore.getInstance();
 	const at = locate(editor, elementId);
 	if (!at || (expectedMediaId && expectedMediaId !== at.clip.mediaId)) throw new Error(t("The clip changed during CleanUp. Select the object again."));
-	signal?.throwIfAborted();
+	// Marks belong to the original project, scene, clip range and File, not
+	// just an ID which can be reused after project switch or relink.
+	const context = clipContext(editor, at.trackId, at.clip);
+	const asset = editor.media.getAssets().find((a) => a.id === at.clip.mediaId);
+	const requireCurrent = () => {
+		signal?.throwIfAborted();
+		if (!context?.current()) throw new Error(t("The clip changed during CleanUp. Select the object again."));
+	};
+	requireCurrent();
 	await requireModel("cleanup", { signal, onProgress: (_f, label) => onStage?.(label) });
 	onStage?.("Finding the object");
-	const { fileId, brushFileId } = await sendMarks(editor.media.getAssets().find((a) => a.id === at.clip.mediaId), marks);
-	signal?.throwIfAborted();
+	requireCurrent();
+	const { fileId, brushFileId } = await sendMarks(asset, marks);
+	requireCurrent();
 	const start = await post("jobs/cleanup-preview", { fileId, at: marks.at, points: marks.points, brushFileId });
 	const cancel = () => { void studioApi.cancel(start.id).catch(() => {}); };
 	if (signal?.aborted) cancel();
@@ -94,10 +103,11 @@ export async function previewObject(elementId: string, marks: CleanupMarks, onSt
 	let done: JobState;
 	try {
 		signal?.throwIfAborted();
-		done = await followJob(start.id, () => signal?.throwIfAborted());
+		done = await followJob(start.id, () => signal?.throwIfAborted(), signal);
 	} finally {
 		signal?.removeEventListener("abort", cancel);
 	}
+	requireCurrent();
 	if (done.status !== "done") throw new Error(done.error || "Couldn't find the object");
 	const r = done.result as { fileId: string; area: number };
 	return { url: studioApi.fileUrl(r.fileId), area: r.area };

@@ -1,4 +1,4 @@
-import type { ElementWithBounds } from "./element-bounds";
+import { affineBoundsContains, type ElementWithBounds } from "./element-bounds";
 import type { ElementRef } from "@/timeline/types";
 
 function pointInRotatedRect({
@@ -46,7 +46,7 @@ export function getHitElements({
 	for (let i = elementsWithBounds.length - 1; i >= 0; i--) {
 		const { bounds } = elementsWithBounds[i];
 		if (
-			pointInRotatedRect({
+			bounds.textAffine ? affineBoundsContains(bounds, canvasX, canvasY) : pointInRotatedRect({
 				px: canvasX,
 				py: canvasY,
 				cx: bounds.cx,

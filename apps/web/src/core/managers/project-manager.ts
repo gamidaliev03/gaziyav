@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 import type { EditorCore } from "@/core";
 import type {
 	TProject,
@@ -1366,9 +1367,8 @@ export class ProjectManager {
 			return null;
 		}
 
-		const sourceMediaById = new Map(sourceMedia.map((asset) => [asset.id, asset]));
-		const missingRequiredIds = [...requiredMediaIds].filter((id) => !sourceMediaById.has(id));
-		if (missingRequiredIds.length > 0) {
+		const completeRequiredIds = verifiedCopyMediaIds(requiredMediaIds, sourceMedia);
+		if (!completeRequiredIds) {
 			revokeTempMediaUrls(sourceMedia);
 			throw new Error(
 				t("Couldn't copy all required media files for the restored project."),
@@ -1409,7 +1409,7 @@ export class ProjectManager {
 				copiedMediaIds.add(mediaAsset.id);
 			}
 
-			for (const requiredId of requiredMediaIds) {
+			for (const requiredId of completeRequiredIds) {
 				if (!copiedMediaIds.has(requiredId)) {
 					throw new Error(
 						t("Couldn't verify all copied media files for the restored project."),
@@ -1892,6 +1892,10 @@ export class ProjectManager {
 				duplicationPlans.map(async ({ sourceProjectId, newProjectId, newProject }) => {
 					// Copy the saved edit, not the source's live Undo journal or old
 					// checkpoints. Do not flush/remove data from the original project.
+					// File reads can omit individual failures. Read the actual saved
+					// inventory separately so a healthy timeline cannot mask a
+					// missing, currently visible unplaced Media Pool item.
+					const inventory = await storageService.listProjectMediaMetadata({ projectId: sourceProjectId });
 					const sourceMediaAssets = await storageService.loadAllMediaAssets({ projectId: sourceProjectId });
 					try {
 						const copying = mediaForProjectDuplicate(sourceProjectId, newProject, sourceMediaAssets);
@@ -1899,8 +1903,12 @@ export class ProjectManager {
 						// the rest. Do not publish a successful duplicate whose
 						// actual timeline or active Canvas source is offline.
 						const required = collectReferencedMediaIds(storageService.serializeProject({ project: newProject }));
-						const copiedIds = new Set(copying.map(asset => asset.id));
-						if ([...required].some(id => !copiedIds.has(id))) {
+						for (const row of inventory) {
+							// Historical-only/removed media and invisible optional
+							// derivatives keep their previous copy semantics.
+							if (isMediaPoolAsset(row) && !isHeldForRemoval(sourceProjectId, row.id)) required.add(row.id);
+						}
+						if (!verifiedCopyMediaIds(required, copying)) {
 							throw new IncompleteDuplicateMediaError(t("Couldn't copy required media. Retry or relink the missing files."));
 						}
 						if (copying.length) staged.add(newProjectId);
@@ -2422,6 +2430,25 @@ function collectReferencedMediaIds(snapshot: SerializedProject): Set<string> {
 		}
 	}
 	return ids;
+}
+
+/** A required editing preview is not an independent complete copy if its
+ * explicitly selected camera file failed to load or belongs to another
+ * asset. Preserve that authoritative source for both copy operations. Old
+ * reverse-only metadata and direct sources keep their existing semantics. */
+function verifiedCopyMediaIds(required: ReadonlySet<string>, assets: readonly MediaAsset[]): Set<string> | null {
+	const byId = new Map(assets.map(asset => [asset.id, asset]));
+	const complete = new Set(required);
+	for (const id of required) {
+		const asset = byId.get(id);
+		if (!asset) return null;
+		if (asset.editingOriginalId) {
+			const original = byId.get(asset.editingOriginalId);
+			if (!original || original.editingOriginalOf !== asset.id) return null;
+			complete.add(original.id);
+		}
+	}
+	return complete;
 }
 
 /** A duplicate gets the latest saved cut and its media pool, not files

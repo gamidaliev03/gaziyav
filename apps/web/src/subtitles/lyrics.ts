@@ -39,6 +39,7 @@ export async function generateLyrics({
 		tracks: musicOnly(editor.scenes.getActiveScene().tracks),
 		mediaAssets: editor.media.getAssets(),
 		totalDuration,
+		signal,
 	});
 	if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	const result = await transcribeTracked({

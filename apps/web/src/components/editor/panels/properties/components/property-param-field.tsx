@@ -81,6 +81,7 @@ export function PropertyParamField({
 	onPreview,
 	onCommit,
 	onScrubCancel,
+	onPasteValue,
 	keyframe,
 	label,
 	unit,
@@ -93,6 +94,8 @@ export function PropertyParamField({
 	onPreview: (value: ParamValue) => void;
 	onCommit: () => void;
 	onScrubCancel?: () => void;
+	/** Multi-clip paste can skip targets that already display the copied value. */
+	onPasteValue?: (value: ParamValue) => void;
 	keyframe?: RowKeyframe;
 	/** Shorter label for this place in the panel (the stored label stays the same). */
 	label?: string;
@@ -152,6 +155,10 @@ export function PropertyParamField({
 		paste: (copied) => {
 			const next = pastableValue(param, copied);
 			if (next === null) return;
+			if (onPasteValue) {
+				onPasteValue(next);
+				return;
+			}
 			onPreview(next);
 			onCommit();
 		},

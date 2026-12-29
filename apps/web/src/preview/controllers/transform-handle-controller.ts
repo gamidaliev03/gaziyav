@@ -2,6 +2,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import type { MediaAsset } from "@/media/types";
 import {
 	getVisibleElementWithBounds,
+	getCornerPosition,
 	type Corner,
 	type Edge,
 	type ElementBounds,
@@ -18,6 +19,7 @@ import {
 } from "@/preview/preview-snap";
 import { isVisualElement } from "@/timeline/element-utils";
 import { accumulateAngleDelta } from "@/preview/rotation-angle";
+import { affineEdgeAxis, affinePointerAngle, affineSnapGeometry, keepAffineCenter, type AffineScaleAxis } from "@/preview/affine-text-gestures";
 import {
 	getElementLocalTime,
 	hasKeyframesForPath,
@@ -53,6 +55,7 @@ interface CornerScaleSession extends CapturedPointerState {
 	readonly initialDistance: number;
 	readonly initialBoundsCx: number;
 	readonly initialBoundsCy: number;
+	readonly affineBounds?: ElementBounds;
 	readonly baseWidth: number;
 	readonly baseHeight: number;
 	readonly shouldClearScaleAnimation: boolean;
@@ -68,9 +71,11 @@ interface EdgeScaleSession extends CapturedPointerState {
 	readonly initialParams: ParamValues;
 	readonly initialBoundsCx: number;
 	readonly initialBoundsCy: number;
+	readonly affineBounds?: ElementBounds;
 	readonly baseWidth: number;
 	readonly baseHeight: number;
 	readonly rotationRad: number;
+	readonly affineEdge?: { axis: AffineScaleAxis; lever: number; start: Point };
 	readonly shouldClearScaleAnimation: boolean;
 	readonly animationsWithoutScale: ElementAnimations | undefined;
 }
@@ -86,6 +91,7 @@ interface RotationSession extends CapturedPointerState {
 	accumulatedAngle: number;
 	readonly initialBoundsCx: number;
 	readonly initialBoundsCy: number;
+	readonly affineBounds?: ElementBounds;
 }
 
 type TransformSession =
@@ -181,6 +187,10 @@ function getCornerDistance({
 	bounds: ElementBounds;
 	corner: Corner;
 }): number {
+	if (bounds.textAffine) {
+		const p = getCornerPosition({ bounds, corner });
+		return Math.hypot(p.x - bounds.cx, p.y - bounds.cy) || 1;
+	}
 	const halfWidth = bounds.width / 2;
 	const halfHeight = bounds.height / 2;
 	const angleRad = (bounds.rotation * Math.PI) / 180;
@@ -376,6 +386,7 @@ export class TransformHandleController {
 				animations: context.element.animations,
 			});
 
+		const pointer = context.bounds.textAffine ? this.deps.viewport.screenToCanvas({ clientX: event.clientX, clientY: event.clientY }) : null;
 		this.session = {
 			kind: "corner-scale",
 			corner,
@@ -383,10 +394,8 @@ export class TransformHandleController {
 			elementId: context.elementId,
 			initialTransform: context.resolvedTransform,
 			initialParams: context.element.params,
-			initialDistance: getCornerDistance({
-				bounds: context.bounds,
-				corner,
-			}),
+			initialDistance: pointer ? Math.hypot(pointer.x - context.bounds.cx, pointer.y - context.bounds.cy) || 1 : getCornerDistance({ bounds: context.bounds, corner }),
+			affineBounds: context.bounds.textAffine ? context.bounds : undefined,
 			initialBoundsCx: context.bounds.cx,
 			initialBoundsCy: context.bounds.cy,
 			baseWidth: context.bounds.width / context.resolvedTransform.scaleX,
@@ -417,10 +426,11 @@ export class TransformHandleController {
 
 		const deltaX = position.x - context.bounds.cx;
 		const deltaY = position.y - context.bounds.cy;
-		const initialAngle = (Math.atan2(deltaY, deltaX) * 180) / Math.PI;
+		const initialAngle = context.bounds.textAffine ? affinePointerAngle(context.bounds, position) : (Math.atan2(deltaY, deltaX) * 180) / Math.PI;
 
 		this.session = {
 			kind: "rotation",
+			affineBounds: context.bounds.textAffine ? context.bounds : undefined,
 			trackId: context.trackId,
 			elementId: context.elementId,
 			initialTransform: context.resolvedTransform,
@@ -451,14 +461,19 @@ export class TransformHandleController {
 
 		event.stopPropagation();
 
+		const affine = context.bounds.textAffine ? affineEdgeAxis(context.bounds, edge, context.resolvedTransform.scaleX, context.resolvedTransform.scaleY) : null;
+		const pointer = affine ? this.deps.viewport.screenToCanvas({ clientX: event.clientX, clientY: event.clientY }) : null;
+		if (context.bounds.textAffine && (!affine || !pointer)) return;
 		const { shouldClearScaleAnimation, animationsWithoutScale } =
 			buildEdgeScaleAnimationReset({
 				animations: context.element.animations,
-				edge,
+				edge: affine ? (affine.axis === "x" ? "right" : "bottom") : edge,
 			});
 
 		this.session = {
 			kind: "edge-scale",
+			affineBounds: context.bounds.textAffine ? context.bounds : undefined,
+			affineEdge: affine && pointer ? { ...affine, start: pointer } : undefined,
 			edge,
 			trackId: context.trackId,
 			elementId: context.elementId,
@@ -578,6 +593,10 @@ export class TransformHandleController {
 		};
 	}
 
+	private withAffineCenter(session: { initialTransform: Transform; affineBounds?: ElementBounds }, next: Transform): Transform {
+		return session.affineBounds ? keepAffineCenter(session.affineBounds, session.initialTransform, next) : next;
+	}
+
 	private previewCornerScale({
 		session,
 		position,
@@ -592,9 +611,9 @@ export class TransformHandleController {
 
 		// Use actual element dimensions (base * current scale) so snapping is
 		// computed from the rendered geometry when scaleX != scaleY.
-		const effectiveWidth = session.baseWidth * session.initialTransform.scaleX;
-		const effectiveHeight =
-			session.baseHeight * session.initialTransform.scaleY;
+		const affineGeom = session.affineBounds ? affineSnapGeometry(session.affineBounds, session.initialTransform, this.deps.scene.getCanvasSize()) : null;
+		const effectiveWidth = affineGeom?.width ?? session.baseWidth * session.initialTransform.scaleX;
+		const effectiveHeight = affineGeom?.height ?? session.baseHeight * session.initialTransform.scaleY;
 
 		const snapThreshold = this.deps.viewport.screenPixelsToLogicalThreshold({
 			screenPixels: SNAP_THRESHOLD_SCREEN_PIXELS,
@@ -603,10 +622,10 @@ export class TransformHandleController {
 			? { snappedScale: scaleFactor, activeLines: [] as SnapLine[] }
 			: snapScale({
 					proposedScale: scaleFactor,
-					position: session.initialTransform.position,
+					position: affineGeom?.center ?? session.initialTransform.position,
 					baseWidth: effectiveWidth,
 					baseHeight: effectiveHeight,
-					rotation: session.initialTransform.rotate,
+					rotation: affineGeom ? 0 : session.initialTransform.rotate,
 					canvasSize: this.deps.scene.getCanvasSize(),
 					snapThreshold,
 				});
@@ -620,15 +639,11 @@ export class TransformHandleController {
 				updates: {
 					params: buildParamsWithTransform({
 						params: session.initialParams,
-						transform: {
+						transform: this.withAffineCenter(session, {
 							...session.initialTransform,
-							scaleX: clampScaleNonZero(
-								session.initialTransform.scaleX * snappedScale,
-							),
-							scaleY: clampScaleNonZero(
-								session.initialTransform.scaleY * snappedScale,
-							),
-						},
+							scaleX: clampScaleNonZero(session.initialTransform.scaleX * snappedScale),
+							scaleY: clampScaleNonZero(session.initialTransform.scaleY * snappedScale),
+						}),
 					}),
 					...(session.shouldClearScaleAnimation && {
 						animations: session.animationsWithoutScale,
@@ -664,16 +679,14 @@ export class TransformHandleController {
 			session.edge === "right" || session.edge === "left"
 				? session.baseWidth / 2
 				: session.baseHeight / 2;
-		const proposedScale = clampScaleNonZero(projection / baseAxisHalf);
-
-		const proposedScaleX =
-			session.edge === "right" || session.edge === "left"
-				? proposedScale
-				: session.initialTransform.scaleX;
-		const proposedScaleY =
-			session.edge === "bottom"
-				? proposedScale
-				: session.initialTransform.scaleY;
+		const edgeAxis = session.affineEdge?.axis ?? (session.edge === "bottom" ? "y" : "x");
+		const affine = session.affineEdge;
+		const proposedScale = clampScaleNonZero(affine
+			? (edgeAxis === "x" ? session.initialTransform.scaleX : session.initialTransform.scaleY) + (position[edgeAxis] - affine.start[edgeAxis]) / affine.lever
+			: projection / baseAxisHalf);
+		const affineGeom = session.affineBounds ? affineSnapGeometry(session.affineBounds, session.initialTransform, this.deps.scene.getCanvasSize()) : null;
+		const proposedScaleX = edgeAxis === "x" ? proposedScale : session.initialTransform.scaleX;
+		const proposedScaleY = edgeAxis === "y" ? proposedScale : session.initialTransform.scaleY;
 
 		const snapThreshold = this.deps.viewport.screenPixelsToLogicalThreshold({
 			screenPixels: SNAP_THRESHOLD_SCREEN_PIXELS,
@@ -692,19 +705,18 @@ export class TransformHandleController {
 					},
 				}
 			: snapScaleAxes({
-					proposedScaleX,
-					proposedScaleY,
-					position: session.initialTransform.position,
-					baseWidth: session.baseWidth,
-					baseHeight: session.baseHeight,
-					rotation: session.initialTransform.rotate,
+					proposedScaleX: affineGeom ? Math.abs(proposedScaleX) : proposedScaleX,
+					proposedScaleY: affineGeom ? Math.abs(proposedScaleY) : proposedScaleY,
+					position: affineGeom?.center ?? session.initialTransform.position,
+					baseWidth: affineGeom?.baseWidth ?? session.baseWidth,
+					baseHeight: affineGeom?.baseHeight ?? session.baseHeight,
+					rotation: affineGeom ? 0 : session.initialTransform.rotate,
 					canvasSize: this.deps.scene.getCanvasSize(),
 					snapThreshold,
-					preferredEdges: getPreferredEdge({ edge: session.edge }),
+					preferredEdges: getPreferredEdge({ edge: affine ? (edgeAxis === "x" ? (affine.lever * session.initialTransform.scaleX > 0 ? "right" : "left") : "bottom") : session.edge }),
 				});
 
-		const relevantSnap =
-			session.edge === "right" || session.edge === "left" ? xSnap : ySnap;
+		const relevantSnap = edgeAxis === "x" ? xSnap : ySnap;
 		this.deps.preview.onSnapLinesChange?.(relevantSnap.activeLines);
 
 		this.deps.timeline.previewElements([
@@ -714,17 +726,11 @@ export class TransformHandleController {
 				updates: {
 					params: buildParamsWithTransform({
 						params: session.initialParams,
-						transform: {
+						transform: this.withAffineCenter(session, {
 							...session.initialTransform,
-							scaleX:
-								session.edge === "right" || session.edge === "left"
-									? xSnap.snappedScale
-									: session.initialTransform.scaleX,
-							scaleY:
-								session.edge === "bottom"
-									? ySnap.snappedScale
-									: session.initialTransform.scaleY,
-						},
+							scaleX: edgeAxis === "x" ? (affineGeom ? Math.sign(proposedScaleX) * Math.abs(xSnap.snappedScale) : xSnap.snappedScale) : session.initialTransform.scaleX,
+							scaleY: edgeAxis === "y" ? (affineGeom ? Math.sign(proposedScaleY) * Math.abs(ySnap.snappedScale) : ySnap.snappedScale) : session.initialTransform.scaleY,
+						}),
 					}),
 					...(session.shouldClearScaleAnimation && {
 						animations: session.animationsWithoutScale,
@@ -743,7 +749,7 @@ export class TransformHandleController {
 	}): void {
 		const deltaX = position.x - session.initialBoundsCx;
 		const deltaY = position.y - session.initialBoundsCy;
-		const currentAngle = (Math.atan2(deltaY, deltaX) * 180) / Math.PI;
+		const currentAngle = session.affineBounds ? affinePointerAngle(session.affineBounds, position) : (Math.atan2(deltaY, deltaX) * 180) / Math.PI;
 		const turned = accumulateAngleDelta({
 			lastAngle: session.lastAngle,
 			accumulatedAngle: session.accumulatedAngle,
@@ -764,10 +770,10 @@ export class TransformHandleController {
 				updates: {
 					params: buildParamsWithTransform({
 						params: session.initialParams,
-						transform: {
+						transform: this.withAffineCenter(session, {
 							...session.initialTransform,
 							rotate: snappedRotation,
-						},
+						}),
 					}),
 				},
 			},

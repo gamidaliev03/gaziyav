@@ -14,6 +14,7 @@ import {
 } from "./layout";
 import {
 	isTextFontWeight,
+	getPopHighlightRect,
 	measureTextLayout,
 	type MeasuredTextLayout,
 	type TextAlign,
@@ -79,6 +80,7 @@ export function measureTextElement({
 	localTime,
 	ctx,
 	animFrame,
+	includePopSelectionBounds = false,
 }: {
 	element: TextElement;
 	canvasHeight: number;
@@ -88,6 +90,8 @@ export function measureTextElement({
 	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 	/** Pass the frame when the caller already resolved it (avoids recomputing). */
 	animFrame?: TextAnimFrame;
+	/** Selection/hit test only; do not measure the extra runs during rendering. */
+	includePopSelectionBounds?: boolean;
 }): MeasuredTextElement {
 	const text = buildTextLayoutParamsFromElement({ element, canvasWidth, canvasHeight, localTime });
 	const design = resolveDesignState({ element, localTime, textColor: "#ffffff" });
@@ -158,6 +162,11 @@ export function measureTextElement({
 		background: resolvedBackground,
 		fontSizeRatio: measuredLayout.fontSizeRatio,
 	});
+	if (includePopSelectionBounds && element.params["highlight.mode"] === "pop") {
+		const style = buildTextPaintFromElement({ element, localTime, textColor: "#ffffff", animFrame: frame });
+		const popRect = getPopHighlightRect({ ctx, layout: measuredLayout, style });
+		if (popRect) visualRect = union(visualRect, popRect);
+	}
 	// the selection box holds the whole motion title (plate, bar, icon, second line), not just the letters
 	if (design && measuredLayout.lines.length > 0) {
 		visualRect = union(visualRect, designExtent(layoutDesign({ ctx, layout: measuredLayout, state: design }), design));

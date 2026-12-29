@@ -150,20 +150,32 @@ export const KeyframesClipboardHandler = {
 					left.propertyPath.localeCompare(right.propertyPath),
 			);
 
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+		if (!projectId || !sceneId) return null;
 		return {
 			type: "keyframes",
 			sourceElement,
+			sourceScope: { projectId, sceneId, sessionRevision: editor.project.getSessionRevision() },
 			items,
 		};
 	},
 
 	paste({
 		entry,
-		context: { selectedElements, time },
+		context: { editor, selectedElements, time },
 	}) {
-		// No clip selected: back into the clip the keys came from (they were selected there, its selection may be gone).
-		const targetElement = selectedElements[0] ?? entry.sourceElement;
-		if (!targetElement || entry.items.length === 0) {
+		// No clip selected: return to the actual source clip only within its own
+		// live timeline. Copied projects and legacy scenes can reuse the exact IDs.
+		// An explicit destination remains valid across projects and sessions.
+		const scope = entry.sourceScope;
+		const sameSource = scope &&
+			editor.project.getActiveOrNull()?.metadata.id === scope.projectId &&
+			editor.project.getSessionRevision() === scope.sessionRevision &&
+			editor.scenes.getActiveSceneOrNull()?.id === scope.sceneId;
+		const targetElement = selectedElements[0] ?? (sameSource ? entry.sourceElement : null);
+		if (!targetElement || entry.items.length === 0 ||
+			editor.timeline.getElementsWithTracks({ elements: [targetElement] }).length === 0) {
 			return null;
 		}
 

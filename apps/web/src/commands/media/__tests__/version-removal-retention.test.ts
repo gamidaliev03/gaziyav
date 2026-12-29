@@ -61,6 +61,7 @@ async function fixture() {
 				clear: async () => { files.clear(); },
 			},
 			mediaMetadataAdapter: {
+				getAll: async () => [...metadata.values()],
 				get: async (key: string) => metadata.get(key) ?? null,
 				list: async () => [...metadata.keys()],
 				set: async ({ key, value }: { key: string; value: MediaAssetData }) => { metadata.set(key, value); },
@@ -411,6 +412,71 @@ test.each(["timeline", "canvas"] as const)("Duplicate never publishes success af
 		expect(await bytes(f.allFiles.get(copyId)!.get(f.originalId)!)).toEqual(await bytes(f.original));
 		expect(f.projects.get(copyId)?.scenes?.[0].tracks.main.elements).toEqual(snapshot.scenes?.[0].tracks.main.elements);
 		if (kind === "canvas") expect(f.projects.get(copyId)?.boards?.list[0].nodes).toHaveLength(2);
+	} finally { releaseFixture(f); }
+});
+
+test.each(["duplicate", "restore"] as const)("%s refuses a missing explicit export camera even when the required editing preview is readable", async kind => {
+	const f = await fixture();
+	try {
+		await storage.saveSerializedProject({ serialized: f.saved.project });
+		const existing = [...f.projects.keys()];
+		const internal = storage as unknown as { readMediaEntry(args: { projectId: string; id: string }): Promise<{ metadata: MediaAssetData | null; stored: File | null }> };
+		const read = internal.readMediaEntry.bind(internal);
+		let refused = false;
+		const readSpy = spyOn(internal, "readMediaEntry").mockImplementation(async args => {
+			if (!refused && args.projectId === f.id && args.id === f.originalId) {
+				refused = true;
+				throw new Error("synthetic selected-camera read failure");
+			}
+			return read(args);
+		});
+		const copy = async () => kind === "duplicate"
+			? (await f.editor.project.duplicateProjects({ ids: [f.id] }))[0]
+			: await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt });
+		await expect(copy()).rejects.toThrow("required media");
+		expect(refused).toBe(true);
+		expect([...f.projects.keys()]).toEqual(existing);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		readSpy.mockRestore();
+		const id = await copy();
+		expect(id).not.toBeNull();
+		expect(f.allMetadata.get(id!)!.get(f.mediaId)?.editingOriginalId).toBe(f.originalId);
+		expect(f.allMetadata.get(id!)!.get(f.originalId)?.editingOriginalOf).toBe(f.mediaId);
+		expect(await bytes(f.allFiles.get(id!)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(id!)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+test.each(["duplicate", "restore"] as const)("%s does not accept a selected camera owned by a different clip", async kind => {
+	const f = await fixture();
+	try {
+		await storage.saveSerializedProject({ serialized: f.saved.project });
+		const row = f.allMetadata.get(f.id)!.get(f.originalId)!;
+		f.allMetadata.get(f.id)!.set(f.originalId, { ...row, editingOriginalOf: "other-clip" });
+		const existing = [...f.projects.keys()];
+		const copy = async () => kind === "duplicate"
+			? (await f.editor.project.duplicateProjects({ ids: [f.id] }))[0]
+			: await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt });
+		await expect(copy()).rejects.toThrow("required media");
+		expect([...f.projects.keys()]).toEqual(existing);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+	} finally { releaseFixture(f); }
+});
+
+test.each([undefined, null] as const)("legacy/explicit direct source (%j) without a usable optional camera can still be copied", async ownership => {
+	const f = await fixture();
+	try {
+		await storage.saveSerializedProject({ serialized: f.saved.project });
+		const row = f.allMetadata.get(f.id)!.get(f.mediaId)!;
+		f.allMetadata.get(f.id)!.set(f.mediaId, { ...row, editingOriginalId: ownership });
+		f.allFiles.get(f.id)!.delete(f.originalId); // synthetic optional original is genuinely absent
+		const [duplicate] = await f.editor.project.duplicateProjects({ ids: [f.id] });
+		const restored = await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: f.saved.createdAt });
+		for (const id of [duplicate, restored!]) {
+			expect(await bytes(f.allFiles.get(id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+			expect(f.allMetadata.get(id)!.get(f.mediaId)?.editingOriginalId).toBe(ownership);
+		}
 	} finally { releaseFixture(f); }
 });
 
@@ -1195,4 +1261,35 @@ test("a native disk-only retained version protects its exact camera files after 
 		if (local) Object.defineProperty(globalThis, "localStorage", local); else Reflect.deleteProperty(globalThis, "localStorage");
 		releaseFixture(f);
 	}
+});
+
+test("Duplicate must not silently omit a currently visible unplaced media file after its transient read fails", async () => {
+ const f = await fixture();
+ try {
+  // Today's saved edit is empty. The other retained files belong only to
+  // older versions; this newly imported genuine file is visible in Media,
+  // not used by the timeline or a Canvas node.
+  const id = "new-visible-unplaced";
+  await storage.saveMediaAsset({ projectId: f.id, mediaAsset: { id, name: "Unplaced camera.mp4", type: "video", width: 96, height: 64, duration: 1, fps: 5, file: f.original } });
+  await f.editor.media.loadProjectMedia({ projectId: f.id });
+  expect(f.editor.media.getAssets().map(asset => asset.id)).toContain(id);
+  expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(0);
+  const read = (storage as unknown as { readMediaEntry: (args: { projectId: string; id: string }) => Promise<unknown> }).readMediaEntry.bind(storage);
+  let refused = false;
+  const spy = spyOn(storage as unknown as { readMediaEntry: (args: { projectId: string; id: string }) => Promise<unknown> }, "readMediaEntry").mockImplementation(args => {
+   if (args.projectId === f.id && args.id === id && !refused) { refused = true; return Promise.reject(new Error("synthetic interrupted unplaced media read")); }
+   return read(args);
+  });
+  const existing = [...f.projects.keys()];
+  await expect(f.editor.project.duplicateProjects({ ids: [f.id] })).rejects.toThrow("required media");
+  expect(refused).toBe(true);
+  expect([...f.projects.keys()]).toEqual(existing);
+  expect(await bytes(f.allFiles.get(f.id)!.get(id)!)).toEqual(await bytes(f.original));
+  expect(f.deleted.filter(row => row.projectId === f.id)).toEqual([]);
+  spy.mockRestore();
+  const [copyId] = await f.editor.project.duplicateProjects({ ids: [f.id] });
+  expect([...f.allFiles.get(copyId)!.keys()]).toEqual([id]);
+  expect(await bytes(f.allFiles.get(copyId)!.get(id)!)).toEqual(await bytes(f.original));
+  expect(f.projects.get(copyId)!.scenes![0].tracks.main.elements).toHaveLength(0);
+ } finally { releaseFixture(f); }
 });

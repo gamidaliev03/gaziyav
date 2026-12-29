@@ -188,3 +188,76 @@ describe("keyframe Cut preserves the previous clipboard until its removal commit
 		} finally {core.EditorCore.reset()}
 	});
 });
+
+// Keyframe clipboard survives scene/project changes, but the implicit source fallback is owner-local.
+// A copied project deliberately preserves its saved scene, track, clip and animation IDs.
+describe("keyframe Paste implicit-source ownership", () => {
+	function copied() {
+		const f = setup();
+		f.selectAllKeys();
+		expect(f.editor.clipboard.copy()).toBe(true);
+		const entry = f.editor.clipboard.getEntry(), revision = f.editor.clipboard.getRevision(), marker = f.editor.clipboard.getMarker();
+		const clipboard = () => ({ entry: f.editor.clipboard.getEntry(), revision: f.editor.clipboard.getRevision(), marker: f.editor.clipboard.getMarker() });
+		return { ...f, clipboard, oldClipboard: { entry, revision, marker } };
+	}
+	function refuseWithoutChanging(f: ReturnType<typeof copied>) {
+		const { editor } = f;
+		const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth(), revision = editor.command.getRevision(), selection = editor.selection.getSnapshot();
+		const status = editor.clipboard.pasteWithStatus();
+		// A copied project used to overwrite animation on the foreign but same-ID clip.
+		// A missing source also manufactured a history step despite doing nothing.
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.command.getRevision()).toBe(revision);
+		expect(editor.selection.getSnapshot()).toEqual(selection);
+		expect(f.clipboard()).toEqual(f.oldClipboard);
+		expect(status).not.toBe("committed");
+	}
+	type Scope = "sibling" | "copied-project" | "reopened";
+	test.each(["sibling", "copied-project", "reopened"] as Scope[])("no-selection Paste cannot silently retarget matching IDs across %s; explicit pick still works", async (kind) => {
+		const f = copied(), { editor, keys } = f;
+		const original = editor.project.getActive()!;
+		const scene = structuredClone(editor.scenes.getActiveScene());
+		if (kind === "sibling") {
+			const sibling = { ...structuredClone(scene), id: "new-sibling", isMain: false };
+			editor.scenes.setScenes({ scenes: [scene, sibling], activeSceneId: scene.id });
+			await editor.scenes.switchToScene({ sceneId: sibling.id });
+		} else {
+			const destination = { ...structuredClone(original), metadata: { ...original.metadata, id: kind === "copied-project" ? "copy-project" : original.metadata.id }, scenes: [scene], currentSceneId: scene.id };
+			if (kind === "reopened") {
+				const revision = editor.project.getSessionRevision();
+				editor.project.closeProject();
+				expect(editor.project.getSessionRevision()).toBeGreaterThan(revision);
+			}
+			editor.project.setActiveProject({ project: destination });
+			editor.scenes.setScenes({ scenes: destination.scenes, activeSceneId: destination.currentSceneId });
+		}
+		editor.selection.clearSelection();
+		editor.playback.seek({ time: sec(5) });
+		refuseWithoutChanging(f);
+		const before = editor.scenes.getActiveScene().tracks, depth = editor.command.depth();
+		editor.selection.setSelectedElements({ elements: [{ trackId: before.main.id, elementId: before.main.elements[1].id }] });
+		expect(editor.clipboard.paste()).toBe(true);
+		expect(keys("opacity")).toEqual([[.5, 1], [1.5, .2], [3, 1], [4, .2]]);
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(f.clipboard()).toEqual(f.oldClipboard);
+	});
+	test("deleted implicit source: Paste leaves the remaining timeline and Undo history intact", () => {
+		const f = copied(), { editor } = f;
+		const main = editor.scenes.getActiveScene().tracks.main;
+		editor.timeline.deleteElements({ elements: [{ trackId: main.id, elementId: main.elements[1].id }] });
+		editor.selection.clearSelection();
+		editor.playback.seek({ time: sec(1) });
+		refuseWithoutChanging(f);
+	});
+	test("explicit target exists but every copied key lies past its end: no empty Undo step", () => {
+		const f = copied(), { editor } = f;
+		const main = editor.scenes.getActiveScene().tracks.main;
+		editor.selection.setSelectedElements({ elements: [{ trackId: main.id, elementId: main.elements[0].id }] });
+		editor.playback.seek({ time: sec(5) });
+		refuseWithoutChanging(f);
+	});
+});

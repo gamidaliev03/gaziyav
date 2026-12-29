@@ -10,11 +10,13 @@ import type { MediaTime } from "@/wasm";
 let core: typeof import("@/core");
 let scenes: typeof import("@/timeline/scenes");
 let drag: typeof import("../hooks/use-bookmark-drag");
+let cancelInteraction: typeof import("@/editor/cancel-interaction").cancelInteraction;
 beforeAll(async () => {
 	await installOpenCutWasm();
 	core = await import("@/core");
 	scenes = await import("@/timeline/scenes");
 	drag = await import("../hooks/use-bookmark-drag");
+	({ cancelInteraction } = await import("@/editor/cancel-interaction"));
 	const storage = await import("@/services/storage/service");
 	(storage.storageService as unknown as Record<string, unknown>).saveProject = async () => {};
 });
@@ -85,6 +87,7 @@ async function withDrag(run: (f: Fixture) => Promise<void>, { pending = false, s
 		await run({ editor, aId: a.id, bId: b.id, fire, listeners, marks, snapChanges });
 	} finally {
 		// End any leftover press on failure without affecting another test/project.
+		cancelInteraction();
 		fire("mouseup", 50);
 		editor.audio.dispose();
 		if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow); else Reflect.deleteProperty(globalThis, "window");
@@ -150,4 +153,42 @@ test("release back on the bookmark's own frame still does not add Undo", async (
 		fire("mouseup", 50);
 		expect(marks()).toEqual(initial); expect(editor.command.depth()).toBe(0);
 	});
+});
+
+test("Escape immediately abandons the held marker and its snap guide; stale move/release changes no history", async () => {
+	await withDrag(async ({ editor, fire, listeners, marks, snapChanges }) => {
+		const cancelled = cancelInteraction();
+		const detached = (listeners.get("mousemove")?.size ?? 0) === 0;
+		const guideCleared = snapChanges.at(-1) === null;
+		fire("mousemove", 100); fire("mouseup", 125);
+		expect({ cancelled, detached, guideCleared, marks: marks(), depth: editor.command.depth() }).toEqual({ cancelled: true, detached: true, guideCleared: true, marks: initial, depth: 0 });
+	}, { snap: true });
+});
+for (const event of ["blur", "pointercancel"] as const) {
+	test(`interrupted marker drag (${event}) clears ownership before any late pointer event`, async () => {
+		await withDrag(async ({ editor, fire, listeners, marks, snapChanges }) => {
+			fire(event, 75);
+			const detached = (listeners.get("mousemove")?.size ?? 0) === 0;
+			const guideCleared = snapChanges.at(-1) === null;
+			fire("mousemove", 100); fire("mouseup", 125);
+			expect({ detached, guideCleared, marks: marks(), depth: editor.command.depth() }).toEqual({ detached: true, guideCleared: true, marks: initial, depth: 0 });
+		}, { snap: true });
+	});
+}
+test("returning to the window without a held primary button is not a drop target; marker stays at original frame", async () => {
+	await withDrag(async ({ editor, fire, listeners, marks, snapChanges }) => {
+		fire("mousemove", 250, 0, 0);
+		const detached = (listeners.get("mousemove")?.size ?? 0) === 0;
+		const guideCleared = snapChanges.at(-1) === null;
+		fire("mouseup", 275);
+		expect({ detached, guideCleared, marks: marks(), depth: editor.command.depth() }).toEqual({ detached: true, guideCleared: true, marks: initial, depth: 0 });
+	}, { snap: true });
+});
+test("Escape during pending marker press cancels the gesture before any preview can begin", async () => {
+	await withDrag(async ({ editor, fire, listeners, marks }) => {
+		const cancelled = cancelInteraction();
+		const detached = (listeners.get("mousemove")?.size ?? 0) === 0;
+		fire("mousemove", 125); fire("mouseup", 125);
+		expect({ cancelled, detached, marks: marks(), depth: editor.command.depth() }).toEqual({ cancelled: true, detached: true, marks: initial, depth: 0 });
+	}, { pending: true });
 });

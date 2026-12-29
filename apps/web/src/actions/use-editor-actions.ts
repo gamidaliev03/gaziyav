@@ -19,7 +19,7 @@ import {
 	ZERO_MEDIA_TIME,
 } from "@/wasm";
 import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
-import { selectAllKeyframesStep } from "./keyframe-scope";
+import { selectAllTimelineSelection } from "./select-all-selection";
 import { getElementsAtTime, hasMediaId } from "@/timeline";
 import { cancelInteraction } from "@/editor/cancel-interaction";
 import {
@@ -42,7 +42,7 @@ import { canJoinCut, findCut, findNearestCut, joinCut, removeTransition, useSele
 
 export function useEditorActions() {
 	const editor = useEditor();
-	const { selectedElements, setElementSelection } = useElementSelection();
+	const { selectedElements } = useElementSelection();
 	const { selectedKeyframes } = useKeyframeSelection();
 	const selectedMaskPointSelection = useEditor((e) =>
 		e.selection.getSelectedMaskPointSelection(),
@@ -322,31 +322,7 @@ export function useEditorActions() {
 			// ⌘A while working in a left panel (Media, Audio…) is not about the timeline: it selected every clip, and the
 			// next ⌫ wiped the whole edit.
 			if (document.activeElement?.closest?.("[data-assets-panel]")) return;
-			// Keys selected: ⌘A selects keys — the parameter's, then (again) the clip's — not every clip.
-			const selectedKeys = editor.selection.getSelectedKeyframes();
-			if (selectedKeys.length > 0) {
-				const owners = [...new Map(selectedKeys.map((ref) => [ref.elementId, { trackId: ref.trackId, elementId: ref.elementId }])).values()];
-				const clips = editor.timeline
-					.getElementsWithTracks({ elements: owners })
-					.map(({ track, element }) => ({ trackId: track.id, element }));
-				const keyframes = selectAllKeyframesStep({ clips, selected: selectedKeys });
-				if (keyframes) {
-					editor.selection.setSelectedKeyframes({ keyframes });
-					return;
-				}
-			}
-			const scene = editor.scenes.getActiveScene();
-			const allElements = [
-				...scene.tracks.overlay,
-				scene.tracks.main,
-				...scene.tracks.audio,
-			].flatMap((track) =>
-				track.elements.map((element) => ({
-					trackId: track.id,
-					elementId: element.id,
-				})),
-			);
-			setElementSelection({ elements: allElements });
+			selectAllTimelineSelection(editor);
 		},
 		undefined,
 	);

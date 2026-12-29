@@ -110,6 +110,9 @@ export interface KeyDragSpec {
 	pointerId: number;
 	startX: number;
 	startY: number;
+	/** The actual tracks viewport that owns this gesture's horizontal content position. */
+	scrollContainer?: HTMLElement | null;
+	initialFine?: boolean;
 	/** Timeline pixels per second at the current zoom. */
 	pps: number;
 	/** ⌥: the keys stay and copies move. */
@@ -137,27 +140,31 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	let active = false;
 	let changed = false;
 	let moved: KeyRef[] = spec.keys;
-	let lastPosition: { x: number; y: number; fine: boolean } | null = null;
+	const scroller = spec.scrollContainer;
+	const startScroll = scroller?.scrollLeft ?? 0;
+	type PointerPosition = { x: number; y: number; fine: boolean };
+	let lastPointer: PointerPosition = { x: spec.startX, y: spec.startY, fine: spec.initialFine ?? false };
+	let lastPosition: PointerPosition | null = null;
 	let ended = false;
 
-	const move = (event: PointerEvent) => {
-		if (event.pointerId !== spec.pointerId) return;
-		const dx = event.clientX - spec.startX;
-		const dy = event.clientY - spec.startY;
+	const update = ({ x, y, fine }: PointerPosition) => {
+		// Horizontal key time follows the content under the held pointer; vertical
+		// value travel remains relative to the press, independent of scrolling.
+		const contentX = x + (axis === "value" ? 0 : (scroller?.scrollLeft ?? startScroll) - startScroll);
+		const dx = contentX - spec.startX;
+		const dy = y - spec.startY;
 		if (!active) {
 			if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_START_PX) return;
 			active = true;
 			const canValue = spec.keys.some((ref) => spec.scaleOf(ref.propertyPath) !== null);
 			axis = axis ?? (!spec.copy && canValue && Math.abs(dy) > Math.abs(dx) ? "value" : "time");
 		}
-		event.preventDefault();
-		const fine = event.shiftKey;
-		if (lastPosition?.x === event.clientX && lastPosition.y === event.clientY && lastPosition.fine === fine) return;
-		lastPosition = { x: event.clientX, y: event.clientY, fine };
+		if (lastPosition?.x === contentX && lastPosition.y === y && lastPosition.fine === fine) return;
+		lastPosition = { x: contentX, y, fine };
 		let dt = 0;
 		if (axis === "time" && dx !== 0 && grabbedKey) {
 			const target = grabbedKey.time + (dx / spec.pps) * TICKS_PER_SECOND;
-			const snapped = snapLocalTime({ element: spec.element, local: target, pps: spec.pps, free: event.shiftKey });
+			const snapped = snapLocalTime({ element: spec.element, local: target, pps: spec.pps, free: fine });
 			dt = clampKeyGroupDelta({ deltaTicks: snapped - grabbedKey.time, times, duration: spec.element.duration });
 		}
 		const dyScaled = spec.valueTravelPx ? (dy * VALUE_TRAVEL_PX) / spec.valueTravelPx : dy;
@@ -180,13 +187,22 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 		ed.timeline.previewElements({
 			updates: [{ trackId: spec.trackId, elementId: spec.element.id, updates: { animations: result.animations } }],
 		});
-		if (axis === "time" && grabbedKey) showDragTip(event.clientX, event.clientY, formatSeconds(grabbedKey.time + dt));
+		if (axis === "time" && grabbedKey) showDragTip(x, y, formatSeconds(grabbedKey.time + dt));
 		else if (axis === "value" && grabbedKey && typeof grabbedKey.value === "number") {
 			const scale = spec.scaleOf(spec.grabbed.propertyPath);
-			if (scale) showDragTip(event.clientX, event.clientY, formatKeyValue(spec.grabbed.propertyPath, draggedValue(scale, grabbedKey.value, dyScaled, fine)));
+			if (scale) showDragTip(x, y, formatKeyValue(spec.grabbed.propertyPath, draggedValue(scale, grabbedKey.value, dyScaled, fine)));
 		}
 	};
 
+	const move = (event: PointerEvent) => {
+		if (event.pointerId !== spec.pointerId) return;
+		lastPointer = { x: event.clientX, y: event.clientY, fine: event.shiftKey };
+		update(lastPointer);
+		if (active) event.preventDefault();
+	};
+	const onScroll = () => {
+		if (!ended && axis !== "value") update(lastPointer);
+	};
 	const finish = (commit: boolean, event?: PointerEvent) => {
 		if (ended) return;
 		ended = true;
@@ -195,6 +211,7 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 		window.removeEventListener("pointerup", up, true);
 		window.removeEventListener("pointercancel", cancelPointer, true);
 		window.removeEventListener("blur", cancel);
+		scroller?.removeEventListener("scroll", onScroll);
 		unregister();
 		showDragTip(0, 0, null);
 		if (!active) {
@@ -225,6 +242,7 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	window.addEventListener("pointerup", up, true);
 	window.addEventListener("pointercancel", cancelPointer, true);
 	window.addEventListener("blur", cancel);
+	scroller?.addEventListener("scroll", onScroll, { passive: true });
 }
 
 function keyTimeValue(element: TimelineElement, ref: KeyRef): { time: number; value: unknown } | null {

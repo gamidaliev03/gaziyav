@@ -1189,14 +1189,14 @@ export async function createTimelineAudioBuffer({
 		// "mix": after the mixer's strips, buses and master inserts, before the master's fader and limiter.
 		if (stage === "mix") return outputBuffer;
 		// The timeline's master (its fader and true-peak limiter): the same arithmetic the player runs (sound/master.ts).
-		await applyMasterToBuffer({ buffer: outputBuffer, tracks });
+		await applyMasterToBuffer({ buffer: outputBuffer, tracks, signal });
 		throwIfAborted(signal);
 
 		if (normalize) {
 			const channels = Array.from({ length: outputChannels }, (_, c) =>
 				outputBuffer.getChannelData(c),
 			);
-			const result = await normalizeLoudness({ channels, sampleRate, ...(targetLufs ? { targetLufs } : {}) });
+			const result = await normalizeLoudness({ channels, sampleRate, signal, ...(targetLufs ? { targetLufs } : {}) });
 			throwIfAborted(signal);
 			console.info(
 				`[audio] loudness ${result.before.lufs.toFixed(1)} → ${result.after.lufs.toFixed(1)} LUFS (${result.gainDb >= 0 ? "+" : ""}${result.gainDb.toFixed(1)} dB), peak ${result.after.peakDb.toFixed(1)} dBFS`,

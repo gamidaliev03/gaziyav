@@ -115,34 +115,38 @@ const sameFile = (st, want) => st.isFile() && st.size === want.size && Math.abs(
 
 /**
  * Finds an original again: at its path (the same size and date), else by its file number on the same disk (renamed or
- * moved), else nothing. `changed`: a file is at the path but it is not the one imported (another size or date).
+ * moved), else nothing. With a recorded file number, a different file at the same path is not implicitly relinked.
+ * `changed` without a path asks for explicit Relink; edits to the same file and legacy links retain their behavior.
  */
 function locate(want) {
 	if (!want || typeof want.path !== "string" || !path.isAbsolute(want.path)) return { status: "missing" };
+	const knownIdentity = Number.isSafeInteger(want.dev) && want.dev > 0 &&
+		Number.isSafeInteger(want.ino) && want.ino > 0;
+	const sameIdentity = st => !knownIdentity || (st.dev === want.dev && st.ino === want.ino);
 	let atPath = null;
 	let safeAtPath = null;
 	try {
 		atPath = fs.statSync(want.path);
 		safeAtPath = allowedOriginalPath(want.path);
-		if (safeAtPath && sameFile(atPath, want)) return { status: "ok", path: safeAtPath };
+		if (safeAtPath && sameFile(atPath, want) && sameIdentity(atPath)) return { status: "ok", path: safeAtPath };
 	} catch {}
-	if (
-		process.platform === "darwin" &&
-		Number.isSafeInteger(want.dev) &&
-		want.dev > 0 &&
-		Number.isSafeInteger(want.ino) &&
-		want.ino > 0
-	) {
+	if (process.platform === "darwin" && knownIdentity) {
 		const byNumber = `/.vol/${want.dev}/${want.ino}`;
 		try {
 			const st = fs.statSync(byNumber);
-			if (sameFile(st, want)) {
+			if (sameFile(st, want) && sameIdentity(st)) {
 				const now = allowedOriginalPath(byNumber);
 				if (now && !now.startsWith("/.vol/")) return { status: "moved", path: now };
 			}
 		} catch {}
 	}
-	if (atPath?.isFile() && safeAtPath) return { status: "changed", path: safeAtPath, size: atPath.size, lastModified: Math.floor(atPath.mtimeMs) };
+	if (atPath?.isFile() && safeAtPath) {
+		// A replacement under the old name may have identical size/date.
+		// Never offer its bytes as the known original if the file number
+		// differs and the actual moved original could not be found.
+		if (!sameIdentity(atPath)) return { status: "changed" };
+		return { status: "changed", path: safeAtPath, size: atPath.size, lastModified: Math.floor(atPath.mtimeMs) };
+	}
 	return { status: "missing" };
 }
 

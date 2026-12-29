@@ -64,15 +64,19 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 	const rotate = get("transform.rotate");
 	if (!posX || !posY || !scaleX || !scaleY || !rotate) return null;
 
-	const value = (param: NumberParam) =>
-		Number(
-			resolveAnimationPathValueAtTime({
+	const value = (param: NumberParam) => {
+		const base = readElementParamValue({ element, param }) ?? param.default;
+		// Like the common Inspector rows, transforms outside the clip
+		// edit the base axes, not the clamped animation endpoint.
+		return Number(isPlayheadWithinElementRange
+			? resolveAnimationPathValueAtTime({
 				animations: element.animations,
 				propertyPath: param.key,
 				localTime,
-				fallbackValue: readElementParamValue({ element, param }) ?? param.default,
-			}),
-		);
+				fallbackValue: base,
+			})
+			: base);
+	};
 	const x = value(posX);
 	const y = value(posY);
 	const sx = value(scaleX);

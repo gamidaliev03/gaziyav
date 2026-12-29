@@ -16,9 +16,11 @@ import { finishMediaImport } from "./panels/assets/views/auto-place";
 import { splitKnownFiles } from "./panels/assets/views/known-files";
 import { openSettings } from "@/settings/settings-store";
 import { invokeAction } from "@/actions";
+import { dispatchNativeClipboardMenu } from "./native-clipboard-menu";
 import { isKeyboardOverlayOpen } from "@/keyboard/navigation";
 import { saveProjectFile, useOpenProjectFile } from "@/project/file-commands";
 import { flushPendingDiskCopies, flushPendingDiskCopy } from "@/services/storage/disk-copies";
+import { flushPendingMediaStores, hasPendingMediaStores } from "@/media/store-tracker";
 
 type MenuHandler = (command: string) => boolean;
 
@@ -38,10 +40,14 @@ export function useNativeMenu(context: "editor" | "projects", handler: MenuHandl
 		w.studioApp?.setContext?.(context);
 		const onMenu = (cmd: string) => ref.current(cmd);
 		w.__studioMenu = onMenu;
-		if (context === "projects") w.__studioBeforeClose = flushPendingDiskCopies;
+		const beforeProjectsClose = async () => {
+			if (!(await flushPendingMediaStores())) return false;
+			return (await flushPendingDiskCopies()) && !hasPendingMediaStores();
+		};
+		if (context === "projects") w.__studioBeforeClose = beforeProjectsClose;
 		return () => {
 			if (w.__studioMenu === onMenu) delete w.__studioMenu;
-			if (context === "projects" && w.__studioBeforeClose === flushPendingDiskCopies) delete w.__studioBeforeClose;
+			if (context === "projects" && w.__studioBeforeClose === beforeProjectsClose) delete w.__studioBeforeClose;
 			w.studioApp?.setContext?.("projects");
 		};
 	}, [context]);
@@ -79,9 +85,7 @@ export function NativeBridge() {
 			case "cut":
 			case "selectAll": {
 				const textSelected = !(window.getSelection()?.isCollapsed ?? true);
-				if (typing || isKeyboardOverlayOpen() || textSelected) return false;
-				invokeAction(cmd === "copy" ? "copy-selected" : cmd === "cut" ? "cut-selected" : "select-all");
-				return true;
+				return dispatchNativeClipboardMenu({ command: cmd, typing, overlayOpen: isKeyboardOverlayOpen(), textSelected });
 			}
 			case "export":
 				useShellStore.getState().setExportOpen(true);
@@ -153,18 +157,23 @@ export function NativeBridge() {
 			const started = Date.now();
 			const id = editor.project.getActiveOrNull()?.metadata.id;
 			try { editor.save.writeEmergencyJournal(); } catch {}
-			if (await editor.project.discardIfEmpty().catch(() => false)) return flushPendingDiskCopies();
+			// A saved timeline can reference a visible imported tile before
+			// its OPFS file is committed. A successful JSON/mirror save alone
+			// must not give the native shell permission to unload that write.
+			if (!(await flushPendingMediaStores())) return false;
+			if (editor.project.getActiveOrNull()?.metadata.id !== id) return false;
+			if (await editor.project.discardIfEmpty().catch(() => false)) return (await flushPendingDiskCopies()) && !hasPendingMediaStores();
 			const needsSave = editor.save.getIsDirty() || editor.save.hasViewPending();
 			const saved = !needsSave || await editor.save.flush().catch(() => false);
 			const backedUp = await flushPendingDiskCopies(id);
 			// Keep thumbnail rendering out of the time reserved for the project and its disk backup.
 			const spare = 1500 - (Date.now() - started);
-			if (!saved || !backedUp || spare <= 0 || editor.project.getActiveOrNull()?.metadata.id !== id) return saved && backedUp;
+			if (!saved || !backedUp || spare <= 0 || editor.project.getActiveOrNull()?.metadata.id !== id) return saved && backedUp && !hasPendingMediaStores();
 			await editor.project.refreshCard({ within: Math.min(spare, 600) });
-			if (!editor.save.getIsDirty() || editor.project.getActiveOrNull()?.metadata.id !== id) return true;
+			if (!editor.save.getIsDirty() || editor.project.getActiveOrNull()?.metadata.id !== id) return !hasPendingMediaStores();
 			if (!(await editor.save.flush().catch(() => false))) return false;
 			const left = 2200 - (Date.now() - started);
-			return id && left > 0 ? flushPendingDiskCopy(id, left) : true;
+			return (id && left > 0 ? await flushPendingDiskCopy(id, left) : true) && !hasPendingMediaStores();
 		};
 		w.__studioBeforeClose = beforeClose;
 		return () => {

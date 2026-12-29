@@ -112,22 +112,27 @@ export class PasteKeyframesCommand extends Command {
 
 	execute(): CommandResult | undefined {
 		if (this.clipboardItems.length === 0) {
-			return undefined;
+			return { status: "unchanged" };
 		}
 
 		const editor = EditorCore.getInstance();
+		const [found] = editor.timeline.getElementsWithTracks({ elements: [{ trackId: this.trackId, elementId: this.elementId }] });
+		if (!found) return { status: "unchanged" };
+		const nextElement = pasteKeyframesIntoElement({
+			element: found.element,
+			time: this.time,
+			clipboardItems: this.clipboardItems,
+		});
+		// A playhead beyond the target's end (or incompatible parameters) may
+		// leave every copied key out. Never add an empty history step.
+		if (nextElement === found.element) return { status: "unchanged" };
 		this.savedState = editor.scenes.getActiveScene().tracks;
 
 		const updatedTracks = updateElementInSceneTracks({
 			tracks: this.savedState,
 			trackId: this.trackId,
 			elementId: this.elementId,
-			update: (element) =>
-				pasteKeyframesIntoElement({
-					element,
-					time: this.time,
-					clipboardItems: this.clipboardItems,
-				}),
+			update: () => nextElement,
 		});
 
 		editor.timeline.updateTracks(updatedTracks);

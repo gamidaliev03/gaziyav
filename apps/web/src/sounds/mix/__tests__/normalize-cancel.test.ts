@@ -1,0 +1,9 @@
+import { expect, test } from "bun:test";
+import { normalizeLoudness } from "../loudness";
+const rate=48000;
+function fixture(seconds=12){return [0,1].map(c=>{const x=new Float32Array(rate*seconds);for(let i=0;i<x.length;i++)x[i]=.025*Math.sin(2*Math.PI*i/(c===0?113:79));return x;});}
+function run(channels:Float32Array[],signal?:AbortSignal){return normalizeLoudness({channels,sampleRate:rate,signal} as Parameters<typeof normalizeLoudness>[0] & {signal?:AbortSignal});}
+test("already cancelled loudness normalization does not alter input",async()=>{const x=fixture(2);const source=x.map(c=>c.slice());const c=new AbortController();c.abort();await expect(run(x,c.signal)).rejects.toMatchObject({name:"AbortError"});for(let i=0;i<2;i++)expect(x[i]).toEqual(source[i]);});
+test("Stop while loudness is being measured aborts before the gain pass",async()=>{const x=fixture();const source=x.map(c=>c.slice());const c=new AbortController();const timer=setTimeout(()=>c.abort(),0);try{await expect(run(x,c.signal)).rejects.toMatchObject({name:"AbortError"});for(let i=0;i<2;i++)expect(x[i]).toEqual(source[i]);}finally{clearTimeout(timer);}});
+test("Stop during normalization gain returns before changing the distant tail",async()=>{const x=fixture(30);const c=new AbortController();const before=x[0][1];const tail=x[0].slice(-rate);let detected=false;const timer=setInterval(()=>{if(x[0][1]!==before){detected=true;c.abort();}},0);try{await expect(run(x,c.signal)).rejects.toMatchObject({name:"AbortError"});expect(detected).toBeTrue();expect(x[0].slice(-rate)).toEqual(tail);}finally{clearInterval(timer);}});
+test("ordinary normalization is bit identical with and without an unused signal",async()=>{const x=fixture(3),y=fixture(3);const a=await run(x),b=await run(y,new AbortController().signal);expect(a).toEqual(b);for(let i=0;i<2;i++)expect(x[i]).toEqual(y[i]);expect(a.after.lufs).toBeGreaterThan(a.before.lufs);});

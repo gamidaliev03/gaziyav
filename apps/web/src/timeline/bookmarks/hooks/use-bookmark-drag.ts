@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef, type RefObject } from "react";
 import { useEditor } from "@/editor/use-editor";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import { useShiftKey } from "@/hooks/use-shift-key";
 import { TIMELINE_DRAG_THRESHOLD_PX } from "@/timeline/components/interaction";
 import { getMouseTimeFromClientX } from "@/timeline/drag-utils";
@@ -140,8 +141,11 @@ export function useBookmarkDrag({
 				ended = true;
 				stopProject();
 				stopScenes();
+				unregister();
 				document.removeEventListener("mousemove", onMove);
 				document.removeEventListener("mouseup", onUp);
+				document.removeEventListener("pointercancel", end);
+				window.removeEventListener("blur", end);
 				endPressRef.current = null;
 				setDragState(IDLE);
 				latestRef.current.onSnapPointChange?.(null);
@@ -163,9 +167,10 @@ export function useBookmarkDrag({
 			};
 			const onMove = (moveEvent: MouseEvent) => {
 				lastMouseXRef.current = moveEvent.clientX;
-				// The button is no longer held (released outside the window): it ends here, as on a release.
+				// A cursor returning after an unobserved release is not a drop target.
+				// Like the clip/trim/keyframe gestures, an interruption abandons the marker.
 				if ((moveEvent.buttons & 1) === 0) {
-					finish(moveEvent.clientX);
+					end();
 					return;
 				}
 				if (
@@ -192,9 +197,12 @@ export function useBookmarkDrag({
 			};
 			const stopProject = editor.project.subscribe(changedContext);
 			const stopScenes = editor.scenes.subscribe(changedContext);
+			const unregister = registerCanceller({ fn: end });
 
 			document.addEventListener("mousemove", onMove);
 			document.addEventListener("mouseup", onUp);
+			document.addEventListener("pointercancel", end);
+			window.addEventListener("blur", end);
 			endPressRef.current = end;
 		},
 		[editor, timeAt],

@@ -45,6 +45,8 @@ export interface ElementsClipboardEntry {
 export interface KeyframesClipboardEntry {
 	type: "keyframes";
 	sourceElement: ElementRef;
+	/** Only this live timeline may use the implicit source clip when nothing is selected. */
+	sourceScope: { projectId: string; sceneId: string; sessionRevision: number };
 	items: KeyframeClipboardItem[];
 }
 

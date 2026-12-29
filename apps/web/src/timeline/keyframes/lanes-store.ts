@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import type { AnimationPath } from "@/animation/types";
+import { EditorCore } from "@/core";
 import { useTimelineStore } from "@/timeline/timeline-store";
 
 export interface FocusedLane {
@@ -32,6 +33,9 @@ function relayout(): void {
 	useTimelineStore.setState({ expandedElementIds: new Set(store.expandedElementIds) });
 }
 
+let focusIsCurrent: (() => boolean) | undefined;
+let stopFocusWatching: (() => void) | undefined;
+
 export const useKeyframeLanesStore = create<LanesState>()((set, get) => ({
 	extra: {},
 	focus: null,
@@ -53,8 +57,34 @@ export const useKeyframeLanesStore = create<LanesState>()((set, get) => ({
 	},
 	setFocus: (focus) => {
 		const now = get().focus;
-		if (now?.elementId === focus?.elementId && now?.propertyPath === focus?.propertyPath) return;
-		set({ focus });
+		if (focus && focusIsCurrent?.() && now?.trackId === focus.trackId && now.elementId === focus.elementId && now.propertyPath === focus.propertyPath) return;
+		stopFocusWatching?.();
+		stopFocusWatching = undefined;
+		focusIsCurrent = undefined;
+		if (focus) {
+			const editor = EditorCore.peekInstance();
+			const projectId = editor?.project.getActiveOrNull()?.metadata.id;
+			const sceneId = editor?.scenes.getActiveSceneOrNull()?.id;
+			if (!editor || !projectId || !sceneId) {
+				if (now) set({ focus: null });
+				return;
+			}
+			const sessionRevision = editor.project.getSessionRevision();
+			// Duplicate projects and legacy sibling scenes may reuse clip IDs.
+			// A transient lane pick belongs to this editor session and timeline,
+			// unlike remembered expanded rows. Leaving and returning releases it.
+			const valid = () =>
+				EditorCore.peekInstance() === editor &&
+				editor.project.getActiveOrNull()?.metadata.id === projectId &&
+				editor.project.getSessionRevision() === sessionRevision &&
+				editor.scenes.getActiveSceneOrNull()?.id === sceneId;
+			focusIsCurrent = valid;
+			const clearIfChanged = () => { if (!valid()) get().setFocus(null); };
+			const stopProject = editor.project.subscribe(clearIfChanged);
+			const stopScenes = editor.scenes.subscribe(clearIfChanged);
+			stopFocusWatching = () => { stopProject(); stopScenes(); };
+		}
+		if (now !== focus) set({ focus });
 	},
 }));
 
@@ -67,7 +97,12 @@ export function useExtraLanes(elementId: string): AnimationPath[] {
 }
 
 export function getFocusedLane(): FocusedLane | null {
-	return useKeyframeLanesStore.getState().focus;
+	const state = useKeyframeLanesStore.getState();
+	if (state.focus && !focusIsCurrent?.()) {
+		state.setFocus(null);
+		return null;
+	}
+	return state.focus;
 }
 
 // ── memory: which clips were open, and their extra lanes ──

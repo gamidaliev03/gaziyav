@@ -5,8 +5,13 @@ import type {
 import type { MediaAsset } from "@/media/types";
 import { useLang } from "@/i18n";
 import { liveMarkupSnapTargets } from "@/preview/components/markup-live";
+import { followAuthoredDelta } from "@/preview/affine-text-gestures";
+import { followedClip, makeFollowResolver, type FollowOffset } from "@/motion/follow";
+import { hasKeyframesForPath } from "@/animation";
 import {
 	getVisibleElementsWithBounds,
+	getBoundsAabb,
+	type ElementBounds,
 	type ElementWithBounds,
 } from "@/preview/element-bounds";
 import {
@@ -57,6 +62,9 @@ interface DragElementSnapshot {
 	readonly elementId: string;
 	readonly initialTransform: Transform;
 	readonly initialParams: ParamValues;
+	readonly follow?: { offset: FollowOffset; carrierId: string };
+	readonly positionAnimatedX: boolean;
+	readonly positionAnimatedY: boolean;
 }
 
 interface DraggingGesture extends CapturedPointerState {
@@ -67,6 +75,7 @@ interface DraggingGesture extends CapturedPointerState {
 		readonly height: number;
 		readonly rotation: number;
 	};
+	readonly affineBounds?: ElementBounds;
 	readonly elements: readonly DragElementSnapshot[];
 	/** ⌥-drag: `elements` are fresh copies, kept out of the undo history until the drop. */
 	readonly duplicating: boolean;
@@ -222,9 +231,12 @@ function movedPastDragThreshold({
 }
 
 function toDragElementSnapshots({
-	elementsWithTracks,
+	elementsWithTracks, tracks, currentTime, canvasSize,
 }: {
 	elementsWithTracks: Array<{ track: TimelineTrack; element: TimelineElement }>;
+	tracks: SceneTracks;
+	currentTime: number;
+	canvasSize: TCanvasSize;
 }): DragElementSnapshot[] {
 	const isVisualTrackedElement = (value: {
 		track: TimelineTrack;
@@ -232,14 +244,56 @@ function toDragElementSnapshots({
 	}): value is { track: TimelineTrack; element: VisualElement } =>
 		isVisualElement(value.element);
 
+	const resolveFollow = makeFollowResolver(tracks, canvasSize);
 	return elementsWithTracks
 		.filter(isVisualTrackedElement)
-		.map(({ track, element }) => ({
-			trackId: track.id,
-			elementId: element.id,
-			initialTransform: buildTransformFromParams({ params: element.params }),
-			initialParams: element.params,
-		}));
+		.map(({ track, element }) => {
+			const offset = element.follow ? resolveFollow(element.follow, currentTime) : null;
+			const carrier = offset && element.follow ? followedClip(tracks, element.follow, currentTime) : null;
+			return {
+				trackId: track.id,
+				elementId: element.id,
+				initialTransform: buildTransformFromParams({ params: element.params }),
+				initialParams: element.params,
+				positionAnimatedX: hasKeyframesForPath({ animations: element.animations, propertyPath: "transform.positionX" }),
+				positionAnimatedY: hasKeyframesForPath({ animations: element.animations, propertyPath: "transform.positionY" }),
+				...(offset && carrier ? { follow: { offset, carrierId: carrier.id } } : {}),
+			};
+		});
+}
+
+/** A selected follower sees the same canvas displacement as its group. If its
+ * active tracker carrier also moves, only the remainder belongs to the follower;
+ * otherwise moving both authored positions compounds the translation. Tracker
+ * anchors derive from the carrier's authored (not followed) transform. */
+function groupAuthoredDeltas(elements: readonly DragElementSnapshot[], world: Point): readonly Point[] {
+	if (!elements.some(element => element.follow)) return elements.map(() => world);
+	const selected = new Map(elements.map(element => [element.elementId, element]));
+	const resolved = new Map<DragElementSnapshot, Point>(), visiting = new Set<DragElementSnapshot>();
+	let cyclic = false;
+	const resolve = (element: DragElementSnapshot): Point => {
+		const prior = resolved.get(element);
+		if (prior) return prior;
+		if (visiting.has(element)) { cyclic = true; return world; }
+		visiting.add(element);
+		const follow = element.follow;
+		let remainder = world;
+		if (follow && follow.offset.move !== false) {
+			const carrier = selected.get(follow.carrierId);
+			if (carrier) {
+				const authored = resolve(carrier);
+				remainder = { x: world.x - (carrier.positionAnimatedX ? 0 : authored.x), y: world.y - (carrier.positionAnimatedY ? 0 : authored.y) };
+			}
+		}
+		const delta = followAuthoredDelta(follow?.offset, remainder);
+		visiting.delete(element);
+		resolved.set(element, delta);
+		return delta;
+	};
+	const result = elements.map(resolve);
+	// Cyclic tracker links have no unambiguous independent order; keep the old
+	// translation rather than applying a partial, order-dependent inverse.
+	return cyclic ? elements.map(() => world) : result;
 }
 
 export class PreviewInteractionController {
@@ -520,6 +574,9 @@ export class PreviewInteractionController {
 			elementsWithTracks: this.deps.timeline.getElementsWithTracks({
 				elements: dragSelection,
 			}),
+			tracks: this.deps.scene.getTracks(),
+			currentTime: this.deps.scene.getCurrentTime(),
+			canvasSize: this.deps.scene.getCanvasSize(),
 		});
 
 		if (draggableElements.length === 0) {
@@ -540,15 +597,18 @@ export class PreviewInteractionController {
 			]);
 		}
 
+		const affine = dragTarget.bounds.textAffine ? dragTarget.bounds : undefined;
+		const exact = affine ? getBoundsAabb(affine) : null;
 		this.gesture = {
 			kind: "dragging",
+			affineBounds: affine,
 			origin: pending.origin,
 			pointerId: pending.pointerId,
 			captureTarget: pending.captureTarget,
 			bounds: {
-				width: dragTarget.bounds.width,
-				height: dragTarget.bounds.height,
-				rotation: dragTarget.bounds.rotation,
+				width: exact?.width ?? dragTarget.bounds.width,
+				height: exact?.height ?? dragTarget.bounds.height,
+				rotation: exact ? 0 : dragTarget.bounds.rotation,
 			},
 			elements: draggableElements,
 			duplicating: !!copies,
@@ -575,10 +635,9 @@ export class PreviewInteractionController {
 		const deltaX = lockedAxis === "x" ? 0 : rawDeltaX;
 		const deltaY = lockedAxis === "y" ? 0 : rawDeltaY;
 
-		const proposedPosition = {
-			x: firstElement.initialTransform.position.x + deltaX,
-			y: firstElement.initialTransform.position.y + deltaY,
-		};
+		const canvas = this.deps.scene.getCanvasSize();
+		const initialSnapCenter = drag.affineBounds ? { x: drag.affineBounds.cx - canvas.width / 2, y: drag.affineBounds.cy - canvas.height / 2 } : firstElement.initialTransform.position;
+		const proposedPosition = { x: initialSnapCenter.x + deltaX, y: initialSnapCenter.y + deltaY };
 
 		const shouldSnap = !modifiers.meta;
 		const snapThreshold = this.deps.viewport.screenPixelsToLogicalThreshold({
@@ -605,20 +664,18 @@ export class PreviewInteractionController {
 				: activeLines,
 		);
 
-		const deltaSnappedX =
-			lockedAxis === "x" ? 0 : snappedPosition.x - firstElement.initialTransform.position.x;
-		const deltaSnappedY =
-			lockedAxis === "y" ? 0 : snappedPosition.y - firstElement.initialTransform.position.y;
+		const worldDelta = { x: lockedAxis === "x" ? 0 : snappedPosition.x - initialSnapCenter.x, y: lockedAxis === "y" ? 0 : snappedPosition.y - initialSnapCenter.y };
+		const authoredDeltas = groupAuthoredDeltas(drag.elements, worldDelta);
 
 		this.deps.timeline.previewElements(
-			drag.elements.map(({ trackId, elementId, initialTransform, initialParams }) => ({
+			drag.elements.map(({ trackId, elementId, initialTransform, initialParams }, index) => ({
 				trackId,
 				elementId,
 				updates: {
 					params: {
 						...initialParams,
-						"transform.positionX": initialTransform.position.x + deltaSnappedX,
-						"transform.positionY": initialTransform.position.y + deltaSnappedY,
+						"transform.positionX": initialTransform.position.x + authoredDeltas[index].x,
+						"transform.positionY": initialTransform.position.y + authoredDeltas[index].y,
 					},
 				},
 			})),

@@ -87,12 +87,16 @@ export function ElementParamField({
 	label?: string;
 	unit?: string;
 }) {
-	const resolvedValue = resolveAnimationPathValueAtTime({
-		animations: element.animations,
-		propertyPath: param.key,
-		localTime,
-		fallbackValue: baseValue,
-	});
+	// Outside the clip the row edits its base value, not an off-screen
+	// animation key. Show (and copy) the same value that editing changes.
+	const resolvedValue = isPlayheadWithinElementRange
+		? resolveAnimationPathValueAtTime({
+			animations: element.animations,
+			propertyPath: param.key,
+			localTime,
+			fallbackValue: baseValue,
+		})
+		: baseValue;
 	const animatedParam = useKeyframedParamProperty({
 		param,
 		trackId,
