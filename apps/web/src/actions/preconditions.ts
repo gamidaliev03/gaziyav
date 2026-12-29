@@ -15,7 +15,7 @@ import { splitTargets } from "@/timeline/split-targets";
 import { lockedTrackIds } from "@/timeline/track-lock";
 import { useTrimUi } from "@/timeline/trim/store";
 import type { ElementRef, SceneTracks } from "@/timeline/types";
-import { canJoinCut, findNearestCut, useSelectedCut } from "@/transitions/commands";
+import { canJoinCut, findCut, findNearestCut, useSelectedCut } from "@/transitions/commands";
 import type { TAction } from "./definitions";
 import { setActionGuard } from "./registry";
 
@@ -29,6 +29,7 @@ export const WHY = {
 	sound: "Select a clip with sound",
 	noKeys: "The clip has no keyframes",
 	maskCut: "Cut is unavailable for mask points. Use Delete.",
+	maskCopy: "Copy is unavailable for mask points.",
 } as const;
 
 type Why = string | null;
@@ -131,10 +132,17 @@ const CHECKS: Partial<Record<TAction, (editor: EditorCore) => Why>> = {
 	"delete-selected": canDelete,
 	"ripple-delete": (editor) => {
 		const kind = editor.selection.getActiveSelectionKind();
-		// Final Cut's ordinary Delete is ripple-delete. Keys and mask points
-		// are valid specific targets even without a selected owning clip.
-		return kind === "keyframes" || kind === "mask-points" ? null : needClips(editor);
+		// Final Cut's ordinary Delete is ripple-delete. Specific picks are not clips:
+		// a selected transition can be removed without rippling either of its neighbors.
+		if (kind === "keyframes" || kind === "mask-points") return null;
+		if (kind === null) {
+			const cut = useSelectedCut.getState().cut;
+			const info = cut ? findCut(cut, tracksOf(editor)) : null;
+			if (info?.transition) return info.locked ? WHY.locked : null;
+		}
+		return needClips(editor);
 	},
+	"copy-selected": (editor) => editor.selection.getActiveSelectionKind() === "mask-points" ? WHY.maskCopy : null,
 	"cut-selected": (editor) => {
 		const kind = editor.selection.getActiveSelectionKind();
 		if (kind === "mask-points") return WHY.maskCut;

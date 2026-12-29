@@ -36,25 +36,44 @@ export interface CutInfo extends CutRef {
 export const useSelectedCut = create<{
 	cut: CutRef | null;
 	setCut: (cut: CutRef | null) => void;
-}>((set) => ({
-	cut: null,
-	setCut: (cut) => {
-		if (cut) watchClipSelection();
-		set({ cut });
-	},
-}));
-
-// CapCut: selecting a clip deselects the transition. The cut stayed selected under a later clip selection, and
-// once the clips were deselected (Esc) or deleted the inspector showed «Transition» instead of the project.
-let watchingClipSelection = false;
-function watchClipSelection() {
-	if (watchingClipSelection) return;
-	watchingClipSelection = true;
-	const selection = EditorCore.getInstance().selection;
-	selection.subscribe(() => {
-		if (useSelectedCut.getState().cut && selection.getSelectedElements().length > 0) useSelectedCut.setState({ cut: null });
-	});
-}
+}>((set, get) => {
+	let stopWatching: (() => void) | undefined;
+	return {
+		cut: null,
+		setCut: (cut) => {
+			stopWatching?.();
+			stopWatching = undefined;
+			if (cut) {
+				const editor = EditorCore.getInstance();
+				const snapshot = () => ({
+					projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+					sessionRevision: editor.project.getSessionRevision(),
+					sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+				});
+				const owner = snapshot();
+				const clearIfContextChanged = () => {
+					const next = snapshot();
+					// CutRefs are timeline-local: even equal clip IDs on another timeline must not turn
+					// a previous pick into a Delete/Copy target. Ordinary edits in the same scene keep it.
+					if (
+						EditorCore.peekInstance() !== editor ||
+						next.projectId !== owner.projectId ||
+						next.sessionRevision !== owner.sessionRevision ||
+						next.sceneId !== owner.sceneId
+					) get().setCut(null);
+				};
+				const stopProject = editor.project.subscribe(clearIfContextChanged);
+				const stopScenes = editor.scenes.subscribe(clearIfContextChanged);
+				// CapCut: picking a clip releases a transition. Subscribe to this pick's actual editor.
+				const stopSelection = editor.selection.subscribe(() => {
+					if (editor.selection.getSelectedElements().length > 0) get().setCut(null);
+				});
+				stopWatching = () => { stopProject(); stopScenes(); stopSelection(); };
+			}
+			set({ cut });
+		},
+	};
+});
 
 function getTracks(): SceneTracks | null {
 	return EditorCore.getInstance().scenes.getActiveSceneOrNull()?.tracks ?? null;

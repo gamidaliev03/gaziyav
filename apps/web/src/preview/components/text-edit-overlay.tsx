@@ -112,6 +112,7 @@ export function TextEditOverlay({
 		element,
 		canvasWidth: canvasSize.width,
 		canvasHeight: canvasSize.height,
+		localTime,
 	});
 	const resolvedTextLayout = measureTextElement({
 		element,

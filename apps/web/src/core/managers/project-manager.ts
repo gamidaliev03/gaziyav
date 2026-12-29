@@ -1895,6 +1895,14 @@ export class ProjectManager {
 					const sourceMediaAssets = await storageService.loadAllMediaAssets({ projectId: sourceProjectId });
 					try {
 						const copying = mediaForProjectDuplicate(sourceProjectId, newProject, sourceMediaAssets);
+						// A storage read may omit one failed asset while returning
+						// the rest. Do not publish a successful duplicate whose
+						// actual timeline or active Canvas source is offline.
+						const required = collectReferencedMediaIds(storageService.serializeProject({ project: newProject }));
+						const copiedIds = new Set(copying.map(asset => asset.id));
+						if ([...required].some(id => !copiedIds.has(id))) {
+							throw new IncompleteDuplicateMediaError(t("Couldn't copy required media. Retry or relink the missing files."));
+						}
 						if (copying.length) staged.add(newProjectId);
 						const writes = await Promise.allSettled(copying.map((mediaAsset) =>
 							storageService.saveMediaAsset({ projectId: newProjectId, mediaAsset }),
@@ -1941,7 +1949,7 @@ export class ProjectManager {
 		} catch (error) {
 			console.error("Failed to duplicate projects:", error);
 			toast.error("Couldn't duplicate the project", {
-				description: describeSaveError(error),
+				description: error instanceof IncompleteDuplicateMediaError ? error.message : describeSaveError(error),
 			});
 			throw error;
 		}
@@ -2377,6 +2385,8 @@ function describeSaveError(error: unknown): string {
 	}
 	return "Please try again. If it keeps failing, restart the app.";
 }
+
+class IncompleteDuplicateMediaError extends Error {}
 
 function collectReferencedMediaIds(snapshot: SerializedProject): Set<string> {
 	const ids = new Set<string>();

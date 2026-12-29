@@ -1203,7 +1203,7 @@ export async function createTimelineAudioBuffer({
 			);
 		}
 
-		const mastered = await applyAudioMasteringToBuffer({ audioBuffer: outputBuffer });
+		const mastered = await applyAudioMasteringToBuffer({ audioBuffer: outputBuffer, signal });
 		throwIfAborted(signal);
 		return mastered;
 	} finally {
@@ -1336,7 +1336,7 @@ function consoleSources({
 					const got = await wholeClip();
 					throwIfAborted(signal);
 					if (!got) return;
-					mixAudioChannels({ element, buffer: got.buffer, trimStart: got.trimStart, retime: got.retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target });
+					await mixAudioChannels({ element, buffer: got.buffer, trimStart: got.trimStart, retime: got.retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target, signal });
 					return;
 				}
 				if (!element.asset) return;
@@ -1362,7 +1362,7 @@ function consoleSources({
 					return;
 				}
 				if (!piece) return;
-				mixAudioChannels({ element, buffer: piece.buffer, trimStart: trimStart - piece.from, retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target });
+				await mixAudioChannels({ element, buffer: piece.buffer, trimStart: trimStart - piece.from, retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target, signal });
 			},
 			release: () => {
 				shape = null;
@@ -1409,7 +1409,7 @@ async function mixDecodedClip({
 		: undefined;
 	throwIfAborted(signal);
 
-	mixAudioChannels({
+	await mixAudioChannels({
 		element,
 		buffer: renderedBuffer ?? buffer,
 		trimStart: renderedBuffer ? 0 : trimStart,
@@ -1417,6 +1417,7 @@ async function mixDecodedClip({
 		outputBuffer,
 		outputLength,
 		sampleRate,
+		signal,
 	});
 }
 
@@ -1503,7 +1504,7 @@ async function mixClipFromFile({
 			continue;
 		}
 		if (!span) continue;
-		mixAudioChannels({
+		await mixAudioChannels({
 			element,
 			buffer: span.buffer,
 			trimStart: trimStart - span.from,
@@ -1513,6 +1514,7 @@ async function mixClipFromFile({
 			sampleRate,
 			range: [Math.floor(start * sampleRate), end >= duration ? renderedLength : Math.floor(end * sampleRate)],
 			shape,
+			signal,
 		});
 	}
 }
@@ -1657,7 +1659,7 @@ function clipShape(element: CollectedAudioElement, sampleRate: number) {
 	};
 }
 
-function mixAudioChannels({
+async function mixAudioChannels({
 	element,
 	buffer,
 	trimStart,
@@ -1668,6 +1670,7 @@ function mixAudioChannels({
 	range,
 	shape,
 	target,
+	signal,
 }: {
 	element: CollectedAudioElement;
 	buffer: AudioBuffer;
@@ -1682,7 +1685,9 @@ function mixAudioChannels({
 	shape?: ReturnType<typeof clipShape>;
 	/** The mixer's window instead of the output buffer: output sample n lands at index n − origin. */
 	target?: { left: Float32Array; right: Float32Array; origin: number };
-}): void {
+	signal?: AbortSignal;
+}): Promise<void> {
+	throwIfAborted(signal);
 	const { startTime, duration: elementDuration } = element;
 
 	// Whole samples from the clip's tick times (media/clip-samples.ts): clips that touch on the timeline touch in the mix
@@ -1696,56 +1701,56 @@ function mixAudioChannels({
 	const limit = target ? Math.min(outputLength, origin + target.left.length) : outputLength;
 	const channelOut = (channel: 0 | 1): Float32Array => (target ? (channel === 0 ? target.left : target.right) : (outputBuffer as AudioBuffer).getChannelData(channel));
 
-	// One stereo side of the source: its own channel, or a 5.1 source's down-mix (L + 0.7071·(C + Ls) …, media/audio-gather.ts)
-	// whichever decoder gave the buffer — a 5.1 WAV lost its centre, the dialogue, in the export (pro-heavy, 09.11).
-	const sample = (sources: Array<[Float32Array, number]>, i: number): number | null => {
-		const clipTime = clipTimeAtSample(span, startTime, i, sampleRate);
-		const sourceTime = trimStart + getSourceTimeAtClipTime({ clipTime, retime, duration: elementDuration });
-		const sourceIndex = Math.max(0, sourceTime * buffer.sampleRate);
-		const length = sources[0][0].length;
-		if (sourceIndex >= length) return null;
-		const lowerIndex = Math.floor(sourceIndex);
-		const upperIndex = Math.min(length - 1, lowerIndex + 1);
-		const fraction = sourceIndex - lowerIndex;
+	// A decoded minute is still millions of samples. Give the Cancel event a chance
+	// at bounded checkpoints, without changing lookup, accumulation order or PCM.
+	const block = 65536;
+	let yielded = false, yieldedAt = performance.now();
+	const checkpoint = async () => {
+		throwIfAborted(signal);
+		if (!yielded || performance.now() - yieldedAt >= 8) {
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+			yielded = true; yieldedAt = performance.now();
+		}
+		throwIfAborted(signal);
+	};
+
+	// The source coordinate is shared by the two stereo channels, including downmix.
+	// Compute the time map and interpolation indices once, while preserving the
+	// original per-channel sum and input interpolation arithmetic.
+	const sourceLeft = stereoSources(buffer, 0);
+	const sourceRight = stereoSources(buffer, 1);
+	const outLeft = channelOut(0);
+	const outRight = channelOut(1);
+	const length = buffer.length; // Every channel of a (decoded) AudioBuffer shares this length.
+	const sample = (sources: Array<[Float32Array, number]>, lowerIndex: number, upperIndex: number, fraction: number): number => {
 		let value = 0;
 		for (const [data, gain] of sources) value += gain * (data[lowerIndex] * (1 - fraction) + data[upperIndex] * fraction);
 		return value;
 	};
-
-	// Pan (sounds/mix/pan.ts): the same matrix the preview's pan stage plays; a mono source is L = R first.
-	if (isPanned(element.timelineElement)) {
-		const sourceLeft = stereoSources(buffer, 0);
-		const sourceRight = stereoSources(buffer, 1);
-		const outLeft = channelOut(0);
-		const outRight = channelOut(1);
-		const m = pans ? { ...CENTRE } : panMatrix(readPan(element.timelineElement));
-		for (let i = firstSample; i < endSample; i++) {
-			const outputIndex = outputStartSample + i;
-			if (outputIndex >= limit) break;
-			const l = sample(sourceLeft, i);
-			const r = sample(sourceRight, i);
-			if (l === null || r === null) break;
-			const gain = gains ? gains[i] : element.volume;
+	const panned = isPanned(element.timelineElement);
+	const m = panned ? (pans ? { ...CENTRE } : panMatrix(readPan(element.timelineElement))) : null;
+	let nextCheckpoint = firstSample + block;
+	for (let i = firstSample; i < endSample; i++) {
+		if (i === nextCheckpoint) { await checkpoint(); nextCheckpoint += block; }
+		const outputIndex = outputStartSample + i;
+		if (outputIndex >= limit) break;
+		const clipTime = clipTimeAtSample(span, startTime, i, sampleRate);
+		const sourceTime = trimStart + getSourceTimeAtClipTime({ clipTime, retime, duration: elementDuration });
+		const sourceIndex = Math.max(0, sourceTime * buffer.sampleRate);
+		if (sourceIndex >= length) break;
+		const lowerIndex = Math.floor(sourceIndex);
+		const upperIndex = Math.min(length - 1, lowerIndex + 1);
+		const fraction = sourceIndex - lowerIndex;
+		const l = sample(sourceLeft, lowerIndex, upperIndex, fraction);
+		const r = sample(sourceRight, lowerIndex, upperIndex, fraction);
+		const gain = gains ? gains[i] : element.volume;
+		if (m) {
 			if (pans) writePanMatrix(pans[i], m);
 			outLeft[outputIndex - origin] += (m.ll * l + m.lr * r) * gain;
 			outRight[outputIndex - origin] += (m.rl * l + m.rr * r) * gain;
-		}
-		return;
-	}
-
-	const outputChannels = 2;
-	for (let channel = 0; channel < outputChannels; channel++) {
-		const outputData = channelOut(channel as 0 | 1);
-		const sourceData = stereoSources(buffer, channel as 0 | 1);
-
-		for (let i = firstSample; i < endSample; i++) {
-			const outputIndex = outputStartSample + i;
-			if (outputIndex >= limit) break;
-
-			const value = sample(sourceData, i);
-			if (value === null) break;
-			const gain = gains ? gains[i] : element.volume;
-			outputData[outputIndex - origin] += value * gain;
+		} else {
+			outLeft[outputIndex - origin] += l * gain;
+			outRight[outputIndex - origin] += r * gain;
 		}
 	}
 }

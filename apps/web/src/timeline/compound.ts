@@ -11,6 +11,7 @@ import {
 	ScenesSnapshotCommand,
 } from "@/montage/compositions";
 import { HELD_COMPOSITION, OUTER_MIX, readOuterMix } from "@/montage/compound-sound";
+import { bakeVisualPresetClock, VISUAL_PRESET_BAKE_BUDGET } from "@/montage/flatten";
 import { COMPOUND_RATE, compoundRate, scaleCompoundAnimations } from "@/montage/compound-speed";
 import { expandToGroups } from "@/timeline/groups";
 import { buildEmptyTrack } from "@/timeline/placement";
@@ -147,7 +148,8 @@ export function createCompoundClip(editor: EditorCore): boolean {
 	return true;
 }
 
-export type DismissResult = "done" | "none" | "ai";
+export type DismissResult = "done" | "none" | "ai" | "timing";
+export const DISMISS_TIMING_WARNING = "This compound animation cannot be safely expanded. Keep the compound to preserve its appearance.";
 
 function holdCompositions(scene: TScene): TScene {
 	const hold = <T extends TimelineTrack>(track: T): T =>
@@ -199,6 +201,7 @@ export function dismissCompoundClips(editor: EditorCore): DismissResult {
 
 	const settings = editor.project.getActiveOrNull()?.settings;
 	const fps = projectFps(settings?.fps);
+	let presetBudget = VISUAL_PRESET_BAKE_BUDGET;
 	const usedIds = new Set(tracksOf(active.tracks).flatMap((track) => track.elements.map((element) => element.id)));
 	const freshIds = <T extends TimelineElement>(element: T): T => {
 		if (!usedIds.has(element.id)) {
@@ -220,13 +223,20 @@ export function dismissCompoundClips(editor: EditorCore): DismissResult {
 			canvas: settings?.canvasSize,
 			fps,
 			keepAiLayers: true,
+			materializePresetClocks: true,
 		});
 		const innerMainId = flat.tracks.overlay.find((t) => t.id.endsWith(`~${element.id}`))?.id;
 		const remove = <T extends TimelineTrack>(t: T): T => filterTrack(t, (e) => e.id !== element.id);
 		let main = remove(tracks.main);
 		const placed: OverlayTrack[] = [];
 		for (const innerTrack of flat.tracks.overlay) {
-			const elements = (innerTrack.elements as TimelineElement[]).map((e) => freshIds(release(e)));
+			const elements: TimelineElement[] = [];
+			for (const element of innerTrack.elements as TimelineElement[]) {
+				const baked = bakeVisualPresetClock(release(element), fps, settings?.canvasSize, presetBudget);
+				if (!baked) return "timing";
+				presetBudget -= baked.used;
+				elements.push(freshIds(baked.element));
+			}
 			if (elements.length === 0) continue;
 			// Clips of the compound's own main track go back to the main track when nothing is there now.
 			const mainIsFree =

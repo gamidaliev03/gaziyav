@@ -14,7 +14,8 @@ import { hasCompoundPicture, hasCompoundSound, isTrackMuted, OUTER_MIX, readOute
 import { readMixSettings } from "@/sounds/mix/fades";
 import { compoundRate, compoundWindow, trackToParentTime } from "./compound-speed";
 import { needsCompoundGroup, tagCompoundGroup } from "./compound-group";
-import { mapVisualPresetClock } from "@/animation/visual-preset-clock";
+import { mapVisualPresetClock, readVisualPresetClock } from "@/animation/visual-preset-clock";
+import { resolveTextAnimFrame } from "@/animation/presets";
 
 let TICKS = 120000;
 /** The editor's ticks per second (set once by compositions.ts from the wasm timebase). */
@@ -45,14 +46,14 @@ interface Window {
  * the window's edges exactly like a split would cut it — the source cut follows the clip's speed (and speed ramp),
  * and its keyframes stay locked to the composition's inner time.
  */
-function placeInWindow<T extends TimelineElement>(el: T, w: Window, keepAuthoredFades: boolean): T | null {
+function placeInWindow<T extends TimelineElement>(el: T, w: Window, keepAuthoredFades: boolean, keepPresetClock: boolean): T | null {
 	const start = el.startTime + w.offset;
 	if (start + el.duration <= w.start || start >= w.end) return null;
 	let out = { ...el, startTime: start as MediaTime } as T;
 	if (start < w.start) out = cutHead(out, w.start - start);
 	const over = out.startTime + out.duration - w.end;
 	if (over > 0) out = cutTail(out, over);
-	if (keepAuthoredFades && (start < w.start || over > 0)) {
+	if (keepPresetClock && (start < w.start || over > 0)) {
 		out = mapVisualPresetClock(el, out, Math.max(0, w.start - start), 1);
 	}
 	// Opening a compound's visible window (including a marked export) does not edit
@@ -351,6 +352,73 @@ export function bakeMotion<T extends TimelineElement>(el: T, fps = 30): T {
 	return { ...el, params: next as T["params"], animations };
 }
 
+/** Maximum aggregate samples during a single Dismiss. No incomplete bake is saved. */
+export const VISUAL_PRESET_BAKE_BUDGET = 24000;
+
+/** Materialize only a clock-mapped, non-text leaf into standard editable Transform/Opacity keys.
+ * The normal renderer already gives its exact pose via the procedural preset. Sample the project
+ * frame grid (and subframes at >=120Hz), then simplify within the same tolerance as compound motion.
+ * Return null if unsafe to materialize within the remaining budget; caller must not commit the edit. */
+export function bakeVisualPresetClock<T extends TimelineElement>(el: T, fps: number, canvas: { width?: number; height?: number } | undefined, budget: number): { element: T; used: number } | null {
+	const params = el.params as Record<string, unknown>;
+	if (!["in", "out", "loop"].some(kind => readVisualPresetClock(params, kind as "in" | "out" | "loop"))) return { element: el, used: 0 };
+	const width = canvas?.width, height = canvas?.height;
+	if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(el.duration) || el.duration <= 0) return null;
+	const safeFps = fps > 0 && Number.isFinite(fps) ? fps : 30;
+	const rate = safeFps * Math.max(1, Math.ceil(120 / safeFps - 1e-9));
+	const step = TICKS / rate;
+	if (Math.ceil(el.duration / step) + 2 > budget) return null;
+	// Absolute grid, so even an off-grid clip start still includes every real project frame.
+	const samples = new Set<number>([0, el.duration]);
+	for (let i = Math.ceil(el.startTime / step); i <= Math.floor((el.startTime + el.duration) / step); i++) {
+		const t = Math.round(i * step) - el.startTime;
+		if (t > 0 && t < el.duration) samples.add(t);
+	}
+	const times = [...samples].sort((a, b) => a - b);
+	if (times.length > budget) return null;
+	const values: number[][] = TF_PATHS.map(() => []);
+	const touched = TF_PATHS.map(() => false);
+	for (const t of times) {
+		const base = tfAt(el as never, el.startTime + t);
+		const frame = resolveTextAnimFrame({ params, animations: el.animations, duration: el.duration, localTime: t, canvasWidth: width, canvasHeight: height });
+		const result = [base.x + frame.offsetX, base.y + frame.offsetY, base.sx * frame.scale, base.sy * frame.scale, base.rot + frame.rotate, base.op * frame.opacity];
+		const originals = [base.x, base.y, base.sx, base.sy, base.rot, base.op];
+		if (!result.every(Number.isFinite)) return null;
+		for (let j = 0; j < result.length; j++) {
+			values[j].push(result[j]);
+			if (Math.abs(result[j] - originals[j]) > 1e-12) touched[j] = true;
+		}
+	}
+	const animations: ElementAnimations = { ...el.animations };
+	const next: Record<string, unknown> = { ...params, "anim.in": "none", "anim.out": "none", "anim.loop": "none" };
+	for (const kind of ["in", "out", "loop"]) delete next[`render.presetClock.${kind}`];
+	// Consumed procedural channels would otherwise apply again when a new preset is chosen.
+	for (const key of ["anim.offsetX", "anim.offsetY", "anim.scale", "anim.rotate", "anim.opacity"]) { delete next[key]; delete animations[key]; }
+	TF_PATHS.forEach((path, j) => {
+		// Keep untouched authored channels, IDs and handles exactly as they were.
+		if (!touched[j]) return;
+		const v = values[j];
+		const first = v[0];
+		delete animations[path];
+		next[path] = first;
+		if (v.every(value => Math.abs(value - first) <= TF_TOLERANCE[j])) return;
+		// Bound simplification work as well as sample count: split into overlapping
+		// short blocks, preserving both sides of each block boundary.
+		const indices: number[] = [];
+		for (let start = 0; start < times.length - 1; start += 255) {
+			const end = Math.min(times.length, start + 256);
+			for (const i of simplify(times.slice(start, end), v.slice(start, end), TF_TOLERANCE[j])) {
+				const absolute = start + i;
+				if (indices[indices.length - 1] !== absolute) indices.push(absolute);
+			}
+		}
+		animations[path] = { keys: indices.map(i => ({
+			id: `preset-${j}-${i}`, time: times[i] as MediaTime, value: v[i], segmentToNext: "linear", tangentMode: "auto",
+		})) as ScalarAnimationKey[] };
+	});
+	return { element: { ...el, params: next as T["params"], animations }, used: times.length };
+}
+
 /** True when some clip of these tracks has an In / Out motion (they play through flattening then). */
 export function hasMotionLayers(tracks: SceneTracks): boolean {
 	for (const t of [...tracks.overlay, tracks.main] as TimelineTrack[]) {
@@ -399,6 +467,7 @@ export function flattenCompositions({
 	parent = IDENTITY_PARENT,
 	fps = 30,
 	keepAiLayers = false,
+	materializePresetClocks = false,
 }: {
 	tracks: SceneTracks;
 	scenes: TScene[];
@@ -413,12 +482,15 @@ export function flattenCompositions({
 	fps?: number;
 	/** Flatten (an old AI composition put onto its timeline): its AI layers stay layers instead of going to `items`. */
 	keepAiLayers?: boolean;
+	/** Only the editable Dismiss planner: carry clocks until they can be baked into ordinary keys. */
+	materializePresetClocks?: boolean;
 }): Flattened {
 	const items: MontageItem[] = [];
 	const rate = sampleRate(fps);
 	// keepAiLayers is the editable Dismiss/Flatten path. Its materialized clips
 	// deliberately keep direct fade parameters, not temporary playback envelopes.
-	const place = <T extends TimelineElement>(el: T) => (window ? placeInWindow(el, window, !keepAiLayers) : el);
+	const keepPresetClock = !keepAiLayers || materializePresetClocks;
+	const place = <T extends TimelineElement>(el: T) => (window ? placeInWindow(el, window, !keepAiLayers, keepPresetClock) : el);
 	const extraAudio: AudioTrack[] = [];
 
 	const expandTrack = (track: OverlayTrack | VideoTrack): OverlayTrack[] => {
@@ -449,9 +521,10 @@ export function flattenCompositions({
 					parent: innerTf,
 					fps,
 					keepAiLayers,
+					materializePresetClocks,
 				});
 				if (sped) {
-					const map = <K extends TimelineTrack>(t: K): K => trackToParentTime(t, el, speed, !keepAiLayers);
+					const map = <K extends TimelineTrack>(t: K): K => trackToParentTime(t, el, speed, keepPresetClock);
 					inner.tracks = { overlay: inner.tracks.overlay.map(map), main: map(inner.tracks.main), audio: inner.tracks.audio.map(map) };
 					// motion graphics inside keep their own pace: placed and cut at the compound's speed
 					inner.items = inner.items.map((it) => ({ ...it, from: sec(el.startTime - el.trimStart) + it.from / speed, dur: it.dur / speed }));

@@ -941,7 +941,11 @@ export class AddMediaAssetCommand extends Command {
 		// This runs inside Retry's ledger operation. Enqueuing it behind that same operation
 		// and awaiting it would deadlock; later Undo/Redo is already queued after this cleanup.
 		const reconcileDelete = async (deleteOriginalId: string | null): Promise<void> => {
-			if (ledger.desired !== "absent") return;
+			// A later Undo is already queued after this Retry in the same
+			// ledger, with the full set of known camera IDs. Let that Undo
+			// reclaim through the retained-version guard, not an earlier
+			// direct deletion which could erase a saved version's files.
+			if (ledger.generation !== retryGen || ledger.desired !== "absent") return;
 			const ed = EditorCore.getInstance();
 			const activeNow = ed.project.getActiveOrNull();
 			const live = ed.media.getAssets().find((item) => item.id === assetId);

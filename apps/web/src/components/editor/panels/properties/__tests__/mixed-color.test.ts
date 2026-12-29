@@ -43,18 +43,28 @@ async function fixture(secondColor:string, firstColor="#ffffff") {
 	const state=()=>({clips:structuredClone(read()),depth:editor.command.depth(),preview:editor.timeline.isPreviewActive()});
 	const colors=()=>read().map(el=>String(el.params.color).toLowerCase());
 
-	function control(where:"inline"|"popover"){
+	function control(where:"inline"|"popover", useLivePreview = false){
 		let props!:ComponentProps<typeof Input>;
 		let mixed=false;
+		let pickerContainerType: ReactElement["type"] | undefined;
 		let chooseWhite: (()=>void)|undefined;
 		let dismissPopover: ((event:unknown)=>void)|undefined;
+		const bars:Partial<Record<"hue"|"alpha",{press:(x:number)=>void;knob:string}>>={};
 		function Harness(){
-			const items=editor.timeline.getElementsWithTracks({elements:refs}).map(({track,element})=>({trackId:track.id,element}));
+			const preview = useLivePreview ? editor.timeline.getPreviewTracks() : null;
+			// The actual PropertiesPanel.livePairs exposes tentative clip params to the controls.
+			const items=editor.timeline.getElementsWithTracks({elements:refs}).map(({track,element})=>({
+				trackId:track.id,
+				element: [preview?.main, ...(preview?.overlay ?? [])].find(tr=>tr?.id===track.id)?.elements.find(el=>el.id===element.id) ?? element,
+			}));
 			const row=find(MultiParamsTab({items}),n=>n.type===PropertyParamField&&(n.props as ComponentProps<typeof PropertyParamField>).param.key==="color")!;
 			mixed=!!(row.props as ComponentProps<typeof PropertyParamField>).mixed;
 			const property=PropertyParamField(row.props as ComponentProps<typeof PropertyParamField>);
 			const paramInput=(property.props as {children:ReactElement}).children;
-			const picker=find((paramInput.type as (props:unknown)=>ReactNode)(paramInput.props),n=>n.type===ColorPicker)!;
+			const containerTree=(paramInput.type as (props:unknown)=>ReactNode)(paramInput.props);
+			if(!isValidElement(containerTree))throw Error("Actual picker container missing");
+			pickerContainerType=containerTree.type;
+			const picker=find(containerTree,n=>n.type===ColorPicker)!;
 			const rendered=(ColorPicker as unknown as {render:(props:unknown,ref:null)=>ReactNode}).render(picker.props,null);
 			const container=where==="inline"?rendered:ColorPickerContent(find(rendered,n=>n.type===ColorPickerContent)!.props as ComponentProps<typeof ColorPickerContent>);
 			const input=find(container,n=>n.type===Input);
@@ -67,6 +77,17 @@ async function fixture(secondColor:string, firstColor="#ffffff") {
 				const squareProps=square.props as {ref:{current:unknown};onMouseDown:(event:unknown)=>void};
 				squareProps.ref.current={getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})};
 				chooseWhite=()=>squareProps.onMouseDown({clientX:0,clientY:0,preventDefault(){}});
+				for(const which of ["hue","alpha"] as const){
+					const bar=find(container,n=>n.type==="button"&&typeof (n.props as {onMouseDown?:unknown}).onMouseDown==="function"&&(
+						which==="hue"?String((n.props as {style?:{background?:string}}).style?.background).includes("#f00 0%"):String((n.props as {className?:string}).className).includes("overflow-hidden")
+					));
+					if(!bar)throw Error("Actual "+which+" bar missing");
+					const props=bar.props as {ref:{current:unknown};onMouseDown:(event:unknown)=>void;children?:ReactNode};
+					const knob=find(props.children,n=>!!(n.props as {position?:{left?:string}}).position?.left);
+					if(!knob)throw Error("Actual "+which+" knob missing");
+					props.ref.current={getBoundingClientRect:()=>({left:0,top:0,width:240,height:16})};
+					bars[which]={press:(x)=>props.onMouseDown({clientX:x,clientY:8,preventDefault(){}}),knob:(knob.props as {position:{left:string}}).position.left};
+				}
 			}
 			return null;
 		}
@@ -76,7 +97,7 @@ async function fixture(secondColor:string, firstColor="#ffffff") {
 			props.onKeyDown?.({key:"Escape",preventDefault(){},stopPropagation(){},currentTarget:{blur(){blurred=true;props.onBlur?.({} as never);}}} as never);
 			return blurred;
 		};
-		return {escape,dismissPopover:()=>dismissPopover?.({key:"Escape"}),mixed,paste:(value:string)=>props.onPaste?.({clipboardData:{getData:()=>value},preventDefault(){}} as never),type:(value:string)=>props.onChange?.({target:{value}} as never),blur:()=>props.onBlur?.({} as never),chooseWhite};
+		return {pickerContainerType,bars,escape,dismissPopover:()=>dismissPopover?.({key:"Escape"}),mixed,paste:(value:string)=>props.onPaste?.({clipboardData:{getData:()=>value},preventDefault(){}} as never),type:(value:string)=>props.onChange?.({target:{value}} as never),blur:()=>props.onBlur?.({} as never),chooseWhite};
 	}
 	const previewColors=()=>{const t=editor.timeline.getPreviewTracks()??editor.scenes.getActiveScene().tracks;return refs.map(ref=>[t.main,...t.overlay].find(tr=>tr.id===ref.trackId)?.elements.find(el=>el.id===ref.elementId)?.params.color).map(color=>String(color).toLowerCase());};
 	return {editor,state,colors,control,previewColors};
@@ -198,3 +219,93 @@ for(const where of ["inline","popover"] as const){
 		}finally{f.editor.save.stop();}
 	});
 }
+
+for(const [which,color,ratio] of [["hue","#ff0000",0],["hue","#00ff00",1/3],["alpha","#ff0000",1],["alpha","#ff000000",0]] as const){
+	test(`actual ${which} handle at its current visible ${color} knob is a no-op`,async()=>{
+		const f=await fixture(color,color);
+		try{
+			const before=f.state(),bar=f.control("popover").bars[which]!;
+			expect(bar.knob).toBe(`calc(0.5rem + (100% - 1rem) * ${ratio})`);
+			bar.press(8+224*ratio);
+			expect(f.previewColors()).toEqual([color,color]);
+			expect(f.state()).toEqual(before);
+		}finally{f.editor.timeline.discardPreview();f.editor.save.stop();}
+	});
+}
+
+for(const [which,beforeColor,x,expected] of [["hue","#ff0000",120,"#00ffff"],["alpha","#ff0000",8,"#ff000000"],["alpha","#ff000040",232,"#ff0000"],["alpha","#ff0000",0,"#ff000000"],["alpha","#ff000040",240,"#ff0000"]] as const){
+	test(`actual ${which} pointer at x=${x} reaches the position represented by the visible track`,async()=>{
+		const f=await fixture(beforeColor,beforeColor);
+		try{
+			const before=f.state();
+			f.control("popover").bars[which]!.press(x);
+			expect(f.previewColors()).toEqual([expected,expected]);
+			expect(f.state().preview).toBe(true);
+			expect(f.state().depth).toBe(before.depth);
+			f.editor.timeline.discardPreview();
+			expect(f.state()).toEqual(before);
+		}finally{f.editor.timeline.discardPreview();f.editor.save.stop();}
+	});
+}
+
+for (const [which, first, second, x, expected] of [
+	["hue", "#ff0000", "#00ff00", 120, "#00ffff"],
+	["alpha", "#ff0000", "#ff000040", 8, "#ff000000"],
+	["hue", "#ff0000", "#ff0000", 120, "#00ffff"],
+] as const) {
+	test(`Escape discards the actual held ${which} gesture (${first}/${second}) without changing history`, async () => {
+		const f = await fixture(second, first);
+		try {
+			const before = f.state(), picker = f.control("popover");
+			picker.bars[which]!.press(x);
+			expect(f.previewColors()).toEqual([expected, expected]);
+			expect(f.state().preview).toBe(true);
+			expect(f.state().depth).toBe(before.depth);
+			picker.dismissPopover();
+			picker.blur();
+			expect(f.state()).toEqual(before);
+			expect(f.previewColors()).toEqual([first, second]);
+			// A subsequent deliberate action still commits once.
+			f.control("popover").paste("#0000ff");
+			expect(f.colors()).toEqual(["#0000ff", "#0000ff"]);
+			expect(f.state().depth).toBe(before.depth + 1);
+			f.editor.command.undo();
+			expect(f.state()).toEqual(before);
+		} finally { f.editor.timeline.discardPreview(); f.editor.save.stop(); }
+	});
+}
+
+test("Escape cancels a Mixed saturation square gesture even when choosing the first clip's color", async () => {
+	const f = await fixture("#ff0000");
+	try {
+		const before = f.state(), picker = f.control("popover");
+		picker.chooseWhite!();
+		expect(f.previewColors()).toEqual(["#ffffff", "#ffffff"]);
+		expect(f.state().preview).toBe(true);
+		picker.dismissPopover();
+		expect(f.state()).toEqual(before);
+		expect(f.previewColors()).toEqual(["#ffffff", "#ff0000"]);
+	} finally { f.editor.timeline.discardPreview(); f.editor.save.stop(); }
+});
+
+test("Mixed color picker keeps its mounted component ancestry when a held preview temporarily makes both values equal", async () => {
+	const f = await fixture("#00ff00", "#ff0000");
+	try {
+		const before = f.state(), initial = f.control("popover", true);
+		expect(initial.mixed).toBe(true);
+		initial.bars.hue!.press(120);
+		expect(f.previewColors()).toEqual(["#00ffff", "#00ffff"]);
+		expect(f.state().preview).toBe(true);
+		const during = f.control("popover", true);
+		expect(during.mixed).toBe(false);
+		// React reconciles by type/key/position. A different enclosing
+		// component unmounts the active ColorPicker (including its popover and
+		// document drag handlers) immediately when the preview unifies values.
+		expect(during.pickerContainerType).toBe(initial.pickerContainerType);
+		initial.dismissPopover();
+		expect(f.state()).toEqual(before);
+		const restored = f.control("popover", true);
+		expect(restored.mixed).toBe(true);
+		expect(restored.pickerContainerType).toBe(initial.pickerContainerType);
+	} finally { f.editor.timeline.discardPreview(); f.editor.save.stop(); }
+});

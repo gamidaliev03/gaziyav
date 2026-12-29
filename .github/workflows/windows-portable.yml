@@ -140,6 +140,7 @@ jobs:
             ${{ runner.temp }}/gaziyav-windows-evidence/*/downloads/gaziyav-windows-smoke.mp4
           if-no-files-found: ignore
       - name: Make portable archive and its SHA-256 after passing the executable smoke
+        id: portable_package
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "Gaziyav-$env:GAZIYAV_VERSION-Windows-x64-portable.zip"
@@ -147,10 +148,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node desktop/windows/sha-sidecar.cjs $zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "checksum=$zip.sha256" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: Gaziyav-Windows-x64-portable
           path: |
-            ${{ runner.temp }}/Gaziyav-*-Windows-x64-portable.zip
-            ${{ runner.temp }}/Gaziyav-*-Windows-x64-portable.zip.sha256
+            ${{ steps.portable_package.outputs.zip }}
+            ${{ steps.portable_package.outputs.checksum }}
           if-no-files-found: error

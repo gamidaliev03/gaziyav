@@ -40,6 +40,9 @@ function selectedClips() {
 /** The selected clips' own params behind a row (Position, Scale, Opacity, Volume…). */
 function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 	const grouped = ROW_PARAM_KEYS[rowId];
+	// A non-uniform transform exposes each signed scale axis as its own row.
+	// Its displayed magnitude still comes from the animation at the playhead.
+	const singleScaleAxis = rowId === "transform.scaleX" || rowId === "transform.scaleY";
 	const keys = grouped ?? [rowId];
 	const mapped = (copied: CopiedValues): Record<string, ParamValue> | null => {
 		if (keys.every((key) => key in copied.values)) return Object.fromEntries(keys.map((key) => [key, copied.values[key]]));
@@ -52,7 +55,7 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 			for (const { element } of selectedClips()) {
 				const values = readParamValues(element, keys);
 				if (!values) continue;
-				if (grouped) {
+				if (grouped || singleScaleAxis) {
 					const { localTime } = getElementPlayhead({
 						playheadTime: EditorCore.getInstance().playback.getCurrentTime(),
 						startTime: element.startTime,
@@ -77,6 +80,10 @@ function clipParamsClipboard(rowId: string, label: string): RowValueClipboard {
 			const values = mapped(copied);
 			if (!values) return;
 			const editor = EditorCore.getInstance();
+			if (singleScaleAxis) {
+				applyVisibleRowValues(editor, values, "selected");
+				return;
+			}
 			if (!grouped) {
 				applyParamValues(editor, values, "selected");
 				return;

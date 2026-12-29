@@ -3,6 +3,7 @@ import { t as translate } from "@/i18n";
 import type { EditorCore } from "@/core";
 import { undoThisStep } from "./undo-notice";
 import { BULK_DELETE_NOTICE_MIN, deleteLiveSelection } from "./delete-selection";
+import { findCut, removeTransition, useSelectedCut } from "@/transitions/commands";
 
 function notifyBulkDelete({ editor, count, linked = 0 }: { editor: EditorCore; count: number; linked?: number }) {
 	// Linkage took sound, captions or layers along: said, with Undo (it went silently before — check-edit).
@@ -26,9 +27,9 @@ function countClips(editor: EditorCore): number {
 }
 
 /** Menu, keyboard and command palette use the same deletion receipt. Ripple is a
- * clip-removal policy, never permission to delete the owner of selected keys or mask
- * points. Read the specific selection live, before counting or deleting any clips.
- * Returns the number of clips removed (zero for a key/point edit). */
+ * clip-removal policy, never permission to delete the owner of selected keys, mask
+ * points or a transition. Read the specific selection live before deleting any clips.
+ * Returns the number of clips removed (zero for a key/point/transition edit). */
 export function deleteSelectionWithNotice(editor: EditorCore, ripple = false): number {
 	const kind = editor.selection.getActiveSelectionKind();
 	if (kind === "keyframes") {
@@ -43,6 +44,21 @@ export function deleteSelectionWithNotice(editor: EditorCore, ripple = false): n
 		const selection = editor.selection.getSelectedMaskPointSelection();
 		if (selection) editor.timeline.deleteFreeformPathMaskPoints(selection);
 		return 0;
+	}
+	// Final Cut binds ordinary Delete to ripple-delete. A clicked transition is a specific
+	// selection, not an invitation to ripple its neighboring clips (or join a plain cut).
+	if (ripple && kind === null) {
+		const cut = useSelectedCut.getState().cut;
+		const info = cut ? findCut(cut, editor.scenes.getActiveSceneOrNull()?.tracks ?? null) : null;
+		if (cut && info?.transition) {
+			if (info.locked) {
+				toast.info(translate("The track is locked: unlock it to edit its clips"));
+				return 0;
+			}
+			removeTransition(cut);
+			if (editor.command.getLastCommitStatus() === "committed") useSelectedCut.getState().setCut(null);
+			return 0;
+		}
 	}
 	const before = countClips(editor);
 	const count = deleteLiveSelection({ editor, ripple });

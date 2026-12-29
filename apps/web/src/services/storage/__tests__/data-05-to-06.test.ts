@@ -138,8 +138,8 @@ describe("DATA-05: preserve intentional magnetic gaps in portable archives", () 
 		spyOn(storageService, "loadProject").mockResolvedValue({
 			project: storageService.deserializeProject({ serializedProject: project }),
 		});
-		spyOn(storageService, "getProjectStorageInfo").mockResolvedValue({ mediaItems: 1 });
-		spyOn(storageService, "loadAllMediaAssets").mockResolvedValue([asset]);
+		spyOn(storageService, "listProjectMediaMetadata").mockResolvedValue([{ id: asset.id, name: asset.name, type: asset.type, size: vid.size, lastModified: vid.lastModified }]);
+		spyOn(storageService, "loadSelectedMediaAssets").mockResolvedValue([asset]);
 
 		// Export to .gaziyav
 		const blob = await projectFileBlob("proj-1");

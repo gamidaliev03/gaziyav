@@ -436,3 +436,88 @@ for(const scope of ["selected","track"] as const){
 		}finally{f.editor.save.stop();}
 	});
 }
+
+async function separateScaleFixture(axis:"X"|"Y"){
+	const f=await fixture();
+	const {TransformSection}=await import("../sections/transform");
+	const {InspectorRow}=await import("../components/inspector-ui");
+	const {RowValueMenu}=await import("../components/row-value-menu");
+	const {mediaTime}=await import("@/wasm");
+	const {resolveAnimationPathValueAtTime}=await import("@/animation");
+	const time=mediaTime({ticks:120000});
+	const refs=f.refs();
+	const paths=["transform.scaleX","transform.scaleY"];
+	const base=[[-1,-1],[1.2,1]];
+	const key=[[-1.5,-.75],[.8,.5]];
+	f.editor.timeline.updateElements({updates:f.clips().map(({element},i)=>({
+		...refs[i],patch:{params:{...element.params,...Object.fromEntries(paths.map((path,j)=>[path,base[i][j]]))}},
+	}))});
+	f.editor.timeline.upsertKeyframes({keyframes:refs.flatMap((ref,i)=>paths.map((propertyPath,j)=>({
+		...ref,propertyPath,time,value:key[i][j],
+	})))});
+	const rowId="transform.scale"+axis;
+	type El=import("react").ReactElement;
+	function find(node:ReactNode,predicate:(element:El)=>boolean):El|undefined{
+		if(Array.isArray(node)){for(const child of node){const result=find(child,predicate);if(result)return result;}return;}
+		if(!isValidElement(node))return;
+		return predicate(node)?node:find((node.props as {children?:ReactNode}).children,predicate);
+	}
+	const actualMenu=(index:number)=>{
+		f.editor.selection.setSelectedElements({elements:[refs[index]]});
+		let actions!:RowValueClipboard;
+		function Harness(){
+			const row=find(TransformSection({element:f.clips()[index].element,trackId:refs[index].trackId}),n=>n.type===InspectorRow&&(n.props as {rowId?:string}).rowId===rowId);
+			if(!row)throw Error("Actual separate Scale "+axis+" row missing");
+			const props=row.props as Parameters<typeof InspectorRow>[0];
+			const menu=RowValueMenu({rowId:props.rowId,label:String(props.label),clipboard:props.valueClipboard,children:createElement("div")});
+			const items=find(menu,n=>!!(n.props as {actions?:RowValueClipboard}).actions);
+			if(!items)throw Error("Actual Scale axis row menu missing");
+			actions=(items.props as {actions:RowValueClipboard}).actions;
+			return null;
+		}
+		renderToString(createElement(Harness));
+		return actions;
+	};
+	const visible=(index:number,path:string)=>{
+		const element=f.clips()[index].element;
+		return resolveAnimationPathValueAtTime({animations:element.animations,propertyPath:path,localTime:time,fallbackValue:element.params[path]});
+	};
+	return {...f,actualMenu,visible,rowId,otherId:axis==="X"?paths[1]:paths[0],expected:axis==="X"?-1.5:-.75};
+}
+
+for(const axis of ["X","Y"] as const){
+	test(`actual separate Scale ${axis} Copy uses animated signed value, not hidden base`,async()=>{
+		const f=await separateScaleFixture(axis);
+		try{
+			const visible=f.visible(0,f.rowId);
+			expect(visible).toBe(f.expected);
+			const copied=f.actualMenu(0).copy();
+			expect(copied?.values[f.rowId]).toBe(visible);
+			expect(f.clips()[0].element.params[f.rowId]).toBe(-1);
+		}finally{f.editor.save.stop();}
+	});
+	test(`actual separate Scale ${axis} Paste changes target key with sign, not base or other axis; one Undo`,async()=>{
+		const f=await separateScaleFixture(axis);
+		try{
+			const before=f.clips().map(({element})=>structuredClone(element));
+			const depth=f.editor.command.depth(),other=f.visible(1,f.otherId);
+			const menu=f.actualMenu(1),copied={label:"Scale "+axis,values:{[f.rowId]:f.expected}};
+			expect(menu.canPaste(copied)).toBe(true);
+			menu.paste(copied);
+			expect(f.visible(1,f.rowId)).toBe(f.expected);
+			expect(f.visible(1,f.otherId)).toBe(other);
+			const after=f.clips().map(({element})=>element);
+			expect(after[0]).toEqual(before[0]);
+			expect(after[1].params).toEqual(before[1].params);
+			expect(after[1].animations?.[f.otherId]).toEqual(before[1].animations?.[f.otherId]);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			const afterOnce=structuredClone(after);
+			menu.paste(copied);
+			expect(f.clips().map(({element})=>element)).toEqual(afterOnce);
+			expect(f.editor.command.depth()).toBe(depth+1);
+			f.editor.command.undo();
+			expect(f.clips().map(({element})=>element)).toEqual(before);
+			expect(f.editor.command.depth()).toBe(depth);
+		}finally{f.editor.save.stop();}
+	});
+}

@@ -141,6 +141,7 @@ export const RU_POLISH3: Record<string, string> = {
 	"The track is locked": "Дорожка закреплена",
 	"Select one clip": "Выделите один клип",
 	"Cut is unavailable for mask points. Use Delete.": "Вырезание точек маски недоступно. Используйте Delete.",
+	"Copy is unavailable for mask points.": "Копирование точек маски недоступно.",
 	"Put the playhead inside the clip": "Поставьте курсор внутрь клипа",
 	"Select a clip to mirror": "Выделите клип, чтобы отразить",
 	"Select a clip to rotate": "Выделите клип, чтобы повернуть",

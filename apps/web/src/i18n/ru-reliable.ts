@@ -82,6 +82,7 @@ export const RU_RELIABLE: Record<string, string> = {
 	"The selected copy is damaged and couldn't be restored.": "Выбранная копия повреждена и не может быть восстановлена.",
 	"Couldn't read media from the original project. {reason}": "Не удалось прочитать медиа из исходного проекта. {reason}",
 	"Couldn't copy all required media files for the restored project.": "Не удалось скопировать все необходимые медиафайлы для восстановленного проекта.",
+	"Couldn't copy required media. Retry or relink the missing files.": "Не удалось скопировать нужные файлы. Повторите попытку или укажите их расположение.",
 	"Couldn't verify all copied media files for the restored project.": "Не удалось проверить все скопированные медиафайлы для восстановленного проекта.",
 	"Couldn't restore this version in place. You can restore it as a new project instead.": "Не удалось восстановить эту версию на месте. Вы можете восстановить её как новый проект.",
 	"Restore cancelled because the project changed.": "Восстановление отменено, так как проект изменился.",

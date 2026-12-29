@@ -35,12 +35,15 @@ const OVERSCAN = 15;
 interface FontPickerProps {
 	defaultValue?: string;
 	onValueChange?: (value: string) => void;
+	/** An Inspector choice must still belong to the same live edit when its font finishes loading. */
+	isOwnerCurrent?: () => boolean;
 	className?: string;
 }
 
 export function FontPicker({
 	defaultValue,
 	onValueChange,
+	isOwnerCurrent,
 	className,
 }: FontPickerProps) {
 	const [open, setOpen] = useState(false);
@@ -65,6 +68,7 @@ export function FontPicker({
 
 	const handleSelect = useCallback(
 		async ({ family }: { family: string }) => {
+			if (isOwnerCurrent && !isOwnerCurrent()) return;
 			const selection = ++latestSelection.current;
 			if (!SYSTEM_FONTS.has(family) || isBundledFont(family)) {
 				try {
@@ -75,11 +79,11 @@ export function FontPicker({
 			}
 			// The font list remains usable during a slow font load. Never let an older
 			// choice that completes last overwrite the user’s newer choice.
-			if (selection !== latestSelection.current) return;
+			if (selection !== latestSelection.current || (isOwnerCurrent && !isOwnerCurrent())) return;
 			onValueChange?.(family);
 			setOpen(false);
 		},
-		[onValueChange],
+		[onValueChange, isOwnerCurrent],
 	);
 
 	useEffect(() => {

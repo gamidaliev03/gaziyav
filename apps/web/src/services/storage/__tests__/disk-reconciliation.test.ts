@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test, mock } from "bun:test";
 import { storageService } from "@/services/storage/service";
 import { projectBackups } from "@/services/storage/recovery";
+import * as tombstones from "@/services/storage/tombstones";
 import { reconcileDiskProject, type ProjectDiskCopy } from "@/services/storage/project-copy";
 import type { MediaAssetData, SerializedProject } from "@/services/storage/types";
 import type { IndexedDBAdapter } from "@/services/storage/indexeddb-adapter";
@@ -155,6 +156,58 @@ test("a stalled disk GET is aborted and still opens the valid local project", as
 	expect(timeout).toHaveBeenCalledWith(2_500);
 	expect(result?.project.metadata.name).toBe("Local edit");
 	expect(result?.fromBackup).toBeUndefined();
+	expect(put).not.toHaveBeenCalled();
+});
+
+test.each(["older", "equal", "unavailable"] as const)("a later IndexedDB edit while the %s mirror GET waits is the cut that opens", async (mirror) => {
+	const { put } = installStorage();
+	local = project(2, "Initially read", "old-media");
+	const earlier = local;
+	copy = mirror === "unavailable" ? null : diskCopy(project(mirror === "older" ? 1 : 2, "Mirror", "old-media"));
+	globalThis.fetch = Object.assign(async () => {
+		local = project(3, "Newer committed edit", "new-media");
+		return Response.json(copy);
+	}, { preconnect: originalFetch.preconnect });
+	const opened = await storageService.loadProjectOrBackup({ id });
+	expect(opened?.project.metadata.name).toBe("Newer committed edit");
+	expect(opened?.project.scenes[0].tracks.main.elements[0]).toMatchObject({ mediaId: "new-media" });
+	expect(local).not.toBe(earlier);
+	expect(put).not.toHaveBeenCalled();
+	expect(opened?.fromBackup).toBeUndefined();
+});
+
+test("a project deleted while awaiting its mirror must not reopen the deleted document", async () => {
+	const { put } = installStorage();
+	local = project(2, "Deleted project", "old-media");
+	copy = diskCopy(local);
+	let deleted = false;
+	spyOn(tombstones, "loadDeletionTombstones").mockImplementation(async () => deleted
+		? new Map([[id, { id, deletedAt: 3, generation: 1, mirrorRemoved: false }]])
+		: new Map());
+	globalThis.fetch = Object.assign(async () => {
+		deleted = true;
+		local = null;
+		return Response.json(copy);
+	}, { preconnect: originalFetch.preconnect });
+	expect(await storageService.loadProjectOrBackup({ id })).toBeNull();
+	expect(put).not.toHaveBeenCalled();
+	expect(local).toBeNull();
+});
+
+test("an unreadable current row after the mirror wait is not safe to reopen from the initial snapshot", async () => {
+	const { get, put } = installStorage();
+	local = project(2, "Earlier", "old-media");
+	copy = diskCopy(project(1, "Older mirror"));
+	let returnedMirror = false;
+	get.mockImplementation(async () => {
+		if (returnedMirror) throw new Error("current browser row unavailable");
+		return local;
+	});
+	globalThis.fetch = Object.assign(async () => {
+		returnedMirror = true;
+		return Response.json(copy);
+	}, { preconnect: originalFetch.preconnect });
+	await expect(storageService.loadProjectOrBackup({ id })).rejects.toThrow("current browser row unavailable");
 	expect(put).not.toHaveBeenCalled();
 });
 

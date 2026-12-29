@@ -72,9 +72,22 @@ export function toMedia(file: File, projectId: string, origin: "source" | "resul
 }
 
 /** Consume a local Studio result before releasing its temporary download. */
-export async function studioResultToMedia(fileId: string, name: string, type: string, projectId: string): Promise<MediaAsset> {
-	const download = await downloadMediaFile({ url: studioApi.fileUrl(fileId), name, type });
+export async function studioResultToMedia(fileId: string, name: string, type: string, projectId: string, signal?: AbortSignal, beforeImport?: () => void): Promise<MediaAsset> {
+	let download: Awaited<ReturnType<typeof downloadMediaFile>>;
 	try {
+		if (signal?.aborted) throw new StudioWaitStopped();
+		download = await downloadMediaFile({ url: studioApi.fileUrl(fileId), name, type, ...(signal && { signal }) });
+	} catch (error) {
+		// The accepted job already completed; stopping its download must not
+		// discard that receipt or make Retry dispatch another paid request.
+		if (signal?.aborted) throw new StudioWaitStopped();
+		throw error;
+	}
+	try {
+		// A buffered file may still arrive after Stop. Release any temporary
+		// download without importing it. Once import has started, let it finish.
+		if (signal?.aborted) throw new StudioWaitStopped();
+		beforeImport?.();
 		return await importToMedia(editor(), download.file, projectId, "result", undefined, !!download.release);
 	} finally {
 		await download.release?.().catch(() => {});
@@ -107,7 +120,17 @@ export async function startStudioJob(path: string, body: unknown): Promise<JobSt
  * the job center (the header's job list shows node runs like any other).
  */
 export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "onStage">, o: { title: string; kind?: "voice" | "lipsync" | "other"; typical?: number } = { title: "AI" }): Promise<JobState> {
-	const stop = () => void studioApi.cancel(job.id).catch(() => {});
+	// The Activity row and the node Stop both stop this exact receipt's local
+	// wait; a repeated click must not send another DELETE. Server cancellation
+	// is best effort: the receipt can still be picked up by an explicit Retry.
+	const wait = new AbortController();
+	const signal = wait.signal;
+	let ended = false;
+	const stop = () => {
+		if (ended || signal.aborted) return;
+		wait.abort();
+		void studioApi.cancel(job.id).catch(() => {});
+	};
 	const center = jobCenter.start({ kind: o.kind ?? "other", title: o.title, stage: "Starting", cancel: stop });
 	const offCancel = onCancel(ctl.signal, stop);
 	const t0 = Date.now();
@@ -115,16 +138,22 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 	let misses = 0;
 	let s = job;
 	try {
+		// A Start response can arrive already done after the person pressed Stop.
+		if (s.status === "running" || s.status === "done") aborted(signal);
 		while (s.status === "running") {
 			await new Promise((r) => setTimeout(r, 700));
-			aborted(ctl.signal);
+			aborted(signal);
 			try {
-				s = await studioApi.job(job.id);
+				s = await studioApi.job(job.id, signal);
 				misses = 0;
 			} catch (e) {
+				aborted(signal);
 				if (++misses >= 5) throw e;
 				continue;
 			}
+			// A buffered response can arrive after Stop. No more progress/pickup:
+			// the catch below keeps running/done receipts, clears confirmed terminals.
+			aborted(signal);
 			const stage = s.stages?.find((x) => x.status === "running");
 			const label = stage?.detail || stage?.title || "Working";
 			const told = stage?.progress ?? 0;
@@ -139,9 +168,9 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 		jobCenter.finish(center, "Ready");
 		return s;
 	} catch (e) {
-		if (s.status === "running" && (ctl.signal.aborted || (e as Error)?.name === "AbortError")) {
-			// The cancel call may be disconnected, or accepted while the service
-			// is still finishing paid work. No terminal status was observed.
+		if ((s.status === "running" || s.status === "done") && (signal.aborted || (e as Error)?.name === "AbortError")) {
+			// The service may still be finishing paid work, or a completed result
+			// may have arrived after Stop. Keep the accepted receipt without pickup.
 			jobCenter.update(center, { status: "cancelled", stage: "Stopped waiting. Retry checks the same job.", cancel: undefined });
 			throw new StudioWaitStopped();
 		}
@@ -149,6 +178,7 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 		else jobCenter.fail(center, (e as Error).message);
 		throw e;
 	} finally {
+		ended = true;
 		offCancel();
 	}
 }
@@ -157,7 +187,11 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 export async function studioJobOrNull(id: string | undefined, signal?: AbortSignal): Promise<JobState | null> {
 	if (!id) return null;
 	try {
-		return await studioApi.job(id);
+		const job = await studioApi.job(id, signal);
+		// Restored completed jobs bypass followStudio, so guard pickup here too.
+		// A late running state still goes through followStudio's cancel handler.
+		if (job.status === "done" && signal?.aborted) throw new StudioWaitStopped();
+		return job;
 	} catch (e) {
 		if (e instanceof Error && e.message.startsWith("Job not found")) return null;
 		// Stop during the first status read must not erase a known receipt

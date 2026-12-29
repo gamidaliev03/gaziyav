@@ -310,6 +310,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 							buffer: this.audioBuffer,
 							skipSamples: audioSkipSamples,
 							leadSamples: Math.round(lead * this.audioBuffer.sampleRate),
+							signal: this.abortController.signal,
 						})
 					: null;
 
@@ -461,11 +462,13 @@ export function audioFeeder({
 	buffer,
 	skipSamples,
 	leadSamples = 0,
+	signal,
 }: {
 	source: AudioSampleSource;
 	buffer: AudioBuffer;
 	skipSamples: number;
 	leadSamples?: number;
+	signal?: AbortSignal;
 }): { feedUntil: (fileSeconds: number) => Promise<void>; finish: () => Promise<void> } {
 	const { numberOfChannels, sampleRate, length } = buffer;
 	const channels = Array.from({ length: numberOfChannels }, (_, channel) => buffer.getChannelData(channel));
@@ -474,14 +477,18 @@ export function audioFeeder({
 	const mixSkip = Math.max(0, skipSamples - leadSamples);
 	let silenceSent = silence <= 0;
 	let start = Math.min(mixSkip, length);
+	const checkCancel = () => { if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError"); };
 	const add = async (sample: AudioSample) => {
 		try {
+			checkCancel();
 			await source.add(sample);
+			checkCancel();
 		} finally {
 			sample.close();
 		}
 	};
 	const next = async () => {
+		checkCancel();
 		if (!silenceSent) {
 			silenceSent = true;
 			await add(new AudioSample({ data: new Float32Array(silence * numberOfChannels), format: "f32-planar", numberOfChannels, sampleRate, timestamp: 0 }));

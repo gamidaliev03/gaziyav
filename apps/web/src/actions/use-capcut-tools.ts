@@ -6,7 +6,7 @@ import { useEditor } from "@/editor/use-editor";
 import { freezeFrame } from "@/motion/freeze";
 import { toggleReverse } from "@/motion/client";
 import { useTimelineStore } from "@/timeline/timeline-store";
-import { createCompoundClip, dismissCompoundClips } from "@/timeline/compound";
+import { createCompoundClip, dismissCompoundClips, DISMISS_TIMING_WARNING } from "@/timeline/compound";
 import { groupSelection, ungroupSelection } from "@/timeline/groups";
 import type { TimelineElement } from "@/timeline";
 import { toggleVoiceover } from "@/voiceover/recorder";
@@ -113,6 +113,7 @@ export function useCapcutTools() {
 		() => {
 			const result = dismissCompoundClips(editor);
 			if (result === "none") toast.info("Select a compound clip to dismiss it");
+			else if (result === "timing") toast.info(DISMISS_TIMING_WARNING);
 		},
 		undefined,
 	);

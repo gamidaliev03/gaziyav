@@ -116,6 +116,11 @@ export function buildSelectionActions(editor: EditorCore) {
 		toggleElementSelection,
 		clearElementSelection,
 		handleElementClick,
+		clearSubselection: () => {
+			const kind = editor.selection.getActiveSelectionKind();
+			// A body click leaves the owning clip selected but exits its key/vertex editing scope.
+			if (kind === "keyframes" || kind === "mask-points") editor.selection.clearMostSpecificSelection();
+		},
 	};
 }
 

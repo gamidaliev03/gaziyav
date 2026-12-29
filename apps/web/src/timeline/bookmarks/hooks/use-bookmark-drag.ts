@@ -113,10 +113,19 @@ export function useBookmarkDrag({
 			event.stopPropagation();
 			endPressRef.current?.();
 
+			// A marker is identified by time within a timeline, not globally. Another timeline may have a marker on
+			// exactly this frame; even A→B→A abandons the gesture that began before the switch.
+			const snapshot = () => ({
+				projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+				sessionRevision: editor.project.getSessionRevision(),
+				sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			});
+			const origin = snapshot();
 			const fromTime = bookmark.time;
 			const startX = event.clientX;
 			const startY = event.clientY;
 			let dragging = false;
+			let ended = false;
 			let currentTime = fromTime;
 			// A scene mark (src/chapters) never passes its neighbouring scene marks: it stays a frame inside them.
 			const marks = bookmark.chapter ? editor.scenes.getActiveScene().bookmarks.filter((b) => b.chapter && b.time !== fromTime).map((b) => b.time as number) : [];
@@ -127,6 +136,10 @@ export function useBookmarkDrag({
 			const keep = (t: MediaTime): MediaTime => (bookmark.chapter ? (Math.min(highest, Math.max(lowest, t)) as MediaTime) : t);
 
 			const end = () => {
+				if (ended) return;
+				ended = true;
+				stopProject();
+				stopScenes();
 				document.removeEventListener("mousemove", onMove);
 				document.removeEventListener("mouseup", onUp);
 				endPressRef.current = null;
@@ -135,6 +148,7 @@ export function useBookmarkDrag({
 			};
 			// Where the button came up (CapCut: the marker lands under the pointer), not the last move drawn.
 			const finish = (clientX: number) => {
+				if (ended) return;
 				const at = dragging ? (timeAt(clientX)?.snappedTime ?? currentTime) : null;
 				const landed = at === null ? null : keep(at);
 				end();
@@ -168,7 +182,16 @@ export function useBookmarkDrag({
 				setDragState({ isDragging: true, bookmarkTime: fromTime, currentTime });
 				latestRef.current.onSnapPointChange?.(snap.snapPoint);
 			};
-			const onUp = (upEvent: MouseEvent) => finish(upEvent.clientX);
+			const onUp = (upEvent: MouseEvent) => {
+				// Only the button which started this press can commit it.
+				if (upEvent.button === 0) finish(upEvent.clientX);
+			};
+			const changedContext = () => {
+				const next = snapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) end();
+			};
+			const stopProject = editor.project.subscribe(changedContext);
+			const stopScenes = editor.scenes.subscribe(changedContext);
 
 			document.addEventListener("mousemove", onMove);
 			document.addEventListener("mouseup", onUp);

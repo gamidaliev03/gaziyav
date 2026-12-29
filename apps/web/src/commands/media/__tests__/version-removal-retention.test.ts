@@ -370,6 +370,50 @@ test("copy of the saved cut keeps its referenced held original and all still-liv
 	} finally { releaseFixture(f); }
 });
 
+test.each(["timeline", "canvas"] as const)("Duplicate never publishes success after a required %s source read failed", async (kind) => {
+	const f = await fixture();
+	try {
+		const snapshot = structuredClone(f.saved.project);
+		const { emptyDoc, makeNode } = await import("@/nodes/model");
+		const { makeGapClip } = await import("@/timeline/gaps");
+		if (kind === "canvas") {
+			snapshot.scenes![0].tracks.main.elements = [makeGapClip({ start: wasm.ZERO_MEDIA_TIME, duration: wasm.mediaTime({ ticks: wasm.TICKS_PER_SECOND }) }) as never];
+			const boards = emptyDoc();
+			boards.list[0].nodes.push(
+				makeNode("video", { x: 0, y: 0 }, { mode: "media", source: { from: "media", id: f.mediaId } }),
+				makeNode("video", { x: 200, y: 0 }, { mode: "generate", source: { from: "media", id: "missing-dormant" },
+					takes: [{ type: "video", mediaId: "missing-dormant", madeAt: 0, sig: "old-optional-take" }] }),
+			);
+			snapshot.boards = boards;
+		}
+		await storage.saveSerializedProject({ serialized: snapshot });
+		const internal = storage as unknown as { readMediaEntry(args: { projectId: string; id: string }): Promise<{ metadata: MediaAssetData | null; stored: File | null }> };
+		const read = internal.readMediaEntry.bind(internal);
+		let failed = false;
+		const readSpy = spyOn(internal, "readMediaEntry").mockImplementation(async args => {
+			if (!failed && args.projectId === f.id && args.id === f.mediaId) {
+				failed = true;
+				throw new Error("synthetic transient source read refusal");
+			}
+			return read(args);
+		});
+		const existing = [...f.projects.keys()];
+		await expect(f.editor.project.duplicateProjects({ ids: [f.id] })).rejects.toThrow("required media");
+		expect(failed).toBe(true);
+		expect([...f.projects.keys()]).toEqual(existing);
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(f.deleted.filter(row => row.projectId === f.id)).toEqual([]);
+		readSpy.mockRestore();
+		const [copyId] = await f.editor.project.duplicateProjects({ ids: [f.id] });
+		expect(copyId).not.toBe(f.id);
+		expect(await bytes(f.allFiles.get(copyId)!.get(f.mediaId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(copyId)!.get(f.originalId)!)).toEqual(await bytes(f.original));
+		expect(f.projects.get(copyId)?.scenes?.[0].tracks.main.elements).toEqual(snapshot.scenes?.[0].tracks.main.elements);
+		if (kind === "canvas") expect(f.projects.get(copyId)?.boards?.list[0].nodes).toHaveLength(2);
+	} finally { releaseFixture(f); }
+});
+
 test("real prepareExit never starts destructive media IO while the source command history can still undo", async () => {
 	const f = await fixture();
 	// The fixture's actual saved checkpoint predates the files to be
@@ -940,6 +984,86 @@ test("Undo of an imported timeline clip cannot erase the full-quality media of a
 		expect(f.allFiles.get(f.id)!.has(cameraId!)).toBe(false);
 		expect(await bytes(f.allFiles.get(restored!)!.get(cameraId!)!)).toEqual(await bytes(f.original));
 	} finally {
+		removal.holdOutOfUseMedia(f.id, assetId, false);
+		if (cameraId) removal.holdOutOfUseMedia(f.id, cameraId, false);
+		releaseFixture(f);
+	}
+});
+
+test("late Retry completion after Undo cannot erase media already captured in a retained version", async () => {
+	const f = await fixture();
+	const { AddMediaAssetCommand, flushPendingMediaWrites, getFailedMediaImports } = await import("../add-media-asset");
+	const { InsertElementCommand } = await import("@/commands/timeline/element/insert-element");
+	const command = new AddMediaAssetCommand({ projectId: f.id, asset: {
+		name: f.copy.name, type: "video", file: f.copy, width: 96, height: 64, duration: 1, fps: 5, editingOriginal: f.original,
+	} });
+	const assetId = command.getAssetId();
+	let cameraId: string | undefined;
+	const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+	let pending: Promise<boolean> | undefined;
+	const save = storage.saveMediaAsset.bind(storage);
+	let first = true;
+	try {
+		spyOn(storage, "saveMediaAsset").mockImplementation(async args => {
+			if (args.projectId === f.id && args.mediaAsset.id === assetId && first) {
+				first = false;
+				throw new Error("synthetic initial import failure");
+			}
+			const result = await save(args);
+			if (args.projectId === f.id && args.mediaAsset.editingOriginalOf === assetId) {
+				entered.resolve();
+				await release.promise; // bytes actually committed, receipt still pending
+			}
+			return result;
+		});
+		f.editor.command.execute({ command });
+		await flushPendingMediaWrites(f.id);
+		const notice = getFailedMediaImports(f.id)[0];
+		expect(notice).toBeDefined();
+		expect(f.editor.media.getAssets().some(a => a.id === assetId)).toBe(false);
+		pending = notice.retry();
+		await entered.promise;
+		cameraId = f.editor.media.getEditingOriginal(assetId)?.id;
+		expect(cameraId).toBeDefined();
+		expect(await bytes(f.allFiles.get(f.id)!.get(assetId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(f.id)!.get(cameraId!)!)).toEqual(await bytes(f.original));
+		const element = { id: "retried", type: "video", mediaId: assetId, name: f.copy.name,
+			startTime: wasm.ZERO_MEDIA_TIME, duration: wasm.mediaTime({ ticks: wasm.TICKS_PER_SECOND }),
+			trimStart: wasm.ZERO_MEDIA_TIME, trimEnd: wasm.ZERO_MEDIA_TIME, params: {},
+		} as TimelineElement & { type: "video" };
+		f.editor.command.execute({ command: new InsertElementCommand({ element, placement: { mode: "auto", trackType: "video" } }) });
+		await storage.saveSerializedProject({ serialized: storage.serializeProject({ project: { ...f.editor.project.getActiveOrNull()!, scenes: f.editor.scenes.getScenes() } }) });
+		expect(await f.editor.project.backupNow()).toBe(true);
+		const version = (await recovery.projectBackups.list({ projectId: f.id })).find(item =>
+			item.project.scenes?.some(scene => scene.tracks.main.elements.some(clip => "mediaId" in clip && clip.mediaId === assetId)))!;
+		expect(version).toBeDefined();
+		f.editor.command.undo();
+		f.editor.command.undo();
+		expect(f.editor.media.getAssets().some(a => a.id === assetId)).toBe(false);
+		expect(f.editor.scenes.getActiveSceneOrNull()!.tracks.main.elements).toHaveLength(0);
+		await storage.saveSerializedProject({ serialized: storage.serializeProject({ project: { ...f.editor.project.getActiveOrNull()!, scenes: f.editor.scenes.getScenes() } }) });
+		release.resolve();
+		expect(await pending).toBe(false);
+		await flushPendingMediaWrites(f.id);
+		expect(f.allFiles.get(f.id)!.has(assetId)).toBe(true);
+		expect(f.allFiles.get(f.id)!.has(cameraId!)).toBe(true);
+		expect(removal.isHeldForRemoval(f.id, assetId)).toBe(true);
+		expect(removal.isHeldForRemoval(f.id, cameraId!)).toBe(true);
+		f.editor.project.closeProject();
+		const restored = await f.editor.project.restoreVersionAsNewProject({ id: f.id, createdAt: version.createdAt });
+		expect(restored).not.toBeNull();
+		expect(await bytes(f.allFiles.get(restored!)!.get(assetId)!)).toEqual(await bytes(f.copy));
+		expect(await bytes(f.allFiles.get(restored!)!.get(cameraId!)!)).toEqual(await bytes(f.original));
+		// Expiration is restricted to these synthetic backups and media.
+		await recovery.projectBackups.removeAll({ projectId: f.id });
+		await removal.purgeRemovedMedia(f.id);
+		expect(f.allFiles.get(f.id)!.has(assetId)).toBe(false);
+		expect(f.allFiles.get(f.id)!.has(cameraId!)).toBe(false);
+		expect(await bytes(f.allFiles.get(restored!)!.get(cameraId!)!)).toEqual(await bytes(f.original));
+	} finally {
+		release.resolve();
+		await pending?.catch(() => {});
+		await flushPendingMediaWrites(f.id);
 		removal.holdOutOfUseMedia(f.id, assetId, false);
 		if (cameraId) removal.holdOutOfUseMedia(f.id, cameraId, false);
 		releaseFixture(f);

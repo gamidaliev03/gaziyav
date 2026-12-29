@@ -89,7 +89,7 @@ export function measureTextElement({
 	/** Pass the frame when the caller already resolved it (avoids recomputing). */
 	animFrame?: TextAnimFrame;
 }): MeasuredTextElement {
-	const text = buildTextLayoutParamsFromElement({ element, canvasWidth, canvasHeight });
+	const text = buildTextLayoutParamsFromElement({ element, canvasWidth, canvasHeight, localTime });
 	const design = resolveDesignState({ element, localTime, textColor: "#ffffff" });
 	// a counter: the numbers in the text run up from 0 during the entrance
 	if (design?.spec.count) text.content = countUp(text.content, countProgress(design));
@@ -174,11 +174,21 @@ export function buildTextLayoutParamsFromElement({
 	element,
 	canvasWidth,
 	canvasHeight,
+	localTime = 0,
 }: {
 	element: TextElement;
 	canvasWidth?: number;
 	canvasHeight?: number;
+	localTime?: number;
 }): TextLayoutParams {
+	// Keep the measured glyphs, wrapping, selection and export on the same
+	// local-time typography values shown by the keyframe-enabled Inspector.
+	const numberAtTime = (key: string, fallback: number) => resolveAnimationPathValueAtTime({
+		animations: element.animations,
+		propertyPath: key,
+		localTime: Math.max(0, localTime),
+		fallbackValue: readNumberParam({ params: element.params, key, fallback }),
+	});
 	const boxPercent = readNumberParam({
 		params: element.params,
 		key: "box.width",
@@ -208,11 +218,7 @@ export function buildTextLayoutParamsFromElement({
 			key: "content",
 			fallback: "Default text",
 		}),
-		fontSize: readNumberParam({
-			params: element.params,
-			key: "fontSize",
-			fallback: 15,
-		}),
+		fontSize: numberAtTime("fontSize", 15),
 		fontFamily: readStringParam({
 			params: element.params,
 			key: "fontFamily",
@@ -234,27 +240,15 @@ export function buildTextLayoutParamsFromElement({
 			value: element.params.textDecoration,
 			fallback: "none",
 		}),
-		letterSpacing: readNumberParam({
-			params: element.params,
-			key: "letterSpacing",
-			fallback: DEFAULTS.text.letterSpacing,
-		}),
-		lineHeight: readNumberParam({
-			params: element.params,
-			key: "lineHeight",
-			fallback: DEFAULTS.text.lineHeight,
-		}),
+		letterSpacing: numberAtTime("letterSpacing", DEFAULTS.text.letterSpacing),
+		lineHeight: numberAtTime("lineHeight", DEFAULTS.text.lineHeight),
 		textTransform: readTextTransform({ value: element.params.textTransform }),
 		strokeWidthPercent: readBooleanParam({
 			params: element.params,
 			key: "stroke.enabled",
 			fallback: false,
 		})
-			? readNumberParam({
-					params: element.params,
-					key: "stroke.width",
-					fallback: DEFAULTS.text.style.stroke.width,
-				})
+			? resolveTextStrokeWidthAtTime({ element, localTime })
 			: 0,
 	};
 }
@@ -474,6 +468,16 @@ function resolveActiveWord({
 	return { index, age, progress: Math.min(1, Math.max(0, age / Math.max(0.05, end - start))) };
 }
 
+/** The measured wrap/fit allowance and the drawn outline must use the same keyed width. */
+function resolveTextStrokeWidthAtTime({ element, localTime }: { element: TextElement; localTime: number }): number {
+	return resolveAnimationPathValueAtTime({
+		animations: element.animations,
+		propertyPath: "stroke.width",
+		localTime: Math.max(0, localTime),
+		fallbackValue: readNumberParam({ params: element.params, key: "stroke.width", fallback: DEFAULTS.text.style.stroke.width }),
+	});
+}
+
 /** Stroke / shadow / gradient / highlight paint settings stored in text element params. */
 export function buildTextPaintFromElement({
 	element,
@@ -489,6 +493,10 @@ export function buildTextPaintFromElement({
 }): TextPaintStyle {
 	const params = element.params;
 	const style = DEFAULTS.text.style;
+	const shadowNumber = (key: string, fallback: number) => resolveAnimationPathValueAtTime({
+		animations: element.animations, propertyPath: key, localTime: Math.max(0, localTime),
+		fallbackValue: readNumberParam({ params, key, fallback }),
+	});
 	const highlightMode = readHighlightMode(params["highlight.mode"]);
 	let highlight: TextPaintStyle["highlight"] = null;
 	if (highlightMode !== "none") {
@@ -499,6 +507,12 @@ export function buildTextPaintFromElement({
 			fallbackValue: readNumberParam({ params, key: "highlight.index", fallback: -1 }),
 		});
 		const active = resolveActiveWord({ element, localTime, manualIndex });
+		const authoredScale = resolveAnimationPathValueAtTime({
+			animations: element.animations,
+			propertyPath: "highlight.scale",
+			localTime: Math.max(0, localTime),
+			fallbackValue: readNumberParam({ params, key: "highlight.scale", fallback: style.highlight.scale }),
+		});
 		highlight = {
 			mode: highlightMode,
 			color: resolveAnimationPathValueAtTime({
@@ -508,15 +522,9 @@ export function buildTextPaintFromElement({
 				fallbackValue: readStringParam({ params, key: "highlight.color", fallback: style.highlight.color }),
 			}),
 			index: active.index,
-			scale:
-				highlightMode === "pop"
-					? wordPopScale({ age: active.age })
-					: resolveAnimationPathValueAtTime({
-							animations: element.animations,
-							propertyPath: "highlight.scale",
-							localTime: Math.max(0, localTime),
-							fallbackValue: readNumberParam({ params, key: "highlight.scale", fallback: style.highlight.scale }),
-						}),
+			// Pop is an entrance multiplier, not a replacement for the Inspector's
+			// authored word scale. With the default of 1 the legacy preset is unchanged.
+			scale: highlightMode === "pop" ? authoredScale * wordPopScale({ age: active.age }) : authoredScale,
 			age: active.age,
 			progress: active.progress,
 		};
@@ -525,20 +533,31 @@ export function buildTextPaintFromElement({
 		textColor,
 		stroke: readBooleanParam({ params, key: "stroke.enabled", fallback: false })
 			? {
-					color: readStringParam({ params, key: "stroke.color", fallback: style.stroke.color }),
-					widthPercent: readNumberParam({ params, key: "stroke.width", fallback: style.stroke.width }),
+					color: resolveAnimationPathValueAtTime({
+						animations: element.animations, propertyPath: "stroke.color", localTime: Math.max(0, localTime),
+						fallbackValue: readStringParam({ params, key: "stroke.color", fallback: style.stroke.color }),
+					}),
+					widthPercent: resolveTextStrokeWidthAtTime({ element, localTime }),
 				}
 			: null,
 		shadow: readBooleanParam({ params, key: "shadow.enabled", fallback: false })
 			? {
-					color: readStringParam({ params, key: "shadow.color", fallback: style.shadow.color }),
-					blurPercent: readNumberParam({ params, key: "shadow.blur", fallback: style.shadow.blur }),
-					offsetXPercent: readNumberParam({ params, key: "shadow.offsetX", fallback: style.shadow.offsetX }),
-					offsetYPercent: readNumberParam({ params, key: "shadow.offsetY", fallback: style.shadow.offsetY }),
+					// The Inspector can keyframe these four text-shadow fields. Read
+					// the same authored local-time values for preview and export.
+					color: resolveAnimationPathValueAtTime({
+						animations: element.animations, propertyPath: "shadow.color", localTime: Math.max(0, localTime),
+						fallbackValue: readStringParam({ params, key: "shadow.color", fallback: style.shadow.color }),
+					}),
+					blurPercent: shadowNumber("shadow.blur", style.shadow.blur),
+					offsetXPercent: shadowNumber("shadow.offsetX", style.shadow.offsetX),
+					offsetYPercent: shadowNumber("shadow.offsetY", style.shadow.offsetY),
 				}
 			: null,
 		gradientColor: readBooleanParam({ params, key: "gradient.enabled", fallback: false })
-			? readStringParam({ params, key: "gradient.color", fallback: style.gradient.color })
+			? resolveAnimationPathValueAtTime({
+					animations: element.animations, propertyPath: "gradient.color", localTime: Math.max(0, localTime),
+					fallbackValue: readStringParam({ params, key: "gradient.color", fallback: style.gradient.color }),
+				})
 			: null,
 		highlight,
 		reveal: animFrame ? animFrame.reveal : 1,

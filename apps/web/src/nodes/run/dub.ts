@@ -12,7 +12,7 @@ import { useStudioStore } from "@/studio/client/studio-store";
 import { estimateSpeechSeconds, getModel, type LipsyncModel } from "@/studio/shared/models";
 import { transcribeWords } from "@/transcribe/client";
 import type { BoardNode, NodeJob, NodeOutput } from "../model";
-import type { NodeRunner, PriceQuote, RunCtl } from "../types";
+import { type NodeRunner, type PriceQuote, type RunCtl, StudioWaitStopped } from "../types";
 import type { StepCtl } from "../engine";
 import { aborted, assetInProject, budgetOf, followStudio, keyProblem, secondsOf, soundPiece, str, studioJobOrNull, verifyRun } from "./common";
 import { lipModelOf, lipsyncFiles, lipsyncListUsd, lipsyncResult } from "./lipsync";
@@ -58,8 +58,18 @@ async function dubLips(node: BoardNode, video: NodeOutput, sound: NodeOutput, la
 	// the face clip is the run's own file: the project may have changed while the voice was made — it is read from the
 	// project the run was started in (the lipsync that follows works with it).
 	const lipCtl: StepCtl = budget === undefined ? ctl : { ...ctl, budgetUsd: Math.max(0, budget - (sound.costUsd ?? 0)) };
-	const out = await lipsyncFiles({ face: video, sound, model, fit: str(node.params.fit), ctl: lipCtl, name: `Dub ${language}` });
-	return { ...out, costUsd: Math.round(((out.costUsd ?? 0) + (sound.costUsd ?? 0)) * 1e4) / 1e4 };
+	let dispatched = false;
+	try {
+		aborted(ctl.signal);
+		const out = await lipsyncFiles({ face: video, sound, model, fit: str(node.params.fit), ctl: lipCtl, name: `Dub ${language}`, onDispatch: () => { dispatched = true; } });
+		return { ...out, costUsd: Math.round(((out.costUsd ?? 0) + (sound.costUsd ?? 0)) * 1e4) / 1e4 };
+	} catch (error) {
+		// The completed voice is still the accepted receipt while preparing
+		// the second stage. Stop before dispatch preserves it for explicit
+		// Retry; after dispatch, do not reinterpret the next job's outcome.
+		if (!dispatched && ctl.signal.aborted) throw new StudioWaitStopped();
+		throw error;
+	}
 }
 
 export const dubRunner: NodeRunner = {
@@ -91,7 +101,6 @@ export const dubRunner: NodeRunner = {
 		verifyRun(ctl);
 		// the voice and the lips: two calls, one node (its job is the one running now)
 		const sound = await speak({ text, model: speech, voice: str(node.params.voice), style: str(node.params.style), lang: language }, ctl, model.id);
-		aborted(ctl.signal);
 		// what is left of the agreed sum after the voice (as speakAndLipsync: agreed − the voice's cost)
 		return dubLips(node, video, sound, language, ctl, model);
 	},
@@ -105,9 +114,17 @@ export const dubRunner: NodeRunner = {
 		const language = languageOf(str(node.params.language))?.code ?? "en";
 		if (job.api === "voice") {
 			const video = (ctl as StepCtl).inputs?.video?.[0];
-			if (!video) return null;
+			const restoreInputs = "Restore the original dub inputs to Retry. The voice receipt is kept.";
+			// A live/completed first-stage voice is not a lost job just because
+			// the graph changed. Preserve its receipt; never start a different dub.
+			if (!video) throw new Error(restoreInputs);
+			const requireOriginalInputs = () => {
+				if (ctl.stillCurrent && !ctl.stillCurrent()) throw new Error(restoreInputs);
+			};
+			requireOriginalInputs();
 			const said = s.status === "running" ? await followStudio(s, ctl, { title: "Voice-over", kind: "voice", typical: 12 }) : s;
-			aborted(ctl.signal);
+			if (ctl.signal.aborted) throw new StudioWaitStopped();
+			requireOriginalInputs();
 			// A recovered voice receipt authorizes the original lipsync choice, not the first
 			// available paid model of another service. The voice receipt keeps its own model
 			// even in old results that do not carry `made.modelId`.
@@ -132,12 +149,13 @@ export const dubRunner: NodeRunner = {
 			if (ceiling === undefined || !Number.isFinite(ceiling) || ceiling < 0 || !Number.isFinite(said.cost) || said.cost < 0) {
 				throw new Error("The approved dub budget cannot be restored. No new lipsync was started. The earlier receipt is kept.");
 			}
-			const sound = await voiceResult(said.result, said.cost, ctl.projectId);
-			if (ctl.stillCurrent && !ctl.stillCurrent()) return null;
+			const sound = await voiceResult(said.result, said.cost, ctl.projectId, ctl.signal, requireOriginalInputs);
+			if (ctl.signal.aborted) throw new StudioWaitStopped();
+			requireOriginalInputs();
 			const resumed: StepCtl = { ...ctl, budgetUsd: ceiling };
 			return dubLips(node, video, sound, language, resumed, model);
 		}
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
-		return lipsyncResult(done.result, done.cost, ctl.projectId, `Dub ${language}`, job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);
+		return lipsyncResult(done.result, done.cost, ctl.projectId, `Dub ${language}`, job.modelId ? getModel(job.modelId).title : lipModelOf(node).title, ctl.signal);
 	},
 };

@@ -67,7 +67,7 @@ export interface ElementSelectionApi {
 	groupOf: (ref: ElementRef) => ElementRef[];
 	select: (ref: ElementRef) => void;
 	handleClick: (args: ElementRef & { isMultiKey: boolean; isRangeKey?: boolean }) => void;
-	clearKeyframeSelection: () => void;
+	clearSubselection: () => void;
 }
 
 export interface PlaybackReader {
@@ -534,7 +534,7 @@ export class ElementInteractionController {
 			return;
 		}
 
-		this.deps.selection.clearKeyframeSelection();
+		this.deps.selection.clearSubselection();
 	};
 
 	private activate(): void {

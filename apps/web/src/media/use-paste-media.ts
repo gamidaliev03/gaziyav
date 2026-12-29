@@ -183,6 +183,12 @@ export function usePasteMedia() {
 					? (window.getSelection()?.toString() ?? "")
 					: "";
 			if (selectedText.length > 0) return;
+			// A menu-triggered native Copy/Cut may have no keydown. Mask points have no
+			// clipboard representation: do not stamp the marker of a previous successful copy.
+			if (editor.selection.getActiveSelectionKind() === "mask-points") {
+				event.preventDefault();
+				return;
+			}
 			if (!editor.clipboard.hasEntry() || !editor.clipboard.isRecentCopy()) return;
 			if (editor.clipboard.writeMarkerToDataTransfer(event.clipboardData)) {
 				event.preventDefault();

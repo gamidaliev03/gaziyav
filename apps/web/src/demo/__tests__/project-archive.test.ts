@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { storageService } from "@/services/storage/service";
-import type { SerializedProject } from "@/services/storage/types";
+import type { MediaAssetData, SerializedProject } from "@/services/storage/types";
 import type { MediaAsset } from "@/media/types";
 import { decode, encode, type Header } from "../project-format";
 import { importProjectFile, projectArchiveName, projectFileBlob } from "../project-file";
@@ -36,8 +36,8 @@ function storageStubs() {
 function persisted(project: SerializedProject, assets: MediaAsset[]) {
 	spyOn(storageService, "loadProject").mockResolvedValue({ project: {} as never });
 	spyOn(storageService, "serializeProject").mockReturnValue(project);
-	spyOn(storageService, "getProjectStorageInfo").mockResolvedValue({ mediaItems: assets.length });
-	spyOn(storageService, "loadAllMediaAssets").mockResolvedValue(assets);
+	spyOn(storageService, "listProjectMediaMetadata").mockResolvedValue(assets.map(({ file, url: _url, ...meta }) => ({ ...meta, size: file.size, lastModified: file.lastModified })));
+	spyOn(storageService, "loadSelectedMediaAssets").mockImplementation(async ({ ids }) => assets.filter(a => ids.includes(a.id)));
 }
 
 afterEach(() => mock.restore());
@@ -111,6 +111,62 @@ test("failed copy rolls back media without publishing a partial project", async 
 	expect(remove).toHaveBeenCalledWith({ id });
 });
 
+test("archive publication receipt failure never clears a committed imported project's media", async () => {
+	const proxy = await video("clip-1.mp4");
+	const original = await video("clip-2.mp4");
+	const project = timeline();
+	project.scenes[0].tracks.main.elements.push({
+		id: "shot", type: "video", mediaId: "proxy", name: "Shot", startTime: 0, duration: 120000,
+		trimStart: 0, trimEnd: 0, params: {}, effects: [],
+	} as never);
+	const { m, save, clear, remove } = storageStubs();
+	const files = new Map<string, Map<string, File>>();
+	const rows = new Map<string, SerializedProject>([[project.metadata.id, project]]);
+	m.mockImplementation(async ({ projectId, mediaAsset }) => {
+		const current = files.get(projectId) ?? new Map<string, File>();
+		current.set(mediaAsset.id, mediaAsset.file);
+		files.set(projectId, current);
+		return { inPlace: false };
+	});
+	save.mockImplementation(async ({ serialized }) => {
+		rows.set(serialized.metadata.id, serialized); // committed before losing its receipt
+		throw new Error("publication receipt lost");
+	});
+	remove.mockImplementation(async () => { throw new Error("deletion could not be recorded"); });
+	clear.mockImplementation(async ({ projectId }) => { files.delete(projectId); });
+	const raw = spyOn(storageService, "readStoredProject").mockImplementation(async ({ id }) => rows.get(id) ?? null);
+	const archive = encode({ project, media: [
+		entry("proxy", proxy, { editingOriginalId: "camera" }),
+		entry("camera", original, { editingOriginalOf: "proxy" }),
+	]}, [proxy, original]);
+	await expect(importProjectFile(archive)).rejects.toThrow("publication receipt lost");
+	const id = save.mock.calls[0][0].serialized.metadata.id;
+	expect(id).not.toBe(project.metadata.id);
+	expect(rows.get(id)?.scenes[0].tracks.main.elements[0]).toMatchObject({ mediaId: "proxy" });
+	expect(rows.get(project.metadata.id)).toBe(project);
+	expect(files.get(id)?.size).toBe(2);
+	expect(Buffer.from(await files.get(id)!.get("proxy")!.arrayBuffer())).toEqual(Buffer.from(await proxy.arrayBuffer()));
+	expect(Buffer.from(await files.get(id)!.get("camera")!.arrayBuffer())).toEqual(Buffer.from(await original.arrayBuffer()));
+	expect(raw).toHaveBeenCalledWith({ id });
+	expect(remove).not.toHaveBeenCalled();
+	expect(clear).not.toHaveBeenCalled();
+});
+
+test.each(["absent", "unreadable", "malformed"] as const)("archive publication rollback checks raw project state: %s", async (state) => {
+	const file = await video("clip-1.mp4");
+	const { m, save, clear, remove } = storageStubs();
+	save.mockRejectedValue(new Error("publication failed"));
+	const raw = spyOn(storageService, "readStoredProject");
+	if (state === "unreadable") raw.mockImplementation(async () => { throw new Error("storage read failed"); });
+	else raw.mockResolvedValue(state === "absent" ? null : {});
+	await expect(importProjectFile(encode({ project: timeline(), media: [entry("asset", file)] }, [file]))).rejects.toThrow("publication failed");
+	const id = m.mock.calls[0][0].projectId;
+	expect(raw).toHaveBeenCalledWith({ id });
+	expect(remove).not.toHaveBeenCalled();
+	if (state === "absent") expect(clear).toHaveBeenCalledTimes(1), expect(clear).toHaveBeenCalledWith({ projectId: id });
+	else expect(clear).not.toHaveBeenCalled();
+});
+
 test("archive export embeds both the linked original and editing copy without exporting private paths", async () => {
 	const proxy = await video("clip-1.mp4");
 	const original = await video("clip-2.mp4");
@@ -124,7 +180,7 @@ test("archive export embeds both the linked original and editing copy without ex
 	expect(result.header.media[1].meta.inPlace).toBeUndefined();
 	expect(Buffer.from(await result.files[0].arrayBuffer())).toEqual(Buffer.from(await proxy.arrayBuffer()));
 	expect(Buffer.from(await result.files[1].arrayBuffer())).toEqual(Buffer.from(await original.arrayBuffer()));
-	spyOn(storageService, "loadAllMediaAssets").mockResolvedValue([asset("proxy", proxy)]);
+	spyOn(storageService, "loadSelectedMediaAssets").mockResolvedValue([asset("proxy", proxy)]);
 	await expect(projectFileBlob("original-project")).rejects.toThrow("missing or damaged");
 });
 
@@ -179,4 +235,101 @@ test("archive roundtrip retains explicit original ownership and both the old and
 	const rendered = await withExportOriginals({ assets, originals, canDecode: async () => true });
 	expect(Buffer.from(await rendered.find(asset => asset.id === "proxy")!.file.arrayBuffer())).toEqual(Buffer.from(await green.arrayBuffer()));
 	expect(Buffer.from(await imported.find(asset => asset.id === "old")!.file.arrayBuffer())).toEqual(Buffer.from(await red.arrayBuffer()));
+});
+
+test("current archive excludes backup-only removed media but preserves a held clip's transitive original", async () => {
+	const { holdOutOfUseMedia, isHeldForRemoval } = await import("@/commands/media/remove-media-asset");
+	const { splitEditingOriginals } = await import("@/media/editing-originals");
+	const { isMediaPoolAsset } = await import("@/media/visibility");
+	const project = timeline();
+	const p = await video("clip-1.mp4"), o = await video("clip-2.mp4");
+	project.scenes![0].tracks.main.elements = [{
+		id: "saved-cut", name: "Saved cut", type: "video", mediaId: "required",
+		startTime: 0, duration: 120000, trimStart: 0, trimEnd: 0, params: {},
+	} as never];
+	const asset = (id: string, file: File, extra: Partial<MediaAsset> = {}): MediaAsset =>
+		({ id, name: file.name, type: "video", file, ...extra });
+	const assets = [
+		asset("current-visible", p),
+		asset("history-only", o),
+		asset("required", p, { editingOriginalId: "chosen-camera",
+			neural: { effect: "ai.synthetic", scope: "media", key: "x", label: "x", params: {}, sourceId: "derived-source", originalId: "derived-source", offset: 0 } }),
+		asset("chosen-camera", o, { editingOriginalOf: "required" }),
+		asset("unselected-camera", p, { editingOriginalOf: "required" }),
+		asset("derived-source", o, { ephemeral: true }),
+	];
+	const held = ["history-only", "required", "chosen-camera", "unselected-camera", "derived-source"];
+	for (const id of held) holdOutOfUseMedia(project.metadata.id, id, true);
+	try {
+		persisted(project, assets);
+		const archive = await projectFileBlob(project.metadata.id);
+		const decoded = await decode(archive);
+		expect(decoded.header.media.map(m => m.meta.id)).toEqual(["current-visible", "required", "chosen-camera", "derived-source"]);
+		const { m } = storageStubs();
+		const imported = await importProjectFile(archive);
+		const copied = m.mock.calls.map(([args]) => args.mediaAsset);
+		expect(splitEditingOriginals(copied).assets.filter(isMediaPoolAsset).map(a => a.id)).toEqual(["current-visible", "required"]);
+		expect(isHeldForRemoval(imported, "history-only")).toBe(false);
+		expect(await copied.find(a => a.id === "chosen-camera")!.file.arrayBuffer()).toEqual(await o.arrayBuffer());
+	} finally {
+		for (const id of held) holdOutOfUseMedia(project.metadata.id, id, false);
+	}
+});
+
+test("a missing backup-only file is not read, but missing current or selected original media fails closed", async () => {
+	const { holdOutOfUseMedia } = await import("@/commands/media/remove-media-asset");
+	const project = timeline();
+	const file = await video("clip-1.mp4");
+	const current: MediaAsset = { id: "current", name: file.name, type: "video", file };
+	const history: MediaAsset = { id: "old", name: "Removed.mp4", type: "video", file };
+	holdOutOfUseMedia(project.metadata.id, history.id, true);
+	try {
+		persisted(project, [current, history]);
+		const selected = spyOn(storageService, "loadSelectedMediaAssets").mockImplementation(async ({ ids }) => {
+			expect(ids).toEqual(["current"]);
+			return [current];
+		});
+		const archive = await decode(await projectFileBlob(project.metadata.id));
+		expect(archive.header.media.map(m => m.meta.id)).toEqual(["current"]);
+		selected.mockResolvedValue([]);
+		await expect(projectFileBlob(project.metadata.id)).rejects.toThrow("missing or damaged");
+		// A current authoritative original without a row must not be quietly
+		// downgraded to the editing copy, even when every visible file exists.
+		const inventory: MediaAssetData[] = [
+			{ id: current.id, name: current.name, type: current.type, size: file.size, lastModified: file.lastModified, editingOriginalId: "missing-camera" },
+		];
+		spyOn(storageService, "listProjectMediaMetadata").mockResolvedValue(inventory);
+		await expect(projectFileBlob(project.metadata.id)).rejects.toThrow("missing or damaged");
+	} finally { holdOutOfUseMedia(project.metadata.id, history.id, false); }
+});
+
+test("legacy reverse original held in history still follows a current preview; explicit null does not retain an old held original", async () => {
+	const { holdOutOfUseMedia } = await import("@/commands/media/remove-media-asset");
+	const project = timeline();
+	const file = await video("clip-1.mp4");
+	const assets: MediaAsset[] = [
+		{ id: "legacy", name: file.name, type: "video", file },
+		{ id: "legacy-original", name: file.name, type: "video", file, editingOriginalOf: "legacy" },
+		{ id: "direct", name: file.name, type: "video", file, editingOriginalId: null },
+		{ id: "old-original", name: file.name, type: "video", file, editingOriginalOf: "direct" },
+	];
+	for (const id of ["legacy-original", "old-original"]) holdOutOfUseMedia(project.metadata.id, id, true);
+	try {
+		persisted(project, assets);
+		const archive = await decode(await projectFileBlob(project.metadata.id));
+		expect(archive.header.media.map(a => a.meta.id)).toEqual(["legacy", "legacy-original", "direct"]);
+	} finally {
+		for (const id of ["legacy-original", "old-original"]) holdOutOfUseMedia(project.metadata.id, id, false);
+	}
+});
+
+test("late Relink changing the chosen original during archive read cannot publish a mismatched camera", async () => {
+	const project = timeline(), file = await video("clip-1.mp4");
+	const assets: MediaAsset[] = [
+		{ id: "proxy", name: file.name, type: "video", file, editingOriginalId: "first" },
+		{ id: "first", name: file.name, type: "video", file, editingOriginalOf: "proxy" },
+	];
+	persisted(project, assets);
+	spyOn(storageService, "loadSelectedMediaAssets").mockResolvedValue([{ ...assets[0], editingOriginalId: "changed" }, assets[1]]);
+	await expect(projectFileBlob(project.metadata.id)).rejects.toThrow("missing or damaged");
 });

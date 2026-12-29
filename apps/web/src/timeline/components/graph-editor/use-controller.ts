@@ -7,7 +7,7 @@ import type { NormalizedCubicBezier } from "@/animation/types";
 import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
 import {
 	applyGraphEditorCurvePreview,
-	buildGraphEditorCurvePatches,
+	buildGraphEditorCommitPatches,
 	resolveGraphEditorSelectionState,
 	type GraphEditorSelectionState,
 } from "./session";
@@ -137,27 +137,7 @@ export function useGraphEditorController() {
 			}
 
 			editor.timeline.updateKeyframeCurves({
-				keyframes: state.segments.flatMap((segment) => {
-					const patches = buildGraphEditorCurvePatches({
-						context: segment.context,
-						cubicBezier: nextValue,
-						referenceSpanValue: segment.referenceSpanValue,
-					});
-					if (!patches) {
-						return [];
-					}
-
-					return segment.allContexts.flatMap((context) =>
-						patches.map(({ keyframeId, patch }) => ({
-							trackId: state.trackId,
-							elementId: state.elementId,
-							propertyPath: segment.propertyPath,
-							componentKey: context.componentKey,
-							keyframeId,
-							patch,
-						})),
-					);
-				}),
+				keyframes: buildGraphEditorCommitPatches({ state, cubicBezier: nextValue }),
 			});
 			hasPreviewRef.current = false;
 		},

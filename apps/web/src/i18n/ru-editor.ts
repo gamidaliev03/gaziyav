@@ -318,6 +318,7 @@ export const RU_EDITOR: Record<string, string> = {
 	"Select a group to ungroup it": "Выделите группу, чтобы разгруппировать",
 	"Select clips to make a compound clip": "Выделите клипы для составного клипа",
 	"Select a compound clip to dismiss it": "Выделите составной клип, чтобы разобрать",
+	"This compound animation cannot be safely expanded. Keep the compound to preserve its appearance.": "Не удалось безопасно разобрать эту анимацию. Оставьте составной клип, чтобы сохранить изображение.",
 	"An AI composition keeps its layers: open it to edit them": "ИИ-композиция хранит слои: откройте её, чтобы их править",
 	"Select a clip or put the playhead over one": "Выделите клип или поставьте на него курсор",
 	"No clip under the playhead": "Под курсором нет клипа",

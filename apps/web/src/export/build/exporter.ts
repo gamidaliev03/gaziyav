@@ -97,6 +97,8 @@ interface SoundFeed {
 	ready: (seconds: number) => Promise<void>;
 	/** resolves when all packets are in `packets` */
 	whole: () => Promise<void>;
+	/** Stops any unfinished side encoder before the export hands control back. */
+	stop: () => Promise<void>;
 }
 
 /** What the export did, for the notes and the tests: stretches rendered and reused, and the time each kind took. */
@@ -171,8 +173,13 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			}
 			throw error;
 		} finally {
-			this.renderer.releaseExclusive();
-			this.renderer.videoCache.clearAll();
+			try {
+				await this.soundFeed?.stop();
+			} finally {
+				this.soundFeed = null;
+				this.renderer.releaseExclusive();
+				this.renderer.videoCache.clearAll();
+			}
 		}
 	}
 
@@ -574,9 +581,10 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				packets: packets.map((packet, index) => ({ packet: new EncodedPacket(packet.data, "key", packet.timestamp, packet.duration), meta: index === 0 ? { decoderConfig } : undefined })),
 				ready: async () => {},
 				whole: async () => {},
+				stop: async () => {},
 			};
 		}
-		const mix = audio.buffer;
+		let mix = audio.buffer;
 		if (!mix) throw new BuildFallback("the mix is gone");
 		const config = await audioEncodingConfig({ format: params.format, quality: params.quality, sampleRate: mix.sampleRate, numberOfChannels: mix.numberOfChannels });
 		// AAC's priming: an edit list skips it, so the whole mix is in the file and on time (as the old exporter does).
@@ -602,13 +610,26 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 		const shape = { sampleRate: mix.sampleRate, channels: mix.numberOfChannels, samples: mix.length };
 		let done = false;
 		let failure: unknown = null;
+		const sideAbort = new AbortController();
+		let sideCancel: Promise<void> | undefined;
+		const cancelSide = () => sideCancel ??= side.cancel().catch(() => {});
+		const stopSide = () => {
+			if (done) return;
+			sideAbort.abort();
+			void cancelSide();
+		};
+		this.abortController.signal.addEventListener("abort", stopSide, { once: true });
+		if (this.abortController.signal.aborted) stopSide();
 		const encoding = (async () => {
 			try {
-				await audioFeeder({ source: encoderSource, buffer: mix, skipSamples: 0, leadSamples: Math.round(lead * mix.sampleRate) }).finish();
+				await audioFeeder({ source: encoderSource, buffer: mix!, skipSamples: 0, leadSamples: Math.round(lead * shape.sampleRate), signal: sideAbort.signal }).finish();
+				sideAbort.signal.throwIfAborted();
 				encoderSource.close();
 				await side.finalize();
+				sideAbort.signal.throwIfAborted();
 				// (the mix is no longer needed here; the caller mixes again if the export has to be made the old way)
-				(audio as { buffer: AudioBuffer | null }).buffer = null;
+				audio.buffer = null;
+				mix = null;
 				const written = decoder as AudioDecoderConfig | null;
 				const head: EntryHead = {
 					v: KEY_VERSION,
@@ -627,7 +648,12 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 				}
 			} catch (error) {
 				failure = error;
+				await cancelSide();
 			} finally {
+				// A cancelled or failed side encoder must not retain the complete PCM mix or keep encoding after fallback.
+				audio.buffer = null;
+				mix = null;
+				this.abortController.signal.removeEventListener("abort", stopSide);
 				done = true;
 				signal();
 			}
@@ -650,6 +676,10 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 			whole: async () => {
 				await encoding;
 				if (failure) throw failure;
+			},
+			stop: async () => {
+				if (!done) stopSide();
+				await encoding;
 			},
 		};
 	}

@@ -501,7 +501,7 @@ class StorageService {
 	/** Open the latest saved state. A mirror written later is only newer if its project was actually edited later. */
 	async loadProjectOrBackup({ id }: { id: string }): Promise<{ project: TProject; fromBackup?: number } | null> {
 		await this.ensureMigrations();
-		const raw = await this.projectsAdapter.get(id).catch((error) => {
+		const initialRaw = await this.projectsAdapter.get(id).catch((error) => {
 			console.warn("[storage] the project couldn't be read", { id, error });
 			return null;
 		});
@@ -513,16 +513,23 @@ class StorageService {
 				return null;
 			}
 		};
-		const local = isProjectSnapshot(raw, id) ? raw : null;
-		const localProject = open(local);
-		if (!localProject) {
+		const initiallyOpenable = open(initialRaw);
+		if (!initiallyOpenable) {
 			const tombstones = await loadDeletionTombstones();
 			if (tombstones.has(id)) return null;
 		}
 		// Give a project with an available local copy a short, bounded wait for disk reconciliation.
-		const disk = await readDiskCopy(id, AbortSignal.timeout(localProject ? 2_500 : 10_000));
+		const disk = await readDiskCopy(id, AbortSignal.timeout(initiallyOpenable ? 2_500 : 10_000));
 		const diskProject = isProjectDiskCopy(disk, id) ? await upgradeProjectSnapshot(disk.project).catch(() => null) : null;
 		const copy = isProjectSnapshot(diskProject, id) && disk ? { ...disk, project: diskProject } : null;
+		// The mirror GET/upgrade may have waited several seconds. A save or
+		// deletion can commit in IndexedDB during that wait. Never open the
+		// earlier snapshot (even when the mirror is old or unavailable).
+		if ((await loadDeletionTombstones()).has(id)) return null;
+		const raw = await this.projectsAdapter.get(id); // strict: unreadable is not the earlier edit
+		if (getKnownDeletedProjectIds().has(id) || (initiallyOpenable && raw === null)) return null;
+		const local = isProjectSnapshot(raw, id) ? raw : null;
+		const localProject = open(local);
 		if (local && localProject) {
 			try {
 				const newer = copy && reconcileDiskProject(local, copy.project);
@@ -530,10 +537,10 @@ class StorageService {
 				await this.restoreDiskMedia(copy, referencedMedia(newer));
 				// The check and replacement share one transaction. A save that landed during the disk read wins.
 				const result = await this.projectsAdapter.replaceIf(id, (current) => {
-					const next = isProjectSnapshot(current, id) ? reconcileDiskProject(current, copy.project) : null;
+					const next = !getKnownDeletedProjectIds().has(id) && isProjectSnapshot(current, id) ? reconcileDiskProject(current, copy.project) : null;
 					return next && open(next) ? next : null;
 				});
-				if (!result.value) return null; // A concurrent deletion must not restore the project.
+				if (!result.value || getKnownDeletedProjectIds().has(id)) return null; // A concurrent deletion must not restore the project.
 				const project = open(result.value);
 				if (project) {
 					if (result.replaced && (result.value !== copy.project || diskProject !== disk?.project)) this.copyToDisk(id);
@@ -541,10 +548,13 @@ class StorageService {
 				}
 			} catch (error) {
 				console.warn("[storage] the newer project copy couldn't be reconciled", { id, error });
-				const project = open(await this.projectsAdapter.get(id).catch(() => local));
+				const latest = await this.projectsAdapter.get(id);
+				if (latest === null || getKnownDeletedProjectIds().has(id)) return null;
+				const project = open(latest);
 				if (project) return { project };
 			}
 		}
+		if ((await loadDeletionTombstones()).has(id)) return null;
 		const backups = await projectBackups.list({ projectId: id }).catch(() => []);
 		const candidates: Array<{ project: SerializedProject; time: number; copy: ProjectDiskCopy | null }> = backups
 			.filter((item) => isProjectSnapshot(item.project, id))
@@ -556,8 +566,11 @@ class StorageService {
 				const upgraded = candidate.copy ? candidate.project : await upgradeProjectSnapshot(candidate.project);
 				const restored = open(upgraded);
 				if (!restored || !upgraded) continue;
+				if ((await loadDeletionTombstones()).has(id)) return null;
 				if (candidate.copy) await this.restoreDiskMedia(candidate.copy);
-				const result = await this.projectsAdapter.replaceIf(id, (current) => open(current) ? null : upgraded);
+				const result = await this.projectsAdapter.replaceIf(id, (current) =>
+					getKnownDeletedProjectIds().has(id) || open(current) ? null : upgraded);
+				if (getKnownDeletedProjectIds().has(id)) return null;
 				const project = result.replaced ? restored : open(result.value);
 				if (!project) continue;
 				if (result.replaced && (!candidate.copy || diskProject !== disk?.project)) this.copyToDisk(id);
@@ -887,6 +900,19 @@ class StorageService {
 	async loadMediaAsset({ projectId, id }: { projectId: string; id: string }): Promise<MediaAsset | null> {
 		const [asset] = await this.loadMediaAssetsByIds({ projectId, ids: [id] });
 		return asset ?? null;
+	}
+
+	/** One complete inventory for a portable copy. A failed metadata read
+	 * cannot be interpreted as an empty or entirely removed media pool. */
+	async listProjectMediaMetadata({ projectId }: { projectId: string }): Promise<MediaAssetData[]> {
+		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+		return mediaMetadataAdapter.getAll();
+	}
+
+	/** Read only the exact selected inventory; do not attach or inspect
+	 * historical-only sources that are intentionally absent from the copy. */
+	async loadSelectedMediaAssets({ projectId, ids }: { projectId: string; ids: string[] }): Promise<MediaAsset[]> {
+		return this.loadMediaAssetsByIds({ projectId, ids });
 	}
 
 	/**

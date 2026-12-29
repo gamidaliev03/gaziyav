@@ -50,8 +50,7 @@ import { DetailsView } from "./details-view";
 import { findCut, useSelectedCut } from "@/transitions/commands";
 import { SelectedCutSection } from "@/transitions/components/assets-view";
 import { LayerTransitionSettings } from "@/transitions/components/layer-transition-section";
-import { removeLayerTransition } from "@/transitions/layer-commands";
-import { layerWithTransition, useSelectedLayerTransition } from "@/transitions/layer-selection";
+import { deleteSelectedLayerTransition, layerWithTransition, useSelectedLayerTransition } from "@/transitions/layer-selection";
 import { registerCapcutSections } from "./sections/capcut";
 import { MultiParamsTab } from "./components/multi-params-tab";
 import "./plugins";
@@ -259,12 +258,12 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 		// ⌫ / Delete take the picked layer's transition off, as they take a clicked cut's. The editor's own Delete knows
 		// cuts and clips only (with nothing selected it would answer «select a clip»), so the key is answered here, before it.
 		const onDelete = (event: KeyboardEvent) => {
-			if (!layerPick || (event.key !== "Backspace" && event.key !== "Delete") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || inField(event)) return;
-			if (EditorCore.getInstance().selection.getActiveSelectionKind() !== null) return;
+			if ((event.key !== "Backspace" && event.key !== "Delete") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || inField(event)) return;
+			// A scene switch can clear the pick before this old passive effect has been cleaned up.
+			// Resolve the actual key target now, not the layer captured by this render.
+			if (!deleteSelectedLayerTransition()) return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			removeLayerTransition(layerPick);
-			useSelectedLayerTransition.getState().setLayer(null);
 		};
 		window.addEventListener("keydown", onEscape);
 		window.addEventListener("keydown", onDelete, true);

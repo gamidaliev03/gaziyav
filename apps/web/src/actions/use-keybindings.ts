@@ -231,7 +231,12 @@ export function useKeybindingsListener() {
 			}
 			if (boundAction === "copy-selected" && isNativeCopyOrCutKeyEvent(ev, "copy")) {
 				if (hasActiveNonEmptyTextSelection()) return;
-				// Invoke internal copy immediately, and leave the native `copy` event un-prevented so
+				// Unsupported mask-point Copy must not stamp the previous internal marker.
+				if (editor.selection.getActiveSelectionKind() === "mask-points") {
+					ev.preventDefault();
+					handledCodes.add(ev.code);
+				}
+				// Invoke internal copy immediately; for supported picks leave the native `copy` event un-prevented so
 				// `use-paste-media.ts` can stamp the internal clipboard marker onto DataTransfer synchronously (EDIT-19).
 				invokeAction("copy-selected", undefined, "keypress");
 				return;

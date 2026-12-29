@@ -699,3 +699,32 @@ export function applyGraphEditorCurvePreview({
 		animations,
 	);
 }
+
+/** Patches submitted by the graph editor on release or selecting a preset. */
+export function buildGraphEditorCommitPatches({
+	state,
+	cubicBezier,
+}: {
+	state: GraphEditorReadyState;
+	cubicBezier: NormalizedCubicBezier;
+}) {
+	// RGBA shares the normalized easing, not absolute handle offsets. Each component
+	// has its own value span (and may be descending), just as in the live preview.
+	return state.segments.flatMap((segment) =>
+		segment.allContexts.flatMap((context) => {
+			const patches = buildGraphEditorCurvePatches({
+				context,
+				cubicBezier,
+				referenceSpanValue: segment.referenceSpanValue,
+			});
+			return (patches ?? []).map(({ keyframeId, patch }) => ({
+				trackId: state.trackId,
+				elementId: state.elementId,
+				propertyPath: segment.propertyPath,
+				componentKey: context.componentKey,
+				keyframeId,
+				patch,
+			}));
+		}),
+	);
+}

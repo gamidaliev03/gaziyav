@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { EditorCore } from "@/core";
 import { t } from "@/i18n";
-import { dismissCompoundClips } from "@/timeline/compound";
+import { dismissCompoundClips, DISMISS_TIMING_WARNING } from "@/timeline/compound";
 import type { TimelineElement } from "@/timeline/types";
 import { isAiLayer, isComposition, openComposition } from "../compositions";
 import { fieldsFocus } from "./ai-fields";
@@ -22,7 +22,9 @@ export function flattenComposition(trackId: string, element: TimelineElement): b
 	const editor = EditorCore.getInstance();
 	const selected = editor.selection.getSelectedElements();
 	if (!selected.some((ref) => ref.elementId === element.id)) editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
-	return dismissCompoundClips(editor) === "done";
+	const result = dismissCompoundClips(editor);
+	if (result === "timing") toast.info(t(DISMISS_TIMING_WARNING));
+	return result === "done";
 }
 
 /** Element right-click on an old AI composition: «Flatten». Nothing for other clips. */

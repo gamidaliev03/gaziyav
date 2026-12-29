@@ -72,7 +72,7 @@ export async function faceSegment(face: NodeOutput, ctl: Pick<RunCtl, "signal" |
 }
 
 /** Lipsync of two Media inputs, result in Media. The heart of the Lipsync node and of the Dub node. */
-export async function lipsyncFiles(o: { face: NodeOutput; sound: NodeOutput; model: LipsyncModel; fit?: string; ctl: RunCtl; name?: string }): Promise<NodeOutput> {
+export async function lipsyncFiles(o: { face: NodeOutput; sound: NodeOutput; model: LipsyncModel; fit?: string; ctl: RunCtl; name?: string; onDispatch?: () => void }): Promise<NodeOutput> {
 	const { ctl } = o;
 	const face = await faceSegment(o.face, ctl);
 	aborted(ctl.signal);
@@ -87,20 +87,21 @@ export async function lipsyncFiles(o: { face: NodeOutput; sound: NodeOutput; mod
 		verifyRun(ctl);
 		ctl.onStage("Starting the lipsync", 0);
 		const budget = budgetOf(ctl);
+		o.onDispatch?.(); // after preparation, immediately before the paid request
 		const job = await studioApi.startLipsync({ video: face.video, audioFileId: sound.fileId, model: o.model.id, fit, ...(ctl.again ? { fresh: true } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) });
 		ctl.onJob?.({ api: "studio", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId: o.model.id });
 		done = await followStudio(job, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 });
 	} finally {
 		release();
 	}
-	return lipsyncResult(done.result, done.cost, ctl.projectId, o.name ?? `Lipsync · ${face.asset.name.replace(/\.[^.]+$/, "")}`, o.model.title);
+	return lipsyncResult(done.result, done.cost, ctl.projectId, o.name ?? `Lipsync · ${face.asset.name.replace(/\.[^.]+$/, "")}`, o.model.title, ctl.signal);
 }
 
-export async function lipsyncResult(result: unknown, cost: number | undefined, projectId: string, base: string, model?: string): Promise<NodeOutput> {
+export async function lipsyncResult(result: unknown, cost: number | undefined, projectId: string, base: string, model?: string, signal?: AbortSignal): Promise<NodeOutput> {
 	const r = result as { fileId?: string; name?: string; duration?: number; cached?: boolean } | undefined;
 	if (!r?.fileId) throw new Error("The lipsync stopped");
 	const name = activeIs(projectId) ? nextName(editor(), base, ".mp4") : `${base}.mp4`;
-	const asset = await studioResultToMedia(r.fileId, name, "video/mp4", projectId);
+	const asset = await studioResultToMedia(r.fileId, name, "video/mp4", projectId, signal);
 	return outputOf("video", asset, { ...(cost ? { costUsd: cost } : {}), ...(model ? { model } : {}), ...(r.duration ? { seconds: r.duration } : {}) });
 }
 
@@ -142,6 +143,6 @@ export const lipsyncRunner: NodeRunner = {
 		const s = await studioJobOrNull(job.id, ctl.signal);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
-		return lipsyncResult(done.result, done.cost, ctl.projectId, "Lipsync", job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);
+		return lipsyncResult(done.result, done.cost, ctl.projectId, "Lipsync", job.modelId ? getModel(job.modelId).title : lipModelOf(node).title, ctl.signal);
 	},
 };

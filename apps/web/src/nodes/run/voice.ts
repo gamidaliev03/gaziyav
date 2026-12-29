@@ -98,14 +98,14 @@ export async function speak(ask: VoiceAsk, ctl: RunCtl, nextLipsyncModelId?: str
 	});
 	ctl.onJob?.({ api: "voice", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId, ...(nextLipsyncModelId && { nextLipsyncModelId, ...(maxUsd !== undefined && Number.isFinite(maxUsd) && maxUsd >= 0 && { dubBudgetUsd: maxUsd }) }) });
 	const done = await followStudio(job, ctl, { title: "Voice-over", kind: "voice", typical: 12 });
-	return voiceResult(done.result, done.cost, ctl.projectId);
+	return voiceResult(done.result, done.cost, ctl.projectId, ctl.signal);
 }
 
-export async function voiceResult(result: unknown, cost: number | undefined, projectId: string): Promise<NodeOutput> {
+export async function voiceResult(result: unknown, cost: number | undefined, projectId: string, signal?: AbortSignal, beforeImport?: () => void): Promise<NodeOutput> {
 	const r = result as { fileId?: string; name?: string; duration?: number; made?: { model?: string } } | undefined;
 	if (!r?.fileId) throw new Error("The generator stopped");
 	const name = r.name || "Voice.m4a";
-	const asset = await studioResultToMedia(r.fileId, name, mimeOfAudio(name), projectId);
+	const asset = await studioResultToMedia(r.fileId, name, mimeOfAudio(name), projectId, signal, beforeImport);
 	return outputOf("audio", asset, { ...(cost ? { costUsd: cost } : {}), ...(r.made?.model ? { model: r.made.model } : {}), ...(r.duration ? { seconds: r.duration } : {}) });
 }
 
@@ -137,6 +137,6 @@ export const voiceRunner: NodeRunner = {
 		const s = await studioJobOrNull(job.id, ctl.signal);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Voice-over", kind: "voice", typical: 12 }) : s;
-		return voiceResult(done.result, done.cost, ctl.projectId);
+		return voiceResult(done.result, done.cost, ctl.projectId, ctl.signal);
 	},
 };

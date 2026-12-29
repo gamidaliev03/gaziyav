@@ -148,7 +148,7 @@ export const BLOCK_TEXT: Record<PlanBlock["reason"], string> = {
 	input: "Connect the inputs first",
 };
 
-/** A Studio receipt was accepted, but Stop did not observe a terminal job state. */
+/** A Studio receipt was accepted, but the person stopped waiting before its result was picked up. */
 export class StudioWaitStopped extends DOMException {
 	constructor() { super("Stopped waiting. Retry checks the same job.", "AbortError"); }
 }

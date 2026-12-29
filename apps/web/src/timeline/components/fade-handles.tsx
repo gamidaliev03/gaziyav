@@ -21,11 +21,24 @@ import { ticksPerFrame } from "@/timeline/trim/core";
 const MAX_FADE_S = 10;
 const STEP_S = 0.05;
 
+interface FadeDrag {
+	side: Side;
+	pointerId: number;
+	target: HTMLButtonElement;
+	startX: number;
+	start: number;
+	other: number;
+	pps: number;
+	changed: boolean;
+	unregister: () => void;
+	stopContext: () => void;
+}
+
 export function FadeHandles({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const editor = useEditor();
 	const t = useT();
 	const surface = useRef<HTMLDivElement>(null);
-	const drag = useRef<{ side: Side; pointerId: number; startX: number; start: number; other: number; pps: number; changed: boolean; unregister: () => void } | null>(null);
+	const drag = useRef<FadeDrag | null>(null);
 	const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
 	const [near, setNear] = useState<Side | null>(null);
 	const duration = element.duration / TICKS_PER_SECOND;
@@ -37,6 +50,9 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 		if (!active) return;
 		drag.current = null;
 		active.unregister();
+		active.stopContext();
+		// Release only our captured pointer. lostpointercapture may call end again; the ref is already empty.
+		if (active.target.hasPointerCapture(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
 		setTip(null);
 		if (commit && active.changed) editor.timeline.commitPreview();
 		else editor.timeline.discardPreview();
@@ -91,7 +107,29 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			const rect = surface.current?.getBoundingClientRect();
 			if (!rect || duration <= 0) return;
 			editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
-			drag.current = { side, pointerId: event.pointerId, startX: event.clientX, start: side === "in" ? fadeIn : fadeOut, other: side === "in" ? fadeOut : fadeIn, pps: rect.width / duration, changed: false, unregister: registerCanceller({ fn: () => finish(false) }) };
+			// A held fade belongs to the original project/session/timeline, not a new one reusing its clip ID.
+			const snapshot = () => ({
+				projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+				sessionRevision: editor.project.getSessionRevision(),
+				sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			});
+			const origin = snapshot();
+			const changedContext = () => {
+				const next = snapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) {
+					setNear(null);
+					finish(false);
+				}
+			};
+			const stopProject = editor.project.subscribe(changedContext);
+			const stopScenes = editor.scenes.subscribe(changedContext);
+			drag.current = {
+				side, pointerId: event.pointerId, target: event.currentTarget,
+				startX: event.clientX, start: side === "in" ? fadeIn : fadeOut, other: side === "in" ? fadeOut : fadeIn,
+				pps: rect.width / duration, changed: false,
+				unregister: registerCanceller({ fn: () => finish(false) }),
+				stopContext: () => { stopProject(); stopScenes(); },
+			};
 			setNear(side);
 			event.currentTarget.setPointerCapture(event.pointerId);
 		},
@@ -123,10 +161,14 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 		(event: React.PointerEvent<HTMLButtonElement>) => {
 			const d = drag.current;
 			if (!d || d.pointerId !== event.pointerId) return;
+			if (event.type === "pointerup" && event.button !== 0 && (event.buttons & 1) !== 0) return;
+			const commit = event.type === "pointerup" && event.button === 0;
+			// The release coordinate is authoritative, including a quick release past the last move event.
+			if (commit) move(event);
 			setNear(sideAt(event.clientX, event.clientY));
-			finish(event.type === "pointerup");
+			finish(commit);
 		},
-		[finish, sideAt],
+		[finish, move, sideAt],
 	);
 
 	const stop = (event: React.SyntheticEvent) => event.stopPropagation();

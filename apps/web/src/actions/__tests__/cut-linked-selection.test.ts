@@ -181,3 +181,42 @@ test("the shared Cut precondition refuses unsupported mask-point clipboard opera
 		expect(whyNot("cut-selected")).toBeNull();
 	} finally { f.close(); }
 });
+
+test("Copy on a selected mask point must not replace the clipboard with its owning clip", async () => {
+	const f = fixture(true);
+	try {
+		const { editor, A } = f;
+		editor.selection.setSelectedElements({ elements: [f.ref("Picture B")] });
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(f.clipboardNames()).toEqual(["Picture B"]);
+		const previous = editor.clipboard.getEntry(), revision = editor.clipboard.getRevision(), marker = editor.clipboard.getMarker();
+		const { freeformMaskDefinition } = await import("@/masks/freeform/definition");
+		const defaults = freeformMaskDefinition.buildDefault({} as never);
+		const path = ["a", "b", "c", "d"].map((id, i) => ({ id, x: i % 2 ? .2 : -.2, y: i < 2 ? -.2 : .2, inX: 0, inY: 0, outX: 0, outY: 0 }));
+		const mask = { ...defaults, id: "synthetic-copy-mask", params: { ...defaults.params, path, closed: true } };
+		editor.timeline.updateElements({ updates: [{ ...A, patch: { masks: [mask] } as never }] });
+		editor.selection.setSelectedElements({ elements: [A] });
+		editor.selection.setSelectedMaskPoints({ selection: { ...A, maskId: mask.id, pointIds: ["b"] } });
+		expect(editor.selection.getActiveSelectionKind()).toBe("mask-points");
+		const before = f.snapshot(), depth = editor.command.depth(), selected = editor.selection.getSnapshot();
+		// Generic Copy used to succeed and replace Picture B with all of Picture A.
+		expect(editor.clipboard.copy()).toBe(false);
+		expect(editor.clipboard.prepareCopy()).toBeNull();
+		expect(editor.clipboard.getEntry()).toBe(previous);
+		expect(editor.clipboard.getRevision()).toBe(revision);
+		expect(editor.clipboard.getMarker()).toBe(marker);
+		expect(f.clipboardNames()).toEqual(["Picture B"]);
+		expect(f.snapshot()).toEqual(before);
+		expect(editor.command.depth()).toBe(depth);
+		expect(editor.selection.getSnapshot()).toEqual(selected);
+		const { whyNot } = await import("@/actions/preconditions");
+		expect(whyNot("copy-selected")).toBe("Copy is unavailable for mask points.");
+		// Explicitly choosing the clip body restores ordinary clip copying.
+		editor.selection.setSelectedElements({ elements: [A] });
+		expect(whyNot("copy-selected")).toBeNull();
+		expect(editor.clipboard.copy()).toBe(true);
+		expect(f.clipboardNames()).toEqual(["Picture A"]);
+		expect(editor.clipboard.getRevision()).toBe(revision + 1);
+		expect(editor.command.depth()).toBe(depth);
+	} finally { f.close(); }
+});

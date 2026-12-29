@@ -78,11 +78,23 @@ const CHECKERBOARD_STYLE = {
 	backgroundColor: "#fff",
 } as const;
 
+/** Hue/opacity thumbs travel from half their diameter inside each edge: both the
+ * bars (h-4) and their thumbs (size-4) are one rem tall. Pointer mapping must
+ * use that same inset rather than the whole bar, including on the first click. */
+function colorBarFraction(clientX: number, rect: Pick<DOMRect, "left" | "width" | "height">): number {
+	const inset = Math.min(rect.height / 2, rect.width / 2);
+	const travel = rect.width - 2 * inset;
+	const value = travel > 0 ? (clientX - rect.left - inset) / travel : (clientX - rect.left) / Math.max(1, rect.width);
+	return Math.max(0, Math.min(1, value));
+}
+
 interface ColorPickerContentProps {
 	value?: string;
 	mixed?: boolean;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
+	/** Reversible live previews may be discarded on Escape, without a commit. */
+	onDragCancel?: () => void;
 	allowAlpha?: boolean;
 	side?: ComponentProps<typeof PopoverContent>["side"];
 	align?: ComponentProps<typeof PopoverContent>["align"];
@@ -93,6 +105,7 @@ function ColorPickerContent({
 	mixed = false,
 	onChange,
 	onChangeEnd,
+	onDragCancel,
 	allowAlpha = true,
 	side = "left",
 	align = "center",
@@ -111,13 +124,14 @@ function ColorPickerContent({
 	const latestDragColorRef = useRef<string | null>(null);
 	// One press-drag-release on the square or a bar. A click that lands on the current colour (the knob) changes
 	// nothing, so it must not preview or commit: each commit is an undo step.
-	const gestureRef = useRef<{ start: string; changed: boolean } | null>(null);
+	const gestureRef = useRef<{ start: string; startHue: number; changed: boolean } | null>(null);
 	const emitDragColor = useCallback(
 		(nextHex: string) => {
-			latestDragColorRef.current = nextHex;
 			const gesture = gestureRef.current;
-			if (!mixed && gesture && !gesture.changed && isSameColor({ a: nextHex, b: gesture.start })) return;
-			if (gesture) gesture.changed = true;
+			if (!gesture) return; // a late pointer event after Escape/release cannot restart a discarded edit
+			latestDragColorRef.current = nextHex;
+			if (!mixed && !gesture.changed && isSameColor({ a: nextHex, b: gesture.start })) return;
+			gesture.changed = true;
 			onChange?.(nextHex);
 		},
 		[onChange, mixed],
@@ -140,7 +154,7 @@ function ColorPickerContent({
 
 	useEffect(() => {
 		const handleMouseMove = (event: MouseEvent) => {
-			if (!isDragging) return;
+			if (!isDragging || !gestureRef.current) return;
 
 			if (isDragging === "saturation" && saturationRef.current) {
 				const rect = saturationRef.current.getBoundingClientRect();
@@ -161,10 +175,7 @@ function ColorPickerContent({
 
 			if (isDragging === "hue" && hueRef.current) {
 				const rect = hueRef.current.getBoundingClientRect();
-				const x = Math.max(
-					0,
-					Math.min(1, (event.clientX - rect.left) / rect.width),
-				);
+				const x = colorBarFraction(event.clientX, rect);
 				const newH = x * 360;
 				setInternalHue(newH);
 				if (s > 0) {
@@ -178,23 +189,19 @@ function ColorPickerContent({
 
 			if (isDragging === "opacity" && opacityRef.current) {
 				const rect = opacityRef.current.getBoundingClientRect();
-				const x = Math.max(
-					0,
-					Math.min(1, (event.clientX - rect.left) / rect.width),
-				);
+				const x = colorBarFraction(event.clientX, rect);
 				const newHex = appendAlpha({ rgbHex: rgbValue, alpha: x });
 				emitDragColor(newHex);
 			}
 		};
 
 		const handleMouseUp = () => {
-			const changed = gestureRef.current?.changed ?? true;
-			if (latestDragColorRef.current !== null && onChangeEnd && changed) {
-				onChangeEnd(latestDragColorRef.current);
-			}
+			const gesture = gestureRef.current;
+			const color = latestDragColorRef.current;
 			latestDragColorRef.current = null;
 			gestureRef.current = null;
 			setIsDragging(null);
+			if (gesture?.changed && color !== null) onChangeEnd?.(color);
 		};
 
 		if (isDragging) {
@@ -227,7 +234,7 @@ function ColorPickerContent({
 		const saturationElement = saturationRef.current;
 		if (!saturationElement) return;
 		setIsDragging("saturation");
-		gestureRef.current = { start: value, changed: false };
+		gestureRef.current = { start: value, startHue: internalHue, changed: false };
 		const rect = saturationElement.getBoundingClientRect();
 		const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
 		const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
@@ -243,9 +250,9 @@ function ColorPickerContent({
 		const hueElement = hueRef.current;
 		if (!hueElement) return;
 		setIsDragging("hue");
-		gestureRef.current = { start: value, changed: false };
+		gestureRef.current = { start: value, startHue: internalHue, changed: false };
 		const rect = hueElement.getBoundingClientRect();
-		const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+		const x = colorBarFraction(event.clientX, rect);
 		const newH = x * 360;
 		setInternalHue(newH);
 		if (s > 0) {
@@ -262,9 +269,9 @@ function ColorPickerContent({
 		const opacityElement = opacityRef.current;
 		if (!opacityElement) return;
 		setIsDragging("opacity");
-		gestureRef.current = { start: value, changed: false };
+		gestureRef.current = { start: value, startHue: internalHue, changed: false };
 		const rect = opacityElement.getBoundingClientRect();
-		const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+		const x = colorBarFraction(event.clientX, rect);
 		const newHex = appendAlpha({ rgbHex: rgbValue, alpha: x });
 		emitDragColor(newHex);
 	};
@@ -281,6 +288,23 @@ function ColorPickerContent({
 	const cancelInputValue = () => {
 		inputEdited.current = false;
 		setInputValue(formatColorValue({ hex: value, format: colorFormat }));
+	};
+
+	// Escape may close the popup while the mouse button is still held. Clear
+	// the gesture synchronously before discarding the preview: the old document
+	// move/up handlers can survive until React cleans up the drag effect.
+	const cancelDrag = () => {
+		const gesture = gestureRef.current;
+		if (!onDragCancel || !gesture) return;
+		gestureRef.current = null;
+		latestDragColorRef.current = null;
+		setIsDragging(null);
+		setInternalHue(gesture.startHue);
+		if (gesture.changed) onDragCancel();
+	};
+	const cancelPopoverEdit = () => {
+		cancelInputValue();
+		cancelDrag();
 	};
 
 	const commitInputValue = () => {
@@ -306,7 +330,7 @@ function ColorPickerContent({
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
-			cancelInputValue();
+			cancelPopoverEdit();
 			event.currentTarget.blur();
 		} else if (event.key === "Enter") event.currentTarget.blur();
 	};
@@ -350,7 +374,7 @@ function ColorPickerContent({
 			}}
 			// Radix may handle Escape at the popup level before the focused
 			// input receives it. Mark the draft cancelled before closing/blur.
-			onEscapeKeyDown={cancelInputValue}
+			onEscapeKeyDown={cancelPopoverEdit}
 			onInteractOutside={(event) => {
 				if (isDragging) event.preventDefault();
 			}}
@@ -480,6 +504,8 @@ interface ColorPickerProps {
 	mixed?: boolean;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
+	/** Reversible live previews may be discarded on Escape, without a commit. */
+	onDragCancel?: () => void;
 	allowAlpha?: boolean;
 	className?: string;
 	contentSide?: ComponentProps<typeof PopoverContent>["side"];
@@ -496,6 +522,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 			mixed = false,
 			onChange,
 			onChangeEnd,
+			onDragCancel,
 			allowAlpha,
 			contentSide,
 			contentAlign,
@@ -613,6 +640,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 					mixed={mixed}
 					onChange={onChange}
 					onChangeEnd={onChangeEnd}
+					onDragCancel={onDragCancel}
 					allowAlpha={allowAlpha}
 					side={contentSide}
 					align={contentAlign}

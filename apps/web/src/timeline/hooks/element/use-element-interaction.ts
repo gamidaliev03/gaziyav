@@ -66,7 +66,7 @@ export function useElementInteraction({
 			groupOf: selection.groupOf,
 			select: selection.selectElement,
 			handleClick: selection.handleElementClick,
-			clearKeyframeSelection: () => editor.selection.clearKeyframeSelection(),
+			clearSubselection: selection.clearSubselection,
 		},
 		playback: {
 			getCurrentTime: () => editor.playback.getCurrentTime(),

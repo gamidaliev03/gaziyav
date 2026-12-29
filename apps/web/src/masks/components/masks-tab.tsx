@@ -38,6 +38,7 @@ import {
 } from "@/utils/math";
 import { InspectorGroup, InspectorRow, Split } from "@/components/editor/panels/properties/components/inspector-ui";
 import { usePropertyDraft } from "@/components/editor/panels/properties/hooks/use-property-draft";
+import { captureFontChoiceOwner } from "@/components/editor/panels/properties/hooks/font-choice-owner";
 import {
 	OcMirrorIcon,
 	OcTextHeightIcon,
@@ -525,6 +526,7 @@ function TextMaskFields({
 			<InspectorRow rowId="mask.font" label="Font">
 				<FontPicker
 					defaultValue={mask.params.fontFamily}
+					isOwnerCurrent={captureFontChoiceOwner(mask.id)}
 					className="h-7 w-full text-xs"
 					onValueChange={(value) => {
 						previewParam("fontFamily")(value);

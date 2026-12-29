@@ -174,7 +174,10 @@ function makeFixture({ clips = 32, selectedCount = 1 }: { clips?: number; select
    groupOf: (ref) => [ref],
    select: (ref) => { counts.selectionCalls++; editor.selection.setSelectedElements({ elements: [ref] }); },
    handleClick: ({ trackId, elementId }) => editor.selection.setSelectedElements({ elements: [{ trackId, elementId }] }),
-   clearKeyframeSelection: () => editor.selection.clearKeyframeSelection(),
+   clearSubselection: () => {
+    const kind = editor.selection.getActiveSelectionKind();
+    if (kind === "keyframes" || kind === "mask-points") editor.selection.clearMostSpecificSelection();
+   },
   },
   playback: { getCurrentTime: () => sec(0) },
   timeline: { moveElements: (args) => { counts.commits++; lastCommit = args; altDrag.moveOrDuplicateOnAltDrag({ editor, ...args, duplicate: copying }); } },

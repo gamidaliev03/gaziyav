@@ -2,13 +2,15 @@
 // embedded as files, so an imported project owns its media on either platform.
 import { t } from "@/i18n";
 import type { MediaAsset, MediaType } from "@/media/types";
-import { validateBoards } from "@/nodes/model";
+import { immediateOutput, validateBoards } from "@/nodes/model";
+import { mediaDependencies, mediaIdsIn } from "@/media/references";
+import { isHeldForRemoval } from "@/commands/media/remove-media-asset";
 import { storedFileDamaged } from "@/relink/damaged";
 import { upgradeProjectSnapshot } from "@/services/storage/migrations";
 import { StorageQuotaExceededError } from "@/services/storage/quota";
 import { isOpenableProject } from "@/services/storage/recovery";
 import { storageService } from "@/services/storage/service";
-import type { SerializedProject } from "@/services/storage/types";
+import type { MediaAssetData, SerializedProject } from "@/services/storage/types";
 import { GAP_DISCRIMINATOR_VERSION, isValidIntentionalGapClip, type GapTrackRole } from "@/timeline/gaps";
 import { generateUUID } from "@/utils/id";
 import { decode, encode, EXTENSION, type Header } from "./project-format";
@@ -469,18 +471,70 @@ async function embedLibrarySounds(project: SerializedProject, media: Entry[], fi
 	}
 }
 
-/** Build the file from the stored document and real files, including the Mac's linked originals. */
+/** The latest archive is independent, not a copy of the source's Undo or
+ * backup storage. Keep its current pool and actual saved references plus
+ * transitive dependencies and exact selected (or legacy reverse) originals. */
+function archiveMediaIds(projectId: string, project: SerializedProject, metadata: readonly MediaAssetData[]): string[] {
+	const byId = new Map(metadata.map(row => [row.id, row]));
+	const unavailable = () => new Error("Some media is missing or damaged. Restore it before saving the project file.");
+	if (byId.size !== metadata.length || metadata.some(row => typeof row.id !== "string" || !row.id)) throw unavailable();
+	const ids = new Set<string>();
+	const reverse = new Map<string, string[]>();
+	for (const row of metadata) {
+		if (!isHeldForRemoval(projectId, row.id)) ids.add(row.id);
+		if (row.editingOriginalOf) {
+			const originals = reverse.get(row.editingOriginalOf) ?? [];
+			originals.push(row.id);
+			reverse.set(row.editingOriginalOf, originals);
+		}
+	}
+	// Generic references include intentional gaps and optional dormant
+	// Canvas takes. Keep known ones, letting portableProject validate real
+	// timeline clips instead of treating every syntactic ID as a file.
+	for (const id of mediaIdsIn([project.scenes, project.boards])) if (byId.has(id)) ids.add(id);
+	for (const board of validateBoards(project.boards)?.list ?? []) {
+		for (const node of board.nodes) {
+			const input = immediateOutput(board, node.id)?.mediaId;
+			if (input) ids.add(input); // an effective picked source must be present
+		}
+	}
+	for (const id of ids) {
+		const row = byId.get(id);
+		if (!row) throw unavailable();
+		for (const dep of mediaDependencies(row)) ids.add(dep);
+		if (row.editingOriginalId !== undefined && row.editingOriginalId !== null) {
+			if (!row.editingOriginalId || byId.get(row.editingOriginalId)?.editingOriginalOf !== row.id) throw unavailable();
+			ids.add(row.editingOriginalId);
+		} else if (row.editingOriginalId === undefined) {
+			for (const original of reverse.get(id) ?? []) ids.add(original);
+		}
+	}
+	return metadata.filter(row => ids.has(row.id)).map(row => row.id);
+}
+
+/** Build the file from the saved document and only its current media,
+ * including the Mac's linked originals. Never resurrect removed history. */
 export async function projectFileBlob(projectId: string): Promise<Blob> {
 	const loaded = await storageService.loadProject({ id: projectId });
 	if (!loaded) throw new Error("The project could not be opened for saving.");
-	const { mediaItems } = await storageService.getProjectStorageInfo({ projectId });
-	const assets = await storageService.loadAllMediaAssets({ projectId });
+	const serialized = storageService.serializeProject({ project: loaded.project });
+	const inventory = await storageService.listProjectMediaMetadata({ projectId });
+	const ids = archiveMediaIds(projectId, serialized, inventory);
+	const assets = await storageService.loadSelectedMediaAssets({ projectId, ids });
 	try {
-		if (assets.length !== mediaItems) throw new Error("Some media is missing or damaged. Restore it before saving the project file.");
+		const actual = new Map(assets.map(asset => [asset.id, asset]));
+		const expected = new Map(inventory.map(row => [row.id, row]));
+		if (assets.length !== ids.length || actual.size !== ids.length || ids.some(id => {
+			const a = actual.get(id), row = expected.get(id);
+			// Relink can alter the authoritative original while reading the
+			// files. An archive must not silently omit that new dependency.
+			return !a || !row || a.editingOriginalId !== row.editingOriginalId ||
+				a.editingOriginalOf !== row.editingOriginalOf ||
+				JSON.stringify(mediaDependencies(a)) !== JSON.stringify(mediaDependencies(row));
+		})) throw new Error("Some media is missing or damaged. Restore it before saving the project file.");
 		const files: Blob[] = assets.map(({ file }) => file);
 		if (files.some(({ size }) => !size)) throw new Error("An empty media file cannot be included.");
 		const media: Entry[] = assets.map(({ file, url: _url, ...meta }) => ({ meta, name: file.name, type: file.type, size: file.size }));
-		const serialized = storageService.serializeProject({ project: loaded.project });
 		await embedLibrarySounds(serialized, media, files);
 		const project = portableProject(serialized, media);
 		return encode({ project, media: media.map(portableEntry) }, files);
@@ -505,11 +559,24 @@ export async function importProjectFile(file: Blob): Promise<string> {
 			throw new Error(`The media file “${asset.name}” is damaged.`);
 		}
 	}
+	let publicationAttempted = false;
 	try {
 		for (const mediaAsset of assets) await storageService.saveMediaAsset({ projectId: id, mediaAsset });
+		publicationAttempted = true;
 		await storageService.saveSerializedProject({ serialized });
 	} catch (error) {
-		await Promise.allSettled([storageService.deleteProject({ id }), storageService.deleteProjectMedia({ projectId: id })]);
+		if (!publicationAttempted) {
+			await Promise.allSettled([storageService.deleteProject({ id }), storageService.deleteProjectMedia({ projectId: id })]);
+		} else {
+			// The complete archive may have been published before its save
+			// receipt failed. Never tombstone that project or erase its media
+			// unless a strict raw read proves there is no destination record.
+			try {
+				if (await storageService.readStoredProject({ id }) === null) {
+					await storageService.deleteProjectMedia({ projectId: id });
+				}
+			} catch { /* An unreadable store is not proof of absence. */ }
+		}
 		throw error;
 	}
 	return id;

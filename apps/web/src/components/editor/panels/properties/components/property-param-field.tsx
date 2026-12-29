@@ -31,6 +31,7 @@ import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@hug
 import { cn } from "@/utils/ui";
 import { usePropertyDraft } from "../hooks/use-property-draft";
 import { watchDraftSelection } from "../hooks/draft-selection";
+import { captureFontChoiceOwner } from "../hooks/font-choice-owner";
 import { labelScrub } from "../hooks/label-scrub";
 import { mixedScrubValue, SCRUB_UNBOUNDED, scrubUnitsPerPixel } from "../hooks/number-input";
 import { InspectorRow, InspectorSlider, Segmented, Split, type RowKeyframe } from "./inspector-ui";
@@ -310,15 +311,18 @@ function ParamInput({
 				value={String(value).replace(/^#/, "").toUpperCase()}
 				mixed={mixed}
 				onChange={(color) => onPreview(`#${color}`)}
+				onDragCancel={onScrubCancel}
 				onChangeEnd={(color) => {
 					onPreview(`#${color}`);
 					onCommit();
 				}}
 			/>
 		);
-		if (!mixed) return picker;
+		// A live color preview may make different values equal while the
+		// mouse is still held. Keep the same picker mounted through that
+		// transition; only change the decorative Mixed overlay.
 		return (
-			<MixedOverlay textClassName="left-8 right-px" swatchClassName="left-[calc(0.45rem+1px)] size-4.5">
+			<MixedOverlay mixed={mixed} textClassName="left-8 right-px" swatchClassName="left-[calc(0.45rem+1px)] size-4.5">
 				{picker}
 			</MixedOverlay>
 		);
@@ -334,6 +338,7 @@ function ParamInput({
 			<FontPicker
 				// Mixed: the button reads "Mixed" and no font is ticked in the list.
 				defaultValue={mixed ? "Mixed" : String(value)}
+				isOwnerCurrent={captureFontChoiceOwner()}
 				className="h-7 w-full text-xs"
 				onValueChange={(family) => {
 					onPreview(family);
@@ -356,10 +361,12 @@ function ParamInput({
  */
 function MixedOverlay({
 	children,
+	mixed,
 	textClassName,
 	swatchClassName,
 }: {
 	children: React.ReactNode;
+	mixed: boolean;
 	/** Where the value text sits inside the control (left / right insets). */
 	textClassName: string;
 	/** The colour swatch, covered by a many-colour one. */
@@ -368,23 +375,27 @@ function MixedOverlay({
 	return (
 		<div className="group/mixed relative">
 			{children}
-			<span
-				aria-hidden
-				className={cn(
-					"bg-accent text-muted-foreground pointer-events-none absolute inset-y-px flex items-center text-xs group-focus-within/mixed:hidden",
-					textClassName,
-				)}
-			>
-				Mixed
-			</span>
-			<span
-				aria-hidden
-				className={cn(
-					"pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-sm border",
-					swatchClassName,
-				)}
-				style={{ background: "conic-gradient(#ef4444, #eab308, #22c55e, #3b82f6, #2bb3a6, #ef4444)" }}
-			/>
+			{mixed && (
+				<>
+					<span
+						aria-hidden
+						className={cn(
+							"bg-accent text-muted-foreground pointer-events-none absolute inset-y-px flex items-center text-xs group-focus-within/mixed:hidden",
+							textClassName,
+						)}
+					>
+						Mixed
+					</span>
+					<span
+						aria-hidden
+						className={cn(
+							"pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-sm border",
+							swatchClassName,
+						)}
+						style={{ background: "conic-gradient(#ef4444, #eab308, #22c55e, #3b82f6, #2bb3a6, #ef4444)" }}
+					/>
+				</>
+			)}
 		</div>
 	);
 }

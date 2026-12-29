@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEditor } from "@/editor/use-editor";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import {
 	getDbFromLinePos,
 	getLinePosFromDb,
@@ -72,7 +73,12 @@ export function AudioVolumeLine({
 }) {
 	const editor = useEditor();
 	const surfaceRef = useRef<HTMLDivElement>(null);
-	const activePointerIdRef = useRef<number | null>(null);
+	const activeDragRef = useRef<{
+		pointerId: number;
+		target: HTMLDivElement;
+		unregister: () => void;
+		stopContext: () => void;
+	} | null>(null);
 	const startVolumeRef = useRef(getElementVolume({ element }));
 	const lastPreviewVolumeRef = useRef(getElementVolume({ element }));
 	const hasChangedRef = useRef(false);
@@ -136,7 +142,13 @@ export function AudioVolumeLine({
 
 	const finishDrag = useCallback(
 		({ shouldCommit }: { shouldCommit: boolean }) => {
-			activePointerIdRef.current = null;
+			const active = activeDragRef.current;
+			if (!active) return;
+			activeDragRef.current = null;
+			active.unregister();
+			active.stopContext();
+			// A lostpointercapture caused by our release must not commit an abandoned draft.
+			if (active.target.hasPointerCapture(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
 			setIsDragging(false);
 
 			if (shouldCommit && hasChangedRef.current) {
@@ -151,6 +163,8 @@ export function AudioVolumeLine({
 		},
 		[editor],
 	);
+
+	useEffect(() => () => finishDrag({ shouldCommit: false }), [finishDrag]);
 
 	// The line follows the pointer from where it was grabbed (a grab no longer jumps it to the pointer), and ⇧ moves it a
 	// fifth as fast: on a short audio row 8 px were +9 dB (targeted test 05.11).
@@ -194,7 +208,7 @@ export function AudioVolumeLine({
 
 	const handlePointerDown = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>) => {
-			if (event.button !== 0) {
+			if (event.button !== 0 || !event.isPrimary || activeDragRef.current) {
 				return;
 			}
 
@@ -209,7 +223,27 @@ export function AudioVolumeLine({
 			editor.selection.setSelectedElements({
 				elements: [{ trackId, elementId: element.id }],
 			});
-			activePointerIdRef.current = event.pointerId;
+			// A volume draft belongs to this exact project session and timeline, even if another reuses the clip ID.
+			const snapshot = () => ({
+				projectId: editor.project.getActiveOrNull()?.metadata.id ?? null,
+				sessionRevision: editor.project.getSessionRevision(),
+				sceneId: editor.scenes.getActiveSceneOrNull()?.id ?? null,
+			});
+			const origin = snapshot();
+			const changedContext = () => {
+				const next = snapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) {
+					finishDrag({ shouldCommit: false });
+				}
+			};
+			const stopProject = editor.project.subscribe(changedContext);
+			const stopScenes = editor.scenes.subscribe(changedContext);
+			activeDragRef.current = {
+				pointerId: event.pointerId,
+				target: event.currentTarget,
+				unregister: registerCanceller({ fn: () => finishDrag({ shouldCommit: false }) }),
+				stopContext: () => { stopProject(); stopScenes(); },
+			};
 			startVolumeRef.current = currentVolume;
 			lastPreviewVolumeRef.current = currentVolume;
 			hasChangedRef.current = false;
@@ -219,12 +253,12 @@ export function AudioVolumeLine({
 			grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: currentVolume }), volume: currentVolume };
 			setTooltipClientPos({ x: event.clientX + TOOLTIP_OFFSET_PX, y: event.clientY - TOOLTIP_OFFSET_PX });
 		},
-		[currentVolume, editor.selection, element, trackId],
+		[currentVolume, editor, element, finishDrag, trackId],
 	);
 
 	const handlePointerMove = useCallback(
 		(event: React.PointerEvent) => {
-			if (activePointerIdRef.current !== event.pointerId) {
+			if (activeDragRef.current?.pointerId !== event.pointerId) {
 				return;
 			}
 
@@ -246,7 +280,7 @@ export function AudioVolumeLine({
 
 	const handlePointerUp = useCallback(
 		(event: React.PointerEvent) => {
-			if (activePointerIdRef.current !== event.pointerId) {
+			if (activeDragRef.current?.pointerId !== event.pointerId) {
 				return;
 			}
 
@@ -260,7 +294,7 @@ export function AudioVolumeLine({
 
 	const handlePointerCancel = useCallback(
 		(event: React.PointerEvent) => {
-			if (activePointerIdRef.current !== event.pointerId) {
+			if (activeDragRef.current?.pointerId !== event.pointerId) {
 				return;
 			}
 
@@ -271,8 +305,8 @@ export function AudioVolumeLine({
 		[finishDrag],
 	);
 
-	const handleLostPointerCapture = useCallback(() => {
-		if (activePointerIdRef.current === null) {
+	const handleLostPointerCapture = useCallback((event: React.PointerEvent) => {
+		if (activeDragRef.current?.pointerId !== event.pointerId) {
 			return;
 		}
 

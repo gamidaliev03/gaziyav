@@ -102,6 +102,8 @@ export class ClipboardManager {
 	/** Read the current selection into a staged entry without replacing the clipboard yet.
 	 * A destructive Cut publishes the snapshot only after its edit commits. */
 	prepareCopy(): (() => boolean) | null {
+		// A freeform mask point has no clipboard format. Do not fall through to copying its owner clip.
+		if (this.editor.selection.getActiveSelectionKind() === "mask-points") return null;
 		const entry = copyClipboardEntry({ context: this.getCopyContext() });
 		return entry ? () => this.recordCopiedEntry(entry) : null;
 	}
